@@ -169,6 +169,8 @@ import {
   authClient,
   exchangeBetterAuthSession,
 } from '../lib/auth-client';
+import { authenticateWithPasskey } from '../lib/auth/passkey-client';
+import type { PasskeyLoginTab } from '../lib/auth/passkey-service';
 
 export interface AutoPrintNotification {
   id: string;
@@ -282,7 +284,8 @@ interface AppContextValue {
     receiptNumber?: string;
     receiptImageUrl?: string;
     notes?: string;
-  }) => { itemCount: number; totalPurchaseValue: string };
+    sellingPriceOverrides?: Record<string, string>;
+  }) => { itemCount: number; totalPurchaseValue: string; updatedPriceCount: number };
   updateReceiptDesign: (design: ReceiptDesignConfig) => void;
   addProduct: (product: Omit<Product, 'id' | 'tenantId' | 'createdAt'>) => Product;
   updateProduct: (
@@ -299,7 +302,15 @@ interface AppContextValue {
     receiptImageUrl?: string;
     receiptNumber?: string;
     supplierName?: string;
-  }) => { newQty: string; newAvgCost: string; totalPurchaseValue: string };
+    newSellingPrice?: string;
+    newSecondaryUnitSellingPrice?: string;
+  }) => {
+    newQty: string;
+    newAvgCost: string;
+    totalPurchaseValue: string;
+    updatedSellingPrice?: string;
+    updatedSecondarySellingPrice?: string;
+  };
   adjustInventoryStock: (params: {
     productId: string;
     actualStockQty: string;
@@ -391,6 +402,10 @@ interface AppContextValue {
     email: string,
     password: string
   ) => Promise<{ ok: boolean; error?: string; customer?: ManagedCustomerAccount; defaultRoute?: string }>;
+  loginWithPasskey: (params: {
+    targetTab: PasskeyLoginTab;
+    identifier?: string;
+  }) => Promise<{ ok: boolean; error?: string; defaultRoute?: string }>;
   impersonateCustomer: (customerId: string) => void;
   exitImpersonation: () => void;
   updateOwnAccountProfile: (patch: {
@@ -613,6 +628,10 @@ interface AppContextValue {
   togglePromotion: (promoId: string) => void;
   addPriceTier: (input: Omit<PriceTier, 'id' | 'tenantId'>) => PriceTier;
   deletePriceTier: (tierId: string) => void;
+  replaceProductPriceTiers: (
+    productId: string,
+    tiers: Array<{ label: string; minQty: string; tierPrice: string }>
+  ) => void;
   addCrmCustomer: (input: Omit<CrmCustomer, 'id' | 'tenantId' | 'createdAt'>) => CrmCustomer;
   recordCrmReceivablePayment: (
     customerId: string,
@@ -1537,6 +1556,108 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       } catch {
         return { ok: false, error: 'Gagal terhubung ke server database autentikasi.' };
       }
+    },
+    [syncWorkspaceToServer]
+  );
+
+  const loginWithPasskey: AppContextValue['loginWithPasskey'] = useCallback(
+    async ({ targetTab, identifier }) => {
+      const authRes = await authenticateWithPasskey({ targetTab, identifier });
+      if (!authRes.ok || !authRes.data || !authRes.data.token) {
+        return { ok: false, error: authRes.error || 'Login dengan Passkey gagal.' };
+      }
+
+      const data = authRes.data;
+      if (data.role === 'MASTER_ADMIN') {
+        if (Array.isArray(data.customers)) {
+          setCustomers(data.customers);
+        }
+        if (Array.isArray(data.workspaces) && data.workspaces.length > 0) {
+          setWorkspaces(data.workspaces);
+          setActiveTenantId(data.workspaces[0].tenant.id);
+        }
+        setSession({
+          role: 'MASTER_ADMIN',
+          accountScope: data.accountScope ?? 'REAL',
+          username: data.username,
+          email: data.email || 'master@kasirakun.id',
+          fullName: data.fullName || 'Master Pemilik KasirAkun',
+          phone: data.phone,
+          idleTimeoutMinutes: data.idleTimeoutMinutes ?? 30,
+          token: data.token,
+        });
+        setSyncStatus('synced');
+        return { ok: true, defaultRoute: '/master' };
+      }
+
+      const isolatedWorkspaces = data.workspaces ?? [];
+
+      if (data.role === 'CUSTOMER' && data.customer) {
+        setCustomers([data.customer]);
+        if (isolatedWorkspaces.length > 0) {
+          setWorkspaces(isolatedWorkspaces);
+          setActiveTenantId(data.customer.primaryTenantId || isolatedWorkspaces[0].tenant.id);
+        }
+        setSession({
+          role: 'CUSTOMER',
+          accountScope: data.accountScope ?? data.customer.accountScope ?? 'REAL',
+          username: data.customer.username,
+          email: data.customer.email,
+          fullName: data.customer.fullName,
+          phone: data.customer.phone,
+          customerId: data.customer.id,
+          idleTimeoutMinutes: data.idleTimeoutMinutes ?? data.customer.idleTimeoutMinutes ?? 0,
+          token: data.token,
+        });
+        setSyncStatus('synced');
+        return { ok: true, defaultRoute: '/dashboard' };
+      }
+
+      if (data.role === 'STAFF' && data.staff && isolatedWorkspaces.length > 0) {
+        const staffWs = isolatedWorkspaces[0];
+        const loginLog: ActivityLogEntry = {
+          id: `act-login-${Date.now()}`,
+          tenantId: staffWs.tenant.id,
+          actorName: data.staff.fullName,
+          actorEmail: data.staff.email,
+          actorRole: 'STAFF',
+          actionType: 'AUTH_LOGIN',
+          summary: `Pegawai (${data.staff.roleTitle}) masuk via Passkey ke workspace ${staffWs.tenant.name}.`,
+          createdAt: new Date().toISOString(),
+        };
+        const updatedStaffWs: TenantWorkspaceData = {
+          ...staffWs,
+          activityLogs: [loginLog, ...(staffWs.activityLogs ?? [])].slice(0, 300),
+        };
+
+        setCustomers(data.ownerAccount ? [data.ownerAccount] : []);
+        setWorkspaces([updatedStaffWs]);
+        setActiveTenantId(staffWs.tenant.id);
+
+        const nextSession: AppSession = {
+          role: 'STAFF',
+          accountScope: data.accountScope ?? staffWs.tenant.accountScope ?? 'REAL',
+          username: data.staff.username,
+          email: data.staff.email,
+          fullName: data.staff.fullName,
+          phone: data.staff.phone,
+          staffId: data.staff.id,
+          staffTenantId: staffWs.tenant.id,
+          staffRoleTitle: data.staff.roleTitle,
+          staffPermissions: data.staff.permissions,
+          idleTimeoutMinutes: data.idleTimeoutMinutes ?? data.staff.idleTimeoutMinutes ?? 0,
+          token: data.token,
+        };
+        setSession(nextSession);
+        void syncWorkspaceToServer(data.token, updatedStaffWs);
+
+        return {
+          ok: true,
+          defaultRoute: getDefaultHomeRouteForSession(nextSession),
+        };
+      }
+
+      return { ok: false, error: 'Gagal memuat sesi akun dari Passkey.' };
     },
     [syncWorkspaceToServer]
   );
@@ -2888,6 +3009,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const newMovements: InventoryMovement[] = [];
       const newJournals: typeof ws.journalEntries = [];
       let totalPurchase = new Decimal(0);
+      let updatedPriceCount = 0;
       let seq = ws.journalEntries.length + 1;
 
       for (const item of po.items) {
@@ -2902,6 +3024,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         });
         prod.stockQty = calc.newQty;
         prod.costPriceAvg = calc.newAvgCost;
+        const overrideRaw = params.sellingPriceOverrides?.[prod.id];
+        if (overrideRaw !== undefined && prod.itemType !== 'RAW_MATERIAL') {
+          try {
+            const overrideDec = new Decimal(overrideRaw || '0');
+            const prevSellDec = new Decimal(prod.sellingPrice || '0');
+            if (overrideDec.gt(0) && !overrideDec.eq(prevSellDec)) {
+              prod.sellingPrice = overrideDec.toFixed(4);
+              updatedPriceCount += 1;
+            }
+          } catch {
+            // ignore invalid price override
+          }
+        }
         totalPurchase = totalPurchase.plus(new Decimal(calc.totalPurchaseValue));
 
         newMovements.push({
@@ -2948,7 +3083,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           makeActivityLog(
             ws.tenant.id,
             'PURCHASE_ORDER',
-            `Penerimaan barang PO ${po.poNumber} (${po.supplierName}) · ${newMovements.length} item masuk stok · Total Rp${totalPurchase.toFixed(0)}`
+            `Penerimaan barang PO ${po.poNumber} (${po.supplierName}) · ${newMovements.length} item masuk stok · Total Rp${totalPurchase.toFixed(0)}${
+              updatedPriceCount > 0 ? ` · ${updatedPriceCount} harga jual diperbarui` : ''
+            }`
           ),
           ...(prev.activityLogs ?? []),
         ],
@@ -2957,6 +3094,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return {
         itemCount: newMovements.length,
         totalPurchaseValue: totalPurchase.toFixed(4),
+        updatedPriceCount,
       };
     },
     [activeWorkspace, makeActivityLog, session.fullName, updateWorkspaceById]
@@ -3197,16 +3335,58 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           })
         : null;
 
+      let updatedSellingPrice: string | undefined;
+      if (params.newSellingPrice !== undefined && target.itemType !== 'RAW_MATERIAL') {
+        try {
+          const nextSell = new Decimal(params.newSellingPrice || '0');
+          const currSell = new Decimal(target.sellingPrice || '0');
+          if (nextSell.gt(0) && !nextSell.eq(currSell)) {
+            updatedSellingPrice = nextSell.toFixed(4);
+          }
+        } catch {
+          // ignore malformed selling price
+        }
+      }
+
+      let updatedSecondarySellingPrice: string | undefined;
+      if (
+        params.newSecondaryUnitSellingPrice !== undefined &&
+        target.itemType !== 'RAW_MATERIAL' &&
+        target.secondaryUnit
+      ) {
+        try {
+          const nextPackSell = new Decimal(params.newSecondaryUnitSellingPrice || '0');
+          const currPackSell = new Decimal(target.secondaryUnitSellingPrice || '0');
+          if (nextPackSell.gt(0) && !nextPackSell.eq(currPackSell)) {
+            updatedSecondarySellingPrice = nextPackSell.toFixed(4);
+          }
+        } catch {
+          // ignore malformed pack selling price
+        }
+      }
+
       const logSummary = `Restock / Kulakan "${target.name}" +${Number(params.addedQty)} ${target.unit}${
         cleanSupplier ? ` (${cleanSupplier})` : ''
       }${cleanReceiptNo ? ` · Nota ${cleanReceiptNo}` : ''}${
+        updatedSellingPrice
+          ? ` · Harga jual baru Rp${new Decimal(updatedSellingPrice).toFixed(0)}`
+          : ''
+      }${
         params.receiptImageUrl ? ' · Bukti Nota Terlampir' : ''
       }`;
 
       updateWorkspaceById(ws.tenant.id, (prev) => {
         const nextProducts = prev.products.map((p) =>
           p.id === target.id
-            ? { ...p, stockQty: calc.newQty, costPriceAvg: calc.newAvgCost }
+            ? {
+                ...p,
+                stockQty: calc.newQty,
+                costPriceAvg: calc.newAvgCost,
+                ...(updatedSellingPrice ? { sellingPrice: updatedSellingPrice } : {}),
+                ...(updatedSecondarySellingPrice
+                  ? { secondaryUnitSellingPrice: updatedSecondarySellingPrice }
+                  : {}),
+              }
             : p
         );
         // Sync dependent BOM menu HPP automatically when raw material Moving Average changes
@@ -3236,7 +3416,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         };
       });
 
-      return calc;
+      return {
+        ...calc,
+        updatedSellingPrice,
+        updatedSecondarySellingPrice,
+      };
     },
     [
       activeWorkspace,
@@ -5206,6 +5390,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [activeWorkspace.tenant.id, updateWorkspaceById]
   );
 
+  const replaceProductPriceTiers: AppContextValue['replaceProductPriceTiers'] = useCallback(
+    (productId, tiers) => {
+      updateWorkspaceById(activeWorkspace.tenant.id, (prev) => {
+        const remaining = (prev.priceTiers ?? []).filter((t) => t.productId !== productId);
+        const created: PriceTier[] = tiers
+          .filter((t) => Number(t.minQty) >= 2 && Number(t.tierPrice) > 0)
+          .map((t, idx) => ({
+            id: `pt-${Date.now().toString(36)}-${idx}`,
+            tenantId: activeWorkspace.tenant.id,
+            productId,
+            label: t.label.trim() || `Grosir >= ${Math.floor(Number(t.minQty))}`,
+            minQty: new Decimal(t.minQty).toFixed(4),
+            tierPrice: new Decimal(t.tierPrice).toFixed(4),
+          }));
+        return {
+          ...prev,
+          priceTiers: [...created, ...remaining],
+        };
+      });
+    },
+    [activeWorkspace.tenant.id, updateWorkspaceById]
+  );
+
   const addCrmCustomer: AppContextValue['addCrmCustomer'] = useCallback(
     (input) => {
       const normalizedName = input.name.trim().toLowerCase().replace(/\s+/g, ' ');
@@ -5747,6 +5954,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     refreshMasterBootstrap,
     loginAsMaster,
     loginAsCustomer,
+    loginWithPasskey,
     impersonateCustomer,
     exitImpersonation,
     updateOwnAccountProfile,
@@ -5803,6 +6011,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     togglePromotion,
     addPriceTier,
     deletePriceTier,
+    replaceProductPriceTiers,
     addCrmCustomer,
     recordCrmReceivablePayment,
     regionalTaxRegistry,

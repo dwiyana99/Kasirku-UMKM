@@ -15,13 +15,19 @@ import {
 import type { Product } from '../types/domain';
 import { formatRupiah } from '../lib/pos/checkout-service';
 import {
+  buildCameraStartTargets,
   computeScannerViewportLayout,
   createInitialHidBufferState,
   describeActiveCamera,
   evaluateCameraScanCooldown,
+  isCameraPermissionError,
   normalizeBarcodeCode,
   playScannerBeep,
   processHidKeystroke,
+  resolveInitialCameraIndex,
+  sortCamerasRearFirst,
+  type CameraDeviceInfo,
+  type CameraPermissionState,
 } from '../lib/pos/barcode-scanner-engine';
 
 export type ScanSource = 'CAMERA' | 'HARDWARE_HID' | 'MANUAL';
@@ -55,17 +61,104 @@ interface BarcodeScannerModalProps {
   onClose: () => void;
 }
 
-interface CameraDeviceOption {
-  id: string;
-  label: string;
-}
-
 type CameraStatus = 'INITIALIZING' | 'ACTIVE' | 'ERROR' | 'PAUSED_HANDOFF';
 
 // Module-level serialization lock: ensures Android/iOS mobile browsers fully release
 // the previous MediaStream camera hardware lock before a reopened scanner calls start().
 let pendingCameraStopPromise: Promise<void> = Promise.resolve();
 let lastCameraStoppedAt = 0;
+
+// Session cache of enumerated video inputs so reopening the modal never triggers extra probing.
+let cachedDeviceCameras: CameraDeviceInfo[] = [];
+
+const CAMERA_PREF_STORAGE_KEY = 'kasirakun_camera_pref_v1';
+
+interface SavedCameraPreference {
+  preferredDeviceId: string | null;
+  permissionGrantedOnce: boolean;
+}
+
+function readSavedCameraPref(): SavedCameraPreference {
+  if (typeof window === 'undefined') {
+    return { preferredDeviceId: null, permissionGrantedOnce: false };
+  }
+  try {
+    const raw = window.localStorage.getItem(CAMERA_PREF_STORAGE_KEY);
+    if (!raw) return { preferredDeviceId: null, permissionGrantedOnce: false };
+    const parsed = JSON.parse(raw) as Partial<SavedCameraPreference>;
+    return {
+      preferredDeviceId:
+        typeof parsed.preferredDeviceId === 'string' && parsed.preferredDeviceId.trim()
+          ? parsed.preferredDeviceId.trim()
+          : null,
+      permissionGrantedOnce: Boolean(parsed.permissionGrantedOnce),
+    };
+  } catch {
+    return { preferredDeviceId: null, permissionGrantedOnce: false };
+  }
+}
+
+function writeSavedCameraPref(patch: Partial<SavedCameraPreference>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const current = readSavedCameraPref();
+    const next: SavedCameraPreference = {
+      preferredDeviceId:
+        patch.preferredDeviceId !== undefined ? patch.preferredDeviceId : current.preferredDeviceId,
+      permissionGrantedOnce:
+        patch.permissionGrantedOnce !== undefined
+          ? patch.permissionGrantedOnce
+          : current.permissionGrantedOnce,
+    };
+    window.localStorage.setItem(CAMERA_PREF_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota / private mode restrictions
+  }
+}
+
+async function queryCameraPermissionState(): Promise<CameraPermissionState> {
+  if (typeof navigator === 'undefined' || !navigator.permissions?.query) {
+    return 'unknown';
+  }
+  try {
+    const status = await navigator.permissions.query({
+      name: 'camera' as PermissionName,
+    });
+    if (status.state === 'granted' || status.state === 'prompt' || status.state === 'denied') {
+      return status.state;
+    }
+    return 'unknown';
+  } catch {
+    // Safari < 16 or embedded webviews may not support querying 'camera' permission
+    return 'unknown';
+  }
+}
+
+/**
+ * Enumerates cameras via native MediaDevices.enumerateDevices() WITHOUT calling getUserMedia(),
+ * so it NEVER triggers an extra browser camera permission prompt.
+ */
+async function enumerateVideoInputsSilently(): Promise<CameraDeviceInfo[]> {
+  if (
+    typeof navigator === 'undefined' ||
+    !navigator.mediaDevices ||
+    typeof navigator.mediaDevices.enumerateDevices !== 'function'
+  ) {
+    return [];
+  }
+  try {
+    const allDevices = await navigator.mediaDevices.enumerateDevices();
+    const videoInputs = allDevices
+      .filter((d) => d.kind === 'videoinput' && Boolean(d.deviceId))
+      .map((d, idx) => ({
+        id: d.deviceId,
+        label: d.label || `Kamera ${idx + 1}`,
+      }));
+    return sortCamerasRearFirst(videoInputs);
+  } catch {
+    return [];
+  }
+}
 
 function readCurrentViewportLayout() {
   if (typeof window === 'undefined') {
@@ -90,16 +183,22 @@ export function BarcodeScannerModal({
 
   const [cameraStatus, setCameraStatus] = useState<CameraStatus>('INITIALIZING');
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [permissionState, setPermissionState] = useState<CameraPermissionState>(() =>
+    readSavedCameraPref().permissionGrantedOnce ? 'granted' : 'unknown'
+  );
   const [manualCode, setManualCode] = useState('');
   const [continuousMode, setContinuousMode] = useState<boolean>(continuousDefault);
-  const [cameras, setCameras] = useState<CameraDeviceOption[]>([]);
-  const [activeCameraIdx, setActiveCameraIdx] = useState<number>(0);
+  const [cameras, setCameras] = useState<CameraDeviceInfo[]>(() => cachedDeviceCameras);
+  const [activeCameraIdx, setActiveCameraIdx] = useState<number>(() =>
+    resolveInitialCameraIndex(cachedDeviceCameras, readSavedCameraPref().preferredDeviceId)
+  );
   const [torchSupported, setTorchSupported] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
   const [scanCount, setScanCount] = useState(0);
   const [lastFeedback, setLastFeedback] = useState<BarcodeScanFeedback | null>(null);
   const [restartNonce, setRestartNonce] = useState(0);
   const [viewportLayout, setViewportLayout] = useState(() => readCurrentViewportLayout());
+  const manualSelectedDeviceIdRef = useRef<string | null>(null);
 
   // Stable refs so parent re-renders NEVER tear down or blank out the active camera stream!
   const onDetectedRef = useRef(onDetected);
@@ -276,33 +375,44 @@ export function BarcodeScannerModal({
       containerEl.innerHTML = '';
 
       try {
+        // 1. Check browser camera permission status BEFORE touching getUserMedia
+        const permState = await queryCameraPermissionState();
+        if (!isMountedRef.current || currentRunId !== runIdRef.current) return;
+        if (permState !== 'unknown') {
+          setPermissionState(permState);
+        }
+
+        // If browser explicitly blocked camera, abort cleanly without triggering useless calls
+        if (permState === 'denied') {
+          setCameraStatus('ERROR');
+          setCameraError(
+            'Izin kamera diblokir browser. Buka ikon gembok / pengaturan situs di bilah alamat, ubah Kamera ke Izinkan, lalu ketuk Coba Kamera Lagi.'
+          );
+          return;
+        }
+
         const mod = await import('html5-qrcode');
         if (!isMountedRef.current || currentRunId !== runIdRef.current) return;
 
-        // Enumerate cameras on first run to reliably pick rear camera & allow switching
-        let availableCameras: CameraDeviceOption[] = cameras;
-        if (availableCameras.length === 0 && typeof mod.Html5Qrcode.getCameras === 'function') {
-          try {
-            const listed = await mod.Html5Qrcode.getCameras();
-            if (isMountedRef.current && listed && listed.length > 0) {
-              // Sort rear/back/environment cameras first for mobile HP ergonomics
-              const sorted = [...listed].sort((a, b) => {
-                const aRear = /back|rear|environment|belakang/i.test(a.label || '') ? 1 : 0;
-                const bRear = /back|rear|environment|belakang/i.test(b.label || '') ? 1 : 0;
-                return bRear - aRear;
-              });
-              availableCameras = sorted.map((c, idx) => ({
-                id: c.id,
-                label: c.label || `Kamera ${idx + 1}`,
-              }));
-              setCameras(availableCameras);
+        // 2. NEVER call Html5Qrcode.getCameras() before start() — it calls getUserMedia()
+        //    under the hood and causes duplicate permission prompts on mobile browsers!
+        //    When already granted, enumerate silently (zero getUserMedia calls).
+        const savedPref = readSavedCameraPref();
+        let availableCameras: CameraDeviceInfo[] = cachedDeviceCameras;
+        if (permState === 'granted') {
+          const silentListed = await enumerateVideoInputsSilently();
+          if (!isMountedRef.current || currentRunId !== runIdRef.current) return;
+          if (silentListed.length > 0) {
+            cachedDeviceCameras = silentListed;
+            availableCameras = silentListed;
+            setCameras(silentListed);
+            if (!manualSelectedDeviceIdRef.current) {
+              setActiveCameraIdx(
+                resolveInitialCameraIndex(silentListed, savedPref.preferredDeviceId)
+              );
             }
-          } catch {
-            // Permission not granted yet or headless environment; proceed with facingMode
           }
         }
-
-        if (!isMountedRef.current || currentRunId !== runIdRef.current) return;
 
         const formats = mod.Html5QrcodeSupportedFormats
           ? [
@@ -348,19 +458,16 @@ export function BarcodeScannerModal({
           // Per-frame misses are expected
         };
 
-        const chosenDevice =
-          availableCameras.length > 0
-            ? availableCameras[activeCameraIdx % availableCameras.length]
-            : null;
+        const attempts = buildCameraStartTargets({
+          manualDeviceId: manualSelectedDeviceIdRef.current,
+          preferredDeviceId:
+            permState === 'granted' || savedPref.permissionGrantedOnce
+              ? savedPref.preferredDeviceId
+              : null,
+          availableCameras,
+        });
 
         let started = false;
-        const attempts: Array<string | { facingMode: string | { ideal: string } }> = [];
-        if (chosenDevice) {
-          attempts.push(chosenDevice.id);
-        }
-        attempts.push({ facingMode: { ideal: 'environment' } });
-        attempts.push({ facingMode: 'user' });
-
         let lastErr: unknown = null;
         for (const target of attempts) {
           if (!isMountedRef.current || currentRunId !== runIdRef.current) return;
@@ -370,6 +477,14 @@ export function BarcodeScannerModal({
             break;
           } catch (err) {
             lastErr = err;
+            // CRITICAL: Stop immediately on permission denial so browser never pops a 2nd/3rd dialog!
+            if (isCameraPermissionError(err)) {
+              break;
+            }
+            // If a saved deviceId became stale (hardware/device rotation), clear it and fall back cleanly
+            if (typeof target === 'string' && target === savedPref.preferredDeviceId) {
+              writeSavedCameraPref({ preferredDeviceId: null });
+            }
           }
         }
 
@@ -383,6 +498,34 @@ export function BarcodeScannerModal({
         }
 
         setCameraStatus('ACTIVE');
+        setPermissionState('granted');
+
+        // 3. After active stream starts (permission granted), read active lens + silently
+        //    enumerate available lenses (ZERO extra getUserMedia prompts) and save preferred deviceId.
+        try {
+          const videoEl = document.getElementById(readerDomId)?.querySelector('video');
+          const stream = videoEl?.srcObject as MediaStream | null;
+          const activeTrack = stream?.getVideoTracks?.()[0];
+          const runningDeviceId = activeTrack?.getSettings?.()?.deviceId || null;
+
+          writeSavedCameraPref({
+            permissionGrantedOnce: true,
+            ...(runningDeviceId ? { preferredDeviceId: runningDeviceId } : {}),
+          });
+
+          const postListed = await enumerateVideoInputsSilently();
+          if (isMountedRef.current && currentRunId === runIdRef.current && postListed.length > 0) {
+            cachedDeviceCameras = postListed;
+            setCameras(postListed);
+            const matchedIdx = resolveInitialCameraIndex(
+              postListed,
+              manualSelectedDeviceIdRef.current || runningDeviceId || savedPref.preferredDeviceId
+            );
+            setActiveCameraIdx(matchedIdx);
+          }
+        } catch {
+          writeSavedCameraPref({ permissionGrantedOnce: true });
+        }
 
         // Detect flashlight / torch capability via both html5-qrcode API and native WebRTC video track capabilities
         try {
@@ -404,12 +547,14 @@ export function BarcodeScannerModal({
         }
       } catch (err) {
         if (!isMountedRef.current || currentRunId !== runIdRef.current) return;
-        const rawMsg = err instanceof Error ? err.message : String(err || '');
-        const denied = /NotAllowedError|Permission denied|permission/i.test(rawMsg);
+        const denied = isCameraPermissionError(err);
+        if (denied) {
+          setPermissionState('denied');
+        }
         setCameraStatus('ERROR');
         setCameraError(
           denied
-            ? 'Izin kamera ditolak. Aktifkan izin kamera, atau gunakan Scanner USB/Bluetooth / ketik kode di bawah.'
+            ? 'Izin kamera ditolak. Buka pengaturan situs di browser lalu pilih Izinkan Kamera, atau gunakan Scanner USB/Bluetooth / ketik kode di bawah.'
             : 'Kamera belum aktif pada perangkat ini. Tetap bisa langsung tembak pakai Scanner USB/Bluetooth atau ketik kode di bawah.'
         );
       }
@@ -438,7 +583,7 @@ export function BarcodeScannerModal({
       document.removeEventListener('visibilitychange', handleVisibility);
       void stopActiveScanner();
     };
-  }, [activeCameraIdx, restartNonce, readerDomId, stopActiveScanner, dispatchScanResult]);
+  }, [restartNonce, readerDomId, stopActiveScanner, dispatchScanResult]);
 
   // Automatic Hardware Scanner (USB / Bluetooth HID) Handoff while Camera Modal is open!
   useEffect(() => {
@@ -667,8 +812,15 @@ export function BarcodeScannerModal({
                 aria-pressed={activeCameraMeta.isSwitched}
                 onClick={() => {
                   if (!canSwitchCamera) return;
+                  const nextIdx = (activeCameraIdx + 1) % cameras.length;
+                  const nextCam = cameras[nextIdx];
+                  manualSelectedDeviceIdRef.current = nextCam?.id ?? null;
+                  if (nextCam?.id) {
+                    writeSavedCameraPref({ preferredDeviceId: nextCam.id });
+                  }
                   setTorchOn(false);
-                  setActiveCameraIdx((i) => (i + 1) % cameras.length);
+                  setActiveCameraIdx(nextIdx);
+                  setRestartNonce((n) => n + 1);
                 }}
                 title={
                   !canSwitchCamera
@@ -724,10 +876,12 @@ export function BarcodeScannerModal({
             {cameraStatus === 'INITIALIZING' && (
               <div className="absolute inset-0 bg-stone-950/90 flex flex-col items-center justify-center gap-1.5 p-3 text-center">
                 <Camera className="w-5 h-5 text-emerald-400" strokeWidth={1.75} />
-                <p className="text-xs font-medium text-stone-200">Menyiapkan kamera HP...</p>
-                {!isCompact && (
+                <p className="text-xs font-medium text-stone-200">
+                  {permissionState === 'granted' ? 'Membuka kamera...' : 'Menyiapkan kamera...'}
+                </p>
+                {!isCompact && permissionState !== 'granted' && (
                   <p className="text-[11px] text-stone-400 max-w-xs">
-                    Jika muncul permintaan izin kamera, pilih Izinkan agar pemindai aktif.
+                    Pilih &ldquo;Izinkan saat mengunjungi situs&rdquo; agar izin kamera cukup sekali di perangkat ini.
                   </p>
                 )}
               </div>

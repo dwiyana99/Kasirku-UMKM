@@ -129,6 +129,104 @@ export function computeSimpleMarginPrice(
   };
 }
 
+export type SellingPriceEvaluationStatus =
+  | 'EMPTY'
+  | 'BELOW_COST'
+  | 'EQUAL_COST'
+  | 'PROFITABLE';
+
+export interface SellingPriceEvaluation {
+  status: SellingPriceEvaluationStatus;
+  costPrice: string;
+  sellingPrice: string;
+  profitPerUnit: string;
+  /** Markup percentage over cost price: ((sell - cost) / cost) * 100 */
+  marginPct: string;
+  /** True whenever cost > 0 and sellingPrice > 0 and sellingPrice < cost */
+  isBelowCost: boolean;
+  /** True whenever cost > 0 and sellingPrice > 0 and sellingPrice <= cost */
+  isLossOrBreakEven: boolean;
+}
+
+/**
+ * Computes markup percentage from costPrice and sellingPrice: ((sell - cost) / cost) * 100.
+ * Returns empty string if cost <= 0 or sellingPrice <= 0.
+ */
+export function computeMarginPctFromSellingPrice(
+  costPrice: string | number,
+  sellingPrice: string | number
+): string {
+  const cost = toSafeDecimal(costPrice);
+  const sell = toSafeDecimal(sellingPrice);
+  if (cost.lte(0) || sell.lte(0)) return '';
+  const pct = sell.minus(cost).div(cost).times(100);
+  const rounded = pct.toDecimalPlaces(1, Decimal.ROUND_HALF_UP);
+  return rounded.toFixed(1).replace(/\.0$/, '');
+}
+
+/**
+ * Evaluates a selling price against purchase cost (HPP) so both Add Product and Restock
+ * forms can warn immediately when sellingPrice < costPrice and display exact margin %.
+ */
+export function evaluateSellingPriceAgainstCost(input: {
+  costPrice: string | number;
+  sellingPrice: string | number;
+}): SellingPriceEvaluation {
+  const cost = Decimal.max(0, toSafeDecimal(input.costPrice));
+  const sell = Decimal.max(0, toSafeDecimal(input.sellingPrice));
+
+  if (sell.lte(0)) {
+    return {
+      status: 'EMPTY',
+      costPrice: cost.toFixed(4),
+      sellingPrice: '0.0000',
+      profitPerUnit: '0.0000',
+      marginPct: '0.0',
+      isBelowCost: false,
+      isLossOrBreakEven: false,
+    };
+  }
+
+  const profit = sell.minus(cost);
+  const marginPct = cost.gt(0)
+    ? profit.div(cost).times(100).toDecimalPlaces(1, Decimal.ROUND_HALF_UP)
+    : new Decimal(0);
+
+  if (cost.gt(0) && sell.lt(cost)) {
+    return {
+      status: 'BELOW_COST',
+      costPrice: cost.toFixed(4),
+      sellingPrice: sell.toFixed(4),
+      profitPerUnit: profit.toFixed(4),
+      marginPct: marginPct.toFixed(1),
+      isBelowCost: true,
+      isLossOrBreakEven: true,
+    };
+  }
+
+  if (cost.gt(0) && sell.eq(cost)) {
+    return {
+      status: 'EQUAL_COST',
+      costPrice: cost.toFixed(4),
+      sellingPrice: sell.toFixed(4),
+      profitPerUnit: '0.0000',
+      marginPct: '0.0',
+      isBelowCost: false,
+      isLossOrBreakEven: true,
+    };
+  }
+
+  return {
+    status: 'PROFITABLE',
+    costPrice: cost.toFixed(4),
+    sellingPrice: sell.toFixed(4),
+    profitPerUnit: profit.toFixed(4),
+    marginPct: marginPct.toFixed(1),
+    isBelowCost: false,
+    isLossOrBreakEven: false,
+  };
+}
+
 /**
  * Computes full selling price, break-even floor, and anti-minus profit breakdown with Decimal.js.
  */

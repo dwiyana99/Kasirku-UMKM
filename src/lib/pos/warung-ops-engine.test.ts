@@ -89,35 +89,68 @@ test('convertRestockPackToBase converts kulakan dus into exact base qty and HPP 
   assert.equal(base.totalPurchaseValue, '39000.0000');
 });
 
-test('computePosCartLineMetrics computes pack price, base deduction, and wholesale tiers', () => {
-  const prod = makeProduct();
-  const packLine = computePosCartLineMetrics({
-    product: prod,
-    qty: 2,
-    unitMode: 'PACK',
+test('computePosCartLineMetrics applies Eceran vs Grosir qty tiers cleanly (e.g. 20 bungkus rokok / slop)', () => {
+  const rokok = makeProduct({
+    id: 'prod-rokok',
+    name: 'Rokok Filter 12',
+    unit: 'bungkus',
+    secondaryUnit: undefined,
+    secondaryUnitRatio: undefined,
+    secondaryUnitSellingPrice: undefined,
+    sellingPrice: '25000.0000',
+    costPriceAvg: '22000.0000',
   });
-  assert.equal(packLine.isPackMode, true);
-  assert.equal(packLine.unitLabel, 'dus');
-  assert.equal(packLine.packMultiplier, 40);
-  assert.equal(packLine.baseQtyDeducted, 80);
-  assert.equal(packLine.effectiveUnitPrice, '118000.0000');
-  assert.equal(packLine.lineSubtotal.toFixed(0), '236000');
+  const tiers = [
+    {
+      id: 'pt-slop',
+      tenantId: 'tenant-warung',
+      productId: 'prod-rokok',
+      minQty: '20.0000',
+      tierPrice: '23500.0000',
+      label: 'Grosir >= 20',
+    },
+  ];
 
-  const baseLine = computePosCartLineMetrics({
-    product: prod,
+  // Below 20 bungkus -> Eceran price
+  const eceran = computePosCartLineMetrics({
+    product: rokok,
     qty: 5,
     unitMode: 'BASE',
+    priceTiers: tiers,
   });
-  assert.equal(baseLine.isPackMode, false);
-  assert.equal(baseLine.unitLabel, 'pcs');
-  assert.equal(baseLine.baseQtyDeducted, 5);
-  assert.equal(baseLine.lineSubtotal.toFixed(0), '17500');
+  assert.equal(eceran.isPackMode, false);
+  assert.equal(eceran.isWholesaleApplied, false);
+  assert.equal(eceran.unitLabel, 'bungkus');
+  assert.equal(eceran.effectiveUnitPrice, '25000.0000');
+  assert.equal(eceran.lineSubtotal.toFixed(0), '125000');
+
+  // 20 bungkus (1 slop) -> Grosir price automatically applied
+  const grosir = computePosCartLineMetrics({
+    product: rokok,
+    qty: 20,
+    unitMode: 'BASE',
+    priceTiers: tiers,
+  });
+  assert.equal(grosir.isPackMode, false);
+  assert.equal(grosir.isWholesaleApplied, true);
+  assert.equal(grosir.unitLabel, 'bungkus');
+  assert.equal(grosir.baseQtyDeducted, 20);
+  assert.equal(grosir.effectiveUnitPrice, '23500.0000');
+  assert.equal(grosir.lineSubtotal.toFixed(0), '470000');
 });
 
-test('processOrderCheckout deducts exact base pcs stock & balances double-entry journal when selling 1 dus', () => {
+test('Warung Sembako seed products have no per-dus/box secondaryUnit and wholesale checkout balances double-entry journals', () => {
   const workspaces = createInitialWorkspaces();
   const warung = workspaces.find((w) => w.tenant.vertical === 'WARUNG_SEMBAKO');
   assert.ok(warung, 'Warung Sembako seed workspace must exist');
+
+  for (const prod of warung.products) {
+    assert.equal(
+      prod.secondaryUnit,
+      undefined,
+      `Product "${prod.name}" must not define secondaryUnit dus/box for retail UMKM`
+    );
+  }
 
   const indomie = warung.products.find((p) => p.id === 'prod-w-mie');
   assert.ok(indomie, 'Indomie seed product must exist');
@@ -131,10 +164,8 @@ test('processOrderCheckout deducts exact base pcs stock & balances double-entry 
     cart: [
       {
         productId: indomie.id,
-        qty: 1,
-        unitPriceOverride: '118000.0000',
-        packMultiplier: 40,
-        displayUnit: 'dus',
+        qty: 20,
+        unitPriceOverride: '3000.0000',
       },
     ],
     orderSource: 'POS_CASHIER',
@@ -143,20 +174,19 @@ test('processOrderCheckout deducts exact base pcs stock & balances double-entry 
     journalSeqStart: 99,
   });
 
-  // 1) Stock deducted by 40 base pcs
+  // 1) Stock deducted by exact 20 base pcs
   const updatedIndomie = result.updatedProducts.find((p) => p.id === indomie.id);
   assert.ok(updatedIndomie);
-  assert.equal(new Decimal(updatedIndomie.stockQty).toFixed(4), stockBefore.minus(40).toFixed(4));
+  assert.equal(new Decimal(updatedIndomie.stockQty).toFixed(4), stockBefore.minus(20).toFixed(4));
 
-  // 2) Inventory movement recorded as -40.0000 pcs at base costPriceAvg
+  // 2) Inventory movement recorded as -20.0000 pcs at base costPriceAvg
   assert.equal(result.newInventoryMovements.length, 1);
-  assert.equal(result.newInventoryMovements[0].qtyChange, '-40.0000');
+  assert.equal(result.newInventoryMovements[0].qtyChange, '-20.0000');
   assert.equal(result.newInventoryMovements[0].unitCost, indomie.costPriceAvg);
 
-  // 3) Order item snapshot shows pack description and Rp118.000 subtotal
-  assert.equal(result.order.subtotal, '118000.0000');
-  assert.match(result.order.items[0].itemNameSnapshot, /dus isi 40 pcs/i);
-  assert.equal(result.order.items[0].unitCogs, new Decimal(indomie.costPriceAvg).times(40).toFixed(4));
+  // 3) Order subtotal matches 20 * Rp3.000 = Rp60.000
+  assert.equal(result.order.subtotal, '60000.0000');
+  assert.equal(result.order.items[0].unitCogs, new Decimal(indomie.costPriceAvg).toFixed(4));
 
   // 4) Double-entry invariant: SUM(debit) === SUM(credit) for every generated journal entry
   assert.ok(result.newJournalEntries.length >= 1);
@@ -168,19 +198,19 @@ test('processOrderCheckout deducts exact base pcs stock & balances double-entry 
   }
 });
 
-test('createHeldCartSnapshot captures customer label, unit modes, and multi-vertical eligibility', () => {
-  const prod = makeProduct();
+test('createHeldCartSnapshot captures customer label and base unit cleanly', () => {
+  const prod = makeProduct({ secondaryUnit: undefined, secondaryUnitRatio: undefined });
   const snap = createHeldCartSnapshot({
-    items: [{ product: prod, qty: 2, notes: '', unitMode: 'PACK' }],
+    items: [{ product: prod, qty: 20, notes: '', unitMode: 'BASE' }],
     customerName: 'Bu Rina',
     discountInput: '5000',
-    totalAmount: '231000.0000',
+    totalAmount: '55000.0000',
     existingCount: 0,
     nowIso: '2026-11-28T01:00:00.000Z',
   });
   assert.equal(snap.label, 'Bu Rina');
-  assert.equal(snap.items[0].unitMode, 'PACK');
-  assert.equal(snap.items[0].unitLabel, 'dus');
+  assert.equal(snap.items[0].unitMode, 'BASE');
+  assert.equal(snap.items[0].unitLabel, 'pcs');
 
   const anonSnap = createHeldCartSnapshot({
     items: [{ product: prod, qty: 3, notes: '', unitMode: 'BASE' }],

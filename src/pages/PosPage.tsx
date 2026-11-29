@@ -75,11 +75,8 @@ import {
 import {
   computePosCartLineMetrics,
   createHeldCartSnapshot,
-  formatDualUnitStock,
-  getProductMultiUnitConfig,
   loadHeldCarts,
   saveHeldCarts,
-  type CartUnitMode,
   type HeldPosCart,
 } from '../lib/pos/warung-ops-engine';
 import {
@@ -107,7 +104,6 @@ interface LocalCartItem {
   product: Product;
   qty: number;
   notes: string;
-  unitMode?: CartUnitMode;
 }
 
 export function PosPage() {
@@ -350,11 +346,7 @@ export function PosPage() {
 
   const cartEntries = useMemo(
     () =>
-      cart.map((c) => {
-        const multi = getProductMultiUnitConfig(c.product);
-        const mult = c.unitMode === 'PACK' && multi.enabled ? multi.ratio : 1;
-        return { productId: c.product.id, qty: c.qty * mult };
-      }),
+      cart.map((c) => ({ productId: c.product.id, qty: c.qty })),
     [cart]
   );
 
@@ -369,10 +361,7 @@ export function PosPage() {
     (product: Product, qtyToAdd = 1): { ok: boolean; newQty: number; reason?: string } => {
       const safeQty = Math.max(1, Math.floor(qtyToAdd));
       const existingItem = cart.find((c) => c.product.id === product.id);
-      const multi = getProductMultiUnitConfig(product);
-      const activeMultiplier =
-        existingItem?.unitMode === 'PACK' && multi.enabled ? multi.ratio : 1;
-      const baseQtyToAdd = safeQty * activeMultiplier;
+      const baseQtyToAdd = safeQty;
 
       const live = computeLivePosStock({
         product,
@@ -495,14 +484,12 @@ export function PosPage() {
     if (delta > 0 && cartItem) {
       const target = products.find((p) => p.id === productId);
       if (target) {
-        const multi = getProductMultiUnitConfig(target);
-        const mult = cartItem.unitMode === 'PACK' && multi.enabled ? multi.ratio : 1;
         const live = computeLivePosStock({
           product: target,
           allProducts: products,
           productRecipes,
           cart: cartEntries,
-          draftQty: delta * mult,
+          draftQty: delta,
         });
         if (live.tracksStock && live.exceedsStock) {
           showTimedToast(
@@ -528,70 +515,6 @@ export function PosPage() {
     });
   };
 
-  const toggleCartItemUnitMode = (productId: string, nextMode: CartUnitMode) => {
-    const cartItem = cart.find((c) => c.product.id === productId);
-    const target = products.find((p) => p.id === productId);
-    if (!cartItem || !target) return;
-
-    const multi = getProductMultiUnitConfig(target);
-    if (!multi.enabled) return;
-    const currentMode: CartUnitMode = cartItem.unitMode ?? 'BASE';
-    if (currentMode === nextMode) return;
-
-    const otherCartEntries = cartEntries.filter((c) => c.productId !== productId);
-    const live = computeLivePosStock({
-      product: target,
-      allProducts: products,
-      productRecipes,
-      cart: otherCartEntries,
-      draftQty: 1,
-    });
-    const availBase = live.availableAfterCart.toNumber();
-
-    if (nextMode === 'PACK') {
-      const maxPacks = live.tracksStock ? Math.floor(availBase / multi.ratio) : 9999;
-      if (live.tracksStock && maxPacks < 1) {
-        showTimedToast(
-          `Stok "${target.name}" tersisa ${availBase} ${multi.baseUnit} (butuh minimal ${multi.ratio} ${multi.baseUnit} untuk 1 ${multi.secondaryUnit}).`,
-          3800
-        );
-        return;
-      }
-      const nextQty = Math.max(1, Math.min(cartItem.qty, maxPacks));
-      setCart((prev) =>
-        prev.map((item) =>
-          item.product.id === productId
-            ? { ...item, unitMode: 'PACK', qty: nextQty }
-            : item
-        )
-      );
-      setCartQtyDrafts((prev) => {
-        if (!(productId in prev)) return prev;
-        const next = { ...prev };
-        delete next[productId];
-        return next;
-      });
-      return;
-    }
-
-    // Switching back from PACK to BASE
-    const maxBase = live.tracksStock ? Math.floor(availBase) : 9999;
-    const nextQty = Math.max(1, Math.min(cartItem.qty, Math.max(1, maxBase)));
-    setCart((prev) =>
-      prev.map((item) =>
-        item.product.id === productId
-          ? { ...item, unitMode: 'BASE', qty: nextQty }
-          : item
-      )
-    );
-    setCartQtyDrafts((prev) => {
-      if (!(productId in prev)) return prev;
-      const next = { ...prev };
-      delete next[productId];
-      return next;
-    });
-  };
-
   const setCartItemQty = (
     productId: string,
     rawInput: string,
@@ -603,9 +526,7 @@ export function PosPage() {
     const target = products.find((p) => p.id === productId);
     if (!cartItem || !target) return;
 
-    const multi = getProductMultiUnitConfig(target);
-    const isPack = cartItem.unitMode === 'PACK' && multi.enabled;
-    const activeUnitLabel = isPack ? multi.secondaryUnit : target.unit || 'pcs';
+    const activeUnitLabel = target.unit || 'pcs';
 
     // Compute total available stock for this product excluding its current cart line
     const otherCartEntries = cartEntries.filter((c) => c.productId !== productId);
@@ -616,8 +537,7 @@ export function PosPage() {
       cart: otherCartEntries,
       draftQty: 1,
     });
-    const availBase = live.availableAfterCart.toNumber();
-    const maxAvailableQty = isPack ? Math.floor(availBase / multi.ratio) : availBase;
+    const maxAvailableQty = live.availableAfterCart.toNumber();
 
     if (!commit) {
       setCartQtyDrafts((prev) => ({ ...prev, [productId]: digitsOnly }));
@@ -690,28 +610,21 @@ export function PosPage() {
     );
   };
 
-  // Real-time Decimal.js cart calculation with Multi-Satuan Pack Pricing & Wholesale PriceTier resolution
+  // Real-time Decimal.js cart calculation with automatic Wholesale PriceTier resolution (Eceran vs Grosir)
   const pricedCart = useMemo(
     () =>
       cart.map((item) => {
         const metrics = computePosCartLineMetrics({
           product: item.product,
           qty: item.qty,
-          unitMode: item.unitMode ?? 'BASE',
+          unitMode: 'BASE',
           priceTiers,
         });
         return {
           ...item,
-          unitMode: metrics.unitMode,
           unitLabel: metrics.unitLabel,
-          packMultiplier: metrics.packMultiplier,
-          isPackMode: metrics.isPackMode,
           effectiveUnitPrice: metrics.effectiveUnitPrice,
-          appliedTierLabel: metrics.isPackMode
-            ? `Grosir 1 ${metrics.unitLabel} = ${metrics.packMultiplier} ${item.product.unit}`
-            : metrics.isWholesaleApplied
-            ? 'Harga Grosir'
-            : null,
+          appliedTierLabel: metrics.isWholesaleApplied ? 'Harga Grosir' : null,
         };
       }),
     [cart, priceTiers]
@@ -857,8 +770,6 @@ export function PosPage() {
         qty: c.qty,
         notes: c.notes.trim() || undefined,
         unitPriceOverride: c.effectiveUnitPrice,
-        packMultiplier: c.packMultiplier,
-        displayUnit: c.isPackMode ? c.unitLabel : undefined,
       })),
       paymentMethod,
       gatewayRefId,
@@ -1634,8 +1545,6 @@ export function PosPage() {
                           });
                           const outOfStock = live.tracksStock && live.exceedsStock;
                           const inCartQty = cart.find((c) => c.product.id === prod.id)?.qty ?? 0;
-                          const multiCfg = getProductMultiUnitConfig(prod);
-                          const dualStock = formatDualUnitStock(prod, live.availableAfterCart);
                           return (
                             <button
                               key={prod.id}
@@ -1671,8 +1580,6 @@ export function PosPage() {
                                   {live.tracksStock
                                     ? outOfStock
                                       ? 'Stok habis'
-                                      : dualStock.packBreakdown
-                                      ? `Sisa ${dualStock.baseText} (${dualStock.packBreakdown})`
                                       : `Sisa ${live.availableAfterCart.toFixed(0)} ${live.unitLabel}`
                                     : prod.unit}
                                 </p>
@@ -1684,11 +1591,20 @@ export function PosPage() {
                                     /{prod.unit}
                                   </span>
                                 </p>
-                                {multiCfg.enabled && (
-                                  <p className="text-[10px] font-mono tabular-nums text-stone-500">
-                                    1 {multiCfg.secondaryUnit}: {formatRupiah(multiCfg.packSellingPrice)}
-                                  </p>
-                                )}
+                                {(() => {
+                                  const firstTier = priceTiers
+                                    .filter((t) => t.productId === prod.id)
+                                    .sort((a, b) => Number(a.minQty) - Number(b.minQty))[0];
+                                  if (!firstTier) return null;
+                                  return (
+                                    <p
+                                      data-testid={`pos-card-wholesale-${prod.id}`}
+                                      className="text-[10px] font-mono tabular-nums text-emerald-700"
+                                    >
+                                      Grosir &ge;{Number(firstTier.minQty)}: {formatRupiah(firstTier.tierPrice)}
+                                    </p>
+                                  );
+                                })()}
                               </div>
                             </button>
                           );
@@ -1988,9 +1904,7 @@ export function PosPage() {
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {filteredProducts.map((prod) => {
-                  const multiCfg = getProductMultiUnitConfig(prod);
-                  return (
+                {filteredProducts.map((prod) => (
                     <button
                       key={prod.id}
                       type="button"
@@ -2032,12 +1946,20 @@ export function PosPage() {
                                 /{prod.unit}
                               </span>
                             </span>
-                            {multiCfg.enabled && (
-                              <span className="text-[11px] font-mono tabular-nums text-stone-500 block">
-                                1 {multiCfg.secondaryUnit} ({multiCfg.ratio}) ·{' '}
-                                {formatRupiah(multiCfg.packSellingPrice)}
-                              </span>
-                            )}
+                            {(() => {
+                              const firstTier = priceTiers
+                                .filter((t) => t.productId === prod.id)
+                                .sort((a, b) => Number(a.minQty) - Number(b.minQty))[0];
+                              if (!firstTier) return null;
+                              return (
+                                <span
+                                  data-testid={`pos-card-wholesale-${prod.id}`}
+                                  className="text-[11px] font-mono tabular-nums text-emerald-700 block"
+                                >
+                                  Grosir &ge;{Number(firstTier.minQty)}: {formatRupiah(firstTier.tierPrice)}
+                                </span>
+                              );
+                            })()}
                           </div>
                           <span className="text-xs font-medium text-stone-500 group-hover:text-emerald-700 shrink-0">
                             + Keranjang
@@ -2045,8 +1967,7 @@ export function PosPage() {
                         </div>
                       </div>
                     </button>
-                  );
-                })}
+                ))}
               </div>
             )}
           </div>
@@ -2077,7 +1998,7 @@ export function PosPage() {
                           product: c.product,
                           qty: c.qty,
                           notes: c.notes,
-                          unitMode: c.unitMode ?? 'BASE',
+                          unitMode: 'BASE',
                         })),
                         customerName,
                         discountInput: discountAmount,
@@ -2175,7 +2096,7 @@ export function PosPage() {
                                     product: c.product,
                                     qty: c.qty,
                                     notes: c.notes,
-                                    unitMode: c.unitMode ?? 'BASE',
+                                    unitMode: 'BASE',
                                   })),
                                   customerName,
                                   discountInput: discountAmount,
@@ -2192,7 +2113,6 @@ export function PosPage() {
                                     product: prod,
                                     qty: snapItem.qty,
                                     notes: snapItem.notes,
-                                    unitMode: snapItem.unitMode,
                                   });
                                 }
                               }
@@ -2358,36 +2278,26 @@ export function PosPage() {
                             )}
                           </p>
                           {(() => {
-                            const multi = getProductMultiUnitConfig(item.product);
-                            if (!multi.enabled) return null;
+                            const productTiers = priceTiers
+                              .filter((t) => t.productId === item.product.id)
+                              .sort((a, b) => Number(a.minQty) - Number(b.minQty));
+                            const nextTier = productTiers.find((t) => Number(t.minQty) > item.qty);
+
+                            if (!nextTier) return null;
                             return (
-                              <div
-                                data-testid={`pos-cart-unit-toggle-${item.product.id}`}
-                                className="inline-flex items-center gap-0.5 mt-1.5 p-0.5 bg-stone-100 border border-stone-200 rounded-md"
-                              >
+                              <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
                                 <button
                                   type="button"
-                                  data-testid={`pos-cart-unit-base-${item.product.id}`}
-                                  onClick={() => toggleCartItemUnitMode(item.product.id, 'BASE')}
-                                  className={`px-2 py-0.5 text-[11px] font-medium rounded transition-colors ${
-                                    !item.isPackMode
-                                      ? 'bg-white text-stone-900 shadow-xs'
-                                      : 'text-stone-600 hover:text-stone-900'
-                                  }`}
+                                  data-testid={`pos-cart-apply-wholesale-${item.product.id}`}
+                                  onClick={() =>
+                                    setCartItemQty(
+                                      item.product.id,
+                                      String(Math.ceil(Number(nextTier.minQty)))
+                                    )
+                                  }
+                                  className="px-2 py-0.5 text-[11px] font-mono font-medium tabular-nums text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-md transition-colors whitespace-nowrap"
                                 >
-                                  {multi.baseUnit}
-                                </button>
-                                <button
-                                  type="button"
-                                  data-testid={`pos-cart-unit-pack-${item.product.id}`}
-                                  onClick={() => toggleCartItemUnitMode(item.product.id, 'PACK')}
-                                  className={`px-2 py-0.5 text-[11px] font-medium rounded transition-colors ${
-                                    item.isPackMode
-                                      ? 'bg-emerald-600 text-white shadow-xs'
-                                      : 'text-stone-600 hover:text-stone-900'
-                                  }`}
-                                >
-                                  {multi.secondaryUnit} ({multi.ratio})
+                                  Grosir &ge;{Number(nextTier.minQty)} ({formatRupiah(nextTier.tierPrice)})
                                 </button>
                               </div>
                             );

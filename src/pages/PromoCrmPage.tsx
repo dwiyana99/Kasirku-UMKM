@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import Decimal from 'decimal.js';
 import {
+  AlertTriangle,
   CheckCircle2,
   Layers,
   MessageCircle,
   Plus,
   ShieldAlert,
+  Sparkles,
   Tag,
   Trash2,
   Users,
@@ -17,6 +19,10 @@ import { DataTable, type DataTableColumn } from '../components/ui/DataTable';
 import { ModalShell } from '../components/ui/ModalShell';
 import { useApp } from '../context/AppContext';
 import { getCrmVerticalCopy } from '../lib/crm/customer-history-engine';
+import {
+  computeWholesaleUnitSuggestion,
+  evaluateWholesalePrice,
+} from '../lib/catalog/wholesale-pricing-engine';
 import { formatRupiah } from '../lib/pos/checkout-service';
 import type { CrmCustomer, PriceTier, Promotion } from '../types/domain';
 
@@ -107,9 +113,38 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
     setFeedback({ type: 'success', text: 'Promo baru berhasil dibuat dan siap dipakai di Kasir POS.' });
   };
 
+  const selectedTierProduct = useMemo(
+    () => products.find((p) => p.id === tierProductId) ?? null,
+    [products, tierProductId]
+  );
+
+  const tierSuggestion = useMemo(
+    () =>
+      computeWholesaleUnitSuggestion({
+        costPrice: selectedTierProduct?.costPriceAvg ?? '0',
+        retailPrice: selectedTierProduct?.sellingPrice ?? '0',
+        minQty: tierMinQty || '6',
+      }),
+    [selectedTierProduct, tierMinQty]
+  );
+
+  const tierEval = useMemo(
+    () =>
+      evaluateWholesalePrice({
+        costPrice: selectedTierProduct?.costPriceAvg ?? '0',
+        retailPrice: selectedTierProduct?.sellingPrice ?? '0',
+        wholesalePrice: tierPrice,
+      }),
+    [selectedTierProduct, tierPrice]
+  );
+
   const handleAddTier = (e: React.FormEvent) => {
     e.preventDefault();
     if (!tierProductId) return;
+    if (tierEval.status === 'BELOW_OR_EQUAL_COST' || tierEval.status === 'ABOVE_OR_EQUAL_RETAIL') {
+      setFeedback({ type: 'error', text: tierEval.message });
+      return;
+    }
     addPriceTier({
       productId: tierProductId,
       label: tierLabel.trim() || `Grosir >= ${tierMinQty}`,
@@ -630,37 +665,96 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
       >
         <form onSubmit={handleAddTier} className="p-6 space-y-4">
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Pilih Produk</label>
+            <label className="block text-xs font-semibold text-stone-700 mb-1">Pilih Produk</label>
             <select
               required
               value={tierProductId}
-              onChange={(e) => setTierProductId(e.target.value)}
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+              onChange={(e) => {
+                const nextId = e.target.value;
+                setTierProductId(nextId);
+                const prod = products.find((p) => p.id === nextId);
+                if (prod) {
+                  const rec = computeWholesaleUnitSuggestion({
+                    costPrice: prod.costPriceAvg,
+                    retailPrice: prod.sellingPrice,
+                    minQty: tierMinQty || '6',
+                  });
+                  if (rec.canSuggest) setTierPrice(rec.suggestedUnitPrice);
+                }
+              }}
+              className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg bg-white"
             >
               {products.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name} (Eceran: {formatRupiah(p.sellingPrice)})
+                  {p.name} (Eceran: {formatRupiah(p.sellingPrice)} · Beli: {formatRupiah(p.costPriceAvg)})
                 </option>
               ))}
             </select>
           </div>
+          {selectedTierProduct && (
+            <div className="px-3 py-2 bg-stone-50 border border-stone-200 rounded-lg flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-mono tabular-nums text-stone-600">
+                Beli: <strong className="text-stone-900">{formatRupiah(selectedTierProduct.costPriceAvg)}</strong> · Eceran:{' '}
+                <strong className="text-stone-900">{formatRupiah(selectedTierProduct.sellingPrice)}</strong>
+              </span>
+              {tierSuggestion.canSuggest && (
+                <button
+                  type="button"
+                  onClick={() => setTierPrice(tierSuggestion.suggestedUnitPrice)}
+                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold font-mono text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-md whitespace-nowrap"
+                >
+                  <Sparkles className="w-3 h-3" strokeWidth={1.75} />
+                  <span>Saran Grosir: {formatRupiah(tierSuggestion.suggestedUnitPrice)}</span>
+                </button>
+              )}
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Label Tier</label>
-              <input type="text" required value={tierLabel} onChange={(e) => setTierLabel(e.target.value)} className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
+              <label className="block text-xs font-semibold text-stone-700 mb-1">Label Tier</label>
+              <input type="text" required value={tierLabel} onChange={(e) => setTierLabel(e.target.value)} className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg" />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Minimal Qty</label>
-              <input type="number" min="2" required value={tierMinQty} onChange={(e) => setTierMinQty(e.target.value)} className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg" />
+              <label className="block text-xs font-semibold text-stone-700 mb-1">Minimal Qty</label>
+              <input
+                type="number"
+                min="2"
+                required
+                value={tierMinQty}
+                onChange={(e) => {
+                  const nextQty = e.target.value;
+                  setTierMinQty(nextQty);
+                  if (selectedTierProduct && Number(nextQty) >= 2) {
+                    const rec = computeWholesaleUnitSuggestion({
+                      costPrice: selectedTierProduct.costPriceAvg,
+                      retailPrice: selectedTierProduct.sellingPrice,
+                      minQty: nextQty,
+                    });
+                    if (rec.canSuggest) setTierPrice(rec.suggestedUnitPrice);
+                  }
+                }}
+                className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-stone-300 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Harga Grosir (Rp)</label>
-              <input type="number" min="1" required value={tierPrice} onChange={(e) => setTierPrice(e.target.value)} className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg" />
+              <label className="block text-xs font-semibold text-stone-700 mb-1">Harga Grosir (Rp)</label>
+              <input type="number" min="1" required value={tierPrice} onChange={(e) => setTierPrice(e.target.value)} className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-stone-300 rounded-lg" />
             </div>
           </div>
-          <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
-            <button type="button" onClick={() => setTierModalOpen(false)} className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 rounded-lg">Batal</button>
-            <button type="submit" className="px-4 py-2 text-xs font-semibold text-white bg-emerald-600 rounded-lg">Simpan Harga Grosir</button>
+          {(tierEval.status === 'BELOW_OR_EQUAL_COST' || tierEval.status === 'ABOVE_OR_EQUAL_RETAIL') && (
+            <p className="text-xs text-rose-800 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2 flex items-center gap-1.5">
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" strokeWidth={1.75} />
+              <span>{tierEval.message}</span>
+            </p>
+          )}
+          {tierEval.status === 'VALID' && (
+            <p className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 font-mono tabular-nums">
+              {tierEval.message}
+            </p>
+          )}
+          <div className="flex justify-end gap-2 pt-3 border-t border-stone-100">
+            <button type="button" onClick={() => setTierModalOpen(false)} className="px-4 py-2 text-xs font-semibold text-stone-700 bg-stone-100 rounded-lg">Batal</button>
+            <button type="submit" className="px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg">Simpan Harga Grosir</button>
           </div>
         </form>
       </ModalShell>

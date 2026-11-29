@@ -542,4 +542,114 @@ export function describeActiveCamera(
   };
 }
 
+export interface CameraDeviceInfo {
+  id: string;
+  label: string;
+}
 
+export type CameraPermissionState = 'granted' | 'prompt' | 'denied' | 'unknown';
+
+export type CameraStartTarget = string | { facingMode: 'environment' | 'user' };
+
+/**
+ * Classifies whether a MediaDevices / html5-qrcode error is a user/browser permission denial.
+ * When true, callers MUST abort fallback attempts immediately so browsers never display
+ * multiple consecutive permission dialogs.
+ */
+export function isCameraPermissionError(err: unknown): boolean {
+  if (!err) return false;
+  const errName =
+    typeof err === 'object' && err !== null && 'name' in err
+      ? String((err as { name?: unknown }).name || '')
+      : '';
+  const errMsg =
+    err instanceof Error
+      ? err.message
+      : typeof err === 'object' && err !== null && 'message' in err
+      ? String((err as { message?: unknown }).message || '')
+      : String(err);
+  const combined = `${errName} ${errMsg}`;
+  return /NotAllowedError|PermissionDeniedError|SecurityError|Permission denied|permission dismissed|not allowed|izin kamera/i.test(
+    combined
+  );
+}
+
+/**
+ * Sorts enumerated video input devices so rear/environment cameras appear first
+ * (ideal default for mobile phone barcode scanning), preserving relative order otherwise.
+ */
+export function sortCamerasRearFirst(devices: CameraDeviceInfo[]): CameraDeviceInfo[] {
+  return [...devices]
+    .filter((d) => Boolean(d.id))
+    .sort((a, b) => {
+      const aRear = /back|rear|environment|belakang/i.test(a.label || '') ? 1 : 0;
+      const bRear = /back|rear|environment|belakang/i.test(b.label || '') ? 1 : 0;
+      if (bRear !== aRear) return bRear - aRear;
+      const aFront = /front|user|selfie|facetime|depan/i.test(a.label || '') ? 1 : 0;
+      const bFront = /front|user|selfie|facetime|depan/i.test(b.label || '') ? 1 : 0;
+      return aFront - bFront;
+    })
+    .map((c, idx) => ({
+      id: c.id,
+      label: c.label?.trim() || `Kamera ${idx + 1}`,
+    }));
+}
+
+/**
+ * Resolves the index of the preferred camera device (or 0 if unavailable).
+ */
+export function resolveInitialCameraIndex(
+  devices: CameraDeviceInfo[],
+  preferredDeviceId?: string | null
+): number {
+  if (devices.length === 0) return 0;
+  if (preferredDeviceId) {
+    const idx = devices.findIndex((d) => d.id === preferredDeviceId);
+    if (idx >= 0) return idx;
+  }
+  return 0;
+}
+
+/**
+ * Builds the minimal, deduplicated list of camera start targets so that:
+ * 1. Fresh devices start directly with `{ facingMode: 'environment' }` in a SINGLE getUserMedia call
+ *    (never invoking Html5Qrcode.getCameras() beforehand; string facingMode is valid in html5-qrcode
+ *    and acts as a soft/ideal preference in WebRTC).
+ * 2. Previously authorized devices with a saved or manually switched lens start directly on that exact deviceId.
+ * 3. Hardware fallback targets only run on constraint/hardware failures (never on permission denial).
+ */
+export function buildCameraStartTargets(params: {
+  manualDeviceId?: string | null;
+  preferredDeviceId?: string | null;
+  availableCameras: CameraDeviceInfo[];
+}): CameraStartTarget[] {
+  const { manualDeviceId, preferredDeviceId, availableCameras } = params;
+  const targets: CameraStartTarget[] = [];
+  const addedDeviceIds = new Set<string>();
+
+  const pushDeviceId = (id: string | null | undefined) => {
+    const clean = (id || '').trim();
+    if (!clean || addedDeviceIds.has(clean)) return;
+    addedDeviceIds.add(clean);
+    targets.push(clean);
+  };
+
+  if (manualDeviceId) {
+    pushDeviceId(manualDeviceId);
+  } else if (preferredDeviceId) {
+    // Only trust a saved deviceId directly if either we haven't enumerated yet or it exists in current cameras
+    const existsInList =
+      availableCameras.length === 0 || availableCameras.some((c) => c.id === preferredDeviceId);
+    if (existsInList) {
+      pushDeviceId(preferredDeviceId);
+    } else if (availableCameras.length > 0) {
+      pushDeviceId(availableCameras[0].id);
+    }
+  } else if (availableCameras.length > 0) {
+    pushDeviceId(availableCameras[0].id);
+  }
+
+  targets.push({ facingMode: 'environment' });
+  targets.push({ facingMode: 'user' });
+  return targets;
+}

@@ -7,6 +7,7 @@ import {
   Clock,
   Eye,
   EyeOff,
+  Fingerprint,
   KeyRound,
   Loader2,
   Lock,
@@ -21,6 +22,10 @@ import {
   fetchAuthConfigStatus,
   type AuthConfigStatusResponse,
 } from '../lib/auth-client';
+import {
+  detectPasskeyCapability,
+  type PasskeyCapability,
+} from '../lib/auth/passkey-client';
 
 interface LoginPageProps {
   initialTab?: 'CUSTOMER' | 'MASTER';
@@ -59,6 +64,7 @@ export function LoginPage({
   const {
     loginAsMaster,
     loginAsCustomer,
+    loginWithPasskey,
     hydrateFromBetterAuthSession,
     betterAuthError,
     navigate,
@@ -103,6 +109,12 @@ export function LoginPage({
   const [notice, setNotice] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
+  const [isPasskeyLoading, setIsPasskeyLoading] = useState(false);
+  const [passkeyCap, setPasskeyCap] = useState<PasskeyCapability>({
+    supported: true,
+    platformAuthenticator: true,
+    isCrossOriginIframe: false,
+  });
 
   const [authConfig, setAuthConfig] = useState<AuthConfigStatusResponse>({
     googleAuthConfigured: false,
@@ -133,6 +145,9 @@ export function LoginPage({
     let active = true;
     void fetchAuthConfigStatus().then((cfg) => {
       if (active) setAuthConfig(cfg);
+    });
+    void detectPasskeyCapability().then((cap) => {
+      if (active) setPasskeyCap(cap);
     });
     return () => {
       active = false;
@@ -779,23 +794,75 @@ export function LoginPage({
             {recoveryView === 'NONE' && (
               <div className="space-y-4">
                 {/* Unified Google OAuth Button (Identical across Customer & Master Admin) */}
-                <button
-                  type="button"
-                  disabled={isGoogleLoading}
-                  onClick={() => void launchGoogleOAuth(tab)}
-                  className="flex w-full items-center justify-center gap-2.5 rounded-lg border border-stone-300 bg-white px-4 py-2.5 text-sm font-semibold text-stone-800 transition-colors hover:bg-stone-50 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
-                >
-                  {isGoogleLoading ? (
-                    <Loader2 className="h-4 w-4 animate-spin text-stone-600" strokeWidth={1.75} />
-                  ) : (
-                    <GoogleLogoIcon />
+                <div className="space-y-2.5">
+                  <button
+                    type="button"
+                    disabled={isGoogleLoading || isPasskeyLoading}
+                    onClick={() => void launchGoogleOAuth(tab)}
+                    className="flex w-full items-center justify-center gap-2.5 rounded-lg border border-stone-300 bg-white px-4 py-2.5 text-sm font-semibold text-stone-800 transition-colors hover:bg-stone-50 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+                  >
+                    {isGoogleLoading ? (
+                      <Loader2 className="h-4 w-4 animate-spin text-stone-600" strokeWidth={1.75} />
+                    ) : (
+                      <GoogleLogoIcon />
+                    )}
+                    <span>
+                      {customerMode === 'REGISTER' && tab === 'CUSTOMER'
+                        ? 'Daftar dengan Google'
+                        : 'Masuk dengan Google'}
+                    </span>
+                  </button>
+
+                  {!(tab === 'CUSTOMER' && customerMode === 'REGISTER') && (
+                    <div>
+                      <button
+                        type="button"
+                        data-testid="login-passkey-btn"
+                        disabled={isPasskeyLoading || isGoogleLoading || !passkeyCap.supported}
+                        onClick={async () => {
+                          setError(null);
+                          setNotice(null);
+                          setIsPasskeyLoading(true);
+                          try {
+                            const res = await loginWithPasskey({
+                              targetTab: tab,
+                              identifier: identifier.trim() || undefined,
+                            });
+                            if (!res.ok) {
+                              setError(res.error || 'Gagal masuk dengan Sidik Jari / Passkey.');
+                              return;
+                            }
+                            navigate(res.defaultRoute || (tab === 'MASTER' ? '/master' : '/dashboard'));
+                          } finally {
+                            setIsPasskeyLoading(false);
+                          }
+                        }}
+                        className="flex w-full items-center justify-center gap-2.5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-4 py-2.5 text-sm font-semibold text-emerald-900 transition-colors hover:bg-emerald-50 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+                      >
+                        {isPasskeyLoading ? (
+                          <Loader2 className="h-4 w-4 animate-spin text-emerald-700" strokeWidth={1.75} />
+                        ) : (
+                          <Fingerprint className="h-4 w-4 text-emerald-700" strokeWidth={1.75} />
+                        )}
+                        <span>
+                          {isPasskeyLoading
+                            ? 'Menunggu verifikasi sidik jari...'
+                            : 'Masuk dengan Sidik Jari / Passkey'}
+                        </span>
+                      </button>
+                      {!passkeyCap.supported && passkeyCap.reason && (
+                        <p className="mt-1.5 text-[11px] text-stone-500">
+                          {passkeyCap.reason}
+                        </p>
+                      )}
+                      {passkeyCap.supported && passkeyCap.isCrossOriginIframe && (
+                        <p className="mt-1.5 text-[11px] text-stone-500">
+                          Tips: Jika sidik jari diblokir di mode embed, buka aplikasi di tab penuh atau PWA yang terpasang.
+                        </p>
+                      )}
+                    </div>
                   )}
-                  <span>
-                    {customerMode === 'REGISTER' && tab === 'CUSTOMER'
-                      ? 'Daftar dengan Google'
-                      : 'Masuk dengan Google'}
-                  </span>
-                </button>
+                </div>
 
                 <div className="relative flex items-center py-0.5">
                   <div className="flex-grow border-t border-stone-200" />

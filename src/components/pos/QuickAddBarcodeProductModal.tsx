@@ -13,7 +13,9 @@ import {
   resolveAutoFilledProductName,
   shouldKeepNameAutoSyncAfterManualEdit,
 } from '../../lib/catalog/taxonomy-presets';
-import { verticalSupportsMultiUnit } from '../../lib/pos/warung-ops-engine';
+import { evaluateWholesalePrice } from '../../lib/catalog/wholesale-pricing-engine';
+import { UnifiedPricingSection } from '../catalog/UnifiedPricingSection';
+import { WholesalePricingSection } from '../catalog/WholesalePricingSection';
 import type { Product } from '../../types/domain';
 
 interface QuickAddBarcodeProductModalProps {
@@ -29,10 +31,9 @@ export function QuickAddBarcodeProductModal({
   onClose,
   onCreated,
 }: QuickAddBarcodeProductModalProps) {
-  const { activeWorkspace, addProduct } = useApp();
+  const { activeWorkspace, addProduct, replaceProductPriceTiers } = useApp();
   const { tenant, categories } = activeWorkspace;
   const isWarung = tenant.vertical === 'WARUNG_SEMBAKO';
-  const canMultiUnit = verticalSupportsMultiUnit(tenant.vertical);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
 
   const taxonomy = useMemo(
@@ -52,10 +53,9 @@ export function QuickAddBarcodeProductModal({
   const [costPrice, setCostPrice] = useState('');
   const [stockQty, setStockQty] = useState('20');
   const [isTaxExempt, setIsTaxExempt] = useState(isWarung);
-  const [enablePack, setEnablePack] = useState(false);
-  const [secondaryUnit, setSecondaryUnit] = useState('dus');
-  const [secondaryUnitRatio, setSecondaryUnitRatio] = useState('');
-  const [secondaryUnitPrice, setSecondaryUnitPrice] = useState('');
+  const [enableWholesale, setEnableWholesale] = useState(false);
+  const [wholesaleMinQty, setWholesaleMinQty] = useState('');
+  const [wholesaleUnitPrice, setWholesaleUnitPrice] = useState('');
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -72,10 +72,9 @@ export function QuickAddBarcodeProductModal({
     setCostPrice('');
     setStockQty('20');
     setIsTaxExempt(isWarung);
-    setEnablePack(false);
-    setSecondaryUnit('dus');
-    setSecondaryUnitRatio('');
-    setSecondaryUnitPrice('');
+    setEnableWholesale(false);
+    setWholesaleMinQty('');
+    setWholesaleUnitPrice('');
     setError(null);
     window.setTimeout(() => {
       nameInputRef.current?.focus();
@@ -178,11 +177,19 @@ export function QuickAddBarcodeProductModal({
     const stockDec = Decimal.max(1, new Decimal(stockQty || '1'));
     const cleanBarcode = barcode.trim() || `899${Date.now().toString().slice(-9)}`;
 
-    const validPack =
-      canMultiUnit &&
-      enablePack &&
-      secondaryUnit.trim().length > 0 &&
-      Number(secondaryUnitRatio) > 1;
+    const hasQtyWholesale =
+      enableWholesale && Number(wholesaleMinQty) >= 2 && Number(wholesaleUnitPrice) > 0;
+    if (hasQtyWholesale) {
+      const evalUnit = evaluateWholesalePrice({
+        costPrice: costDec.toString(),
+        retailPrice: sellDec.toString(),
+        wholesalePrice: wholesaleUnitPrice,
+      });
+      if (evalUnit.status === 'BELOW_OR_EQUAL_COST' || evalUnit.status === 'ABOVE_OR_EQUAL_RETAIL') {
+        setError(evalUnit.message);
+        return;
+      }
+    }
 
     const created = addProduct({
       categoryId: categoryId || null,
@@ -195,12 +202,6 @@ export function QuickAddBarcodeProductModal({
       description: 'Ditambahkan cepat dari Kasir POS.',
       itemType: 'RETAIL_GOODS',
       unit: unit.trim() || 'pcs',
-      secondaryUnit: validPack ? secondaryUnit.trim() : undefined,
-      secondaryUnitRatio: validPack ? String(Math.floor(Number(secondaryUnitRatio))) : undefined,
-      secondaryUnitSellingPrice:
-        validPack && Number(secondaryUnitPrice) > 0
-          ? new Decimal(secondaryUnitPrice).toFixed(4)
-          : undefined,
       sellingPrice: sellDec.toFixed(4),
       costPriceAvg: costDec.gte(0) ? costDec.toFixed(4) : '0.0000',
       stockQty: stockDec.toFixed(4),
@@ -210,6 +211,17 @@ export function QuickAddBarcodeProductModal({
       isAvailable: true,
       customAttributes: {},
     });
+
+    if (hasQtyWholesale) {
+      const minQtyInt = Math.floor(Number(wholesaleMinQty));
+      replaceProductPriceTiers(created.id, [
+        {
+          label: `Grosir >= ${minQtyInt}`,
+          minQty: String(minQtyInt),
+          tierPrice: wholesaleUnitPrice,
+        },
+      ]);
+    }
 
     onCreated(created);
     onClose();
@@ -372,46 +384,18 @@ export function QuickAddBarcodeProductModal({
           />
         </div>
 
-        {/* Harga Jual & Harga Beli */}
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label
-              htmlFor="quick-add-sell"
-              className="block text-xs font-semibold text-stone-700 mb-1"
-            >
-              Harga Jual (Rp) *
-            </label>
-            <input
-              id="quick-add-sell"
-              data-testid="quick-add-sell-input"
-              type="number"
-              required
-              min="1"
-              value={sellingPrice}
-              onChange={(e) => setSellingPrice(e.target.value)}
-              placeholder="4000"
-              className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-stone-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
-            />
-          </div>
-          <div>
-            <label
-              htmlFor="quick-add-cost"
-              className="block text-xs font-semibold text-stone-700 mb-1"
-            >
-              Harga Modal (Rp)
-            </label>
-            <input
-              id="quick-add-cost"
-              data-testid="quick-add-cost-input"
-              type="number"
-              min="0"
-              value={costPrice}
-              onChange={(e) => setCostPrice(e.target.value)}
-              placeholder="3000"
-              className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-stone-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
-            />
-          </div>
-        </div>
+        {/* Unified Harga Beli -> Harga Jual & Margin (%) */}
+        <UnifiedPricingSection
+          compact
+          unit={unit}
+          costPrice={costPrice}
+          onChangeCostPrice={setCostPrice}
+          sellingPrice={sellingPrice}
+          onChangeSellingPrice={setSellingPrice}
+          isRetailType
+          costInputId="quick-add-cost"
+          sellInputId="quick-add-sell"
+        />
 
         {/* Stok & Satuan */}
         <div className="grid grid-cols-2 gap-3">
@@ -451,66 +435,19 @@ export function QuickAddBarcodeProductModal({
           </div>
         </div>
 
-        {/* Optional Multi-Satuan toggle */}
-        {canMultiUnit && (
-          <div className="pt-1 space-y-2.5">
-            <label className="inline-flex items-center gap-2 text-xs font-medium text-stone-700 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={enablePack}
-                onChange={(e) => setEnablePack(e.target.checked)}
-                className="rounded border-stone-300 text-emerald-600 focus:ring-emerald-600"
-              />
-              <span>Juga dijual per satuan besar (dus / karung / pak)</span>
-            </label>
-
-            {enablePack && (
-              <div className="grid grid-cols-3 gap-2 p-3 bg-stone-50 border border-stone-200 rounded-lg">
-                <div>
-                  <label htmlFor="quick-add-sec-unit" className="block text-[11px] font-medium text-stone-600 mb-1">
-                    Satuan Besar
-                  </label>
-                  <input
-                    id="quick-add-sec-unit"
-                    type="text"
-                    value={secondaryUnit}
-                    onChange={(e) => setSecondaryUnit(e.target.value)}
-                    placeholder="dus"
-                    className="w-full px-2 py-1.5 text-xs bg-white border border-stone-200 rounded-md"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="quick-add-sec-ratio" className="block text-[11px] font-medium text-stone-600 mb-1">
-                    Isi ({unit || 'pcs'})
-                  </label>
-                  <input
-                    id="quick-add-sec-ratio"
-                    type="number"
-                    min="2"
-                    value={secondaryUnitRatio}
-                    onChange={(e) => setSecondaryUnitRatio(e.target.value)}
-                    placeholder="24"
-                    className="w-full px-2 py-1.5 text-xs font-mono bg-white border border-stone-200 rounded-md"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="quick-add-sec-price" className="block text-[11px] font-medium text-stone-600 mb-1">
-                    Harga Dus
-                  </label>
-                  <input
-                    id="quick-add-sec-price"
-                    type="number"
-                    min="0"
-                    value={secondaryUnitPrice}
-                    onChange={(e) => setSecondaryUnitPrice(e.target.value)}
-                    placeholder="Opsional"
-                    className="w-full px-2 py-1.5 text-xs font-mono bg-white border border-stone-200 rounded-md"
-                  />
-                </div>
-              </div>
-            )}
-          </div>
-        )}
+        {/* Optional Eceran Saja vs Eceran & Grosir with Smart Suggestions */}
+        <WholesalePricingSection
+          compact
+          unit={unit}
+          costPrice={costPrice}
+          sellingPrice={sellingPrice}
+          enableWholesale={enableWholesale}
+          onChangeEnableWholesale={setEnableWholesale}
+          wholesaleMinQty={wholesaleMinQty}
+          onChangeWholesaleMinQty={setWholesaleMinQty}
+          wholesaleUnitPrice={wholesaleUnitPrice}
+          onChangeWholesaleUnitPrice={setWholesaleUnitPrice}
+        />
 
         {/* Tax exempt toggle */}
         <label className="flex items-center gap-2 text-xs text-stone-600 cursor-pointer">

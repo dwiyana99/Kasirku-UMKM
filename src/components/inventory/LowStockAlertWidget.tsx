@@ -22,7 +22,14 @@ import {
 } from '../../lib/inventory/stock-monitoring';
 import { formatRupiah } from '../../lib/pos/checkout-service';
 import { tenantHasAddOn } from '../../lib/saas/hybrid-pricing';
+import {
+  computeRestockPackPurchase,
+  type RestockPurchaseMode,
+} from '../../lib/inventory/restock-pricing-engine';
+import { evaluateWholesalePrice } from '../../lib/catalog/wholesale-pricing-engine';
 import { ModalShell } from '../ui/ModalShell';
+import { RestockPricingPanel } from './RestockPricingPanel';
+import { RestockPurchaseInput } from './RestockPurchaseInput';
 
 export const CATALOG_INITIAL_TAB_KEY = 'kasirakun_catalog_initial_tab';
 
@@ -33,7 +40,7 @@ interface LowStockAlertWidgetProps {
 }
 
 export function LowStockAlertWidget({ onRestockSuccess }: LowStockAlertWidgetProps) {
-  const { activeWorkspace, navigate, restockInventoryItem } = useApp();
+  const { activeWorkspace, navigate, restockInventoryItem, replaceProductPriceTiers } = useApp();
 
   const evaluation = useMemo(
     () => evaluateStockAlerts(activeWorkspace.products),
@@ -42,8 +49,16 @@ export function LowStockAlertWidget({ onRestockSuccess }: LowStockAlertWidgetPro
 
   const [filter, setFilter] = useState<SeverityFilter>('ALL');
   const [restockTarget, setRestockTarget] = useState<StockAlertItem | null>(null);
+  const [restockBuyMode, setRestockBuyMode] = useState<RestockPurchaseMode>('UNIT');
   const [restockQty, setRestockQty] = useState('');
   const [restockUnitCost, setRestockUnitCost] = useState('');
+  const [restockPackCount, setRestockPackCount] = useState('1');
+  const [restockUnitsPerPack, setRestockUnitsPerPack] = useState('');
+  const [restockPricePerPack, setRestockPricePerPack] = useState('');
+  const [restockNewSellingPrice, setRestockNewSellingPrice] = useState('');
+  const [restockEnableWholesale, setRestockEnableWholesale] = useState(false);
+  const [restockWholesaleMinQty, setRestockWholesaleMinQty] = useState('');
+  const [restockWholesaleUnitPrice, setRestockWholesaleUnitPrice] = useState('');
   const [restockPayAccount, setRestockPayAccount] = useState<'1101' | '1102' | '2101'>('1101');
   const [restockReceiptNo, setRestockReceiptNo] = useState('');
   const [restockSupplier, setRestockSupplier] = useState('');
@@ -51,6 +66,26 @@ export function LowStockAlertWidget({ onRestockSuccess }: LowStockAlertWidgetPro
   const [uploadingReceipt, setUploadingReceipt] = useState(false);
   const [restockError, setRestockError] = useState<string | null>(null);
   const [inlineNotice, setInlineNotice] = useState<string | null>(null);
+
+  const quickPurchaseCalc = useMemo(
+    () =>
+      computeRestockPackPurchase({
+        mode: restockBuyMode,
+        unitQty: restockQty,
+        unitCost: restockUnitCost,
+        packCount: restockPackCount,
+        unitsPerPack: restockUnitsPerPack,
+        pricePerPack: restockPricePerPack,
+      }),
+    [
+      restockBuyMode,
+      restockQty,
+      restockUnitCost,
+      restockPackCount,
+      restockUnitsPerPack,
+      restockPricePerPack,
+    ]
+  );
 
   const quickReceiptFileRef = useRef<HTMLInputElement | null>(null);
 
@@ -69,10 +104,29 @@ export function LowStockAlertWidget({ onRestockSuccess }: LowStockAlertWidgetPro
   });
 
   const openQuickRestock = (item: StockAlertItem) => {
+    const existingTier = (activeWorkspace.priceTiers ?? [])
+      .filter((t) => t.productId === item.product.id)
+      .sort((a, b) => Number(a.minQty) - Number(b.minQty))[0];
     setRestockError(null);
     setRestockTarget(item);
+    setRestockBuyMode('UNIT');
     setRestockQty(String(Number(item.suggestedRestockQty)));
-    setRestockUnitCost(String(Number(item.product.costPriceAvg || '0')));
+    setRestockUnitCost(new Decimal(item.product.costPriceAvg || '0').toFixed(0));
+    setRestockPackCount('1');
+    setRestockUnitsPerPack('');
+    setRestockPricePerPack('');
+    setRestockNewSellingPrice(
+      item.product.itemType !== 'RAW_MATERIAL'
+        ? new Decimal(item.product.sellingPrice || '0').toFixed(0)
+        : ''
+    );
+    setRestockEnableWholesale(Boolean(existingTier));
+    setRestockWholesaleMinQty(
+      existingTier ? String(Math.floor(Number(existingTier.minQty))) : ''
+    );
+    setRestockWholesaleUnitPrice(
+      existingTier ? new Decimal(existingTier.tierPrice || '0').toFixed(0) : ''
+    );
     setRestockPayAccount('1101');
     setRestockReceiptNo('');
     setRestockSupplier(item.product.supplierName ?? '');
@@ -98,11 +152,16 @@ export function LowStockAlertWidget({ onRestockSuccess }: LowStockAlertWidgetPro
   const handleConfirmQuickRestock = (e: React.FormEvent) => {
     e.preventDefault();
     if (!restockTarget) return;
+    setRestockError(null);
     try {
-      const qtyDec = new Decimal(restockQty || '0');
-      const costDec = new Decimal(restockUnitCost || '0');
-      if (qtyDec.lte(0)) {
-        setRestockError('Jumlah restok harus lebih besar dari 0.');
+      const qtyDec = new Decimal(quickPurchaseCalc.totalBaseQty || '0');
+      const costDec = new Decimal(quickPurchaseCalc.baseUnitCost || '0');
+      if (!quickPurchaseCalc.isValid || qtyDec.lte(0)) {
+        setRestockError(
+          restockBuyMode === 'PACK'
+            ? 'Jumlah dus dan isi per dus harus lebih besar dari 0.'
+            : 'Jumlah restok harus lebih besar dari 0.'
+        );
         return;
       }
       if (costDec.lt(0)) {
@@ -110,17 +169,84 @@ export function LowStockAlertWidget({ onRestockSuccess }: LowStockAlertWidgetPro
         return;
       }
 
+      const isSellable = restockTarget.product.itemType !== 'RAW_MATERIAL';
+      const effectiveSellPrice =
+        restockNewSellingPrice.trim() ||
+        new Decimal(restockTarget.product.sellingPrice || '0').toFixed(0);
+
+      if (isSellable && restockEnableWholesale) {
+        const minQtyNum = Math.floor(Number(restockWholesaleMinQty || 0));
+        const tierPriceNum = Number(restockWholesaleUnitPrice || 0);
+        if (minQtyNum < 2 || tierPriceNum <= 0) {
+          setRestockError(
+            'Lengkapi minimal qty grosir (>= 2) dan harga grosir, atau pilih mode Eceran Saja.'
+          );
+          return;
+        }
+        const curQty = Decimal.max(0, new Decimal(restockTarget.product.stockQty || '0'));
+        const curAvg = Decimal.max(0, new Decimal(restockTarget.product.costPriceAvg || '0'));
+        const projectedAvg = curQty.plus(qtyDec).gt(0)
+          ? curQty.times(curAvg).plus(qtyDec.times(costDec)).div(curQty.plus(qtyDec))
+          : costDec;
+        const evalWholesale = evaluateWholesalePrice({
+          costPrice: projectedAvg.gt(0) ? projectedAvg.toFixed(4) : costDec.toString(),
+          retailPrice: effectiveSellPrice,
+          wholesalePrice: restockWholesaleUnitPrice,
+        });
+        if (
+          evalWholesale.status === 'BELOW_OR_EQUAL_COST' ||
+          evalWholesale.status === 'ABOVE_OR_EQUAL_RETAIL'
+        ) {
+          setRestockError(evalWholesale.message);
+          return;
+        }
+      }
+
+      const packNote =
+        restockBuyMode === 'PACK'
+          ? `Kulakan ${restockPackCount} dus (isi ${restockUnitsPerPack} ${restockTarget.product.unit}/dus @ ${formatRupiah(restockPricePerPack || '0')}/dus)`
+          : undefined;
+
       const res = restockInventoryItem({
         productId: restockTarget.product.id,
         addedQty: qtyDec.toFixed(4),
         unitPurchaseCost: costDec.toFixed(4),
         paymentAccountCode: restockPayAccount,
+        notes: packNote,
         receiptNumber: restockReceiptNo || undefined,
         supplierName: restockSupplier || undefined,
         receiptImageUrl: restockReceiptImg || undefined,
+        newSellingPrice:
+          isSellable && restockNewSellingPrice.trim()
+            ? restockNewSellingPrice.trim()
+            : undefined,
       });
 
-      const msg = `Restok ${restockTarget.product.name} (+${qtyDec.toString()} ${restockTarget.product.unit}) berhasil. Stok baru: ${Number(res.newQty)} ${restockTarget.product.unit}.`;
+      let wholesaleNote = '';
+      if (isSellable) {
+        if (
+          restockEnableWholesale &&
+          Number(restockWholesaleMinQty) >= 2 &&
+          Number(restockWholesaleUnitPrice) > 0
+        ) {
+          const minQtyInt = Math.floor(Number(restockWholesaleMinQty));
+          replaceProductPriceTiers(restockTarget.product.id, [
+            {
+              label: `Grosir >= ${minQtyInt}`,
+              minQty: String(minQtyInt),
+              tierPrice: restockWholesaleUnitPrice,
+            },
+          ]);
+          wholesaleNote = ` · Grosir >=${minQtyInt}: ${formatRupiah(restockWholesaleUnitPrice)}`;
+        } else {
+          replaceProductPriceTiers(restockTarget.product.id, []);
+        }
+      }
+
+      const priceNote = res.updatedSellingPrice
+        ? ` · Harga jual baru: ${formatRupiah(res.updatedSellingPrice)}`
+        : '';
+      const msg = `Restok ${restockTarget.product.name} (+${qtyDec.isInteger() ? qtyDec.toFixed(0) : qtyDec.toFixed(2)} ${restockTarget.product.unit}) berhasil. Stok baru: ${Number(res.newQty)} ${restockTarget.product.unit} · HPP rata-rata: ${formatRupiah(res.newAvgCost)}${priceNote}${wholesaleNote}.`;
       setRestockTarget(null);
       setInlineNotice(msg);
       onRestockSuccess?.(msg);
@@ -405,7 +531,7 @@ export function LowStockAlertWidget({ onRestockSuccess }: LowStockAlertWidgetPro
         open={Boolean(restockTarget)}
         onClose={() => setRestockTarget(null)}
         headerId="quick-restock-modal-header"
-        title={restockTarget ? `Restok Cepat — ${restockTarget.product.name}` : ''}
+        title={restockTarget ? `Restok Cepat: ${restockTarget.product.name}` : ''}
         subtitle={
           restockTarget
             ? `Sisa ${Number(restockTarget.currentStock)} ${restockTarget.product.unit} · Min. ${Number(
@@ -414,7 +540,7 @@ export function LowStockAlertWidget({ onRestockSuccess }: LowStockAlertWidgetPro
             : undefined
         }
         testId="quick-restock-modal"
-        maxWidthClass="max-w-md"
+        maxWidthClass="max-w-xl"
       >
         {restockTarget && (
           <form onSubmit={handleConfirmQuickRestock} className="p-5 space-y-4">
@@ -427,44 +553,43 @@ export function LowStockAlertWidget({ onRestockSuccess }: LowStockAlertWidgetPro
               </div>
             )}
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label
-                  htmlFor="quick-restock-qty"
-                  className="block text-xs font-medium text-slate-700 mb-1"
-                >
-                  Jumlah Masuk ({restockTarget.product.unit}) *
-                </label>
-                <input
-                  id="quick-restock-qty"
-                  type="number"
-                  step="any"
-                  min="0.01"
-                  required
-                  value={restockQty}
-                  onChange={(e) => setRestockQty(e.target.value)}
-                  className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="quick-restock-cost"
-                  className="block text-xs font-medium text-slate-700 mb-1"
-                >
-                  Harga Beli / {restockTarget.product.unit} *
-                </label>
-                <input
-                  id="quick-restock-cost"
-                  type="number"
-                  step="any"
-                  min="0"
-                  required
-                  value={restockUnitCost}
-                  onChange={(e) => setRestockUnitCost(e.target.value)}
-                  className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600"
-                />
-              </div>
-            </div>
+            <RestockPurchaseInput
+              unit={restockTarget.product.unit}
+              mode={restockBuyMode}
+              onChangeMode={setRestockBuyMode}
+              unitQty={restockQty}
+              onChangeUnitQty={setRestockQty}
+              unitCost={restockUnitCost}
+              onChangeUnitCost={setRestockUnitCost}
+              packCount={restockPackCount}
+              onChangePackCount={setRestockPackCount}
+              unitsPerPack={restockUnitsPerPack}
+              onChangeUnitsPerPack={setRestockUnitsPerPack}
+              pricePerPack={restockPricePerPack}
+              onChangePricePerPack={setRestockPricePerPack}
+              calc={quickPurchaseCalc}
+              idPrefix="quick-restock"
+            />
+
+            <RestockPricingPanel
+              product={restockTarget.product}
+              inventoryMovements={activeWorkspace.inventoryMovements}
+              addedBaseQty={quickPurchaseCalc.totalBaseQty}
+              newBaseUnitCost={quickPurchaseCalc.baseUnitCost}
+              proposedSellingPrice={restockNewSellingPrice}
+              onChangeProposedSellingPrice={setRestockNewSellingPrice}
+              existingWholesaleTier={
+                (activeWorkspace.priceTiers ?? [])
+                  .filter((t) => t.productId === restockTarget.product.id)
+                  .sort((a, b) => Number(a.minQty) - Number(b.minQty))[0] ?? null
+              }
+              enableWholesale={restockEnableWholesale}
+              onChangeEnableWholesale={setRestockEnableWholesale}
+              wholesaleMinQty={restockWholesaleMinQty}
+              onChangeWholesaleMinQty={setRestockWholesaleMinQty}
+              wholesaleUnitPrice={restockWholesaleUnitPrice}
+              onChangeWholesaleUnitPrice={setRestockWholesaleUnitPrice}
+            />
 
             <div>
               <label

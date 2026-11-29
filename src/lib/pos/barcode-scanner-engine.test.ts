@@ -1,15 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildCameraStartTargets,
   buildQuickCashSuggestions,
   calculateCashChange,
   computeScannerViewportLayout,
   createInitialHidBufferState,
   describeActiveCamera,
   evaluateCameraScanCooldown,
+  isCameraPermissionError,
   matchProductByBarcode,
   processHidKeystroke,
+  resolveInitialCameraIndex,
   resolveManualCartQty,
+  sortCamerasRearFirst,
   upsertCartItemNewestFirst,
   verticalSupportsBarcodeScanner,
 } from './barcode-scanner-engine';
@@ -261,3 +265,85 @@ test('describeActiveCamera clearly differentiates rear default vs switched front
   const singleCam = describeActiveCamera('FaceTime HD Camera', 0, 1);
   assert.deepEqual(singleCam, { isFront: true, isSwitched: false, shortLabel: 'Depan' });
 });
+
+test('isCameraPermissionError distinguishes permission denials from hardware errors', () => {
+  const notAllowed = Object.assign(new Error('The request is not allowed by the user agent'), {
+    name: 'NotAllowedError',
+  });
+  assert.equal(isCameraPermissionError(notAllowed), true);
+  assert.equal(isCameraPermissionError('Permission denied by user'), true);
+  assert.equal(isCameraPermissionError({ name: 'SecurityError', message: 'Blocked' }), true);
+
+  // Hardware / constraint failures must NOT be classified as permission denials
+  const notFound = Object.assign(new Error('Requested device not found'), {
+    name: 'NotFoundError',
+  });
+  const overconstrained = Object.assign(new Error('Constraint cannot be satisfied'), {
+    name: 'OverconstrainedError',
+  });
+  assert.equal(isCameraPermissionError(notFound), false);
+  assert.equal(isCameraPermissionError(overconstrained), false);
+  assert.equal(isCameraPermissionError(null), false);
+});
+
+test('sortCamerasRearFirst and resolveInitialCameraIndex prioritize rear camera and restore saved lens', () => {
+  const sorted = sortCamerasRearFirst([
+    { id: 'cam-front', label: 'Front Selfie Camera' },
+    { id: 'cam-rear-1', label: 'camera2 0, facing back' },
+    { id: 'cam-rear-2', label: 'Ultra Wide Rear Camera' },
+  ]);
+  assert.deepEqual(
+    sorted.map((c) => c.id),
+    ['cam-rear-1', 'cam-rear-2', 'cam-front']
+  );
+
+  assert.equal(resolveInitialCameraIndex(sorted, 'cam-rear-2'), 1);
+  assert.equal(resolveInitialCameraIndex(sorted, 'cam-missing'), 0);
+  assert.equal(resolveInitialCameraIndex(sorted, null), 0);
+});
+
+test('buildCameraStartTargets starts fresh devices directly with environment facingMode and honors saved or manual lenses', () => {
+  // Fresh device (no prior permission / no saved device): direct single environment facingMode first
+  const freshTargets = buildCameraStartTargets({
+    manualDeviceId: null,
+    preferredDeviceId: null,
+    availableCameras: [],
+  });
+  assert.deepEqual(freshTargets, [
+    { facingMode: 'environment' },
+    { facingMode: 'user' },
+  ]);
+
+  // Previously granted device with saved rear camera ID
+  const cameras = [
+    { id: 'cam-rear', label: 'Back Camera' },
+    { id: 'cam-front', label: 'Front Camera' },
+  ];
+  const savedTargets = buildCameraStartTargets({
+    manualDeviceId: null,
+    preferredDeviceId: 'cam-rear',
+    availableCameras: cameras,
+  });
+  assert.deepEqual(savedTargets, [
+    'cam-rear',
+    { facingMode: 'environment' },
+    { facingMode: 'user' },
+  ]);
+
+  // Stale saved ID not present in enumerated list -> falls back to rear camera index 0
+  const staleTargets = buildCameraStartTargets({
+    manualDeviceId: null,
+    preferredDeviceId: 'old-unplugged-id',
+    availableCameras: cameras,
+  });
+  assert.equal(staleTargets[0], 'cam-rear');
+
+  // Manual camera switch overrides preferredDeviceId
+  const manualTargets = buildCameraStartTargets({
+    manualDeviceId: 'cam-front',
+    preferredDeviceId: 'cam-rear',
+    availableCameras: cameras,
+  });
+  assert.equal(manualTargets[0], 'cam-front');
+});
+

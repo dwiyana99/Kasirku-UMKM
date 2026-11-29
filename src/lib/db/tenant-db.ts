@@ -20,6 +20,7 @@ import type {
   TenantWorkspaceData,
 } from '../../types/domain.ts';
 import type { MasterAdminAccountRecord } from '../auth/account-management.ts';
+import type { UserPasskeyRecord } from '../auth/passkey-service.ts';
 
 export function resolveDefaultDataRoot(env: NodeJS.ProcessEnv = process.env): string {
   const custom = (env.KASIRAKUN_DATA_ROOT || '').trim();
@@ -622,4 +623,65 @@ export class PartitionedTenantDatabase {
     this.saveMasterAccounts(next);
     return true;
   }
+
+  // ==================== WEBAUTHN / PASSKEY CREDENTIALS STORE ====================
+
+  private getPasskeysPath(): string {
+    return path.join(this.rootDir, '_passkeys.json');
+  }
+
+  public listAllPasskeys(): UserPasskeyRecord[] {
+    const data = this.readJsonSafe<{ version: number; passkeys: UserPasskeyRecord[] }>(
+      this.getPasskeysPath(),
+    );
+    return data?.passkeys ?? [];
+  }
+
+  private saveAllPasskeys(passkeys: UserPasskeyRecord[]): void {
+    this.writeJsonAtomic(this.getPasskeysPath(), {
+      version: 1,
+      passkeys,
+    });
+  }
+
+  public listPasskeysByPrincipal(principalKey: string): UserPasskeyRecord[] {
+    return this.listAllPasskeys().filter((p) => p.principalKey === principalKey);
+  }
+
+  public findPasskeyByCredentialId(credentialId: string): UserPasskeyRecord | null {
+    if (!credentialId) return null;
+    return this.listAllPasskeys().find((p) => p.credentialId === credentialId) ?? null;
+  }
+
+  public upsertPasskey(record: UserPasskeyRecord): UserPasskeyRecord {
+    const existing = this.listAllPasskeys();
+    const idx = existing.findIndex((p) => p.credentialId === record.credentialId);
+    const next =
+      idx >= 0
+        ? existing.map((p) => (p.credentialId === record.credentialId ? record : p))
+        : [record, ...existing];
+    this.saveAllPasskeys(next);
+    return record;
+  }
+
+  public deletePasskeyForPrincipal(credentialId: string, principalKey: string): boolean {
+    const existing = this.listAllPasskeys();
+    const next = existing.filter(
+      (p) => !(p.credentialId === credentialId && p.principalKey === principalKey),
+    );
+    if (next.length === existing.length) return false;
+    this.saveAllPasskeys(next);
+    return true;
+  }
+
+  public deleteAllPasskeysForPrincipal(principalKey: string): number {
+    const existing = this.listAllPasskeys();
+    const next = existing.filter((p) => p.principalKey !== principalKey);
+    const removed = existing.length - next.length;
+    if (removed > 0) {
+      this.saveAllPasskeys(next);
+    }
+    return removed;
+  }
 }
+

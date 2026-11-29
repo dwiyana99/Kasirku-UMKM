@@ -130,7 +130,7 @@ export const INITIAL_DEMO_APPOINTMENTS: DemoAppointmentRequest[] = [
     email: 'hendra@berkahsentosa.id',
     branchCount: 3,
     preferredSchedule: '2026-11-22 10:00 WIB',
-    notes: 'Ingin coba alur transfer stok gudang pusat ke 2 cabang + harga grosir karton.',
+    notes: 'Ingin coba alur transfer stok gudang pusat ke 2 cabang + harga grosir bertingkat.',
     status: 'PENDING',
     createdAt: '2026-11-18T09:15:00.000Z',
   },
@@ -361,24 +361,54 @@ export function enrichBaseWorkspaces(baseWorkspaces: TenantWorkspaceData[]): Ten
           ]
         : ws.purchaseOrders ?? [];
 
-      const priceTiers: PriceTier[] = retailProducts.slice(0, 3).flatMap((prod, idx) => [
-        {
-          id: `pt-w-${idx}-1`,
-          tenantId: tId,
-          productId: prod.id,
-          minQty: '6.0000',
-          tierPrice: String(Math.max(1000, Math.round(Number(prod.sellingPrice) * 0.95))) + '.0000',
-          label: 'Grosir 6+',
-        },
-        {
-          id: `pt-w-${idx}-2`,
-          tenantId: tId,
-          productId: prod.id,
-          minQty: '12.0000',
-          tierPrice: String(Math.max(1000, Math.round(Number(prod.sellingPrice) * 0.9))) + '.0000',
-          label: 'Karton 12+',
-        },
-      ]);
+      const wholesaleSeedTargets = retailProducts.filter(
+        (p) => p.id === 'prod-w-minyak' || p.id === 'prod-w-gula' || p.id === 'prod-w-mie'
+      );
+      const priceTiers: PriceTier[] = wholesaleSeedTargets.flatMap((prod, idx) => {
+        if (prod.id === 'prod-w-mie') {
+          return [
+            {
+              id: `pt-w-${idx}-1`,
+              tenantId: tId,
+              productId: prod.id,
+              minQty: '10.0000',
+              tierPrice: '3100.0000',
+              label: 'Grosir >= 10',
+            },
+            {
+              id: `pt-w-${idx}-2`,
+              tenantId: tId,
+              productId: prod.id,
+              minQty: '20.0000',
+              tierPrice: '3000.0000',
+              label: 'Grosir >= 20',
+            },
+          ];
+        }
+        const cost = Number(prod.costPriceAvg || 0);
+        const sell = Number(prod.sellingPrice || 0);
+        const spread = Math.max(0, sell - cost);
+        const tier6 = Math.round((sell - spread * 0.4) / 100) * 100;
+        const tier12 = Math.round((sell - spread * 0.55) / 100) * 100;
+        return [
+          {
+            id: `pt-w-${idx}-1`,
+            tenantId: tId,
+            productId: prod.id,
+            minQty: '6.0000',
+            tierPrice: `${Math.max(cost + 100, tier6)}.0000`,
+            label: 'Grosir >= 6',
+          },
+          {
+            id: `pt-w-${idx}-2`,
+            tenantId: tId,
+            productId: prod.id,
+            minQty: '12.0000',
+            tierPrice: `${Math.max(cost + 100, tier12)}.0000`,
+            label: 'Grosir >= 12',
+          },
+        ];
+      });
 
       const promotions: Promotion[] = [
         {
@@ -424,7 +454,7 @@ export function enrichBaseWorkspaces(baseWorkspaces: TenantWorkspaceData[]): Ten
           totalSpend: '4200000.0000',
           loyaltyPoints: 420,
           receivableBalance: '0.0000',
-          notes: 'Beli gula & tepung per karton',
+          notes: 'Beli gula & tepung harga grosir',
           createdAt: '2026-10-12T08:00:00.000Z',
         },
       ];
@@ -1861,8 +1891,6 @@ export function createDemoTokoRetailWorkspace(): {
       description: 'Kemeja katun linen breathable cocok kasual maupun kerja',
       itemType: 'RETAIL_GOODS',
       unit: 'pcs',
-      secondaryUnit: 'lusin',
-      secondaryUnitRatio: '12',
       sellingPrice: '189000.0000',
       costPriceAvg: '105000.0000',
       stockQty: '42.0000',
@@ -1883,8 +1911,6 @@ export function createDemoTokoRetailWorkspace(): {
       description: 'Kaos basic 100% combed cotton premium anti-kusut',
       itemType: 'RETAIL_GOODS',
       unit: 'pcs',
-      secondaryUnit: 'lusin',
-      secondaryUnitRatio: '12',
       sellingPrice: '99000.0000',
       costPriceAvg: '52000.0000',
       stockQty: '68.0000',

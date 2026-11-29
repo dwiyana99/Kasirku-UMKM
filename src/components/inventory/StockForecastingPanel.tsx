@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import Decimal from 'decimal.js';
 import {
+  AlertTriangle,
   CheckCircle2,
   ClipboardCheck,
   Download,
@@ -8,6 +9,7 @@ import {
   PackageCheck,
   Send,
   ShoppingCart,
+  Sparkles,
   TrendingUp,
   Upload,
   X,
@@ -19,6 +21,7 @@ import {
   type ForecastUrgency,
   type StockForecastRecommendation,
 } from '../../lib/inventory/stock-forecasting';
+import { computeRestockPricingPreview } from '../../lib/inventory/restock-pricing-engine';
 import { processUploadedImageFile } from '../../lib/catalog/image-upload';
 import { downloadPurchaseOrderPdf } from '../../lib/pdf/po-pdf-generator';
 import { formatRupiah } from '../../lib/pos/checkout-service';
@@ -97,6 +100,7 @@ export function StockForecastingPanel({
   const [receiveReceiptNo, setReceiveReceiptNo] = useState('');
   const [receiveNotes, setReceiveNotes] = useState('');
   const [receiveReceiptImg, setReceiveReceiptImg] = useState('');
+  const [receiveSellingPrices, setReceiveSellingPrices] = useState<Record<string, string>>({});
   const [uploadingProof, setUploadingProof] = useState(false);
   const proofInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -222,14 +226,18 @@ export function StockForecastingPanel({
       receiptNumber: receiveReceiptNo.trim() || receivePo.poNumber,
       receiptImageUrl: receiveReceiptImg || undefined,
       notes: receiveNotes.trim() || `Barang diterima sesuai ${receivePo.poNumber}`,
+      sellingPriceOverrides: receiveSellingPrices,
     });
     const poNo = receivePo.poNumber;
     setReceivePo(null);
     setReceiveReceiptNo('');
     setReceiveNotes('');
     setReceiveReceiptImg('');
+    setReceiveSellingPrices({});
     notify(
-      `PO ${poNo} diterima: ${res.itemCount} item masuk stok, HPP Moving Average & jurnal pembelian (${formatRupiah(res.totalPurchaseValue)}) tercatat otomatis.`
+      `PO ${poNo} diterima: ${res.itemCount} item masuk stok, HPP Moving Average & jurnal pembelian (${formatRupiah(res.totalPurchaseValue)}) tercatat otomatis${
+        res.updatedPriceCount > 0 ? `, serta ${res.updatedPriceCount} harga jual diperbarui` : ''
+      }.`
     );
   };
 
@@ -423,6 +431,14 @@ export function StockForecastingPanel({
                 setReceiveReceiptNo(po.poNumber);
                 setReceiveNotes('');
                 setReceiveReceiptImg('');
+                const initialSellMap: Record<string, string> = {};
+                for (const line of po.items) {
+                  const prod = activeWorkspace.products.find((p) => p.id === line.productId);
+                  if (prod && prod.itemType !== 'RAW_MATERIAL') {
+                    initialSellMap[prod.id] = new Decimal(prod.sellingPrice || '0').toFixed(0);
+                  }
+                }
+                setReceiveSellingPrices(initialSellMap);
               }}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap"
             >
@@ -863,28 +879,136 @@ export function StockForecastingPanel({
         onClose={() => setReceivePo(null)}
         headerId="po-receive-modal-header"
         testId="po-receive-modal"
-        title={receivePo ? `Terima Barang & Masuk Stok — ${receivePo.poNumber}` : 'Terima Barang PO'}
-        subtitle="Stok bertambah otomatis, HPP Moving Average dihitung ulang, dan jurnal pembelian dibukukan."
-        maxWidthClass="max-w-lg"
+        title={receivePo ? `Terima Barang & Masuk Stok: ${receivePo.poNumber}` : 'Terima Barang PO'}
+        subtitle="Stok bertambah otomatis, HPP Moving Average dihitung ulang, harga jual bisa disesuaikan langsung, dan jurnal pembelian dibukukan."
+        maxWidthClass="max-w-2xl"
       >
         {receivePo && (
           <form onSubmit={handleConfirmReceivePo} className="px-6 py-5 space-y-4">
-            <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs space-y-1">
+            <div className="bg-stone-50 border border-stone-200 rounded-xl p-3 text-xs space-y-1">
               <div className="flex justify-between">
-                <span className="text-slate-500">Supplier</span>
-                <span className="font-semibold text-slate-900">{receivePo.supplierName}</span>
+                <span className="text-stone-500">Supplier</span>
+                <span className="font-semibold text-stone-900">{receivePo.supplierName}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-500">Jumlah Item</span>
-                <span className="font-mono font-semibold text-slate-900">
+                <span className="text-stone-500">Jumlah Item</span>
+                <span className="font-mono tabular-nums font-semibold text-stone-900">
                   {receivePo.items.length} produk
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-500">Total Pembelian</span>
-                <span className="font-mono font-bold text-emerald-700">
+                <span className="text-stone-500">Total Pembelian</span>
+                <span className="font-mono tabular-nums font-bold text-emerald-700">
                   {formatRupiah(receivePo.totalEstimatedCost)}
                 </span>
+              </div>
+            </div>
+
+            {/* Per-item HPP Moving Average & Selling Price adjustment preview */}
+            <div className="border border-stone-200 rounded-xl overflow-hidden">
+              <div className="px-3.5 py-2 bg-stone-50 border-b border-stone-200 flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-stone-800">
+                  Simulasi HPP Rata-Rata &amp; Penyesuaian Harga Jual
+                </span>
+                <span className="text-[11px] text-stone-500">
+                  Opsional, biarkan jika harga jual tetap
+                </span>
+              </div>
+              <div className="divide-y divide-stone-200 max-h-56 overflow-y-auto">
+                {receivePo.items.map((line) => {
+                  const prod = activeWorkspace.products.find((p) => p.id === line.productId);
+                  if (!prod) return null;
+                  const unitCost = line.unitCostEstimate ?? line.unitCost ?? '0';
+                  const proposedSell =
+                    receiveSellingPrices[prod.id] ??
+                    new Decimal(prod.sellingPrice || '0').toFixed(0);
+                  const preview = computeRestockPricingPreview({
+                    currentStockQty: prod.stockQty,
+                    currentAvgCost: prod.costPriceAvg,
+                    currentSellingPrice: prod.sellingPrice,
+                    addedBaseQty: line.orderedQty,
+                    newBaseUnitCost: unitCost,
+                    proposedSellingPrice: proposedSell,
+                  });
+                  const isSellable = prod.itemType !== 'RAW_MATERIAL';
+
+                  return (
+                    <div
+                      key={line.productId}
+                      className="px-3.5 py-2.5 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs"
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <p className="font-semibold text-stone-900 truncate">
+                          {prod.name}{' '}
+                          <span className="font-mono font-normal text-stone-500">
+                            (+{Number(line.orderedQty)} {prod.unit})
+                          </span>
+                        </p>
+                        <p className="text-[11px] font-mono tabular-nums text-stone-600">
+                          HPP: {formatRupiah(preview.currentAvgCost)} {'->'}{' '}
+                          <strong className="text-stone-900">
+                            {formatRupiah(preview.newAvgCost)}
+                          </strong>
+                          {' · '}Beli baru: {formatRupiah(unitCost)}
+                        </p>
+                        {isSellable && preview.isBelowNewAvgCost && (
+                          <p className="inline-flex items-center gap-1 text-[11px] font-medium text-rose-700">
+                            <AlertTriangle className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                            <span>Harga jual di bawah HPP baru</span>
+                          </p>
+                        )}
+                      </div>
+
+                      {isSellable ? (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <div className="text-right">
+                            <span className="block text-[10px] text-stone-500 font-mono tabular-nums">
+                              Lama: {formatRupiah(preview.currentSellingPrice)}
+                            </span>
+                            <input
+                              type="number"
+                              min="0"
+                              aria-label={`Harga jual baru ${prod.name}`}
+                              value={proposedSell}
+                              onChange={(e) =>
+                                setReceiveSellingPrices((prev) => ({
+                                  ...prev,
+                                  [prod.id]: e.target.value,
+                                }))
+                              }
+                              className={`w-28 px-2 py-1 text-xs font-mono tabular-nums text-right border rounded-lg focus:outline-none ${
+                                preview.isBelowNewAvgCost
+                                  ? 'border-rose-300 bg-rose-50/40 focus:border-rose-500'
+                                  : 'border-stone-300 bg-white focus:border-emerald-600'
+                              }`}
+                            />
+                          </div>
+                          {new Decimal(preview.recommendedSellingPriceFromAvg).toFixed(0) !==
+                            new Decimal(proposedSell || '0').toFixed(0) && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setReceiveSellingPrices((prev) => ({
+                                  ...prev,
+                                  [prod.id]: new Decimal(
+                                    preview.recommendedSellingPriceFromAvg
+                                  ).toFixed(0),
+                                }))
+                              }
+                              title={`Saran margin ${preview.targetMarginPct}%`}
+                              className="inline-flex items-center gap-1 px-2 py-1.5 mt-3 text-[11px] font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg whitespace-nowrap"
+                            >
+                              <Sparkles className="w-3 h-3" strokeWidth={1.75} />
+                              <span>{formatRupiah(preview.recommendedSellingPriceFromAvg)}</span>
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-[11px] text-stone-500">Bahan baku (BOM)</span>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             </div>
 

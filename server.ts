@@ -58,6 +58,7 @@ import {
 import { mountLandingPageRoutes } from './src/server/landing-routes.ts';
 import { mountUploadRoutes } from './src/server/upload-routes.ts';
 import { mountMasterAccountsRoutes } from './src/server/master-accounts-routes.ts';
+import { mountPasskeyRoutes } from './src/server/passkey-routes.ts';
 import { createSubdomainRewriteMiddleware } from './src/middleware.ts';
 import {
   decryptLocalVaultSecret,
@@ -3787,6 +3788,12 @@ export async function createExpressApp(
 
   // Mount Master Admin Account Management (Demo, Real, Master + Neon PostgreSQL Sync)
   mountMasterAccountsRoutes(app, {
+    tenantDb,
+    extractSessionFromRequest,
+  });
+
+  // Mount WebAuthn / Passkey Biometric Authentication & Device Management API
+  mountPasskeyRoutes(app, {
     tenantDb,
     extractSessionFromRequest,
   });

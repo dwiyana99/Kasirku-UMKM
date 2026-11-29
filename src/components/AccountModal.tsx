@@ -1,10 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
+  AlertCircle,
   CheckCircle2,
   Clock,
+  Fingerprint,
   KeyRound,
+  Loader2,
   LogOut,
+  RefreshCw,
+  Smartphone,
   Store,
+  Trash2,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { FEATURE_MODULES } from '../data/seedData';
@@ -15,6 +21,14 @@ import {
   IDLE_TIMEOUT_PRESETS,
   normalizeIdleTimeoutMinutes,
 } from '../lib/auth/session-timeout';
+import {
+  detectPasskeyCapability,
+  fetchMyPasskeys,
+  registerCurrentDevicePasskey,
+  revokeMyPasskey,
+  type PasskeyCapability,
+} from '../lib/auth/passkey-client';
+import type { PublicPasskeySummary } from '../lib/auth/passkey-service';
 import { STAFF_PERMISSIONS_META } from '../lib/rbac/staff-rbac';
 import { ModalShell } from './ui/ModalShell';
 
@@ -47,6 +61,20 @@ export function AccountModal({
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
 
+  // WebAuthn / Passkey device management state
+  const [passkeyCap, setPasskeyCap] = useState<PasskeyCapability>({
+    supported: true,
+    platformAuthenticator: true,
+    isCrossOriginIframe: false,
+  });
+  const [passkeys, setPasskeys] = useState<PublicPasskeySummary[]>([]);
+  const [passkeyLoading, setPasskeyLoading] = useState(false);
+  const [passkeyRegistering, setPasskeyRegistering] = useState(false);
+  const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [passkeyLabel, setPasskeyLabel] = useState('');
+  const [passkeyError, setPasskeyError] = useState('');
+  const [passkeyFeedback, setPasskeyFeedback] = useState('');
+
   const isMaster = session.role === 'MASTER_ADMIN';
   const isStaff = session.role === 'STAFF';
 
@@ -59,6 +87,22 @@ export function AccountModal({
     isMaster ? DEFAULT_MASTER_IDLE_TIMEOUT_MINUTES : DEFAULT_USER_IDLE_TIMEOUT_MINUTES,
   );
 
+  const loadPasskeys = useCallback(async () => {
+    if (!session.token) return;
+    setPasskeyLoading(true);
+    setPasskeyError('');
+    try {
+      const res = await fetchMyPasskeys(session.token);
+      if (!res.ok) {
+        setPasskeyError(res.error || 'Gagal memuat daftar Passkey perangkat.');
+      } else {
+        setPasskeys(res.passkeys);
+      }
+    } finally {
+      setPasskeyLoading(false);
+    }
+  }, [session.token]);
+
   useEffect(() => {
     if (open) {
       setFullName(session.fullName || '');
@@ -68,6 +112,9 @@ export function AccountModal({
       setConfirmPassword('');
       setFeedback('');
       setError('');
+      setPasskeyError('');
+      setPasskeyFeedback('');
+      setPasskeyLabel('');
       if (PRESET_MINUTES_SET.has(currentEffectiveTimeout)) {
         setTimeoutPreset(String(currentEffectiveTimeout));
         setCustomTimeoutMinutes(String(currentEffectiveTimeout || 45));
@@ -75,8 +122,71 @@ export function AccountModal({
         setTimeoutPreset('CUSTOM');
         setCustomTimeoutMinutes(String(currentEffectiveTimeout));
       }
+      void detectPasskeyCapability().then(setPasskeyCap);
+      void loadPasskeys();
     }
-  }, [open, session.fullName, session.phone, activeCustomer?.phone, currentEffectiveTimeout]);
+  }, [open, session.fullName, session.phone, activeCustomer?.phone, currentEffectiveTimeout, loadPasskeys]);
+
+  const handleRegisterPasskey = async () => {
+    if (!session.token) {
+      setPasskeyError('Sesi login tidak ditemukan. Silakan masuk ulang.');
+      return;
+    }
+    setPasskeyError('');
+    setPasskeyFeedback('');
+    setPasskeyRegistering(true);
+    try {
+      const res = await registerCurrentDevicePasskey(session.token, passkeyLabel);
+      if (!res.ok) {
+        setPasskeyError(res.error || 'Gagal mendaftarkan Sidik Jari / Passkey.');
+        return;
+      }
+      if (res.passkeys) {
+        setPasskeys(res.passkeys);
+      }
+      setPasskeyLabel('');
+      setPasskeyFeedback(
+        `Passkey "${res.passkey?.deviceLabel || 'Perangkat Ini'}" aktif. Mulai login berikutnya Anda cukup pakai sidik jari atau kunci layar perangkat ini.`,
+      );
+    } finally {
+      setPasskeyRegistering(false);
+    }
+  };
+
+  const handleRevokePasskey = async (credentialId: string) => {
+    if (!session.token) return;
+    setPasskeyError('');
+    setPasskeyFeedback('');
+    setRevokingId(credentialId);
+    try {
+      const res = await revokeMyPasskey(session.token, credentialId);
+      if (!res.ok) {
+        setPasskeyError(res.error || 'Gagal mencabut Passkey.');
+        return;
+      }
+      if (res.passkeys) {
+        setPasskeys(res.passkeys);
+      }
+      setPasskeyFeedback('Passkey berhasil dicabut dari akun Anda.');
+    } finally {
+      setRevokingId(null);
+    }
+  };
+
+  const formatShortDate = (iso: string | null) => {
+    if (!iso) return 'Belum pernah dipakai';
+    try {
+      return new Intl.DateTimeFormat('id-ID', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      }).format(new Date(iso));
+    } catch {
+      return iso;
+    }
+  };
 
   if (session.role === 'GUEST') return null;
 
@@ -317,6 +427,148 @@ export function AccountModal({
                 )}
               </div>
             </>
+          )}
+        </div>
+
+        {/* Biometric / Passkey Login Management (Available for ALL roles: Owner, Staff, Master Admin) */}
+        <div
+          data-testid="account-passkey-section"
+          className="rounded-xl border border-stone-200 bg-white p-4 space-y-3"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <p className="text-xs font-semibold text-stone-900 flex items-center gap-1.5">
+                <Fingerprint className="w-4 h-4 text-emerald-700 shrink-0" strokeWidth={1.75} />
+                <span>Login Sidik Jari / Passkey</span>
+              </p>
+              <p className="mt-0.5 text-[11px] text-stone-500 leading-relaxed">
+                Masuk 1 ketukan pakai sidik jari, Face ID, atau PIN perangkat. Unik per akun, aman dipakai bergantian di HP/tablet yang sama.
+              </p>
+            </div>
+            <span className="font-mono text-[11px] font-semibold tabular-nums text-stone-700 shrink-0">
+              {passkeys.length} perangkat
+            </span>
+          </div>
+
+          {passkeyFeedback && (
+            <div
+              role="status"
+              data-testid="account-passkey-feedback"
+              className="flex items-start gap-2 px-3 py-2 text-[11px] font-medium text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-lg"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" strokeWidth={1.75} />
+              <span>{passkeyFeedback}</span>
+            </div>
+          )}
+
+          {passkeyError && (
+            <div
+              role="alert"
+              data-testid="account-passkey-error"
+              className="flex items-start justify-between gap-2 px-3 py-2 text-[11px] font-medium text-rose-800 bg-rose-50 border border-rose-200 rounded-lg"
+            >
+              <div className="flex items-start gap-1.5">
+                <AlertCircle className="w-3.5 h-3.5 text-rose-600 shrink-0 mt-0.5" strokeWidth={1.75} />
+                <span>{passkeyError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadPasskeys()}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-900 underline underline-offset-2 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 rounded"
+              >
+                <RefreshCw className="w-3 h-3" strokeWidth={1.75} />
+                <span>Coba Lagi</span>
+              </button>
+            </div>
+          )}
+
+          {/* Loading Skeleton */}
+          {passkeyLoading ? (
+            <div className="space-y-2 py-1" aria-label="Memuat daftar Passkey">
+              <div className="h-11 w-full rounded-lg bg-stone-100 animate-pulse" />
+              <div className="h-11 w-full rounded-lg bg-stone-100 animate-pulse" />
+            </div>
+          ) : passkeys.length === 0 ? (
+            /* Empty State */
+            <div
+              data-testid="account-passkey-empty"
+              className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-3.5 py-3 text-[11px] text-stone-600 leading-relaxed"
+            >
+              Belum ada perangkat Passkey terdaftar untuk akun <span className="font-mono text-stone-800">{session.email}</span>. Daftarkan perangkat ini agar login berikutnya cukup sentuh sidik jari.
+            </div>
+          ) : (
+            /* Success List */
+            <div
+              data-testid="account-passkey-list"
+              className="divide-y divide-stone-200 rounded-lg border border-stone-200 bg-stone-50/50"
+            >
+              {passkeys.map((pk) => (
+                <div
+                  key={pk.credentialId}
+                  data-testid="account-passkey-item"
+                  className="flex items-center justify-between gap-3 px-3 py-2.5"
+                >
+                  <div className="min-w-0 flex items-start gap-2.5">
+                    <Smartphone className="w-4 h-4 text-stone-500 shrink-0 mt-0.5" strokeWidth={1.75} />
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-stone-900 truncate">
+                        {pk.deviceLabel}
+                      </p>
+                      <p className="text-[11px] text-stone-500 tabular-nums">
+                        Didaftarkan: {formatShortDate(pk.createdAt)}
+                      </p>
+                      <p className="text-[11px] text-stone-500 tabular-nums">
+                        Terakhir dipakai: {formatShortDate(pk.lastUsedAt)}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={revokingId === pk.credentialId}
+                    data-testid="account-revoke-passkey-btn"
+                    onClick={() => void handleRevokePasskey(pk.credentialId)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 bg-white hover:bg-rose-50 border border-stone-200 hover:border-rose-200 rounded-lg transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 shrink-0"
+                  >
+                    {revokingId === pk.credentialId ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} />
+                    ) : (
+                      <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    )}
+                    <span>Hapus</span>
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Register New Passkey Action */}
+          <div className="pt-1 flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              data-testid="account-passkey-label-input"
+              value={passkeyLabel}
+              onChange={(e) => setPasskeyLabel(e.target.value)}
+              maxLength={80}
+              placeholder="Label perangkat (mis. HP Kasir)"
+              className="flex-1 px-3 py-2 text-xs bg-white border border-stone-200 rounded-lg text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
+            />
+            <button
+              type="button"
+              data-testid="account-register-passkey-btn"
+              disabled={passkeyRegistering || !passkeyCap.supported}
+              onClick={() => void handleRegisterPasskey()}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 shrink-0"
+            >
+              {passkeyRegistering ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} />
+              ) : (
+                <Fingerprint className="w-3.5 h-3.5" strokeWidth={1.75} />
+              )}
+              <span>{passkeyRegistering ? 'Memindai...' : 'Daftarkan Sidik Jari'}</span>
+            </button>
+          </div>
+          {!passkeyCap.supported && passkeyCap.reason && (
+            <p className="text-[11px] text-stone-500">{passkeyCap.reason}</p>
           )}
         </div>
 

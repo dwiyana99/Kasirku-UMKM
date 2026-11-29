@@ -31,14 +31,13 @@ import {
   WEIGHT_VOLUME_MEASUREMENT_UNITS,
 } from '../../lib/catalog/taxonomy-presets';
 import { formatRupiah } from '../../lib/pos/checkout-service';
-import { verticalSupportsMultiUnit } from '../../lib/pos/warung-ops-engine';
-import { canUsePricingSimulator } from '../../lib/catalog/pricing-simulator';
 import { useHardwareBarcodeScanner } from '../../hooks/useHardwareBarcodeScanner';
 import { playScannerBeep } from '../../lib/pos/barcode-scanner-engine';
 import { BarcodeScannerModal } from '../BarcodeScannerModal';
 import { ModalShell } from '../ui/ModalShell';
-import { LiteSimpleMarginHelper } from './LiteSimpleMarginHelper';
-import { SellingPriceSimulator } from './SellingPriceSimulator';
+import { UnifiedPricingSection } from './UnifiedPricingSection';
+import { WholesalePricingSection } from './WholesalePricingSection';
+import { evaluateWholesalePrice } from '../../lib/catalog/wholesale-pricing-engine';
 import type {
   ItemType,
   Product,
@@ -73,6 +72,7 @@ export function AddEditItemModal({
     addProduct,
     updateProduct,
     saveProductRecipes,
+    replaceProductPriceTiers,
     navigate,
   } = useApp();
 
@@ -132,9 +132,9 @@ export function AddEditItemModal({
   });
   const [sellingPrice, setSellingPrice] = useState('');
   const [costPriceAvg, setCostPriceAvg] = useState('');
-  const [secondaryUnit, setSecondaryUnit] = useState('');
-  const [secondaryUnitRatio, setSecondaryUnitRatio] = useState('');
-  const [secondaryUnitSellingPrice, setSecondaryUnitSellingPrice] = useState('');
+  const [enableWholesale, setEnableWholesale] = useState(false);
+  const [wholesaleMinQty, setWholesaleMinQty] = useState('');
+  const [wholesaleUnitPrice, setWholesaleUnitPrice] = useState('');
   const [stockQty, setStockQty] = useState('25');
   const [minStockAlert, setMinStockAlert] = useState('5');
   // Product photo (non-Warung Sembako only)
@@ -171,16 +171,16 @@ export function AddEditItemModal({
       setSku(editingProduct.sku);
       setBarcodeQr(editingProduct.barcodeQr);
       setUnit(editingProduct.unit);
-      setSecondaryUnit(editingProduct.secondaryUnit ?? '');
-      setSecondaryUnitRatio(
-        editingProduct.secondaryUnitRatio
-          ? new Decimal(editingProduct.secondaryUnitRatio).toFixed(0)
-          : ''
+      const existingTiers = (activeWorkspace.priceTiers ?? [])
+        .filter((t) => t.productId === editingProduct.id)
+        .sort((a, b) => Number(a.minQty) - Number(b.minQty));
+      const firstTier = existingTiers[0] ?? null;
+      setEnableWholesale(Boolean(firstTier));
+      setWholesaleMinQty(
+        firstTier ? new Decimal(firstTier.minQty || '0').toFixed(0) : ''
       );
-      setSecondaryUnitSellingPrice(
-        editingProduct.secondaryUnitSellingPrice
-          ? new Decimal(editingProduct.secondaryUnitSellingPrice).toFixed(0)
-          : ''
+      setWholesaleUnitPrice(
+        firstTier ? new Decimal(firstTier.tierPrice || '0').toFixed(0) : ''
       );
       setSellingPrice(new Decimal(editingProduct.sellingPrice || '0').toFixed(0));
       setCostPriceAvg(new Decimal(editingProduct.costPriceAvg || '0').toFixed(0));
@@ -225,9 +225,9 @@ export function AddEditItemModal({
       setSku('');
       setBarcodeQr('');
       setUnit('porsi');
-      setSecondaryUnit('');
-      setSecondaryUnitRatio('');
-      setSecondaryUnitSellingPrice('');
+      setEnableWholesale(false);
+      setWholesaleMinQty('');
+      setWholesaleUnitPrice('');
       const suggested = new Decimal(m.unitCost).times(2.2).div(1000).ceil().times(1000);
       setSellingPrice(suggested.gt(0) ? suggested.toFixed(0) : '');
       setCostPriceAvg(new Decimal(m.unitCost).toFixed(0));
@@ -267,9 +267,9 @@ export function AddEditItemModal({
           ? 'proyek'
           : taxonomy.units[0] ?? 'pcs'
       );
-      setSecondaryUnit('');
-      setSecondaryUnitRatio('');
-      setSecondaryUnitSellingPrice('');
+      setEnableWholesale(false);
+      setWholesaleMinQty('');
+      setWholesaleUnitPrice('');
       setSellingPrice('');
       setCostPriceAvg('');
       setStockQty('25');
@@ -292,6 +292,7 @@ export function AddEditItemModal({
     activeWorkspace.categories,
     activeWorkspace.recipes,
     activeWorkspace.products,
+    activeWorkspace.priceTiers,
     isWarungSembako,
     taxonomy.units,
     verticalCaps.defaultSellableItemType,
@@ -578,6 +579,22 @@ export function AddEditItemModal({
         ? bomMetrics.unitCost
         : new Decimal(costPriceAvg || '0').toFixed(4);
 
+    // Wholesale guardrails when Eceran & Grosir is active
+    const useWholesale = itemType === 'RETAIL_GOODS' && enableWholesale;
+    const hasQtyWholesale =
+      useWholesale && Number(wholesaleMinQty) >= 2 && Number(wholesaleUnitPrice) > 0;
+    if (hasQtyWholesale) {
+      const evalUnit = evaluateWholesalePrice({
+        costPrice: effectiveCost,
+        retailPrice: sellDec.toString(),
+        wholesalePrice: wholesaleUnitPrice,
+      });
+      if (evalUnit.status === 'BELOW_OR_EQUAL_COST' || evalUnit.status === 'ABOVE_OR_EQUAL_RETAIL') {
+        setLocalError(evalUnit.message);
+        return;
+      }
+    }
+
     const cleanAttrs: Record<string, string | number | boolean> = {};
     for (const [k, v] of Object.entries(customValues)) {
       cleanAttrs[k] = v;
@@ -605,25 +622,9 @@ export function AddEditItemModal({
       supplierName: supplierName.trim() || undefined,
       itemType,
       unit: unit.trim() || (itemType === 'MENU_ITEM' ? 'porsi' : 'pcs'),
-      secondaryUnit:
-        itemType === 'RETAIL_GOODS' &&
-        secondaryUnit.trim() &&
-        Number(secondaryUnitRatio) > 1
-          ? secondaryUnit.trim()
-          : undefined,
-      secondaryUnitRatio:
-        itemType === 'RETAIL_GOODS' &&
-        secondaryUnit.trim() &&
-        Number(secondaryUnitRatio) > 1
-          ? String(Math.floor(Number(secondaryUnitRatio)))
-          : undefined,
-      secondaryUnitSellingPrice:
-        itemType === 'RETAIL_GOODS' &&
-        secondaryUnit.trim() &&
-        Number(secondaryUnitRatio) > 1 &&
-        Number(secondaryUnitSellingPrice) > 0
-          ? new Decimal(secondaryUnitSellingPrice).toFixed(4)
-          : undefined,
+      secondaryUnit: undefined,
+      secondaryUnitRatio: undefined,
+      secondaryUnitSellingPrice: undefined,
       sellingPrice: sellDec.toFixed(4),
       costPriceAvg: effectiveCost,
       stockQty:
@@ -649,6 +650,22 @@ export function AddEditItemModal({
       } else {
         const created = addProduct(payload);
         targetId = created.id;
+      }
+
+      if (itemType === 'RETAIL_GOODS') {
+        if (hasQtyWholesale) {
+          const minQtyInt = Math.floor(Number(wholesaleMinQty));
+          replaceProductPriceTiers(targetId, [
+            {
+              label: `Grosir >= ${minQtyInt}`,
+              minQty: String(minQtyInt),
+              tierPrice: wholesaleUnitPrice,
+            },
+          ]);
+        } else {
+          // Clear any old wholesale tiers when switched to Eceran Saja or qty tier cleared
+          replaceProductPriceTiers(targetId, []);
+        }
       }
 
       if (itemType === 'MENU_ITEM' && validBomRows.length > 0) {
@@ -1113,190 +1130,40 @@ export function AddEditItemModal({
           </div>
         )}
 
-        {/* DYNAMIC SECTION B: Pricing + Retail Stock & Purchase Price */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label htmlFor="cat-price" className="block text-xs font-semibold text-slate-700 mb-1">
-              Harga Jual (Rp) *
-            </label>
-            <input
-              id="cat-price"
-              type="number"
-              required
-              min="1"
-              value={sellingPrice}
-              onChange={(e) => setSellingPrice(e.target.value)}
-              placeholder="35000"
-              className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600"
-            />
-          </div>
+        {/* DYNAMIC SECTION B: Unified Cost -> Single Selling Price & Margin (%) Panel */}
+        <UnifiedPricingSection
+          unit={unit}
+          costPrice={bomMetrics ? new Decimal(bomMetrics.unitCost).toFixed(0) : costPriceAvg}
+          onChangeCostPrice={setCostPriceAvg}
+          sellingPrice={sellingPrice}
+          onChangeSellingPrice={setSellingPrice}
+          isRetailType={isRetailType}
+          costLockedByBom={Boolean(bomMetrics)}
+          costInputId="cat-cost"
+          sellInputId="cat-price"
+          planCode={activeWorkspace.tenant.subscriptionPlan}
+          activeAddOns={activeWorkspace.tenant.activeAddOns}
+          vertical={activeWorkspace.tenant.vertical}
+          isPkp={activeWorkspace.tenant.isPkp}
+          onUpgradePlan={() => {
+            onClose();
+            navigate('/subscription');
+          }}
+        />
 
-          {isRetailType ? (
-            <div data-testid="modal-retail-purchase-price">
-              <label htmlFor="cat-cost" className="block text-xs font-semibold text-slate-700 mb-1">
-                Harga Beli / Kulakan (Rp) *
-              </label>
-              <input
-                id="cat-cost"
-                type="number"
-                required
-                min="0"
-                value={costPriceAvg}
-                onChange={(e) => setCostPriceAvg(e.target.value)}
-                placeholder="28000"
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600"
-              />
-            </div>
-          ) : (
-            <div>
-              <label htmlFor="cat-cost" className="block text-xs font-semibold text-slate-700 mb-1">
-                {bomMetrics ? 'HPP / Modal (Tersinkron BOM)' : 'HPP / Modal Estimasi (Rp)'}
-              </label>
-              <input
-                id="cat-cost"
-                type="number"
-                min="0"
-                disabled={Boolean(bomMetrics)}
-                value={bomMetrics ? new Decimal(bomMetrics.unitCost).toFixed(0) : costPriceAvg}
-                onChange={(e) => setCostPriceAvg(e.target.value)}
-                placeholder="12000"
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg disabled:bg-slate-100 disabled:text-slate-600"
-              />
-            </div>
-          )}
-        </div>
-
-        {/* Penentuan Harga Jual: LITE -> Margin % Sederhana; BASIC+ / Add-On -> Simulasi Lengkap Anti-Rugi */}
-        {canUsePricingSimulator(
-          activeWorkspace.tenant.subscriptionPlan,
-          activeWorkspace.tenant.activeAddOns
-        ) ? (
-          <SellingPriceSimulator
-            planCode={activeWorkspace.tenant.subscriptionPlan}
-            activeAddOns={activeWorkspace.tenant.activeAddOns}
-            vertical={activeWorkspace.tenant.vertical}
-            isPkp={activeWorkspace.tenant.isPkp}
-            costPrice={bomMetrics ? new Decimal(bomMetrics.unitCost).toFixed(0) : costPriceAvg}
-            currentSellingPrice={sellingPrice}
-            onApplySellingPrice={(recommended) => setSellingPrice(recommended)}
-            onUpgradePlan={() => {
-              onClose();
-              navigate('/subscription');
-            }}
+        {/* RETAIL_GOODS ONLY: Mode Penjualan Eceran Saja vs Eceran & Grosir (Saran Harga Cerdas) */}
+        {isRetailType && (
+          <WholesalePricingSection
+            unit={unit}
+            costPrice={costPriceAvg}
+            sellingPrice={sellingPrice}
+            enableWholesale={enableWholesale}
+            onChangeEnableWholesale={setEnableWholesale}
+            wholesaleMinQty={wholesaleMinQty}
+            onChangeWholesaleMinQty={setWholesaleMinQty}
+            wholesaleUnitPrice={wholesaleUnitPrice}
+            onChangeWholesaleUnitPrice={setWholesaleUnitPrice}
           />
-        ) : (
-          <LiteSimpleMarginHelper
-            costPrice={bomMetrics ? new Decimal(bomMetrics.unitCost).toFixed(0) : costPriceAvg}
-            onApplySellingPrice={(recommended) => setSellingPrice(recommended)}
-            onUpgradeAddOn={() => {
-              onClose();
-              navigate('/subscription');
-            }}
-          />
-        )}
-
-        {/* RETAIL_GOODS ONLY: Multi-Satuan Grosir/Kulakan (Dus/Karung <-> Eceran) */}
-        {isRetailType && verticalSupportsMultiUnit(activeWorkspace.tenant.vertical) && (
-          <div
-            data-testid="modal-multi-unit-section"
-            className="p-4 bg-stone-50 border border-stone-200 rounded-xl space-y-3"
-          >
-            <div>
-              <p className="text-xs font-semibold text-stone-800">
-                Konversi Satuan Besar / Kulakan (Opsional)
-              </p>
-              <p className="text-[11px] text-stone-500 mt-0.5">
-                Isi jika barang dibeli per dus/karung/pak lalu bisa dijual eceran per{' '}
-                <strong>{unit || 'pcs'}</strong> maupun per satuan besar di Kasir.
-              </p>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <label
-                  htmlFor="cat-secondary-unit"
-                  className="block text-xs font-medium text-stone-700 mb-1"
-                >
-                  Satuan Besar
-                </label>
-                <input
-                  id="cat-secondary-unit"
-                  data-testid="cat-secondary-unit-input"
-                  type="text"
-                  list="kasirakun-secondary-unit-list"
-                  value={secondaryUnit}
-                  onChange={(e) => setSecondaryUnit(e.target.value)}
-                  placeholder="mis. dus / karung / pak"
-                  className="w-full px-3 py-2 text-sm bg-white border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600"
-                />
-                <datalist id="kasirakun-secondary-unit-list">
-                  <option value="dus" />
-                  <option value="karung" />
-                  <option value="pak" />
-                  <option value="renceng" />
-                  <option value="karton" />
-                  <option value="bal" />
-                  <option value="lusin" />
-                  <option value="sak" />
-                </datalist>
-              </div>
-              <div>
-                <label
-                  htmlFor="cat-secondary-ratio"
-                  className="block text-xs font-medium text-stone-700 mb-1"
-                >
-                  Isi per 1 {secondaryUnit.trim() || 'Satuan Besar'}
-                </label>
-                <input
-                  id="cat-secondary-ratio"
-                  data-testid="cat-secondary-ratio-input"
-                  type="number"
-                  min="2"
-                  step="1"
-                  value={secondaryUnitRatio}
-                  onChange={(e) => setSecondaryUnitRatio(e.target.value)}
-                  placeholder={`mis. 40 ${unit || 'pcs'}`}
-                  className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="cat-secondary-price"
-                  className="block text-xs font-medium text-stone-700 mb-1"
-                >
-                  Harga Jual 1 {secondaryUnit.trim() || 'Dus'} (Rp)
-                </label>
-                <input
-                  id="cat-secondary-price"
-                  data-testid="cat-secondary-price-input"
-                  type="number"
-                  min="0"
-                  value={secondaryUnitSellingPrice}
-                  onChange={(e) => setSecondaryUnitSellingPrice(e.target.value)}
-                  placeholder={
-                    Number(sellingPrice) > 0 && Number(secondaryUnitRatio) > 1
-                      ? `Default ${formatRupiah(
-                          new Decimal(sellingPrice).times(Math.floor(Number(secondaryUnitRatio)))
-                        )}`
-                      : 'Opsional'
-                  }
-                  className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600"
-                />
-              </div>
-            </div>
-            {secondaryUnit.trim() && Number(secondaryUnitRatio) > 1 && (
-              <p className="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-1.5 font-mono tabular-nums">
-                1 {secondaryUnit.trim()} = {Math.floor(Number(secondaryUnitRatio))}{' '}
-                {unit || 'pcs'}
-                {Number(secondaryUnitSellingPrice) > 0
-                  ? ` · Harga grosir ${formatRupiah(secondaryUnitSellingPrice)}/${secondaryUnit.trim()}`
-                  : Number(sellingPrice) > 0
-                  ? ` · Harga otomatis ${formatRupiah(
-                      new Decimal(sellingPrice).times(Math.floor(Number(secondaryUnitRatio)))
-                    )}/${secondaryUnit.trim()}`
-                  : ''}
-              </p>
-            )}
-          </div>
         )}
 
         {/* RETAIL_GOODS ONLY: Stock Level, Min Alert, SKU & Barcode */}

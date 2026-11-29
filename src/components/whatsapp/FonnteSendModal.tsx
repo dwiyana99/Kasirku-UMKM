@@ -25,6 +25,7 @@ interface FonnteSendModalProps {
 interface FonnteDispatchResponse {
   ok: boolean;
   mode: 'LIVE_FONNTE' | 'SANDBOX_SIMULATED';
+  gatewayMode?: 'FONNTE_MASTER' | 'FONNTE_OWN';
   provider: string;
   target: string;
   messageId: string;
@@ -43,8 +44,12 @@ export function FonnteSendModal({
   referenceNo,
 }: FonnteSendModalProps) {
   const { activeWorkspace, session, hasAddOn, activateAddOn, navigate } = useApp();
-  const isUnlocked = hasAddOn('ADDON_WA_FONNTE');
+  const isUnlocked = hasAddOn('ADDON_WA_FONNTE') || session.role === 'MASTER_ADMIN';
   const isDemo = activeWorkspace.tenant.accountScope === 'DEMO';
+  const preferredGateway: 'FONNTE_MASTER' | 'FONNTE_OWN' =
+    activeWorkspace.tenant.settings?.whatsappChannelMode === 'FONNTE_OWN'
+      ? 'FONNTE_OWN'
+      : 'FONNTE_MASTER';
 
   const [phone, setPhone] = useState(defaultPhone);
   const [message, setMessage] = useState(defaultMessage);
@@ -85,6 +90,7 @@ export function FonnteSendModal({
           message: message.trim(),
           documentType,
           referenceNo,
+          preferredGateway,
           demoAddOnActivated: isDemo && isUnlocked,
         }),
       });
@@ -172,12 +178,23 @@ export function FonnteSendModal({
           </div>
         ) : (
           <form onSubmit={(e) => void handleSend(e)} className="space-y-4">
-            <div className="flex items-center justify-between bg-emerald-50/70 border border-emerald-200 rounded-lg px-3.5 py-2 text-xs text-emerald-900">
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-emerald-50/70 border border-emerald-200 rounded-lg px-3.5 py-2 text-xs text-emerald-900">
               <span className="font-semibold flex items-center gap-1.5">
-                <MessageCircle className="w-4 h-4 text-emerald-700" />
-                Add-On Fonnte WhatsApp Gateway Aktif
+                <MessageCircle className="w-4 h-4 text-emerald-700" strokeWidth={1.75} />
+                {preferredGateway === 'FONNTE_OWN'
+                  ? 'Saluran: WA Fonnte Sendiri'
+                  : 'Saluran: Numpang WA Fonnte Master Admin'}
               </span>
-              <span className="font-mono text-[11px] text-emerald-700">Rp66.000/bln</span>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  navigate('/settings/custom-fields?tab=payments_wa');
+                }}
+                className="text-[11px] font-semibold text-emerald-800 hover:underline"
+              >
+                Ganti Saluran
+              </button>
             </div>
 
             {errorMsg && (

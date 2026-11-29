@@ -1,5 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { AlertCircle, CheckCircle2, RefreshCw, WifiOff } from 'lucide-react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Database,
+  RefreshCw,
+  WifiOff,
+} from 'lucide-react';
 import { useOnlineStatus } from '../hooks/usePWAInstall';
 import {
   getOfflineSyncStatus,
@@ -10,36 +18,54 @@ import {
   type OfflineSyncStatusSnapshot,
 } from '../lib/offline/offline-queue';
 import {
+  listOfflineTransactionRecords,
   listPendingWorkspaceSnapshots,
   subscribeOfflineSnapshots,
+  subscribeOfflineTransactions,
 } from '../lib/offline/offline-store';
+import type { IndexedDbOfflineTransaction } from '../lib/offline/offline-sync-engine';
+import { formatRupiah } from '../lib/pos/checkout-service';
 
 export const OfflineIndicator: React.FC = () => {
   const isOnline = useOnlineStatus();
   const [queuedItems, setQueuedItems] = useState<OfflineQueuedTransaction[]>(() => readOfflineQueue());
+  const [idbTransactions, setIdbTransactions] = useState<IndexedDbOfflineTransaction[]>([]);
   const [pendingSnapshotCount, setPendingSnapshotCount] = useState<number>(0);
   const [syncStatus, setSyncStatus] = useState<OfflineSyncStatusSnapshot>(() => getOfflineSyncStatus());
+  const [drawerOpen, setDrawerOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
-    const refreshSnapshots = async () => {
-      const snaps = await listPendingWorkspaceSnapshots();
-      if (active) setPendingSnapshotCount(snaps.length);
+    const refreshIdb = async () => {
+      const [snaps, txRecords] = await Promise.all([
+        listPendingWorkspaceSnapshots(),
+        listOfflineTransactionRecords({ statuses: ['PENDING', 'FAILED', 'SYNCING'] }),
+      ]);
+      if (active) {
+        setPendingSnapshotCount(snaps.length);
+        setIdbTransactions(txRecords);
+      }
     };
-    void refreshSnapshots();
+    void refreshIdb();
+
     const unsubQueue = subscribeOfflineQueue(() => {
       setQueuedItems(readOfflineQueue());
     });
     const unsubSnap = subscribeOfflineSnapshots(() => {
-      void refreshSnapshots();
+      void refreshIdb();
+    });
+    const unsubTx = subscribeOfflineTransactions(() => {
+      void refreshIdb();
     });
     const unsubSync = subscribeOfflineSyncStatus((next) => {
       setSyncStatus(next);
+      void refreshIdb();
     });
     return () => {
       active = false;
       unsubQueue();
       unsubSnap();
+      unsubTx();
       unsubSync();
     };
   }, []);
@@ -50,20 +76,81 @@ export const OfflineIndicator: React.FC = () => {
     }
   };
 
-  const pendingTotal = Math.max(queuedItems.length, pendingSnapshotCount);
+  const pendingTotal = Math.max(idbTransactions.length, queuedItems.length, pendingSnapshotCount);
+
+  const renderQueueDrawer = () => {
+    if (!drawerOpen || idbTransactions.length === 0) return null;
+    return (
+      <div
+        data-testid="offline-idb-queue-drawer"
+        className="mb-2 ml-auto w-80 sm:w-96 rounded-xl border border-stone-200 bg-white shadow-lg overflow-hidden text-xs"
+      >
+        <div className="px-3.5 py-2.5 bg-stone-50 border-b border-stone-200 flex items-center justify-between gap-2">
+          <span className="font-semibold text-stone-800 inline-flex items-center gap-1.5">
+            <Database className="w-3.5 h-3.5 text-emerald-700" strokeWidth={1.75} />
+            Antrean Lokal IndexedDB ({idbTransactions.length})
+          </span>
+          {isOnline && (
+            <button
+              type="button"
+              data-testid="offline-drawer-sync-btn"
+              onClick={triggerManualSync}
+              className="px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold transition-colors"
+            >
+              Sinkronkan
+            </button>
+          )}
+        </div>
+        <div className="max-h-52 overflow-y-auto divide-y divide-stone-100">
+          {idbTransactions.map((tx) => (
+            <div key={tx.clientTxId} className="px-3.5 py-2 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="font-mono font-semibold text-stone-900 truncate">{tx.orderNumber}</p>
+                <p className="text-[11px] text-stone-500 truncate">
+                  {tx.customerName} · {tx.status === 'FAILED' ? 'Gagal, siap ulang' : 'Tersimpan lokal'}
+                </p>
+              </div>
+              <span className="font-mono font-semibold tabular-nums text-stone-900 shrink-0">
+                {formatRupiah(tx.grandTotal)}
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  };
 
   if (!isOnline) {
     return (
-      <div
-        role="status"
-        data-testid="offline-status-banner"
-        className="fixed bottom-4 left-4 z-50 flex items-center gap-2.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-950 shadow-sm max-w-md"
-      >
-        <WifiOff className="h-4 w-4 shrink-0 text-amber-700" strokeWidth={1.75} />
-        <span>
-          Mode Offline aktif · Transaksi tunai tetap berjalan &amp; tersimpan aman di perangkat
-          {pendingTotal > 0 ? ` (${pendingTotal} antrean lokal)` : ''}.
-        </span>
+      <div className="fixed bottom-4 right-4 z-50 max-w-md">
+        {renderQueueDrawer()}
+        <div
+          role="status"
+          data-testid="offline-status-banner"
+          className="flex items-center gap-2.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-950 shadow-sm"
+        >
+          <WifiOff className="h-4 w-4 shrink-0 text-amber-700" strokeWidth={1.75} />
+          <span className="leading-snug">
+            Mode Offline (IndexedDB aktif) · Transaksi tetap berjalan &amp; otomatis tersinkron saat
+            koneksi stabil
+            {pendingTotal > 0 ? ` (${pendingTotal} antrean lokal)` : ''}.
+          </span>
+          {idbTransactions.length > 0 && (
+            <button
+              type="button"
+              data-testid="offline-toggle-queue-btn"
+              onClick={() => setDrawerOpen((v) => !v)}
+              aria-label="Lihat daftar antrean offline IndexedDB"
+              className="p-1 rounded-md text-amber-900 hover:bg-amber-200/70 shrink-0"
+            >
+              {drawerOpen ? (
+                <ChevronDown className="w-3.5 h-3.5" strokeWidth={1.75} />
+              ) : (
+                <ChevronUp className="w-3.5 h-3.5" strokeWidth={1.75} />
+              )}
+            </button>
+          )}
+        </div>
       </div>
     );
   }
@@ -73,11 +160,11 @@ export const OfflineIndicator: React.FC = () => {
       <div
         role="status"
         data-testid="offline-syncing-banner"
-        className="fixed bottom-4 left-4 z-50 flex items-center gap-2 rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-xs font-semibold text-stone-800 shadow-sm"
+        className="fixed bottom-4 right-4 z-50 flex items-center gap-2 rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-xs font-semibold text-stone-800 shadow-sm"
       >
         <RefreshCw className="h-3.5 w-3.5 animate-spin text-emerald-600 shrink-0" strokeWidth={1.75} />
         <span>
-          Menyinkronkan {syncStatus.pendingCount || pendingTotal} data offline ke server...
+          Menyinkronkan {syncStatus.pendingCount || pendingTotal} transaksi IndexedDB ke server...
         </span>
       </div>
     );
@@ -85,22 +172,23 @@ export const OfflineIndicator: React.FC = () => {
 
   if (syncStatus.state === 'ERROR') {
     return (
-      <div
-        role="alert"
-        data-testid="offline-sync-error-banner"
-        className="fixed bottom-4 left-4 z-50 flex flex-wrap items-center gap-2.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-900 shadow-sm max-w-md"
-      >
-        <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" strokeWidth={1.75} />
-        <span>
-          {syncStatus.lastError || 'Gagal menyinkronkan data offline.'}
-        </span>
-        <button
-          type="button"
-          onClick={triggerManualSync}
-          className="px-2.5 py-1 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-[11px] font-semibold transition-colors"
+      <div className="fixed bottom-4 right-4 z-50 max-w-md">
+        {renderQueueDrawer()}
+        <div
+          role="alert"
+          data-testid="offline-sync-error-banner"
+          className="flex flex-wrap items-center gap-2.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-900 shadow-sm"
         >
-          Coba Sinkronkan Lagi
-        </button>
+          <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" strokeWidth={1.75} />
+          <span>{syncStatus.lastError || 'Gagal menyinkronkan data offline.'}</span>
+          <button
+            type="button"
+            onClick={triggerManualSync}
+            className="px-2.5 py-1 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-[11px] font-semibold transition-colors"
+          >
+            Coba Sinkronkan Lagi
+          </button>
+        </div>
       </div>
     );
   }
@@ -110,11 +198,11 @@ export const OfflineIndicator: React.FC = () => {
       <div
         role="status"
         data-testid="offline-synced-banner"
-        className="fixed bottom-4 left-4 z-50 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-900 shadow-sm"
+        className="fixed bottom-4 right-4 z-50 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-900 shadow-sm"
       >
         <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" strokeWidth={1.75} />
         <span>
-          Koneksi aktif · {syncStatus.syncedCount} data offline berhasil tersinkron ke server.
+          Koneksi stabil · {syncStatus.syncedCount} transaksi offline berhasil tersinkron ke server.
         </span>
       </div>
     );
@@ -122,24 +210,37 @@ export const OfflineIndicator: React.FC = () => {
 
   if (pendingTotal > 0) {
     return (
-      <div
-        role="status"
-        data-testid="offline-pending-banner"
-        className="fixed bottom-4 left-4 z-50 flex items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-950 shadow-sm"
-      >
-        <RefreshCw className="h-3.5 w-3.5 text-amber-700 shrink-0" strokeWidth={1.75} />
-        <span>{pendingTotal} data lokal menunggu sinkronisasi.</span>
-        <button
-          type="button"
-          onClick={triggerManualSync}
-          className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold transition-colors"
+      <div className="fixed bottom-4 right-4 z-50 max-w-md">
+        {renderQueueDrawer()}
+        <div
+          role="status"
+          data-testid="offline-pending-banner"
+          className="flex items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-950 shadow-sm"
         >
-          Sinkronkan
-        </button>
+          <Database className="h-3.5 w-3.5 text-amber-700 shrink-0" strokeWidth={1.75} />
+          <span>{pendingTotal} transaksi lokal IndexedDB menunggu sinkronisasi.</span>
+          {idbTransactions.length > 0 && (
+            <button
+              type="button"
+              data-testid="offline-toggle-queue-btn"
+              onClick={() => setDrawerOpen((v) => !v)}
+              className="px-2 py-1 rounded-md border border-amber-300 bg-white text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+            >
+              {drawerOpen ? 'Tutup' : 'Detail'}
+            </button>
+          )}
+          <button
+            type="button"
+            data-testid="offline-manual-sync-btn"
+            onClick={triggerManualSync}
+            className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold transition-colors"
+          >
+            Sinkronkan
+          </button>
+        </div>
       </div>
     );
   }
 
   return null;
 };
-

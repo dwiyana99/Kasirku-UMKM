@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Decimal from 'decimal.js';
 import {
+  Camera,
   FileText,
   FlaskConical,
   ImagePlus,
@@ -25,10 +26,16 @@ import {
   getProductTypesForCategory,
   getSizesForSelection,
   getUnitsForSelection,
+  resolveAutoFilledProductName,
+  shouldKeepNameAutoSyncAfterManualEdit,
   WEIGHT_VOLUME_MEASUREMENT_UNITS,
 } from '../../lib/catalog/taxonomy-presets';
 import { formatRupiah } from '../../lib/pos/checkout-service';
+import { verticalSupportsMultiUnit } from '../../lib/pos/warung-ops-engine';
 import { canUsePricingSimulator } from '../../lib/catalog/pricing-simulator';
+import { useHardwareBarcodeScanner } from '../../hooks/useHardwareBarcodeScanner';
+import { playScannerBeep } from '../../lib/pos/barcode-scanner-engine';
+import { BarcodeScannerModal } from '../BarcodeScannerModal';
 import { ModalShell } from '../ui/ModalShell';
 import { LiteSimpleMarginHelper } from './LiteSimpleMarginHelper';
 import { SellingPriceSimulator } from './SellingPriceSimulator';
@@ -102,6 +109,7 @@ export function AddEditItemModal({
   // Form state
   const [itemType, setItemType] = useState<ItemType>(verticalCaps.defaultSellableItemType);
   const [name, setName] = useState('');
+  const [isNameAutoSynced, setIsNameAutoSynced] = useState(true);
   const [description, setDescription] = useState('');
   const [categoryId, setCategoryId] = useState<string>(activeWorkspace.categories[0]?.id ?? '');
   const [productType, setProductType] = useState('');
@@ -111,9 +119,22 @@ export function AddEditItemModal({
   const [customSizeUnit, setCustomSizeUnit] = useState('gram');
   const [sku, setSku] = useState('');
   const [barcodeQr, setBarcodeQr] = useState('');
+  const [barcodeScannerOpen, setBarcodeScannerOpen] = useState(false);
   const [unit, setUnit] = useState('pcs');
+
+  const { hardwareDetected } = useHardwareBarcodeScanner({
+    enabled: open && !barcodeScannerOpen,
+    onHardwareScan: (code) => {
+      setBarcodeQr(code);
+      playScannerBeep('success');
+      onNotify(`Barcode "${code}" otomatis terisi dari Scanner USB/Bluetooth.`);
+    },
+  });
   const [sellingPrice, setSellingPrice] = useState('');
   const [costPriceAvg, setCostPriceAvg] = useState('');
+  const [secondaryUnit, setSecondaryUnit] = useState('');
+  const [secondaryUnitRatio, setSecondaryUnitRatio] = useState('');
+  const [secondaryUnitSellingPrice, setSecondaryUnitSellingPrice] = useState('');
   const [stockQty, setStockQty] = useState('25');
   const [minStockAlert, setMinStockAlert] = useState('5');
   // Product photo (non-Warung Sembako only)
@@ -141,6 +162,7 @@ export function AddEditItemModal({
     if (editingProduct) {
       setItemType(editingProduct.itemType);
       setName(editingProduct.name);
+      setIsNameAutoSynced(false);
       setDescription(editingProduct.description);
       setCategoryId(editingProduct.categoryId ?? '');
       setProductType(editingProduct.productType ?? '');
@@ -149,6 +171,17 @@ export function AddEditItemModal({
       setSku(editingProduct.sku);
       setBarcodeQr(editingProduct.barcodeQr);
       setUnit(editingProduct.unit);
+      setSecondaryUnit(editingProduct.secondaryUnit ?? '');
+      setSecondaryUnitRatio(
+        editingProduct.secondaryUnitRatio
+          ? new Decimal(editingProduct.secondaryUnitRatio).toFixed(0)
+          : ''
+      );
+      setSecondaryUnitSellingPrice(
+        editingProduct.secondaryUnitSellingPrice
+          ? new Decimal(editingProduct.secondaryUnitSellingPrice).toFixed(0)
+          : ''
+      );
       setSellingPrice(new Decimal(editingProduct.sellingPrice || '0').toFixed(0));
       setCostPriceAvg(new Decimal(editingProduct.costPriceAvg || '0').toFixed(0));
       setStockQty(new Decimal(editingProduct.stockQty || '0').toFixed(2));
@@ -183,6 +216,7 @@ export function AddEditItemModal({
       );
       setItemType('MENU_ITEM');
       setName(preselectedTemplate.name.replace(/^Resep\s+/i, ''));
+      setIsNameAutoSynced(false);
       setDescription(preselectedTemplate.description);
       setCategoryId(activeWorkspace.categories[0]?.id ?? '');
       setProductType('');
@@ -191,6 +225,9 @@ export function AddEditItemModal({
       setSku('');
       setBarcodeQr('');
       setUnit('porsi');
+      setSecondaryUnit('');
+      setSecondaryUnitRatio('');
+      setSecondaryUnitSellingPrice('');
       const suggested = new Decimal(m.unitCost).times(2.2).div(1000).ceil().times(1000);
       setSellingPrice(suggested.gt(0) ? suggested.toFixed(0) : '');
       setCostPriceAvg(new Decimal(m.unitCost).toFixed(0));
@@ -215,6 +252,7 @@ export function AddEditItemModal({
       const defType = verticalCaps.defaultSellableItemType;
       setItemType(defType);
       setName('');
+      setIsNameAutoSynced(true);
       setDescription('');
       setCategoryId(activeWorkspace.categories[0]?.id ?? '');
       setProductType('');
@@ -229,6 +267,9 @@ export function AddEditItemModal({
           ? 'proyek'
           : taxonomy.units[0] ?? 'pcs'
       );
+      setSecondaryUnit('');
+      setSecondaryUnitRatio('');
+      setSecondaryUnitSellingPrice('');
       setSellingPrice('');
       setCostPriceAvg('');
       setStockQty('25');
@@ -269,6 +310,32 @@ export function AddEditItemModal({
     () => buildSuggestedProductName({ productType, brand, sizeLabel }),
     [productType, brand, sizeLabel]
   );
+
+  // Live auto-fill Nama Produk from selected Jenis, Merek & Ukuran while user hasn't manually renamed it
+  useEffect(() => {
+    if (!open || !isNameAutoSynced) return;
+    const resolved = resolveAutoFilledProductName({
+      currentName: name,
+      autoSynced: isNameAutoSynced,
+      productType,
+      brand,
+      sizeLabel,
+    });
+    if (resolved.wasAutoUpdated) {
+      setName(resolved.nextName);
+    }
+  }, [open, isNameAutoSynced, productType, brand, sizeLabel, name]);
+
+  const handleManualNameChange = (nextVal: string) => {
+    setName(nextVal);
+    setIsNameAutoSynced(shouldKeepNameAutoSyncAfterManualEdit(nextVal, suggestedName));
+  };
+
+  const handleApplySuggestedName = () => {
+    if (!suggestedName) return;
+    setName(suggestedName);
+    setIsNameAutoSynced(true);
+  };
 
   // Cascading / Nesting taxonomy derivation: Kategori -> Jenis -> Merek -> Ukuran -> Satuan
   const cascadingTypeItems = useMemo(
@@ -332,6 +399,7 @@ export function AddEditItemModal({
     if (!typeStillValid) {
       setProductType('');
       setBrand('');
+      setSizeLabel('');
     } else {
       const matched = nextTypes.find(
         (t) => t.name.trim().toLowerCase() === productType.trim().toLowerCase()
@@ -357,13 +425,20 @@ export function AddEditItemModal({
       setBrand('');
     }
     const nextSizes = getSizesForSelection(taxonomy, categoryId || null, matched?.id ?? null);
-    if (
+    const sizeStillValid = nextSizes.some(
+      (s) => s.label.trim().toLowerCase() === sizeLabel.trim().toLowerCase()
+    );
+    if (!nextTypeName) {
+      setSizeLabel('');
+    } else if (
       matched &&
       nextSizes.length > 0 &&
       nextSizes[0].productTypeId === matched.id &&
-      !sizeLabel
+      (!sizeLabel || !sizeStillValid)
     ) {
       setSizeLabel(nextSizes[0].label);
+    } else if (!sizeStillValid) {
+      setSizeLabel('');
     }
     const nextUnits = getUnitsForSelection(taxonomy, categoryId || null, matched?.id ?? null);
     if (matched && nextUnits.length > 0 && nextUnits[0].productTypeId === matched.id) {
@@ -530,6 +605,25 @@ export function AddEditItemModal({
       supplierName: supplierName.trim() || undefined,
       itemType,
       unit: unit.trim() || (itemType === 'MENU_ITEM' ? 'porsi' : 'pcs'),
+      secondaryUnit:
+        itemType === 'RETAIL_GOODS' &&
+        secondaryUnit.trim() &&
+        Number(secondaryUnitRatio) > 1
+          ? secondaryUnit.trim()
+          : undefined,
+      secondaryUnitRatio:
+        itemType === 'RETAIL_GOODS' &&
+        secondaryUnit.trim() &&
+        Number(secondaryUnitRatio) > 1
+          ? String(Math.floor(Number(secondaryUnitRatio)))
+          : undefined,
+      secondaryUnitSellingPrice:
+        itemType === 'RETAIL_GOODS' &&
+        secondaryUnit.trim() &&
+        Number(secondaryUnitRatio) > 1 &&
+        Number(secondaryUnitSellingPrice) > 0
+          ? new Decimal(secondaryUnitSellingPrice).toFixed(4)
+          : undefined,
       sellingPrice: sellDec.toFixed(4),
       costPriceAvg: effectiveCost,
       stockQty:
@@ -684,19 +778,18 @@ export function AddEditItemModal({
                 Spesifikasi Bertingkat (Kategori → Jenis → Merek → Ukuran/Berat → Satuan)
               </p>
               <p className="text-[11px] text-slate-500">
-                Pilihan Jenis, Merek, Ukuran &amp; Satuan otomatis tersaring sesuai Kategori di atas.
-                Jumlah stok diisi terpisah di bagian stok.
+                Pilihan otomatis tersaring sesuai Kategori, dan Nama Produk langsung terisi otomatis dari pilihan Anda (tetap bisa diubah manual).
               </p>
             </div>
-            {suggestedName && (
+            {suggestedName && name.trim() !== suggestedName && (
               <button
                 type="button"
-                onClick={() => setName(suggestedName)}
+                onClick={handleApplySuggestedName}
                 data-testid="compose-suggested-name-btn"
                 className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-md"
               >
-                <Sparkles className="w-3 h-3" />
-                <span>Susun Nama: &ldquo;{suggestedName}&rdquo;</span>
+                <Sparkles className="w-3 h-3" strokeWidth={1.75} />
+                <span>Ikuti Pilihan: &ldquo;{suggestedName}&rdquo;</span>
               </button>
             )}
           </div>
@@ -832,15 +925,26 @@ export function AddEditItemModal({
         {/* Row 2: Name & Description */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label htmlFor="cat-prod-name" className="block text-xs font-semibold text-slate-700 mb-1">
-              Nama Produk / Barang *
-            </label>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label htmlFor="cat-prod-name" className="block text-xs font-semibold text-slate-700">
+                Nama Produk / Barang *
+              </label>
+              {isNameAutoSynced && name.trim().length > 0 && suggestedName && (
+                <span
+                  data-testid="product-name-autosync-badge"
+                  className="text-[11px] font-medium text-emerald-700"
+                >
+                  Terisi otomatis · bisa diubah
+                </span>
+              )}
+            </div>
             <input
               id="cat-prod-name"
+              data-testid="cat-prod-name-input"
               type="text"
               required
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => handleManualNameChange(e.target.value)}
               placeholder={
                 suggestedName ||
                 (isRetailType
@@ -1091,6 +1195,110 @@ export function AddEditItemModal({
           />
         )}
 
+        {/* RETAIL_GOODS ONLY: Multi-Satuan Grosir/Kulakan (Dus/Karung <-> Eceran) */}
+        {isRetailType && verticalSupportsMultiUnit(activeWorkspace.tenant.vertical) && (
+          <div
+            data-testid="modal-multi-unit-section"
+            className="p-4 bg-stone-50 border border-stone-200 rounded-xl space-y-3"
+          >
+            <div>
+              <p className="text-xs font-semibold text-stone-800">
+                Konversi Satuan Besar / Kulakan (Opsional)
+              </p>
+              <p className="text-[11px] text-stone-500 mt-0.5">
+                Isi jika barang dibeli per dus/karung/pak lalu bisa dijual eceran per{' '}
+                <strong>{unit || 'pcs'}</strong> maupun per satuan besar di Kasir.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label
+                  htmlFor="cat-secondary-unit"
+                  className="block text-xs font-medium text-stone-700 mb-1"
+                >
+                  Satuan Besar
+                </label>
+                <input
+                  id="cat-secondary-unit"
+                  data-testid="cat-secondary-unit-input"
+                  type="text"
+                  list="kasirakun-secondary-unit-list"
+                  value={secondaryUnit}
+                  onChange={(e) => setSecondaryUnit(e.target.value)}
+                  placeholder="mis. dus / karung / pak"
+                  className="w-full px-3 py-2 text-sm bg-white border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600"
+                />
+                <datalist id="kasirakun-secondary-unit-list">
+                  <option value="dus" />
+                  <option value="karung" />
+                  <option value="pak" />
+                  <option value="renceng" />
+                  <option value="karton" />
+                  <option value="bal" />
+                  <option value="lusin" />
+                  <option value="sak" />
+                </datalist>
+              </div>
+              <div>
+                <label
+                  htmlFor="cat-secondary-ratio"
+                  className="block text-xs font-medium text-stone-700 mb-1"
+                >
+                  Isi per 1 {secondaryUnit.trim() || 'Satuan Besar'}
+                </label>
+                <input
+                  id="cat-secondary-ratio"
+                  data-testid="cat-secondary-ratio-input"
+                  type="number"
+                  min="2"
+                  step="1"
+                  value={secondaryUnitRatio}
+                  onChange={(e) => setSecondaryUnitRatio(e.target.value)}
+                  placeholder={`mis. 40 ${unit || 'pcs'}`}
+                  className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="cat-secondary-price"
+                  className="block text-xs font-medium text-stone-700 mb-1"
+                >
+                  Harga Jual 1 {secondaryUnit.trim() || 'Dus'} (Rp)
+                </label>
+                <input
+                  id="cat-secondary-price"
+                  data-testid="cat-secondary-price-input"
+                  type="number"
+                  min="0"
+                  value={secondaryUnitSellingPrice}
+                  onChange={(e) => setSecondaryUnitSellingPrice(e.target.value)}
+                  placeholder={
+                    Number(sellingPrice) > 0 && Number(secondaryUnitRatio) > 1
+                      ? `Default ${formatRupiah(
+                          new Decimal(sellingPrice).times(Math.floor(Number(secondaryUnitRatio)))
+                        )}`
+                      : 'Opsional'
+                  }
+                  className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600"
+                />
+              </div>
+            </div>
+            {secondaryUnit.trim() && Number(secondaryUnitRatio) > 1 && (
+              <p className="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-1.5 font-mono tabular-nums">
+                1 {secondaryUnit.trim()} = {Math.floor(Number(secondaryUnitRatio))}{' '}
+                {unit || 'pcs'}
+                {Number(secondaryUnitSellingPrice) > 0
+                  ? ` · Harga grosir ${formatRupiah(secondaryUnitSellingPrice)}/${secondaryUnit.trim()}`
+                  : Number(sellingPrice) > 0
+                  ? ` · Harga otomatis ${formatRupiah(
+                      new Decimal(sellingPrice).times(Math.floor(Number(secondaryUnitRatio)))
+                    )}/${secondaryUnit.trim()}`
+                  : ''}
+              </p>
+            )}
+          </div>
+        )}
+
         {/* RETAIL_GOODS ONLY: Stock Level, Min Alert, SKU & Barcode */}
         {isRetailType ? (
           <div
@@ -1143,18 +1351,32 @@ export function AddEditItemModal({
               <label htmlFor="cat-barcode" className="block text-xs font-semibold text-slate-700 mb-1">
                 Barcode / EAN-13
               </label>
-              <input
-                id="cat-barcode"
-                type="text"
-                value={barcodeQr}
-                onChange={(e) => setBarcodeQr(e.target.value)}
-                placeholder="899..."
-                className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-lg"
-              />
+              <div className="flex gap-1.5">
+                <input
+                  id="cat-barcode"
+                  data-hid-scan-input="true"
+                  type="text"
+                  value={barcodeQr}
+                  onChange={(e) => setBarcodeQr(e.target.value)}
+                  placeholder="Scan / 899..."
+                  className="flex-1 min-w-0 px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-lg"
+                />
+                <button
+                  type="button"
+                  data-testid="catalog-scan-barcode-btn"
+                  onClick={() => setBarcodeScannerOpen(true)}
+                  title="Scan barcode kemasan pakai kamera HP"
+                  aria-label="Scan barcode kemasan dengan kamera"
+                  className="px-2.5 py-2 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg inline-flex items-center gap-1 shrink-0"
+                >
+                  <Camera className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  <span>Scan</span>
+                </button>
+              </div>
             </div>
           </div>
         ) : (
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label htmlFor="cat-sku" className="block text-xs font-semibold text-slate-700 mb-1">
                 Kode SKU
@@ -1172,14 +1394,28 @@ export function AddEditItemModal({
               <label htmlFor="cat-barcode-alt" className="block text-xs font-semibold text-slate-700 mb-1">
                 Barcode (Opsional)
               </label>
-              <input
-                id="cat-barcode-alt"
-                type="text"
-                value={barcodeQr}
-                onChange={(e) => setBarcodeQr(e.target.value)}
-                placeholder="899..."
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg"
-              />
+              <div className="flex gap-1.5">
+                <input
+                  id="cat-barcode-alt"
+                  data-hid-scan-input="true"
+                  type="text"
+                  value={barcodeQr}
+                  onChange={(e) => setBarcodeQr(e.target.value)}
+                  placeholder="Scan / 899..."
+                  className="flex-1 min-w-0 px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg"
+                />
+                <button
+                  type="button"
+                  data-testid="catalog-scan-barcode-btn"
+                  onClick={() => setBarcodeScannerOpen(true)}
+                  title="Scan barcode pakai kamera HP"
+                  aria-label="Scan barcode dengan kamera"
+                  className="px-2.5 py-2 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg inline-flex items-center gap-1 shrink-0"
+                >
+                  <Camera className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  <span>Scan</span>
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -1466,6 +1702,28 @@ export function AddEditItemModal({
           </button>
         </div>
       </form>
+      {barcodeScannerOpen && (
+        <BarcodeScannerModal
+          title="Scan Barcode Kemasan Produk"
+          continuousDefault={false}
+          hardwareDetected={hardwareDetected}
+          onDetected={(code) => {
+            setBarcodeQr(code);
+            return {
+              ok: true,
+              code,
+              title: `Barcode ${code} terisi`,
+              detail: 'Siap disimpan ke katalog barang.',
+            };
+          }}
+          onHardwareAutoSwitch={(code) => {
+            setBarcodeQr(code);
+            playScannerBeep('handoff');
+            onNotify(`Scanner USB/Bluetooth terdeteksi — barcode "${code}" otomatis terisi.`);
+          }}
+          onClose={() => setBarcodeScannerOpen(false)}
+        />
+      )}
     </ModalShell>
   );
 }

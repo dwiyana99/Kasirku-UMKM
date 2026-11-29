@@ -45,8 +45,9 @@ export function DailyClosingModal({ open, onClose, onNotify }: DailyClosingModal
       evaluateWhatsappSendingPolicy({
         businessWhatsappNumber: savedOwnerWa,
         hasFonnte: hasAddOn('ADDON_WA_FONNTE'),
+        preferredChannel: activeWorkspace.tenant.settings?.whatsappChannelMode,
       }),
-    [savedOwnerWa, hasAddOn]
+    [savedOwnerWa, hasAddOn, activeWorkspace.tenant.settings?.whatsappChannelMode]
   );
 
   const lowStockCount = useMemo(() => {

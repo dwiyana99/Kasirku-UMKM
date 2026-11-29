@@ -1,11 +1,20 @@
 /**
- * KasirAkun UMKM — Real Offline Persistence Store (IndexedDB + localStorage fallback, 0 AI Tokens)
- * Persists complete pending TenantWorkspaceData snapshots locally when offline or when a server
- * PUT fails so browser refreshes / device restarts NEVER lose offline POS sales, stock deductions,
- * or double-entry journals. Cleared ONLY after a verified HTTP 200 OK sync back to the server.
+ * KasirAkun UMKM — Real Offline Persistence Store (IndexedDB v2 + localStorage fallback, 0 AI Tokens)
+ *
+ * Stores TWO durable object stores inside IndexedDB (`kasirakun_offline_db_v1`, version 2):
+ * 1. `pending_workspaces` (keyPath: `tenantId`) — full TenantWorkspaceData snapshots so page
+ *    reloads offline retain catalog, stocks, and journals seamlessly.
+ * 2. `offline_transactions` (keyPath: `clientTxId`, indexes: `by_tenant`, `by_status`, `by_createdAt`) —
+ *    per-transaction durable queue storing complete POS/QR orders, stock movements, and double-entry
+ *    journals with retry metadata (`PENDING` | `SYNCING` | `SYNCED` | `FAILED`) until verified HTTP 200 OK.
  */
 
 import type { TenantWorkspaceData } from '../../types/domain.ts';
+import type {
+  IndexedDbOfflineTransaction,
+  OfflineTxRepository,
+  OfflineTxSyncStatus,
+} from './offline-sync-engine.ts';
 
 export interface PendingWorkspaceSnapshot {
   tenantId: string;
@@ -16,14 +25,23 @@ export interface PendingWorkspaceSnapshot {
 }
 
 const DB_NAME = 'kasirakun_offline_db_v1';
-const DB_VERSION = 1;
-const STORE_NAME = 'pending_workspaces';
+const DB_VERSION = 2;
+const WORKSPACE_STORE_NAME = 'pending_workspaces';
+const TX_STORE_NAME = 'offline_transactions';
 const FALLBACK_KEY = 'kasirakun_pending_workspaces_fallback_v1';
+const TX_FALLBACK_KEY = 'kasirakun_offline_tx_records_fallback_v2';
 const SNAPSHOT_EVENT = 'kasirakun-offline-snapshots-updated';
+const TX_EVENT = 'kasirakun-offline-tx-updated';
 
 function emitSnapshotEvent(): void {
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(SNAPSHOT_EVENT));
+  }
+}
+
+function emitTxEvent(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(TX_EVENT));
   }
 }
 
@@ -36,8 +54,14 @@ function openOfflineDb(): Promise<IDBDatabase | null> {
       const req = window.indexedDB.open(DB_NAME, DB_VERSION);
       req.onupgradeneeded = () => {
         const db = req.result;
-        if (!db.objectStoreNames.contains(STORE_NAME)) {
-          db.createObjectStore(STORE_NAME, { keyPath: 'tenantId' });
+        if (!db.objectStoreNames.contains(WORKSPACE_STORE_NAME)) {
+          db.createObjectStore(WORKSPACE_STORE_NAME, { keyPath: 'tenantId' });
+        }
+        if (!db.objectStoreNames.contains(TX_STORE_NAME)) {
+          const txStore = db.createObjectStore(TX_STORE_NAME, { keyPath: 'clientTxId' });
+          txStore.createIndex('by_tenant', 'tenantId', { unique: false });
+          txStore.createIndex('by_status', 'status', { unique: false });
+          txStore.createIndex('by_createdAt', 'createdAt', { unique: false });
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -54,7 +78,9 @@ function readFallbackMap(): Record<string, PendingWorkspaceSnapshot> {
     const raw = window.localStorage.getItem(FALLBACK_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, PendingWorkspaceSnapshot>) : {};
+    return parsed && typeof parsed === 'object'
+      ? (parsed as Record<string, PendingWorkspaceSnapshot>)
+      : {};
   } catch {
     return {};
   }
@@ -68,6 +94,33 @@ function writeFallbackMap(map: Record<string, PendingWorkspaceSnapshot>): void {
     // Quota exceeded on fallback localStorage — IndexedDB remains primary store
   }
 }
+
+function readTxFallbackMap(): Record<string, IndexedDbOfflineTransaction> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(TX_FALLBACK_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object'
+      ? (parsed as Record<string, IndexedDbOfflineTransaction>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeTxFallbackMap(map: Record<string, IndexedDbOfflineTransaction>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(TX_FALLBACK_KEY, JSON.stringify(map));
+  } catch {
+    // Quota exceeded on fallback
+  }
+}
+
+// =========================================================================
+// 1. WORKSPACE SNAPSHOT STORE
+// =========================================================================
 
 export async function savePendingWorkspaceSnapshot(
   tenantId: string,
@@ -88,8 +141,8 @@ export async function savePendingWorkspaceSnapshot(
   if (db) {
     await new Promise<void>((resolve) => {
       try {
-        const tx = db.transaction(STORE_NAME, 'readwrite');
-        tx.objectStore(STORE_NAME).put(record);
+        const tx = db.transaction(WORKSPACE_STORE_NAME, 'readwrite');
+        tx.objectStore(WORKSPACE_STORE_NAME).put(record);
         tx.oncomplete = () => resolve();
         tx.onerror = () => resolve();
       } catch {
@@ -114,9 +167,10 @@ export async function getPendingWorkspaceSnapshot(
   if (db) {
     const result = await new Promise<PendingWorkspaceSnapshot | null>((resolve) => {
       try {
-        const tx = db.transaction(STORE_NAME, 'readonly');
-        const req = tx.objectStore(STORE_NAME).get(tenantId);
-        req.onsuccess = () => resolve((req.result as PendingWorkspaceSnapshot | undefined) ?? null);
+        const tx = db.transaction(WORKSPACE_STORE_NAME, 'readonly');
+        const req = tx.objectStore(WORKSPACE_STORE_NAME).get(tenantId);
+        req.onsuccess = () =>
+          resolve((req.result as PendingWorkspaceSnapshot | undefined) ?? null);
         req.onerror = () => resolve(null);
       } catch {
         resolve(null);
@@ -134,8 +188,8 @@ export async function listPendingWorkspaceSnapshots(): Promise<PendingWorkspaceS
   if (db) {
     const result = await new Promise<PendingWorkspaceSnapshot[]>((resolve) => {
       try {
-        const tx = db.transaction(STORE_NAME, 'readonly');
-        const req = tx.objectStore(STORE_NAME).getAll();
+        const tx = db.transaction(WORKSPACE_STORE_NAME, 'readonly');
+        const req = tx.objectStore(WORKSPACE_STORE_NAME).getAll();
         req.onsuccess = () => resolve((req.result as PendingWorkspaceSnapshot[]) ?? []);
         req.onerror = () => resolve([]);
       } catch {
@@ -153,8 +207,8 @@ export async function deletePendingWorkspaceSnapshot(tenantId: string): Promise<
   if (db) {
     await new Promise<void>((resolve) => {
       try {
-        const tx = db.transaction(STORE_NAME, 'readwrite');
-        tx.objectStore(STORE_NAME).delete(tenantId);
+        const tx = db.transaction(WORKSPACE_STORE_NAME, 'readwrite');
+        tx.objectStore(WORKSPACE_STORE_NAME).delete(tenantId);
         tx.oncomplete = () => resolve();
         tx.onerror = () => resolve();
       } catch {
@@ -176,6 +230,112 @@ export function subscribeOfflineSnapshots(callback: () => void): () => void {
   if (typeof window === 'undefined') return () => {};
   window.addEventListener(SNAPSHOT_EVENT, callback);
   return () => window.removeEventListener(SNAPSHOT_EVENT, callback);
+}
+
+// =========================================================================
+// 2. PER-TRANSACTION INDEXEDDB STORE (`offline_transactions`)
+// =========================================================================
+
+export async function saveOfflineTransactionRecord(
+  record: IndexedDbOfflineTransaction
+): Promise<void> {
+  const db = await openOfflineDb();
+  if (db) {
+    await new Promise<void>((resolve) => {
+      try {
+        const tx = db.transaction(TX_STORE_NAME, 'readwrite');
+        tx.objectStore(TX_STORE_NAME).put(record);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch {
+        resolve();
+      }
+    });
+    db.close();
+  } else {
+    const map = readTxFallbackMap();
+    map[record.clientTxId] = record;
+    writeTxFallbackMap(map);
+  }
+  emitTxEvent();
+}
+
+export async function listOfflineTransactionRecords(options?: {
+  tenantId?: string;
+  statuses?: OfflineTxSyncStatus[];
+}): Promise<IndexedDbOfflineTransaction[]> {
+  let all: IndexedDbOfflineTransaction[] = [];
+  const db = await openOfflineDb();
+  if (db) {
+    all = await new Promise<IndexedDbOfflineTransaction[]>((resolve) => {
+      try {
+        const tx = db.transaction(TX_STORE_NAME, 'readonly');
+        const req = tx.objectStore(TX_STORE_NAME).getAll();
+        req.onsuccess = () => resolve((req.result as IndexedDbOfflineTransaction[]) ?? []);
+        req.onerror = () => resolve([]);
+      } catch {
+        resolve([]);
+      }
+    });
+    db.close();
+  } else {
+    all = Object.values(readTxFallbackMap());
+  }
+
+  return all
+    .filter((item) => {
+      if (options?.tenantId && item.tenantId !== options.tenantId) return false;
+      if (options?.statuses && options.statuses.length > 0 && !options.statuses.includes(item.status)) {
+        return false;
+      }
+      return true;
+    })
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export async function deleteOfflineTransactionRecord(clientTxId: string): Promise<void> {
+  const db = await openOfflineDb();
+  if (db) {
+    await new Promise<void>((resolve) => {
+      try {
+        const tx = db.transaction(TX_STORE_NAME, 'readwrite');
+        tx.objectStore(TX_STORE_NAME).delete(clientTxId);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch {
+        resolve();
+      }
+    });
+    db.close();
+  } else {
+    const map = readTxFallbackMap();
+    if (map[clientTxId]) {
+      delete map[clientTxId];
+      writeTxFallbackMap(map);
+    }
+  }
+  emitTxEvent();
+}
+
+export async function clearSyncedOfflineTransactionRecords(): Promise<void> {
+  const synced = await listOfflineTransactionRecords({ statuses: ['SYNCED'] });
+  for (const item of synced) {
+    await deleteOfflineTransactionRecord(item.clientTxId);
+  }
+}
+
+export function subscribeOfflineTransactions(callback: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  window.addEventListener(TX_EVENT, callback);
+  return () => window.removeEventListener(TX_EVENT, callback);
+}
+
+export function createIndexedDbOfflineTxRepository(): OfflineTxRepository {
+  return {
+    listByStatuses: (statuses) => listOfflineTransactionRecords({ statuses }),
+    put: (record) => saveOfflineTransactionRecord(record),
+    delete: (clientTxId) => deleteOfflineTransactionRecord(clientTxId),
+  };
 }
 
 /**

@@ -29,8 +29,9 @@ export function VerticalOperationsPage() {
       evaluateWhatsappSendingPolicy({
         businessWhatsappNumber: tenant.settings?.businessWhatsappNumber,
         hasFonnte: hasAddOn('ADDON_WA_FONNTE'),
+        preferredChannel: tenant.settings?.whatsappChannelMode,
       }),
-    [tenant.settings?.businessWhatsappNumber, hasAddOn]
+    [tenant.settings?.businessWhatsappNumber, tenant.settings?.whatsappChannelMode, hasAddOn]
   );
 
   const canOpenSettings = canAccessRouteWithStaffPermissions('/settings/custom-fields', session);

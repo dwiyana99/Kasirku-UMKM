@@ -14,6 +14,7 @@ const KitchenPage = lazy(() => import('./pages/KitchenPage').then((m) => ({ defa
 const QrOrderPage = lazy(() => import('./pages/QrOrderPage').then((m) => ({ default: m.QrOrderPage })));
 const AccountingPage = lazy(() => import('./pages/AccountingPage').then((m) => ({ default: m.AccountingPage })));
 const TaxPage = lazy(() => import('./pages/TaxPage').then((m) => ({ default: m.TaxPage })));
+const TaxCompliancePage = lazy(() => import('./pages/TaxCompliancePage').then((m) => ({ default: m.TaxCompliancePage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 const LoginPage = lazy(() => import('./pages/LoginPage').then((m) => ({ default: m.LoginPage })));
 const MasterConsolePage = lazy(() => import('./pages/MasterConsolePage').then((m) => ({ default: m.MasterConsolePage })));
@@ -232,6 +233,9 @@ function AppRouter() {
       return <ExpensesPage />;
     case '/accounting':
       return <AccountingPage />;
+    case '/kepatuhan-pajak':
+    case '/tax/compliance':
+      return <TaxCompliancePage />;
     case '/tax':
       return <TaxPage />;
     case '/ai-assistant':

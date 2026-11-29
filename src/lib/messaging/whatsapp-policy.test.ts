@@ -4,6 +4,7 @@ import {
   buildCustomerReceiptWaMessage,
   buildOwnerRecapWaUrl,
   evaluateWhatsappSendingPolicy,
+  formatMasterRelayMessage,
   formatPaymentMethodIndonesian,
   isCashierKioskFocusSession,
 } from './whatsapp-policy';
@@ -43,6 +44,7 @@ describe('WhatsApp Sending Policy & Cashier Kiosk Focus Engine', () => {
     assert.equal(directState.canSendCustomerMessage, true);
     assert.equal(directState.needsOwnerWaReminder, false);
     assert.equal(directState.channel, 'WA_ME_DIRECT');
+    assert.equal(directState.effectiveMode, 'WA_ME_DIRECT');
   });
 
   it('activates FONNTE mode when owner WA is set and Fonnte add-on is active', () => {
@@ -51,8 +53,70 @@ describe('WhatsApp Sending Policy & Cashier Kiosk Focus Engine', () => {
       hasFonnte: true,
     });
     assert.equal(fonnteState.channel, 'FONNTE');
+    assert.equal(fonnteState.effectiveMode, 'FONNTE_MASTER');
     assert.equal(fonnteState.canShowSendButtons, true);
     assert.equal(fonnteState.needsOwnerWaReminder, false);
+  });
+
+  it('respects explicit user channel choice (WA_ME_DIRECT, FONNTE_MASTER, FONNTE_OWN) and enforces Add-On gating', () => {
+    // User owns Add-On but explicitly prefers free wa.me direct
+    const forcedWaMe = evaluateWhatsappSendingPolicy({
+      businessWhatsappNumber: '081234567890',
+      hasFonnte: true,
+      preferredChannel: 'WA_ME_DIRECT',
+    });
+    assert.equal(forcedWaMe.channel, 'WA_ME_DIRECT');
+    assert.equal(forcedWaMe.effectiveMode, 'WA_ME_DIRECT');
+    assert.equal(forcedWaMe.addOnRequiredForPreferred, false);
+
+    // User selects FONNTE_MASTER without Add-On -> falls back to WA_ME_DIRECT with addOnRequiredForPreferred=true
+    const lockedMaster = evaluateWhatsappSendingPolicy({
+      businessWhatsappNumber: '081234567890',
+      hasFonnte: false,
+      preferredChannel: 'FONNTE_MASTER',
+    });
+    assert.equal(lockedMaster.channel, 'WA_ME_DIRECT');
+    assert.equal(lockedMaster.effectiveMode, 'WA_ME_DIRECT');
+    assert.equal(lockedMaster.addOnRequiredForPreferred, true);
+
+    // User selects FONNTE_OWN with Add-On but missing token
+    const ownMissing = evaluateWhatsappSendingPolicy({
+      businessWhatsappNumber: '081234567890',
+      hasFonnte: true,
+      preferredChannel: 'FONNTE_OWN',
+      hasOwnFonnteToken: false,
+    });
+    assert.equal(ownMissing.channel, 'FONNTE');
+    assert.equal(ownMissing.effectiveMode, 'FONNTE_OWN');
+    assert.equal(ownMissing.ownTokenMissing, true);
+
+    // User selects FONNTE_MASTER with Add-On while Master Admin disabled shared relay
+    const masterDisabled = evaluateWhatsappSendingPolicy({
+      businessWhatsappNumber: '081234567890',
+      hasFonnte: true,
+      preferredChannel: 'FONNTE_MASTER',
+      masterRelayEnabled: false,
+    });
+    assert.equal(masterDisabled.effectiveMode, 'FONNTE_MASTER');
+    assert.equal(masterDisabled.masterRelayUnavailable, true);
+  });
+
+  it('appends tenant attribution footer once for Master Admin shared WA relay messages', () => {
+    const attributed = formatMasterRelayMessage({
+      message: 'Struk Belanja Rp50.000',
+      tenantName: 'Warung Berkah',
+      senderFooter: 'via KasirAkun UMKM',
+    });
+    assert.ok(attributed.includes('Struk Belanja Rp50.000'));
+    assert.ok(attributed.includes('_Warung Berkah (via KasirAkun UMKM)_'));
+
+    // Calling again does not duplicate footer
+    const onceOnly = formatMasterRelayMessage({
+      message: attributed,
+      tenantName: 'Warung Berkah',
+      senderFooter: 'via KasirAkun UMKM',
+    });
+    assert.equal(onceOnly, attributed);
   });
 
   it('builds owner recap wa.me URL only when owner WA is configured', () => {

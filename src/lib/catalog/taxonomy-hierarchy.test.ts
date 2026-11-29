@@ -7,6 +7,8 @@ import {
   getSizesForSelection,
   getUnitsForSelection,
   buildSuggestedProductName,
+  resolveAutoFilledProductName,
+  shouldKeepNameAutoSyncAfterManualEdit,
 } from './taxonomy-presets';
 import type { Category } from '../../types/domain';
 
@@ -64,4 +66,56 @@ test('Bahan Pokok -> Minyak Goreng cascades to Bimoli and liter/ml sizes', () =>
   assert.ok(sizes.some((s) => s.label === '2 liter'));
   const units = getUnitsForSelection(taxonomy, 'cat-pokok', minyak.id);
   assert.equal(units[0].name, 'pouch');
+});
+
+test('Auto-fill product naming updates live with taxonomy selections and strictly protects manual renames', () => {
+  // 1. Live progression as user selects Jenis -> Merek -> Ukuran
+  const step1 = resolveAutoFilledProductName({
+    currentName: '',
+    autoSynced: true,
+    productType: 'Minyak Goreng',
+  });
+  assert.equal(step1.nextName, 'Minyak Goreng');
+  assert.equal(step1.wasAutoUpdated, true);
+
+  const step2 = resolveAutoFilledProductName({
+    currentName: step1.nextName,
+    autoSynced: true,
+    productType: 'Minyak Goreng',
+    brand: 'Bimoli',
+    sizeLabel: '2 liter',
+  });
+  assert.equal(step2.nextName, 'Minyak Goreng Bimoli 2 liter');
+  assert.equal(step2.wasAutoUpdated, true);
+
+  // 2. Manual rename detaches auto-sync so subsequent dropdown changes NEVER clobber user's name
+  const keepAfterCustomEdit = shouldKeepNameAutoSyncAfterManualEdit(
+    'Minyak Goreng Bimoli 2 liter Pouch Hemat',
+    step2.suggestedName
+  );
+  assert.equal(keepAfterCustomEdit, false);
+
+  const afterDropdownChange = resolveAutoFilledProductName({
+    currentName: 'Minyak Goreng Bimoli 2 liter Pouch Hemat',
+    autoSynced: keepAfterCustomEdit,
+    productType: 'Minyak Goreng',
+    brand: 'Tropical',
+    sizeLabel: '1 liter',
+  });
+  assert.equal(afterDropdownChange.nextName, 'Minyak Goreng Bimoli 2 liter Pouch Hemat');
+  assert.equal(afterDropdownChange.suggestedName, 'Minyak Goreng Tropical 1 liter');
+  assert.equal(afterDropdownChange.wasAutoUpdated, false);
+
+  // 3. Clearing name input re-enables auto-sync
+  assert.equal(shouldKeepNameAutoSyncAfterManualEdit('', step2.suggestedName), true);
+
+  // 4. Deduplicates repeated tokens (e.g. size already embedded inside productType) and skips Tanpa Merek
+  assert.equal(
+    buildSuggestedProductName({
+      productType: 'Beras 5kg',
+      brand: 'Tanpa Merek',
+      sizeLabel: '5 kg',
+    }),
+    'Beras 5kg'
+  );
 });

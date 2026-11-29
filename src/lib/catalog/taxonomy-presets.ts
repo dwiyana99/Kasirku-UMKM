@@ -1140,8 +1140,78 @@ export function buildSuggestedProductName(parts: {
   brand?: string;
   sizeLabel?: string;
 }): string {
-  const tokens = [parts.productType, parts.brand, parts.sizeLabel]
+  const rawTokens = [parts.productType, parts.brand, parts.sizeLabel]
     .map((v) => (v ?? '').trim())
-    .filter((v) => v.length > 0 && v.toLowerCase() !== 'tanpa merek / curah');
-  return tokens.join(' ');
+    .filter((v) => {
+      if (!v) return false;
+      const lower = v.toLowerCase();
+      return lower !== 'tanpa merek / curah' && lower !== 'tanpa merek';
+    });
+
+  const result: string[] = [];
+  for (const token of rawTokens) {
+    const normalized = token.toLowerCase().replace(/\s+/g, '');
+    const alreadyCovered = result.some((prev) =>
+      prev.toLowerCase().replace(/\s+/g, '').includes(normalized)
+    );
+    if (!alreadyCovered) {
+      result.push(token);
+    }
+  }
+  return result.join(' ');
+}
+
+/**
+ * Resolves live product name whenever cascading taxonomy selectors (Jenis, Merek, Ukuran) change.
+ * - While `autoSynced === true`, product name updates automatically from taxonomy choices.
+ * - Once the user edits the name manually (`autoSynced === false`), dropdown changes never
+ *   overwrite their custom rename unless they explicitly re-sync or clear the name field.
+ */
+export function resolveAutoFilledProductName(params: {
+  currentName: string;
+  autoSynced: boolean;
+  productType?: string;
+  brand?: string;
+  sizeLabel?: string;
+}): {
+  nextName: string;
+  suggestedName: string;
+  wasAutoUpdated: boolean;
+} {
+  const suggestedName = buildSuggestedProductName({
+    productType: params.productType,
+    brand: params.brand,
+    sizeLabel: params.sizeLabel,
+  });
+
+  if (!params.autoSynced) {
+    return {
+      nextName: params.currentName,
+      suggestedName,
+      wasAutoUpdated: false,
+    };
+  }
+
+  return {
+    nextName: suggestedName,
+    suggestedName,
+    wasAutoUpdated: suggestedName !== params.currentName,
+  };
+}
+
+/**
+ * Determines whether manual typing in the product name input should preserve or detach auto-sync.
+ * - Clearing the input completely re-enables auto-sync for subsequent dropdown selections.
+ * - Typing a custom name detaches auto-sync so later dropdown tweaks never clobber the rename.
+ */
+export function shouldKeepNameAutoSyncAfterManualEdit(
+  manualInput: string,
+  currentSuggestedName: string
+): boolean {
+  const trimmed = manualInput.trim();
+  if (trimmed.length === 0) return true;
+  if (currentSuggestedName.trim().length > 0 && trimmed === currentSuggestedName.trim()) {
+    return true;
+  }
+  return false;
 }

@@ -60,6 +60,13 @@ import { mountUploadRoutes } from './src/server/upload-routes.ts';
 import { mountMasterAccountsRoutes } from './src/server/master-accounts-routes.ts';
 import { createSubdomainRewriteMiddleware } from './src/middleware.ts';
 import {
+  decryptLocalVaultSecret,
+  encryptLocalVaultSecret,
+  maskSecretKey,
+} from './src/lib/payments/crypto.ts';
+import { formatMasterRelayMessage } from './src/lib/messaging/whatsapp-policy.ts';
+import { mergeOfflineTransactionsIdempotently } from './src/lib/offline/offline-sync-engine.ts';
+import {
   buildTrustedOrigins,
   extractRequestOrigin,
   getAuthConfigurationStatus,
@@ -202,6 +209,40 @@ if (demoWarungRecord && demoWarungRecord.scope === 'DEMO') {
     );
     tenantDb.saveWorkspace('DEMO', demoWarungRecord.ownerAccountId, demoWarungRecord.workspace);
   }
+
+  // Additive backfill: ensure Warung Sembako demo products expose Multi-Satuan (dus/pcs)
+  const freshWarungSeed = seededWorkspaces.find((w) => w.tenant.id === 'tenant-warung-berkah');
+  const existingMie = demoWarungRecord.workspace.products.find((p) => p.id === 'prod-w-mie');
+  if (freshWarungSeed && existingMie && !existingMie.secondaryUnit) {
+    const seedProductById = new Map(freshWarungSeed.products.map((p) => [p.id, p]));
+    demoWarungRecord.workspace.products = demoWarungRecord.workspace.products.map((prod) => {
+      const seedProd = seedProductById.get(prod.id);
+      if (!seedProd || !seedProd.secondaryUnit) return prod;
+      if (prod.id === 'prod-w-mie' && prod.unit === 'dus') {
+        return {
+          ...prod,
+          name: seedProd.name,
+          sizeLabel: seedProd.sizeLabel,
+          description: seedProd.description,
+          unit: seedProd.unit,
+          secondaryUnit: seedProd.secondaryUnit,
+          secondaryUnitRatio: seedProd.secondaryUnitRatio,
+          secondaryUnitSellingPrice: seedProd.secondaryUnitSellingPrice,
+          sellingPrice: seedProd.sellingPrice,
+          costPriceAvg: seedProd.costPriceAvg,
+          stockQty: seedProd.stockQty,
+          minStockAlert: seedProd.minStockAlert,
+        };
+      }
+      return {
+        ...prod,
+        secondaryUnit: seedProd.secondaryUnit,
+        secondaryUnitRatio: seedProd.secondaryUnitRatio,
+        secondaryUnitSellingPrice: seedProd.secondaryUnitSellingPrice,
+      };
+    });
+    tenantDb.saveWorkspace('DEMO', demoWarungRecord.ownerAccountId, demoWarungRecord.workspace);
+  }
 }
 
 const DATA_ROOT = resolveDefaultDataRoot();
@@ -209,6 +250,7 @@ const DEMO_CONFIG_PATH = path.join(DATA_ROOT, '_demo_config.json');
 const DEMO_REQUESTS_PATH = path.join(DATA_ROOT, '_demo_requests.json');
 const AI_USAGE_PATH = path.join(DATA_ROOT, '_ai_usage.json');
 const INFRA_CONFIG_PATH = path.join(DATA_ROOT, '_infra_config.json');
+const FONNTE_GATEWAY_PATH = path.join(DATA_ROOT, '_fonnte_gateway.json');
 
 function loadJsonFile<T>(filePath: string, fallback: T): T {
   try {
@@ -2838,7 +2880,318 @@ export async function createExpressApp(
 
   // =========================================================================
   // 7. WHATSAPP GATEWAY ADD-ON (FONNTE — Rp66.000/bulan)
+  //    Supports 3 modes per tenant:
+  //    - WA_ME_DIRECT (Gratis via wa.me, tanpa Add-On)
+  //    - FONNTE_MASTER (Numpang WA Fonnte Master Admin — wajib ADDON_WA_FONNTE + izin Master)
+  //    - FONNTE_OWN (WA Fonnte langganan sendiri — wajib ADDON_WA_FONNTE + token pribadi terenkripsi)
   // =========================================================================
+  interface StoredFonnteGatewayVault {
+    masterEncryptedToken: string;
+    allowTenantMasterRelay: boolean;
+    dailyQuotaPerTenant: number;
+    masterSenderFooter: string;
+    updatedAt: string;
+    tenantConfigs: Record<
+      string,
+      {
+        channelMode: 'WA_ME_DIRECT' | 'FONNTE_MASTER' | 'FONNTE_OWN';
+        ownEncryptedToken: string;
+        ownSenderLabel: string;
+        updatedAt: string;
+      }
+    >;
+    dailyRelayUsage: Record<string, Record<string, number>>; // YYYY-MM-DD -> tenantId -> count
+  }
+
+  const DEFAULT_FONNTE_VAULT: StoredFonnteGatewayVault = {
+    masterEncryptedToken: '',
+    allowTenantMasterRelay: true,
+    dailyQuotaPerTenant: 100,
+    masterSenderFooter: 'via KasirAkun UMKM',
+    updatedAt: new Date().toISOString(),
+    tenantConfigs: {},
+    dailyRelayUsage: {},
+  };
+
+  let fonnteVault: StoredFonnteGatewayVault = {
+    ...DEFAULT_FONNTE_VAULT,
+    ...loadJsonFile<Partial<StoredFonnteGatewayVault>>(FONNTE_GATEWAY_PATH, DEFAULT_FONNTE_VAULT),
+  };
+
+  const getTodayDateKey = () => new Date().toISOString().slice(0, 10);
+
+  const safeDecryptVaultToken = (enc: string | undefined): string => {
+    if (!enc) return '';
+    try {
+      return decryptLocalVaultSecret(enc).plaintext.trim();
+    } catch {
+      return '';
+    }
+  };
+
+  const resolveMasterFonnteToken = (): { token: string; source: 'ENV' | 'VAULT' | 'NONE' } => {
+    const vaultPlain = safeDecryptVaultToken(fonnteVault.masterEncryptedToken);
+    if (vaultPlain && vaultPlain !== 'YOUR_FONNTE_DEVICE_TOKEN') {
+      return { token: vaultPlain, source: 'VAULT' };
+    }
+    const envPlain = (process.env.FONNTE_TOKEN || '').trim();
+    if (envPlain && envPlain !== 'YOUR_FONNTE_DEVICE_TOKEN') {
+      return { token: envPlain, source: 'ENV' };
+    }
+    return { token: '', source: 'NONE' };
+  };
+
+  const buildMasterFonntePublicConfig = () => {
+    const resolved = resolveMasterFonnteToken();
+    const todayKey = getTodayDateKey();
+    const todayUsageByTenant = fonnteVault.dailyRelayUsage[todayKey] ?? {};
+    const totalRelayedToday = Object.values(todayUsageByTenant).reduce((acc, n) => acc + n, 0);
+    return {
+      masterTokenConfigured: Boolean(resolved.token),
+      masterTokenSource: resolved.source,
+      masterMaskedToken: resolved.token ? maskSecretKey(resolved.token) : null,
+      allowTenantMasterRelay: fonnteVault.allowTenantMasterRelay,
+      dailyQuotaPerTenant: fonnteVault.dailyQuotaPerTenant,
+      masterSenderFooter: fonnteVault.masterSenderFooter || 'via KasirAkun UMKM',
+      updatedAt: fonnteVault.updatedAt,
+      todayUsageByTenant,
+      totalRelayedToday,
+    };
+  };
+
+  // Master Admin: Get & Save Global Fonnte Gateway + Shared Relay Policy
+  app.get('/api/master/fonnte-config', (req, res) => {
+    const session = extractSessionFromRequest(req);
+    if (!session || session.role !== 'MASTER_ADMIN') {
+      return res.status(403).json({
+        ok: false,
+        error: 'Hanya Master Admin yang dapat mengakses konfigurasi WA Fonnte Master.',
+      });
+    }
+    return res.status(200).json({
+      ok: true,
+      config: buildMasterFonntePublicConfig(),
+    });
+  });
+
+  const masterFonnteConfigSchema = z.object({
+    allowTenantMasterRelay: z.boolean().optional(),
+    dailyQuotaPerTenant: z.number().int().min(5).max(5000).optional(),
+    masterSenderFooter: z.string().trim().min(2).max(80).optional(),
+    newMasterToken: z.string().trim().max(256).optional(),
+    clearMasterToken: z.boolean().optional(),
+  });
+
+  app.post('/api/master/fonnte-config', (req, res) => {
+    const session = extractSessionFromRequest(req);
+    if (!session || session.role !== 'MASTER_ADMIN') {
+      return res.status(403).json({
+        ok: false,
+        error: 'Hanya Master Admin yang dapat mengubah konfigurasi WA Fonnte Master.',
+      });
+    }
+    const parsed = masterFonnteConfigSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Parameter konfigurasi Fonnte Master tidak valid.',
+        details: parsed.error.flatten().fieldErrors,
+      });
+    }
+    const data = parsed.data;
+    if (typeof data.allowTenantMasterRelay === 'boolean') {
+      fonnteVault.allowTenantMasterRelay = data.allowTenantMasterRelay;
+    }
+    if (typeof data.dailyQuotaPerTenant === 'number') {
+      fonnteVault.dailyQuotaPerTenant = data.dailyQuotaPerTenant;
+    }
+    if (typeof data.masterSenderFooter === 'string') {
+      fonnteVault.masterSenderFooter = data.masterSenderFooter;
+    }
+    if (data.clearMasterToken) {
+      fonnteVault.masterEncryptedToken = '';
+    } else if (data.newMasterToken && data.newMasterToken.length >= 6) {
+      fonnteVault.masterEncryptedToken = encryptLocalVaultSecret(data.newMasterToken);
+    }
+    fonnteVault.updatedAt = new Date().toISOString();
+    saveJsonFile(FONNTE_GATEWAY_PATH, fonnteVault);
+
+    return res.status(200).json({
+      ok: true,
+      config: buildMasterFonntePublicConfig(),
+    });
+  });
+
+  // Tenant: Get & Save Channel Preference (wa.me vs Master Relay vs Own Fonnte Token)
+  app.get('/api/tenant/fonnte-config', (req, res) => {
+    const session = extractSessionFromRequest(req);
+    if (!session) {
+      return res.status(401).json({ ok: false, error: 'Autentikasi diperlukan.' });
+    }
+    const tenantId = String(req.query.tenantId || '').trim();
+    if (!tenantId) {
+      return res.status(400).json({ ok: false, error: 'Parameter tenantId wajib diisi.' });
+    }
+    const record = tenantDb.findWorkspaceByTenantId(tenantId);
+    if (!record) {
+      return res.status(404).json({ ok: false, error: 'Workspace usaha tidak ditemukan.' });
+    }
+    if (!assertTenantAccess(session, tenantId, record.scope)) {
+      return res.status(403).json({ ok: false, error: 'Akses ditolak untuk usaha ini.' });
+    }
+
+    const hasAddOn =
+      session.role === 'MASTER_ADMIN' ||
+      tenantHasAddOn(record.workspace.tenant, 'ADDON_WA_FONNTE');
+    const tenantVault = fonnteVault.tenantConfigs[tenantId];
+    const ownPlain = safeDecryptVaultToken(tenantVault?.ownEncryptedToken);
+    const resolvedMaster = resolveMasterFonnteToken();
+    const todayKey = getTodayDateKey();
+    const usedToday = fonnteVault.dailyRelayUsage[todayKey]?.[tenantId] ?? 0;
+
+    const rawMode =
+      tenantVault?.channelMode ??
+      record.workspace.tenant.settings?.whatsappChannelMode ??
+      (hasAddOn ? 'FONNTE_MASTER' : 'WA_ME_DIRECT');
+    const channelMode = !hasAddOn && rawMode !== 'WA_ME_DIRECT' ? 'WA_ME_DIRECT' : rawMode;
+
+    return res.status(200).json({
+      ok: true,
+      config: {
+        tenantId,
+        channelMode,
+        hasAddOn,
+        hasOwnToken: Boolean(ownPlain),
+        ownMaskedToken: ownPlain ? maskSecretKey(ownPlain) : null,
+        ownSenderLabel: tenantVault?.ownSenderLabel || record.workspace.tenant.name,
+        masterRelayAllowed: fonnteVault.allowTenantMasterRelay,
+        masterTokenConfigured: Boolean(resolvedMaster.token),
+        masterDailyQuota: fonnteVault.dailyQuotaPerTenant,
+        masterUsedToday: usedToday,
+        masterSenderFooter: fonnteVault.masterSenderFooter || 'via KasirAkun UMKM',
+      },
+    });
+  });
+
+  const tenantFonnteConfigSchema = z.object({
+    tenantId: z.string().min(1),
+    channelMode: z.enum(['WA_ME_DIRECT', 'FONNTE_MASTER', 'FONNTE_OWN']),
+    newOwnToken: z.string().trim().max(256).optional(),
+    clearOwnToken: z.boolean().optional(),
+    ownSenderLabel: z.string().trim().max(80).optional(),
+    demoAddOnActivated: z.boolean().optional(),
+  });
+
+  app.post('/api/tenant/fonnte-config', async (req, res) => {
+    const session = extractSessionFromRequest(req);
+    if (!session) {
+      return res.status(401).json({ ok: false, error: 'Autentikasi diperlukan.' });
+    }
+    const parsed = tenantFonnteConfigSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Konfigurasi saluran WhatsApp tidak valid.',
+        details: parsed.error.flatten().fieldErrors,
+      });
+    }
+    const { tenantId, channelMode, newOwnToken, clearOwnToken, ownSenderLabel, demoAddOnActivated } =
+      parsed.data;
+    const record = tenantDb.findWorkspaceByTenantId(tenantId);
+    if (!record) {
+      return res.status(404).json({ ok: false, error: 'Workspace usaha tidak ditemukan.' });
+    }
+    if (!assertTenantAccess(session, tenantId, record.scope)) {
+      return res.status(403).json({ ok: false, error: 'Akses ditolak untuk usaha ini.' });
+    }
+    if (session.role === 'STAFF') {
+      return res.status(403).json({
+        ok: false,
+        error: 'Hanya pemilik usaha atau Master Admin yang dapat mengubah saluran WA Gateway.',
+      });
+    }
+
+    const demoOverride = record.scope === 'DEMO' && demoAddOnActivated === true;
+    const hasAddOn =
+      session.role === 'MASTER_ADMIN' ||
+      demoOverride ||
+      tenantHasAddOn(record.workspace.tenant, 'ADDON_WA_FONNTE');
+
+    if (channelMode !== 'WA_ME_DIRECT' && !hasAddOn) {
+      return res.status(403).json({
+        ok: false,
+        error:
+          'Untuk memakai WA Fonnte Master maupun WA Fonnte langganan sendiri, aktifkan Add-On WA Fonnte (Rp66.000/bulan) terlebih dahulu.',
+        requiredAddOn: 'ADDON_WA_FONNTE',
+      });
+    }
+
+    if (channelMode === 'FONNTE_MASTER' && !fonnteVault.allowTenantMasterRelay) {
+      return res.status(403).json({
+        ok: false,
+        error:
+          'Master Admin sedang menonaktifkan fitur numpang WA Fonnte Master. Gunakan WA Fonnte langganan sendiri atau wa.me.',
+      });
+    }
+
+    const existing = fonnteVault.tenantConfigs[tenantId] ?? {
+      channelMode: 'WA_ME_DIRECT' as const,
+      ownEncryptedToken: '',
+      ownSenderLabel: record.workspace.tenant.name,
+      updatedAt: new Date().toISOString(),
+    };
+
+    let nextOwnEncrypted = existing.ownEncryptedToken;
+    if (clearOwnToken) {
+      nextOwnEncrypted = '';
+    } else if (newOwnToken && newOwnToken.length >= 6) {
+      nextOwnEncrypted = encryptLocalVaultSecret(newOwnToken);
+    }
+
+    fonnteVault.tenantConfigs[tenantId] = {
+      channelMode,
+      ownEncryptedToken: nextOwnEncrypted,
+      ownSenderLabel: ownSenderLabel?.trim() || existing.ownSenderLabel || record.workspace.tenant.name,
+      updatedAt: new Date().toISOString(),
+    };
+    saveJsonFile(FONNTE_GATEWAY_PATH, fonnteVault);
+
+    // Sync non-secret channel preference into tenant settings (token NEVER enters workspace JSON)
+    const updatedWs = {
+      ...record.workspace,
+      tenant: {
+        ...record.workspace.tenant,
+        settings: {
+          ...record.workspace.tenant.settings,
+          whatsappChannelMode: channelMode,
+        },
+      },
+    };
+    tenantDb.saveWorkspace(record.scope, record.ownerAccountId, updatedWs);
+
+    const ownPlain = safeDecryptVaultToken(nextOwnEncrypted);
+    const resolvedMaster = resolveMasterFonnteToken();
+    const todayKey = getTodayDateKey();
+    const usedToday = fonnteVault.dailyRelayUsage[todayKey]?.[tenantId] ?? 0;
+
+    return res.status(200).json({
+      ok: true,
+      config: {
+        tenantId,
+        channelMode,
+        hasAddOn,
+        hasOwnToken: Boolean(ownPlain),
+        ownMaskedToken: ownPlain ? maskSecretKey(ownPlain) : null,
+        ownSenderLabel: fonnteVault.tenantConfigs[tenantId].ownSenderLabel,
+        masterRelayAllowed: fonnteVault.allowTenantMasterRelay,
+        masterTokenConfigured: Boolean(resolvedMaster.token),
+        masterDailyQuota: fonnteVault.dailyQuotaPerTenant,
+        masterUsedToday: usedToday,
+        masterSenderFooter: fonnteVault.masterSenderFooter || 'via KasirAkun UMKM',
+      },
+    });
+  });
+
   const fonnteSendSchema = z.object({
     tenantId: z.string().min(1),
     targetPhone: z.string().min(8).max(24),
@@ -2846,6 +3199,7 @@ export async function createExpressApp(
     documentType: z.string().max(40).optional(),
     documentRef: z.string().max(120).optional(),
     referenceNo: z.string().max(120).optional(),
+    preferredGateway: z.enum(['FONNTE_MASTER', 'FONNTE_OWN']).optional(),
     demoAddOnActivated: z.boolean().optional(),
   });
 
@@ -2863,7 +3217,15 @@ export async function createExpressApp(
       });
     }
 
-    const { tenantId, targetPhone, message, documentRef, referenceNo, demoAddOnActivated } = parsed.data;
+    const {
+      tenantId,
+      targetPhone,
+      message,
+      documentRef,
+      referenceNo,
+      preferredGateway,
+      demoAddOnActivated,
+    } = parsed.data;
     const effectiveRef = referenceNo ?? documentRef ?? null;
     const record = tenantDb.findWorkspaceByTenantId(tenantId);
     if (!record) {
@@ -2873,8 +3235,7 @@ export async function createExpressApp(
       return res.status(403).json({ ok: false, error: 'Akses ditolak untuk usaha ini.' });
     }
 
-    // Strict Add-On Gate: requires ADDON_WA_FONNTE (Rp66.000/bln).
-    // For DEMO workspaces, also allow immediate dispatch right after user activates demo add-on before async sync completes.
+    // Strict Add-On Gate: requires ADDON_WA_FONNTE (Rp66.000/bln) for BOTH Master Relay & Own Fonnte.
     const demoOverride = record.scope === 'DEMO' && demoAddOnActivated === true;
     if (
       session.role !== 'MASTER_ADMIN' &&
@@ -2883,10 +3244,20 @@ export async function createExpressApp(
     ) {
       return res.status(403).json({
         ok: false,
-        error: 'Fitur kirim struk/pesanan via WhatsApp memerlukan Add-On WhatsApp Fonnte (Rp66.000/bulan).',
+        error:
+          'Fitur kirim rincian transaksi via WA Fonnte (baik numpang Master Admin maupun Fonnte sendiri) memerlukan Add-On WA Fonnte (Rp66.000/bulan).',
         requiredAddOn: 'ADDON_WA_FONNTE',
       });
     }
+
+    const tenantVault = fonnteVault.tenantConfigs[tenantId];
+    const configuredMode =
+      preferredGateway ??
+      (tenantVault?.channelMode === 'FONNTE_OWN'
+        ? 'FONNTE_OWN'
+        : record.workspace.tenant.settings?.whatsappChannelMode === 'FONNTE_OWN'
+        ? 'FONNTE_OWN'
+        : 'FONNTE_MASTER');
 
     const digits = targetPhone.replace(/\D+/g, '');
     const normalizedPhone = digits.startsWith('0')
@@ -2895,20 +3266,56 @@ export async function createExpressApp(
       ? digits
       : `62${digits}`;
 
-    const fonnteToken = (process.env.FONNTE_TOKEN || '').trim();
-    const hasLiveToken = Boolean(fonnteToken && fonnteToken !== 'YOUR_FONNTE_DEVICE_TOKEN');
+    let activeToken = '';
+    let outboundMessage = message.trim();
+    const todayKey = getTodayDateKey();
+
+    if (configuredMode === 'FONNTE_OWN') {
+      activeToken = safeDecryptVaultToken(tenantVault?.ownEncryptedToken);
+      if (!activeToken) {
+        return res.status(400).json({
+          ok: false,
+          error:
+            'Token WA Fonnte langganan sendiri belum diisi. Masukkan token device Fonnte Anda di Pengaturan Usaha -> Pembayaran & WhatsApp, atau beralih ke Numpang WA Fonnte Master.',
+        });
+      }
+    } else {
+      // FONNTE_MASTER (Shared Relay)
+      if (!fonnteVault.allowTenantMasterRelay && session.role !== 'MASTER_ADMIN') {
+        return res.status(403).json({
+          ok: false,
+          error:
+            'Layanan numpang WA Fonnte Master Admin sedang dinonaktifkan oleh Master Admin. Silakan gunakan token Fonnte sendiri atau wa.me.',
+        });
+      }
+      const usedToday = fonnteVault.dailyRelayUsage[todayKey]?.[tenantId] ?? 0;
+      if (usedToday >= fonnteVault.dailyQuotaPerTenant && session.role !== 'MASTER_ADMIN') {
+        return res.status(429).json({
+          ok: false,
+          error: `Batas kuota harian numpang WA Fonnte Master (${fonnteVault.dailyQuotaPerTenant} pesan/hari) telah tercapai. Gunakan WA Fonnte sendiri atau coba lagi besok.`,
+        });
+      }
+      activeToken = resolveMasterFonnteToken().token;
+      outboundMessage = formatMasterRelayMessage({
+        message: outboundMessage,
+        tenantName: record.workspace.tenant.name,
+        senderFooter: fonnteVault.masterSenderFooter,
+      });
+    }
+
+    const hasLiveToken = Boolean(activeToken && activeToken !== 'YOUR_FONNTE_DEVICE_TOKEN');
 
     if (hasLiveToken) {
       try {
         const form = new URLSearchParams();
         form.set('target', normalizedPhone);
-        form.set('message', message);
+        form.set('message', outboundMessage);
         form.set('countryCode', process.env.FONNTE_COUNTRY_CODE || '62');
 
         const apiResp = await fetch('https://api.fonnte.com/send', {
           method: 'POST',
           headers: {
-            Authorization: fonnteToken,
+            Authorization: activeToken,
             'Content-Type': 'application/x-www-form-urlencoded',
           },
           body: form.toString(),
@@ -2924,16 +3331,31 @@ export async function createExpressApp(
             error: apiJson.reason || 'Fonnte API menolak pengiriman pesan. Periksa status perangkat Fonnte.',
           });
         }
+
+        if (configuredMode === 'FONNTE_MASTER') {
+          if (!fonnteVault.dailyRelayUsage[todayKey]) {
+            fonnteVault.dailyRelayUsage[todayKey] = {};
+          }
+          fonnteVault.dailyRelayUsage[todayKey][tenantId] =
+            (fonnteVault.dailyRelayUsage[todayKey][tenantId] ?? 0) + 1;
+          saveJsonFile(FONNTE_GATEWAY_PATH, fonnteVault);
+        }
+
         const messageId = Array.isArray(apiJson.id) ? apiJson.id[0] : `FNT-${Date.now()}`;
         return res.status(200).json({
           ok: true,
           dispatched: true,
-          mode: 'FONNTE_LIVE',
+          mode: 'LIVE_FONNTE',
+          gatewayMode: configuredMode,
+          target: normalizedPhone,
           targetPhone: normalizedPhone,
           documentRef: effectiveRef,
           providerMessageId: messageId,
           messageId,
-          detail: 'Pesan berhasil dikirim langsung ke WhatsApp melalui Fonnte Gateway.',
+          detail:
+            configuredMode === 'FONNTE_MASTER'
+              ? 'Pesan terkirim langsung via WA Fonnte Master Admin (Shared Relay).'
+              : 'Pesan terkirim langsung via WA Fonnte langganan Anda sendiri.',
           sentAt: new Date().toISOString(),
         });
       } catch {
@@ -2944,20 +3366,133 @@ export async function createExpressApp(
       }
     }
 
-    // Preview/Staging safe response when FONNTE_TOKEN not yet configured in server environment
+    // Preview/Staging safe response when Master FONNTE_TOKEN not yet configured in server environment
+    if (configuredMode === 'FONNTE_MASTER') {
+      if (!fonnteVault.dailyRelayUsage[todayKey]) {
+        fonnteVault.dailyRelayUsage[todayKey] = {};
+      }
+      fonnteVault.dailyRelayUsage[todayKey][tenantId] =
+        (fonnteVault.dailyRelayUsage[todayKey][tenantId] ?? 0) + 1;
+      saveJsonFile(FONNTE_GATEWAY_PATH, fonnteVault);
+    }
+
     const simId = `FNT-SIM-${Date.now().toString(36).toUpperCase()}`;
     return res.status(200).json({
       ok: true,
       dispatched: true,
-      mode: 'FONNTE_READY_SANDBOX',
+      mode: 'SANDBOX_SIMULATED',
+      gatewayMode: configuredMode,
+      target: normalizedPhone,
       targetPhone: normalizedPhone,
       documentRef: effectiveRef,
       providerMessageId: simId,
       messageId: simId,
       sentAt: new Date().toISOString(),
-      detail: 'Add-On WA Fonnte aktif & payload tervalidasi. Isi FONNTE_TOKEN di environment server untuk pengiriman otomatis langsung ke perangkat WhatsApp.',
-      note: 'Add-On WA Fonnte aktif & payload tervalidasi. Isi FONNTE_TOKEN di environment server untuk pengiriman otomatis langsung ke perangkat WhatsApp.',
-      waFallbackUrl: `https://wa.me/${normalizedPhone}?text=${encodeURIComponent(message)}`,
+      detail:
+        'Mode Numpang WA Fonnte Master aktif & payload tervalidasi (Sandbox). Master Admin perlu mengisi Token Device Fonnte aktif di Konsol Master -> WA Fonnte Gateway agar pesan dikirim otomatis ke WhatsApp asli.',
+      note:
+        'Mode Numpang WA Fonnte Master aktif & payload tervalidasi (Sandbox).',
+      waFallbackUrl: `https://wa.me/${normalizedPhone}?text=${encodeURIComponent(outboundMessage)}`,
+    });
+  });
+
+  // =========================================================================
+  // 7b. PWA OFFLINE INDEXEDDB TRANSACTION IDEMPOTENT SYNC ENDPOINT
+  // =========================================================================
+  const offlineSyncSchema = z.object({
+    tenantId: z.string().min(1),
+    transactions: z
+      .array(
+        z.object({
+          clientTxId: z.string().min(3).max(160),
+          source: z.enum(['POS_CASHIER', 'QR_SELF_ORDER']).optional(),
+          order: z.object({
+            id: z.string().min(1),
+            tenantId: z.string().min(1),
+            orderNumber: z.string().min(1),
+            grandTotal: z.string().min(1),
+          }).passthrough(),
+          inventoryMovements: z.array(z.object({ id: z.string().min(1) }).passthrough()).default([]),
+          journalEntries: z.array(z.object({ id: z.string().min(1) }).passthrough()).default([]),
+        })
+      )
+      .min(1)
+      .max(100),
+  });
+
+  app.post('/api/pos/offline-sync', async (req, res) => {
+    const session = extractSessionFromRequest(req);
+    if (!session) {
+      return res.status(401).json({
+        ok: false,
+        error: 'Autentikasi diperlukan untuk menyinkronkan transaksi offline.',
+      });
+    }
+    const parsed = offlineSyncSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Payload sinkronisasi transaksi offline tidak valid.',
+        details: parsed.error.flatten().fieldErrors,
+      });
+    }
+
+    const { tenantId, transactions } = parsed.data;
+    const record = tenantDb.findWorkspaceByTenantId(tenantId);
+    if (!record) {
+      return res.status(404).json({ ok: false, error: 'Workspace usaha tidak ditemukan.' });
+    }
+    if (!assertTenantAccess(session, tenantId, record.scope)) {
+      return res.status(403).json({
+        ok: false,
+        error: 'Akses ditolak: Anda tidak dapat menyinkronkan transaksi untuk usaha lain.',
+      });
+    }
+
+    // Strict tenant isolation: ensure every queued order belongs to this tenantId
+    const validBatch: typeof transactions = [];
+    const failedItems: Array<{ clientTxId: string; error: string }> = [];
+    for (const item of transactions) {
+      if (item.order.tenantId !== tenantId) {
+        failedItems.push({
+          clientTxId: item.clientTxId,
+          error: 'tenantId transaksi tidak sesuai dengan workspace aktif.',
+        });
+      } else {
+        validBatch.push(item);
+      }
+    }
+
+    const merged = mergeOfflineTransactionsIdempotently({
+      existingOrders: record.workspace.orders,
+      existingMovements: record.workspace.inventoryMovements,
+      existingJournals: record.workspace.journalEntries,
+      incoming: validBatch.map((item) => ({
+        clientTxId: item.clientTxId,
+        order: item.order as unknown as typeof record.workspace.orders[number],
+        inventoryMovements: item.inventoryMovements as unknown as typeof record.workspace.inventoryMovements,
+        journalEntries: item.journalEntries as unknown as typeof record.workspace.journalEntries,
+      })),
+    });
+
+    if (merged.syncedIds.length > 0) {
+      const nextWorkspace = {
+        ...record.workspace,
+        orders: merged.mergedOrders,
+        inventoryMovements: merged.mergedMovements,
+        journalEntries: merged.mergedJournals,
+      };
+      const saved = tenantDb.saveWorkspace(record.scope, record.ownerAccountId, nextWorkspace);
+      const ownerCust = tenantDb.findCustomerById(record.ownerAccountId);
+      await syncTenantWorkspaceOnlyToPostgres(saved, ownerCust?.email || session.email);
+    }
+
+    return res.status(200).json({
+      ok: true,
+      syncedIds: merged.syncedIds,
+      duplicateIds: merged.duplicateIds,
+      failedItems,
+      syncedAt: new Date().toISOString(),
     });
   });
 

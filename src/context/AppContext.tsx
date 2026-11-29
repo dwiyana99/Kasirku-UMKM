@@ -61,6 +61,7 @@ import type {
   TenantRegionalTaxSettings,
   TenantWorkspaceData,
   VerticalOperationsState,
+  WhatsappChannelPreference,
   WithholdingTaxType,
 } from '../types/domain';
 import {
@@ -88,11 +89,18 @@ import {
   removeOfflineTransactionsForTenant,
 } from '../lib/offline/offline-queue';
 import {
+  createIndexedDbOfflineTxRepository,
   deletePendingWorkspaceSnapshot,
+  listOfflineTransactionRecords,
   listPendingWorkspaceSnapshots,
   mergeServerWorkspacesWithPendingSnapshots,
+  saveOfflineTransactionRecord,
   savePendingWorkspaceSnapshot,
 } from '../lib/offline/offline-store';
+import {
+  buildIndexedDbOfflineTransaction,
+  syncPendingOfflineTransactions,
+} from '../lib/offline/offline-sync-engine';
 import { calculateWithholdingTax } from '../lib/tax/indonesia-tax-engine';
 import {
   DEFAULT_INDONESIA_REGIONAL_TAXES,
@@ -622,6 +630,8 @@ interface AppContextValue {
   updateTenantRegionalAndWa: (patch: {
     regionalTax?: TenantRegionalTaxSettings;
     businessWhatsappNumber?: string;
+    whatsappChannelMode?: WhatsappChannelPreference;
+    manualMonthlyTurnoverAdjustments?: Record<string, string>;
   }) => void;
   updateVerticalOps: (
     updater: (prev: VerticalOperationsState) => VerticalOperationsState,
@@ -882,65 +892,195 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  // Replay all pending IndexedDB offline snapshots to server and only delete after verified 200 OK
-  const replayPendingOfflineSnapshots = useCallback(async () => {
-    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-    if (!session.token || session.role === 'GUEST') return;
-    const pending = await listPendingWorkspaceSnapshots();
-    if (pending.length === 0) return;
+  // Replay all pending IndexedDB offline transactions & workspace snapshots to server
+  // ONLY after probing /api/health to verify the connection is genuinely stable.
+  const replayPendingOfflineSnapshots = useCallback(
+    async (options?: { forceIgnoreBackoff?: boolean }) => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      if (!session.token || session.role === 'GUEST') return;
 
-    publishOfflineSyncStatus({
-      state: 'SYNCING',
-      pendingCount: pending.length,
-      syncedCount: 0,
-      lastError: null,
-    });
+      const pendingTxRecords = await listOfflineTransactionRecords({
+        statuses: ['PENDING', 'FAILED'],
+      });
+      const pendingSnapshots = await listPendingWorkspaceSnapshots();
+      if (pendingTxRecords.length === 0 && pendingSnapshots.length === 0) return;
 
-    let syncedCount = 0;
-    let lastError: string | null = null;
-
-    for (const snap of pending) {
-      const ok = await syncWorkspaceToServer(session.token, snap.workspace);
-      if (ok) {
-        syncedCount += 1;
-      } else {
-        lastError = `Sebagian data lokal (${snap.workspace.tenant.name}) belum tersinkron. Klik coba lagi.`;
-      }
-    }
-
-    const remaining = await listPendingWorkspaceSnapshots();
-    if (remaining.length === 0 && syncedCount > 0) {
+      const totalPending = Math.max(pendingTxRecords.length, pendingSnapshots.length);
       publishOfflineSyncStatus({
-        state: 'SYNCED',
-        pendingCount: 0,
-        syncedCount,
+        state: 'SYNCING',
+        pendingCount: totalPending,
+        syncedCount: 0,
         lastError: null,
       });
-      window.setTimeout(() => {
-        publishOfflineSyncStatus({ state: 'IDLE', syncedCount: 0, pendingCount: 0, lastError: null });
-      }, 6000);
-    } else if (remaining.length > 0) {
-      publishOfflineSyncStatus({
-        state: 'ERROR',
-        pendingCount: remaining.length,
-        syncedCount,
-        lastError: lastError || 'Gagal menyinkronkan data offline ke server.',
+
+      const token = session.token;
+      let txSyncedCount = 0;
+      let txLastError: string | null = null;
+
+      // 1. Drain per-transaction IndexedDB store idempotently via /api/pos/offline-sync
+      if (pendingTxRecords.length > 0) {
+        const repo = createIndexedDbOfflineTxRepository();
+        const txResult = await syncPendingOfflineTransactions({
+          repository: repo,
+          forceIgnoreBackoff: options?.forceIgnoreBackoff ?? false,
+          transport: {
+            checkServerStable: async () => {
+              try {
+                const healthRes = await fetch('/api/health', {
+                  method: 'GET',
+                  cache: 'no-store',
+                });
+                return healthRes.ok;
+              } catch {
+                return false;
+              }
+            },
+            pushBatch: async (tenantId, batch) => {
+              const res = await fetch('/api/pos/offline-sync', {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${token}`,
+                },
+                body: JSON.stringify({
+                  tenantId,
+                  transactions: batch.map((item) => ({
+                    clientTxId: item.clientTxId,
+                    source: item.source,
+                    order: item.order,
+                    inventoryMovements: item.inventoryMovements,
+                    journalEntries: item.journalEntries,
+                  })),
+                }),
+              });
+              const data = (await res.json().catch(() => ({}))) as {
+                ok?: boolean;
+                syncedIds?: string[];
+                duplicateIds?: string[];
+                failedItems?: Array<{ clientTxId: string; error: string }>;
+                error?: string;
+              };
+              if (!res.ok) {
+                return {
+                  ok: false,
+                  syncedIds: [],
+                  duplicateIds: [],
+                  error: data.error || `Server menolak sinkronisasi (HTTP ${res.status})`,
+                };
+              }
+              return {
+                ok: Boolean(data.ok),
+                syncedIds: data.syncedIds ?? [],
+                duplicateIds: data.duplicateIds ?? [],
+                failedItems: data.failedItems ?? [],
+                error: data.error,
+              };
+            },
+          },
+        });
+
+        txSyncedCount = txResult.syncedCount + txResult.duplicateCount;
+        txLastError = txResult.lastError;
+        if (!txResult.serverStable) {
+          publishOfflineSyncStatus({
+            state: 'ERROR',
+            pendingCount: totalPending,
+            syncedCount: 0,
+            lastError: txResult.lastError,
+          });
+          return;
+        }
+      }
+
+      // 2. Sync full workspace snapshots (stock quantities, settings, etc.)
+      let snapSyncedCount = 0;
+      let snapLastError: string | null = null;
+      for (const snap of pendingSnapshots) {
+        const ok = await syncWorkspaceToServer(token, snap.workspace);
+        if (ok) {
+          snapSyncedCount += 1;
+        } else {
+          snapLastError = `Sebagian data lokal (${snap.workspace.tenant.name}) belum tersinkron. Klik coba lagi.`;
+        }
+      }
+
+      const remainingTxs = await listOfflineTransactionRecords({
+        statuses: ['PENDING', 'FAILED'],
       });
-    } else {
-      publishOfflineSyncStatus({ state: 'IDLE', pendingCount: 0, syncedCount: 0, lastError: null });
-    }
-  }, [session.role, session.token, syncWorkspaceToServer]);
+      const remainingSnaps = await listPendingWorkspaceSnapshots();
+      const remainingCount = Math.max(remainingTxs.length, remainingSnaps.length);
+      const totalSynced = Math.max(txSyncedCount, snapSyncedCount);
+
+      if (remainingCount === 0 && totalSynced > 0) {
+        publishOfflineSyncStatus({
+          state: 'SYNCED',
+          pendingCount: 0,
+          syncedCount: totalSynced,
+          lastError: null,
+        });
+        window.setTimeout(() => {
+          publishOfflineSyncStatus({
+            state: 'IDLE',
+            syncedCount: 0,
+            pendingCount: 0,
+            lastError: null,
+          });
+        }, 6500);
+      } else if (remainingCount > 0) {
+        publishOfflineSyncStatus({
+          state: 'ERROR',
+          pendingCount: remainingCount,
+          syncedCount: totalSynced,
+          lastError:
+            txLastError || snapLastError || 'Gagal menyinkronkan data offline ke server.',
+        });
+      } else {
+        publishOfflineSyncStatus({
+          state: 'IDLE',
+          pendingCount: 0,
+          syncedCount: 0,
+          lastError: null,
+        });
+      }
+    },
+    [session.role, session.token, syncWorkspaceToServer]
+  );
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
-    const handleOnlineOrTrigger = () => {
-      void replayPendingOfflineSnapshots();
+    const handleAutoSync = () => {
+      void replayPendingOfflineSnapshots({ forceIgnoreBackoff: false });
     };
-    window.addEventListener('online', handleOnlineOrTrigger);
-    window.addEventListener('kasirakun-trigger-offline-sync', handleOnlineOrTrigger);
+    const handleManualSync = () => {
+      void replayPendingOfflineSnapshots({ forceIgnoreBackoff: true });
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible' && navigator.onLine) {
+        void replayPendingOfflineSnapshots({ forceIgnoreBackoff: false });
+      }
+    };
+
+    // Initial check when session mounts online (e.g., user refreshed after regaining internet)
+    if (navigator.onLine) {
+      void replayPendingOfflineSnapshots({ forceIgnoreBackoff: false });
+    }
+
+    window.addEventListener('online', handleAutoSync);
+    window.addEventListener('kasirakun-trigger-offline-sync', handleManualSync);
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    // Periodic stability retry every 15s when online with pending IndexedDB queue
+    const intervalId = window.setInterval(() => {
+      if (navigator.onLine) {
+        void replayPendingOfflineSnapshots({ forceIgnoreBackoff: false });
+      }
+    }, 15_000);
+
     return () => {
-      window.removeEventListener('online', handleOnlineOrTrigger);
-      window.removeEventListener('kasirakun-trigger-offline-sync', handleOnlineOrTrigger);
+      window.removeEventListener('online', handleAutoSync);
+      window.removeEventListener('kasirakun-trigger-offline-sync', handleManualSync);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.clearInterval(intervalId);
     };
   }, [replayPendingOfflineSnapshots]);
 
@@ -1871,6 +2011,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           summary: `${result.order.customerName} (${result.order.items.length} item)`,
           grandTotal: result.order.grandTotal,
         });
+        void saveOfflineTransactionRecord(
+          buildIndexedDbOfflineTransaction({
+            tenantId: ws.tenant.id,
+            source: 'POS_CASHIER',
+            order: result.order,
+            inventoryMovements: result.newInventoryMovements,
+            journalEntries: result.newJournalEntries,
+          })
+        );
       }
 
       return result.order;
@@ -1916,6 +2065,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           summary: `Meja ${params.tableNumber} · ${params.customerName}`,
           grandTotal: result.order.grandTotal,
         });
+        void saveOfflineTransactionRecord(
+          buildIndexedDbOfflineTransaction({
+            tenantId: ws.tenant.id,
+            source: 'QR_SELF_ORDER',
+            order: result.order,
+            inventoryMovements: [],
+            journalEntries: [],
+          })
+        );
       }
 
       return result.order;
@@ -5233,6 +5391,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               ? { businessWhatsappNumber: patch.businessWhatsappNumber.trim() }
               : {}),
             ...(patch.regionalTax !== undefined ? { regionalTax: patch.regionalTax } : {}),
+            ...(patch.whatsappChannelMode !== undefined
+              ? { whatsappChannelMode: patch.whatsappChannelMode }
+              : {}),
+            ...(patch.manualMonthlyTurnoverAdjustments !== undefined
+              ? { manualMonthlyTurnoverAdjustments: patch.manualMonthlyTurnoverAdjustments }
+              : {}),
           },
         },
       }));

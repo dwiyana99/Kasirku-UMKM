@@ -246,6 +246,27 @@ export function TaxPage() {
     >
       <ModuleGate requiredModule="TAX_CORETAX" featureTitle="Kepatuhan Pajak DJP & Coretax">
       <div className="space-y-6">
+        {/* Shortcut Banner to Dedicated PPh Final 0.5% Monthly Compliance & DJP Recapitulation */}
+        <section className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <h2 className="text-sm font-bold text-stone-900">
+              Modul Kepatuhan Pajak Bulanan (PPh Final 0,5% &amp; Rekap Siap Kirim DJP)
+            </h2>
+            <p className="text-xs text-stone-600 max-w-[65ch]">
+              Lihat tabel omzet bulanan Jan–Des, pelacak batas bebas Rp500jt WP OP, dan unduh
+              Laporan Rekapitulasi Pajak Bulanan format PDF/CSV dengan kode billing KAP 411128 / KJS 420.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => navigate('/kepatuhan-pajak')}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors whitespace-nowrap shrink-0"
+          >
+            <FileText className="w-3.5 h-3.5" strokeWidth={1.75} />
+            <span>Buka Kepatuhan Pajak</span>
+          </button>
+        </section>
+
         {/* Visual Monthly Tax Projection & Cash Flow Dashboard */}
         <TaxProjectionDashboard />
 

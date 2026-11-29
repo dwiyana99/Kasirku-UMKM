@@ -222,6 +222,8 @@ export function canAccessRouteWithStaffPermissions(
     case '/expenses':
       return hasStaffPermission(session, 'EXPENSE_INPUT');
     case '/accounting':
+    case '/kepatuhan-pajak':
+    case '/tax/compliance':
     case '/tax':
     case '/ai-assistant':
       return hasStaffPermission(session, 'ACCOUNTING_TAX');

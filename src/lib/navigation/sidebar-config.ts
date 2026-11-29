@@ -400,6 +400,7 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
       label: hasAccountingPro ? 'Akuntansi & Laporan' : 'Laporan Laba & Kas',
       iconKey: 'accounting',
     },
+    { path: '/kepatuhan-pajak', label: 'Kepatuhan Pajak', iconKey: 'tax' },
     ...(hasTaxCoretax
       ? [{ path: '/tax', label: 'Pajak DJP & Daerah', iconKey: 'tax' as const }]
       : []),

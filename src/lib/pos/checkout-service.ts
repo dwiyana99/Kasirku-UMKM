@@ -28,6 +28,12 @@ export interface CartLineInput {
   productId: string;
   qty: number;
   notes?: string;
+  /** Optional unit price per sold unit (used for multi-unit pack pricing or wholesale price tiers) */
+  unitPriceOverride?: string;
+  /** How many base inventory units are deducted per 1 sold unit (default 1; e.g., 40 for 1 dus = 40 pcs) */
+  packMultiplier?: number;
+  /** Display unit label when selling in secondary/pack unit (e.g., 'dus', 'karung', 'pak') */
+  displayUnit?: string;
 }
 
 export interface CheckoutInput {
@@ -117,21 +123,34 @@ export function processOrderCheckout(input: CheckoutInput): CheckoutResult {
       throw new Error(`Kuantitas untuk ${prod.name} harus lebih dari 0.`);
     }
 
-    const unitPrice = new Decimal(prod.sellingPrice);
+    const rawMultiplier =
+      typeof cartLine.packMultiplier === 'number' &&
+      Number.isFinite(cartLine.packMultiplier) &&
+      cartLine.packMultiplier > 1
+        ? cartLine.packMultiplier
+        : 1;
+    const multiplierDec = new Decimal(rawMultiplier);
+    const baseQtyDec = qtyDec.times(multiplierDec);
+
+    const unitPrice =
+      cartLine.unitPriceOverride !== undefined && cartLine.unitPriceOverride !== ''
+        ? new Decimal(cartLine.unitPriceOverride)
+        : new Decimal(prod.sellingPrice).times(multiplierDec);
     const lineSub = unitPrice.times(qtyDec);
     subtotal = subtotal.plus(lineSub);
 
-    let unitCogs = new Decimal(prod.costPriceAvg || '0');
+    let unitCogs = new Decimal(prod.costPriceAvg || '0').times(multiplierDec);
 
-    // Perpetual COGS & Stock Deduction
+    // Perpetual COGS & Stock Deduction (always deducted in base inventory unit)
     if (prod.itemType === 'MENU_ITEM') {
       const menuRecipes = input.recipes.filter((r) => r.menuProductId === prod.id);
       if (menuRecipes.length > 0) {
-        unitCogs = computeMenuItemRecipeCogs(prod.id, input.recipes, input.products);
+        const baseMenuCogs = computeMenuItemRecipeCogs(prod.id, input.recipes, input.products);
+        unitCogs = baseMenuCogs.times(multiplierDec);
         for (const rec of menuRecipes) {
           const ing = productMap.get(rec.ingredientProductId);
           if (ing) {
-            const qtyUsed = new Decimal(rec.quantityRequired).times(qtyDec);
+            const qtyUsed = new Decimal(rec.quantityRequired).times(baseQtyDec);
             const nextStock = Decimal.max(new Decimal(0), new Decimal(ing.stockQty).minus(qtyUsed));
             ing.stockQty = nextStock.toFixed(4);
             newMovements.push({
@@ -148,14 +167,14 @@ export function processOrderCheckout(input: CheckoutInput): CheckoutResult {
         }
       }
     } else if (prod.itemType === 'RETAIL_GOODS') {
-      const nextStock = Decimal.max(new Decimal(0), new Decimal(prod.stockQty).minus(qtyDec));
+      const nextStock = Decimal.max(new Decimal(0), new Decimal(prod.stockQty).minus(baseQtyDec));
       prod.stockQty = nextStock.toFixed(4);
       newMovements.push({
         id: `mov-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         tenantId: input.tenant.id,
         productId: prod.id,
         movementType: 'OUT_SALE',
-        qtyChange: qtyDec.negated().toFixed(4),
+        qtyChange: baseQtyDec.negated().toFixed(4),
         unitCost: prod.costPriceAvg,
         referenceId: orderId,
         createdAt: nowIso,
@@ -167,11 +186,16 @@ export function processOrderCheckout(input: CheckoutInput): CheckoutResult {
 
     totalCogs = totalCogs.plus(unitCogs.times(qtyDec));
 
+    const packSuffix =
+      multiplierDec.gt(1) && cartLine.displayUnit
+        ? ` (${cartLine.displayUnit} isi ${multiplierDec.toFixed(0)} ${prod.unit})`
+        : '';
+
     orderItems.push({
       id: `oi-${orderId}-${orderItems.length + 1}`,
       orderId,
       productId: prod.id,
-      itemNameSnapshot: prod.name,
+      itemNameSnapshot: `${prod.name}${packSuffix}`,
       qty: qtyDec.toFixed(4),
       unitPrice: unitPrice.toFixed(4),
       unitCogs: unitCogs.toFixed(4),

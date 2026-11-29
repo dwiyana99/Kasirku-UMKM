@@ -141,6 +141,34 @@ export interface ReceiptDesignConfig {
   showPoweredBy: boolean;
 }
 
+export type WhatsappChannelPreference = 'WA_ME_DIRECT' | 'FONNTE_MASTER' | 'FONNTE_OWN';
+
+export interface MasterFonnteGatewayPublicConfig {
+  masterTokenConfigured: boolean;
+  masterTokenSource: 'ENV' | 'VAULT' | 'NONE';
+  masterMaskedToken: string | null;
+  allowTenantMasterRelay: boolean;
+  dailyQuotaPerTenant: number;
+  masterSenderFooter: string;
+  updatedAt: string;
+  todayUsageByTenant?: Record<string, number>;
+  totalRelayedToday?: number;
+}
+
+export interface TenantFonntePublicConfig {
+  tenantId: string;
+  channelMode: WhatsappChannelPreference;
+  hasAddOn: boolean;
+  hasOwnToken: boolean;
+  ownMaskedToken: string | null;
+  ownSenderLabel: string;
+  masterRelayAllowed: boolean;
+  masterTokenConfigured: boolean;
+  masterDailyQuota: number;
+  masterUsedToday: number;
+  masterSenderFooter: string;
+}
+
 export interface Tenant {
   id: string;
   name: string;
@@ -171,7 +199,9 @@ export interface Tenant {
     fonnteSenderLabel?: string;
     fonnteAutoSendReceipt?: boolean;
     businessWhatsappNumber?: string; // User's own WhatsApp number for free wa.me direct sending (Lite+)
+    whatsappChannelMode?: WhatsappChannelPreference; // User-selected channel: wa.me (free) vs Fonnte Master relay vs Own Fonnte (requires ADDON_WA_FONNTE)
     regionalTax?: TenantRegionalTaxSettings;
+    manualMonthlyTurnoverAdjustments?: Record<string, string>; // Optional off-app monthly omzet adjustments keyed by YYYY-MM
   };
   createdAt: string;
 }
@@ -623,6 +653,7 @@ export interface Product {
   unit: string;
   secondaryUnit?: string; // Satuan bertingkat e.g. 'dus' / 'sak'
   secondaryUnitRatio?: string; // e.g. '24' (1 dus = 24 pcs)
+  secondaryUnitSellingPrice?: string; // NUMERIC(19,4) harga jual per satuan besar (opsional, default sellingPrice * ratio)
   sellingPrice: string; // NUMERIC(19,4)
   costPriceAvg: string; // NUMERIC(19,4)
   stockQty: string; // NUMERIC(19,4)

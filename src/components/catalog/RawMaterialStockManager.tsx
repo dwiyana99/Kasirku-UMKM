@@ -17,6 +17,12 @@ import { useApp } from '../../context/AppContext';
 import { processUploadedImageFile } from '../../lib/catalog/image-upload';
 import { isValidProductImageSource } from '../../lib/catalog/recipe-bom-utils';
 import { formatRupiah } from '../../lib/pos/checkout-service';
+import {
+  convertRestockPackToBase,
+  formatDualUnitStock,
+  getProductMultiUnitConfig,
+  type CartUnitMode,
+} from '../../lib/pos/warung-ops-engine';
 import { DataTable, type DataTableColumn } from '../ui/DataTable';
 import { ModalShell, ReceiptPreviewModal } from '../ui/ModalShell';
 import type { InventoryMovement, Product } from '../../types/domain';
@@ -91,6 +97,7 @@ export function RawMaterialStockManager({
   // Modal Restock state + Receipt upload
   const receiptFileRef = useRef<HTMLInputElement | null>(null);
   const [restockTargetId, setRestockTargetId] = useState<string | null>(null);
+  const [restockUnitMode, setRestockUnitMode] = useState<CartUnitMode>('BASE');
   const [restockQty, setRestockQty] = useState('');
   const [restockUnitCost, setRestockUnitCost] = useState('');
   const [restockPayAcc, setRestockPayAcc] = useState<'1101' | '1102' | '2101'>('1101');
@@ -197,29 +204,48 @@ export function RawMaterialStockManager({
   const handleSubmitRestock = (e: React.FormEvent) => {
     e.preventDefault();
     if (!restockTargetId) return;
+    const target = activeWorkspace.products.find((p) => p.id === restockTargetId);
+    const multiCfg = target ? getProductMultiUnitConfig(target) : null;
+    const activeMode: CartUnitMode = multiCfg?.enabled ? restockUnitMode : 'BASE';
     const qtyDec = new Decimal(restockQty || '0');
     if (qtyDec.lte(0)) {
       onError('Jumlah pembelian / restock harus lebih dari 0.');
       return;
     }
+    const converted = convertRestockPackToBase({
+      inputQty: qtyDec.toString(),
+      inputUnitPrice: restockUnitCost || '0',
+      mode: activeMode,
+      ratio: multiCfg?.ratio ?? 1,
+    });
+    const packNote =
+      activeMode === 'PACK' && multiCfg?.enabled
+        ? `Kulakan ${qtyDec.toFixed(0)} ${multiCfg.secondaryUnit} (isi ${multiCfg.ratio} ${multiCfg.baseUnit})`
+        : '';
+    const finalNotes = [packNote, restockNotes.trim()].filter(Boolean).join(' · ');
+
     try {
       const res = restockInventoryItem({
         productId: restockTargetId,
-        addedQty: qtyDec.toFixed(4),
-        unitPurchaseCost: new Decimal(restockUnitCost || '0').toFixed(4),
+        addedQty: converted.addedBaseQty,
+        unitPurchaseCost: converted.baseUnitCost,
         paymentAccountCode: restockPayAcc,
-        notes: restockNotes,
+        notes: finalNotes,
         supplierName: restockSupplier,
         receiptNumber: restockReceiptNo,
         receiptImageUrl: restockReceiptImage || undefined,
       });
-      const target = activeWorkspace.products.find((p) => p.id === restockTargetId);
+      const addedLabel =
+        activeMode === 'PACK' && multiCfg?.enabled
+          ? `+${qtyDec.toFixed(0)} ${multiCfg.secondaryUnit} (+${new Decimal(converted.addedBaseQty).toFixed(0)} ${target?.unit ?? ''})`
+          : `+${qtyDec.toFixed(2)} ${target?.unit ?? ''}`;
       onNotify(
-        `Restock ${target?.name ?? ''} berhasil (+${qtyDec.toFixed(2)} ${target?.unit ?? ''}). HPP Rata-Rata baru: ${formatRupiah(res.newAvgCost)} & Jurnal Pembelian (${formatRupiah(res.totalPurchaseValue)}) otomatis diposting${
+        `Restock ${target?.name ?? ''} berhasil (${addedLabel}). HPP Rata-Rata baru: ${formatRupiah(res.newAvgCost)}/${target?.unit ?? 'pcs'} & Jurnal Pembelian (${formatRupiah(res.totalPurchaseValue)}) otomatis diposting${
           restockReceiptImage ? ' beserta bukti nota' : ''
         }.`
       );
       setRestockTargetId(null);
+      setRestockUnitMode('BASE');
       setRestockQty('');
       setRestockUnitCost('');
       setRestockSupplier('');
@@ -295,14 +321,22 @@ export function RawMaterialStockManager({
       render: (item) => {
         const qtyDec = new Decimal(item.stockQty || '0');
         const isLow = qtyDec.lte(new Decimal(item.minStockAlert || '0'));
+        const dual = formatDualUnitStock(item);
         return (
-          <span
-            className={`font-mono font-bold tabular-nums whitespace-nowrap ${
-              isLow ? 'text-amber-700' : 'text-slate-900'
-            }`}
-          >
-            {qtyDec.toFixed(2)} {item.unit}
-          </span>
+          <div className="text-right whitespace-nowrap">
+            <span
+              className={`font-mono font-bold tabular-nums ${
+                isLow ? 'text-amber-700' : 'text-slate-900'
+              }`}
+            >
+              {qtyDec.isInteger() ? qtyDec.toFixed(0) : qtyDec.toFixed(2)} {item.unit}
+            </span>
+            {dual.packBreakdown && (
+              <p className="text-[11px] font-mono tabular-nums text-emerald-700">
+                ≈ {dual.packBreakdown}
+              </p>
+            )}
+          </div>
         );
       },
     },
@@ -347,9 +381,19 @@ export function RawMaterialStockManager({
             type="button"
             data-testid={`open-restock-btn-${item.id}`}
             onClick={() => {
+              const cfg = getProductMultiUnitConfig(item);
               setRestockTargetId(item.id);
-              setRestockUnitCost(new Decimal(item.costPriceAvg || '0').toFixed(0));
-              setRestockQty('5');
+              if (cfg.enabled) {
+                setRestockUnitMode('PACK');
+                setRestockQty('2');
+                setRestockUnitCost(
+                  new Decimal(item.costPriceAvg || '0').times(cfg.ratio).toFixed(0)
+                );
+              } else {
+                setRestockUnitMode('BASE');
+                setRestockQty('5');
+                setRestockUnitCost(new Decimal(item.costPriceAvg || '0').toFixed(0));
+              }
               setRestockSupplier(item.supplierName ?? '');
               setRestockReceiptNo('');
               setRestockNotes('');
@@ -797,15 +841,87 @@ export function RawMaterialStockManager({
         testId="restock-modal"
         maxWidthClass="max-w-lg"
       >
-        {restockTarget && (
+        {restockTarget && (() => {
+          const restockMulti = getProductMultiUnitConfig(restockTarget);
+          const effectiveMode: CartUnitMode = restockMulti.enabled ? restockUnitMode : 'BASE';
+          const activeUnitLabel =
+            effectiveMode === 'PACK' ? restockMulti.secondaryUnit : restockTarget.unit;
+          const preview = convertRestockPackToBase({
+            inputQty: restockQty || '0',
+            inputUnitPrice: restockUnitCost || '0',
+            mode: effectiveMode,
+            ratio: restockMulti.ratio,
+          });
+
+          return (
           <form onSubmit={handleSubmitRestock} className="p-6 space-y-4">
+            {restockMulti.enabled && (
+              <div className="p-3 bg-stone-50 border border-stone-200 rounded-xl space-y-2">
+                <p className="text-xs font-semibold text-stone-800">
+                  Satuan Pembelian / Kulakan
+                </p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="restock-mode-pack"
+                    onClick={() => {
+                      if (restockUnitMode === 'PACK') return;
+                      setRestockUnitMode('PACK');
+                      setRestockQty('1');
+                      setRestockUnitCost(
+                        new Decimal(restockTarget.costPriceAvg || '0')
+                          .times(restockMulti.ratio)
+                          .toFixed(0)
+                      );
+                    }}
+                    className={`px-3 py-2 text-xs font-semibold rounded-lg border transition-colors ${
+                      effectiveMode === 'PACK'
+                        ? 'bg-emerald-600 border-emerald-700 text-white'
+                        : 'bg-white border-stone-200 text-stone-700 hover:bg-stone-100'
+                    }`}
+                  >
+                    Beli per {restockMulti.secondaryUnit} (isi {restockMulti.ratio})
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="restock-mode-base"
+                    onClick={() => {
+                      if (restockUnitMode === 'BASE') return;
+                      setRestockUnitMode('BASE');
+                      setRestockQty('10');
+                      setRestockUnitCost(
+                        new Decimal(restockTarget.costPriceAvg || '0').toFixed(0)
+                      );
+                    }}
+                    className={`px-3 py-2 text-xs font-semibold rounded-lg border transition-colors ${
+                      effectiveMode === 'BASE'
+                        ? 'bg-emerald-600 border-emerald-700 text-white'
+                        : 'bg-white border-stone-200 text-stone-700 hover:bg-stone-100'
+                    }`}
+                  >
+                    Beli eceran ({restockTarget.unit})
+                  </button>
+                </div>
+                {new Decimal(preview.addedBaseQty).gt(0) && (
+                  <p
+                    data-testid="restock-conversion-preview"
+                    className="text-[11px] font-mono tabular-nums text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5"
+                  >
+                    Masuk stok: +{new Decimal(preview.addedBaseQty).toFixed(0)}{' '}
+                    {restockTarget.unit} · Modal: {formatRupiah(preview.baseUnitCost)}/
+                    {restockTarget.unit} · Total: {formatRupiah(preview.totalPurchaseValue)}
+                  </p>
+                )}
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label
                   htmlFor="restock-qty"
                   className="block text-xs font-semibold text-slate-700 mb-1"
                 >
-                  Jumlah Beli ({restockTarget.unit}) *
+                  Jumlah Beli ({activeUnitLabel}) *
                 </label>
                 <input
                   id="restock-qty"
@@ -815,7 +931,7 @@ export function RawMaterialStockManager({
                   required
                   value={restockQty}
                   onChange={(e) => setRestockQty(e.target.value)}
-                  className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600"
+                  className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600"
                 />
               </div>
               <div>
@@ -823,7 +939,7 @@ export function RawMaterialStockManager({
                   htmlFor="restock-cost"
                   className="block text-xs font-semibold text-slate-700 mb-1"
                 >
-                  Harga Beli / {restockTarget.unit} (Rp) *
+                  Harga Beli / {activeUnitLabel} (Rp) *
                 </label>
                 <input
                   id="restock-cost"
@@ -832,7 +948,7 @@ export function RawMaterialStockManager({
                   required
                   value={restockUnitCost}
                   onChange={(e) => setRestockUnitCost(e.target.value)}
-                  className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600"
+                  className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600"
                 />
               </div>
             </div>
@@ -998,7 +1114,8 @@ export function RawMaterialStockManager({
               </button>
             </div>
           </form>
-        )}
+          );
+        })()}
       </ModalShell>
 
       {/* MODAL 2: Stock Opname Fisik (Strict ModalShell) */}

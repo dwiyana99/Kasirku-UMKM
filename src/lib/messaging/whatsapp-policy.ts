@@ -16,7 +16,12 @@
  */
 
 import Decimal from 'decimal.js';
-import type { AppSession, Order, Tenant } from '../../types/domain.ts';
+import type {
+  AppSession,
+  Order,
+  Tenant,
+  WhatsappChannelPreference,
+} from '../../types/domain.ts';
 import { formatRupiah } from '../pos/checkout-service.ts';
 import { normalizeIndonesianWaDigits } from './whatsapp-direct.ts';
 
@@ -27,6 +32,12 @@ export interface WhatsappPolicyState {
   ownerWaDigits: string | null;
   hasFonnte: boolean;
   channel: WhatsappSendChannel;
+  effectiveMode: 'HIDDEN' | WhatsappChannelPreference;
+  preferredChannel: WhatsappChannelPreference;
+  addOnRequiredForPreferred: boolean;
+  masterRelayUnavailable: boolean;
+  ownTokenMissing: boolean;
+  channelLabel: string;
   canShowSendButtons: boolean;
   canSendOwnerRecap: boolean;
   canSendCustomerMessage: boolean;
@@ -36,9 +47,16 @@ export interface WhatsappPolicyState {
 export function evaluateWhatsappSendingPolicy(input: {
   businessWhatsappNumber?: string | null;
   hasFonnte: boolean;
+  preferredChannel?: WhatsappChannelPreference | null;
+  masterRelayEnabled?: boolean;
+  hasOwnFonnteToken?: boolean;
 }): WhatsappPolicyState {
   const ownerWaDigits = normalizeIndonesianWaDigits(input.businessWhatsappNumber);
   const hasOwnerWa = Boolean(ownerWaDigits);
+  const preferred: WhatsappChannelPreference =
+    input.preferredChannel ?? (input.hasFonnte ? 'FONNTE_MASTER' : 'WA_ME_DIRECT');
+  const masterRelayEnabled = input.masterRelayEnabled ?? true;
+  const hasOwnFonnteToken = input.hasOwnFonnteToken ?? true;
 
   if (!hasOwnerWa) {
     return {
@@ -46,6 +64,12 @@ export function evaluateWhatsappSendingPolicy(input: {
       ownerWaDigits: null,
       hasFonnte: input.hasFonnte,
       channel: 'HIDDEN',
+      effectiveMode: 'HIDDEN',
+      preferredChannel: preferred,
+      addOnRequiredForPreferred: !input.hasFonnte && preferred !== 'WA_ME_DIRECT',
+      masterRelayUnavailable: false,
+      ownTokenMissing: false,
+      channelLabel: 'Nomor WA Pemilik Belum Diisi',
       canShowSendButtons: false,
       canSendOwnerRecap: false,
       canSendCustomerMessage: false,
@@ -53,16 +77,98 @@ export function evaluateWhatsappSendingPolicy(input: {
     };
   }
 
+  // User explicitly chose free wa.me direct even if they own the Fonnte Add-On
+  if (preferred === 'WA_ME_DIRECT') {
+    return {
+      hasOwnerWa: true,
+      ownerWaDigits,
+      hasFonnte: input.hasFonnte,
+      channel: 'WA_ME_DIRECT',
+      effectiveMode: 'WA_ME_DIRECT',
+      preferredChannel: 'WA_ME_DIRECT',
+      addOnRequiredForPreferred: false,
+      masterRelayUnavailable: false,
+      ownTokenMissing: false,
+      channelLabel: 'WhatsApp Langsung (wa.me · Gratis)',
+      canShowSendButtons: true,
+      canSendOwnerRecap: true,
+      canSendCustomerMessage: true,
+      needsOwnerWaReminder: false,
+    };
+  }
+
+  // User wants Fonnte (Master Relay or Own Token) — strictly requires ADDON_WA_FONNTE
+  if (!input.hasFonnte) {
+    return {
+      hasOwnerWa: true,
+      ownerWaDigits,
+      hasFonnte: false,
+      channel: 'WA_ME_DIRECT',
+      effectiveMode: 'WA_ME_DIRECT',
+      preferredChannel: preferred,
+      addOnRequiredForPreferred: true,
+      masterRelayUnavailable: false,
+      ownTokenMissing: false,
+      channelLabel: 'WhatsApp Langsung (wa.me · Butuh Add-On untuk Fonnte)',
+      canShowSendButtons: true,
+      canSendOwnerRecap: true,
+      canSendCustomerMessage: true,
+      needsOwnerWaReminder: false,
+    };
+  }
+
+  if (preferred === 'FONNTE_OWN') {
+    return {
+      hasOwnerWa: true,
+      ownerWaDigits,
+      hasFonnte: true,
+      channel: 'FONNTE',
+      effectiveMode: 'FONNTE_OWN',
+      preferredChannel: 'FONNTE_OWN',
+      addOnRequiredForPreferred: false,
+      masterRelayUnavailable: false,
+      ownTokenMissing: !hasOwnFonnteToken,
+      channelLabel: 'WA Fonnte Sendiri (Add-On Aktif)',
+      canShowSendButtons: true,
+      canSendOwnerRecap: true,
+      canSendCustomerMessage: true,
+      needsOwnerWaReminder: false,
+    };
+  }
+
+  // Default Fonnte mode: FONNTE_MASTER (Shared Relay via Master Admin)
   return {
     hasOwnerWa: true,
     ownerWaDigits,
-    hasFonnte: input.hasFonnte,
-    channel: input.hasFonnte ? 'FONNTE' : 'WA_ME_DIRECT',
+    hasFonnte: true,
+    channel: 'FONNTE',
+    effectiveMode: 'FONNTE_MASTER',
+    preferredChannel: 'FONNTE_MASTER',
+    addOnRequiredForPreferred: false,
+    masterRelayUnavailable: !masterRelayEnabled,
+    ownTokenMissing: false,
+    channelLabel: 'Numpang WA Fonnte Master Admin',
     canShowSendButtons: true,
     canSendOwnerRecap: true,
     canSendCustomerMessage: true,
     needsOwnerWaReminder: false,
   };
+}
+
+/**
+ * Formats outgoing message for Master Admin shared relay so customers always clearly
+ * recognize which UMKM sent the transaction details.
+ */
+export function formatMasterRelayMessage(params: {
+  message: string;
+  tenantName: string;
+  senderFooter?: string;
+}): string {
+  const trimmed = params.message.trim();
+  const footerLabel = (params.senderFooter || 'via KasirAkun UMKM').trim();
+  const attribution = `_${params.tenantName} (${footerLabel})_`;
+  if (trimmed.includes(footerLabel)) return trimmed;
+  return `${trimmed}\n\n${attribution}`;
 }
 
 export function buildOwnerRecapWaUrl(input: {

@@ -66,8 +66,13 @@ export function TransactionHistoryPage() {
       evaluateWhatsappSendingPolicy({
         businessWhatsappNumber: activeWorkspace.tenant.settings?.businessWhatsappNumber,
         hasFonnte: hasWaFonnte,
+        preferredChannel: activeWorkspace.tenant.settings?.whatsappChannelMode,
       }),
-    [activeWorkspace.tenant.settings?.businessWhatsappNumber, hasWaFonnte]
+    [
+      activeWorkspace.tenant.settings?.businessWhatsappNumber,
+      activeWorkspace.tenant.settings?.whatsappChannelMode,
+      hasWaFonnte,
+    ]
   );
 
   const [search, setSearch] = useState('');

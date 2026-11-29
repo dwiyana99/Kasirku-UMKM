@@ -21,10 +21,21 @@ import {
 import { AppShell } from '../components/AppShell';
 import { TenantSettings } from '../components/TenantSettings';
 import { ReceiptDesigner } from '../components/ReceiptDesigner';
+import { TenantWaChannelPanel } from '../components/whatsapp/TenantWaChannelPanel';
 import { useApp } from '../context/AppContext';
 import { FEATURE_MODULES } from '../data/seedData';
 import { formatRupiah } from '../lib/pos/checkout-service';
 import { evaluateWhatsappSendingPolicy } from '../lib/messaging/whatsapp-policy';
+import {
+  buildSuggestedProductName,
+  getBrandsForSelection,
+  getEffectiveTaxonomy,
+  getProductTypesForCategory,
+  getSizesForSelection,
+  getUnitsForSelection,
+  resolveAutoFilledProductName,
+  shouldKeepNameAutoSyncAfterManualEdit,
+} from '../lib/catalog/taxonomy-presets';
 import { getHybridPlan } from '../lib/saas/hybrid-pricing';
 import type {
   CustomFieldTarget,
@@ -91,8 +102,13 @@ export function SettingsPage() {
       evaluateWhatsappSendingPolicy({
         businessWhatsappNumber: activeWorkspace.tenant.settings?.businessWhatsappNumber,
         hasFonnte: hasAddOn('ADDON_WA_FONNTE'),
+        preferredChannel: activeWorkspace.tenant.settings?.whatsappChannelMode,
       }),
-    [activeWorkspace.tenant.settings?.businessWhatsappNumber, hasAddOn]
+    [
+      activeWorkspace.tenant.settings?.businessWhatsappNumber,
+      activeWorkspace.tenant.settings?.whatsappChannelMode,
+      hasAddOn,
+    ]
   );
 
   const currentPlan = activeWorkspace.tenant.subscriptionPlan ?? 'BASIC';
@@ -106,13 +122,63 @@ export function SettingsPage() {
   const [isRequired, setIsRequired] = useState(false);
 
   // Dynamic Product Creation Form State
+  const taxonomy = useMemo(
+    () => getEffectiveTaxonomy(activeWorkspace),
+    [activeWorkspace]
+  );
+  const [prodCategoryId, setProdCategoryId] = useState<string>(
+    activeWorkspace.categories[0]?.id ?? ''
+  );
+  const [prodType, setProdType] = useState('');
+  const [prodBrand, setProdBrand] = useState('');
+  const [prodSize, setProdSize] = useState('');
+  const [prodUnit, setProdUnit] = useState('pcs');
   const [prodName, setProdName] = useState('');
+  const [isProdNameAutoSynced, setIsProdNameAutoSynced] = useState(true);
   const [prodSku, setProdSku] = useState('');
   const [prodBarcode, setProdBarcode] = useState('');
   const [prodPrice, setProdPrice] = useState('');
   const [prodCost, setProdCost] = useState('');
   const [prodStock, setProdStock] = useState('10');
   const [prodCustomValues, setProdCustomValues] = useState<Record<string, string | boolean>>({});
+
+  const settingsTypeItems = useMemo(
+    () => getProductTypesForCategory(taxonomy, prodCategoryId || null),
+    [taxonomy, prodCategoryId]
+  );
+  const settingsSelectedTypeObj = useMemo(
+    () =>
+      settingsTypeItems.find(
+        (t) => t.name.trim().toLowerCase() === prodType.trim().toLowerCase()
+      ) ?? null,
+    [settingsTypeItems, prodType]
+  );
+  const settingsBrandItems = useMemo(
+    () => getBrandsForSelection(taxonomy, prodCategoryId || null, settingsSelectedTypeObj?.id ?? null),
+    [taxonomy, prodCategoryId, settingsSelectedTypeObj]
+  );
+  const settingsSizeItems = useMemo(
+    () => getSizesForSelection(taxonomy, prodCategoryId || null, settingsSelectedTypeObj?.id ?? null),
+    [taxonomy, prodCategoryId, settingsSelectedTypeObj]
+  );
+  const settingsSuggestedName = useMemo(
+    () => buildSuggestedProductName({ productType: prodType, brand: prodBrand, sizeLabel: prodSize }),
+    [prodType, prodBrand, prodSize]
+  );
+
+  useEffect(() => {
+    if (!isProdNameAutoSynced) return;
+    const resolved = resolveAutoFilledProductName({
+      currentName: prodName,
+      autoSynced: isProdNameAutoSynced,
+      productType: prodType,
+      brand: prodBrand,
+      sizeLabel: prodSize,
+    });
+    if (resolved.wasAutoUpdated) {
+      setProdName(resolved.nextName);
+    }
+  }, [isProdNameAutoSynced, prodType, prodBrand, prodSize, prodName]);
 
   const flashNotice = (msg: string) => {
     setNotice(msg);
@@ -190,13 +256,16 @@ export function SettingsPage() {
     }
 
     addProduct({
-      categoryId: activeWorkspace.categories[0]?.id ?? null,
+      categoryId: prodCategoryId || activeWorkspace.categories[0]?.id || null,
+      productType: prodType.trim() || undefined,
+      brand: prodBrand.trim() || undefined,
+      sizeLabel: prodSize.trim() || undefined,
       sku: prodSku.trim() || `SKU-${Date.now().toString().slice(-4)}`,
       barcodeQr: prodBarcode.trim() || `899${Date.now().toString().slice(-9)}`,
       name: prodName.trim(),
       description: 'Ditambahkan melalui katalog produk dinamis.',
       itemType: defaultItemType,
-      unit: defaultItemType === 'SERVICE_FREELANCE' ? 'proyek' : 'pcs',
+      unit: prodUnit.trim() || (defaultItemType === 'SERVICE_FREELANCE' ? 'proyek' : 'pcs'),
       sellingPrice: new Decimal(prodPrice || '0').toFixed(4),
       costPriceAvg: new Decimal(prodCost || '0').toFixed(4),
       stockQty: new Decimal(prodStock || '0').toFixed(4),
@@ -206,13 +275,18 @@ export function SettingsPage() {
       isAvailable: true,
       customAttributes: cleanAttrs,
     });
+    const savedName = prodName.trim();
     setProdName('');
+    setIsProdNameAutoSynced(true);
+    setProdType('');
+    setProdBrand('');
+    setProdSize('');
     setProdSku('');
     setProdBarcode('');
     setProdPrice('');
     setProdCost('');
     setProdCustomValues({});
-    flashNotice(`Produk "${prodName.trim()}" berhasil disimpan beserta catatan tambahannya.`);
+    flashNotice(`Produk "${savedName}" berhasil disimpan beserta catatan tambahannya.`);
   };
 
   const originUrl = typeof window !== 'undefined' ? window.location.origin : '';
@@ -418,39 +492,8 @@ export function SettingsPage() {
               </form>
             </section>
 
-            {/* Optional Add-On: WhatsApp Gateway Otomatis (Fonnte) */}
-            <section className="bg-white border border-stone-200 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-start gap-3">
-                <div className="w-10 h-10 rounded-lg bg-stone-100 border border-stone-200 flex items-center justify-center text-stone-700 shrink-0">
-                  <MessageCircle className="w-5 h-5" strokeWidth={1.75} />
-                </div>
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-sm font-bold text-stone-900">
-                      WhatsApp Gateway Otomatis (Fonnte)
-                    </h3>
-                    <span
-                      className={`text-xs font-semibold ${
-                        hasAddOn('ADDON_WA_FONNTE') ? 'text-emerald-700' : 'text-stone-500'
-                      }`}
-                    >
-                      {hasAddOn('ADDON_WA_FONNTE') ? 'Aktif · Rp66.000/bln' : 'Opsional · Rp66.000/bln'}
-                    </span>
-                  </div>
-                  <p className="text-xs text-stone-600 max-w-[65ch] leading-relaxed">
-                    Kirim struk belanja POS, notifikasi pesanan, dan tagihan kost langsung ke
-                    WhatsApp pelanggan secara otomatis dari server tanpa perlu klik manual.
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => navigate('/billing')}
-                className="px-4 py-2 text-xs font-semibold text-stone-800 bg-stone-100 hover:bg-stone-200 border border-stone-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
-              >
-                {hasAddOn('ADDON_WA_FONNTE') ? 'Kelola Add-On' : 'Lihat Add-On'}
-              </button>
-            </section>
+            {/* 3-Channel WhatsApp Selector: wa.me (Gratis) vs Numpang Fonnte Master vs Fonnte Sendiri */}
+            <TenantWaChannelPanel onNotice={flashNotice} />
 
             {/* Non-Cash Payment & QRIS Shortcut */}
             <section className="bg-white border border-stone-200 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -778,20 +821,152 @@ export function SettingsPage() {
                           </p>
                         </div>
 
+                        <div className="grid grid-cols-2 gap-2 p-3 bg-stone-50 border border-stone-200 rounded-lg">
+                          <div>
+                            <label htmlFor="p-cat" className="block text-[11px] font-medium text-stone-600 mb-1">
+                              Kategori
+                            </label>
+                            <select
+                              id="p-cat"
+                              value={prodCategoryId}
+                              onChange={(e) => {
+                                const nextCat = e.target.value;
+                                setProdCategoryId(nextCat);
+                                setProdType('');
+                                setProdBrand('');
+                                setProdSize('');
+                              }}
+                              className="w-full px-2 py-1.5 text-xs bg-white border border-stone-200 rounded-md"
+                            >
+                              <option value="">Umum</option>
+                              {activeWorkspace.categories.map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  {c.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label htmlFor="p-type" className="block text-[11px] font-medium text-stone-600 mb-1">
+                              Jenis
+                            </label>
+                            <select
+                              id="p-type"
+                              value={prodType}
+                              onChange={(e) => {
+                                const nextType = e.target.value;
+                                setProdType(nextType);
+                                const matched = settingsTypeItems.find(
+                                  (t) => t.name.trim().toLowerCase() === nextType.trim().toLowerCase()
+                                );
+                                setProdBrand('');
+                                const nextSizes = getSizesForSelection(
+                                  taxonomy,
+                                  prodCategoryId || null,
+                                  matched?.id ?? null
+                                );
+                                if (matched && nextSizes.length > 0 && nextSizes[0].productTypeId === matched.id && !prodSize) {
+                                  setProdSize(nextSizes[0].label);
+                                }
+                                const nextUnits = getUnitsForSelection(
+                                  taxonomy,
+                                  prodCategoryId || null,
+                                  matched?.id ?? null
+                                );
+                                if (matched && nextUnits.length > 0 && nextUnits[0].productTypeId === matched.id) {
+                                  setProdUnit(nextUnits[0].name);
+                                }
+                              }}
+                              className="w-full px-2 py-1.5 text-xs bg-white border border-stone-200 rounded-md"
+                            >
+                              <option value="">-- Pilih Jenis --</option>
+                              {settingsTypeItems.map((t) => (
+                                <option key={t.id} value={t.name}>
+                                  {t.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label htmlFor="p-brand" className="block text-[11px] font-medium text-stone-600 mb-1">
+                              Merek
+                            </label>
+                            <select
+                              id="p-brand"
+                              value={prodBrand}
+                              onChange={(e) => setProdBrand(e.target.value)}
+                              className="w-full px-2 py-1.5 text-xs bg-white border border-stone-200 rounded-md"
+                            >
+                              <option value="">-- Pilih Merek --</option>
+                              {settingsBrandItems.map((b) => (
+                                <option key={b.id} value={b.name}>
+                                  {b.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label htmlFor="p-size" className="block text-[11px] font-medium text-stone-600 mb-1">
+                              Ukuran / Berat
+                            </label>
+                            <select
+                              id="p-size"
+                              value={prodSize}
+                              onChange={(e) => setProdSize(e.target.value)}
+                              className="w-full px-2 py-1.5 text-xs bg-white border border-stone-200 rounded-md"
+                            >
+                              <option value="">-- Pilih Ukuran --</option>
+                              {settingsSizeItems.map((s) => (
+                                <option key={s.id} value={s.label}>
+                                  {s.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+
                         <div>
-                          <label
-                            htmlFor="p-name"
-                            className="block text-xs font-medium text-stone-700 mb-1"
-                          >
-                            Nama Produk / Menu
-                          </label>
+                          <div className="flex items-center justify-between gap-2 mb-1">
+                            <label
+                              htmlFor="p-name"
+                              className="block text-xs font-medium text-stone-700"
+                            >
+                              Nama Produk / Menu
+                            </label>
+                            {isProdNameAutoSynced && prodName.trim().length > 0 && settingsSuggestedName ? (
+                              <span className="text-[11px] font-medium text-emerald-700">
+                                Terisi otomatis · bisa diubah
+                              </span>
+                            ) : !isProdNameAutoSynced &&
+                              settingsSuggestedName &&
+                              prodName.trim() !== settingsSuggestedName ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setProdName(settingsSuggestedName);
+                                  setIsProdNameAutoSynced(true);
+                                }}
+                                className="text-[11px] font-semibold text-emerald-700 hover:underline"
+                              >
+                                Ikuti pilihan
+                              </button>
+                            ) : null}
+                          </div>
                           <input
                             id="p-name"
                             type="text"
                             required
                             value={prodName}
-                            onChange={(e) => setProdName(e.target.value)}
-                            placeholder="Contoh: Kecap Bango 520ml"
+                            onChange={(e) => {
+                              setProdName(e.target.value);
+                              setIsProdNameAutoSynced(
+                                shouldKeepNameAutoSyncAfterManualEdit(
+                                  e.target.value,
+                                  settingsSuggestedName
+                                )
+                              );
+                            }}
+                            placeholder={settingsSuggestedName || 'Contoh: Kecap Bango 520ml'}
                             className="w-full px-3 py-2 text-sm border border-stone-200 rounded-lg"
                           />
                         </div>

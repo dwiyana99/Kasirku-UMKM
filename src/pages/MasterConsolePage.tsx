@@ -11,6 +11,7 @@ import {
   Landmark,
   LogOut,
   Menu,
+  MessageCircle,
   MessageSquareText,
   Play,
   Settings2,
@@ -29,6 +30,7 @@ import { EnvSecretsPanel } from '../components/master/EnvSecretsPanel';
 import { InfraMigrationPanel } from '../components/master/InfraMigrationPanel';
 import { MasterLandingPagesPanel } from '../components/master/MasterLandingPagesPanel';
 import { RegionalTaxPanel } from '../components/master/RegionalTaxPanel';
+import { WaFonnteGatewayPanel } from '../components/master/WaFonnteGatewayPanel';
 import { WaTemplatesPanel } from '../components/master/WaTemplatesPanel';
 import { PaymentAssistancePanel } from '../components/master/PaymentAssistancePanel';
 import { DataTable, type DataTableColumn } from '../components/ui/DataTable';
@@ -100,6 +102,7 @@ export function MasterConsolePage() {
     | 'REGIONAL_TAX'
     | 'CONTRACT_TEMPLATES'
     | 'PAYMENT_ASSIST'
+    | 'WA_FONNTE'
     | 'WA_TEMPLATES'
     | 'ENV_SECRETS'
     | 'INFRA_MIGRATION'
@@ -275,6 +278,11 @@ export function MasterConsolePage() {
       title: 'Pembayaran Non-Tunai User (Terpisah Per Akun)',
       subtitle:
         'Atur langsung Midtrans, Duitku, Tripay, atau Transfer per akun usaha tanpa perlu menunggu request. Kunci API & webhook terenkripsi dan 100% terisolasi.',
+    },
+    WA_FONNTE: {
+      title: 'WA Fonnte Master & Izin Numpang User',
+      subtitle:
+        'Atur token perangkat WA Fonnte Master, izinkan tenant Add-On WA menumpang relay, serta pantau kuota harian per usaha.',
     },
     WA_TEMPLATES: {
       title: 'Template Pesan WhatsApp Custom',
@@ -474,6 +482,23 @@ export function MasterConsolePage() {
 
           <button
             type="button"
+            data-testid="master-tab-wa-fonnte"
+            onClick={() => {
+              setMasterTab('WA_FONNTE');
+              setMobileMenuOpen(false);
+            }}
+            className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors ${
+              masterTab === 'WA_FONNTE'
+                ? 'bg-emerald-50 text-emerald-900 border border-emerald-200/80'
+                : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900 border border-transparent'
+            }`}
+          >
+            <MessageCircle className="w-4 h-4 shrink-0 text-emerald-700" strokeWidth={1.75} />
+            <span className="truncate">WA Fonnte &amp; Relay</span>
+          </button>
+
+          <button
+            type="button"
             data-testid="master-tab-wa-templates"
             onClick={() => {
               setMasterTab('WA_TEMPLATES');
@@ -669,6 +694,8 @@ export function MasterConsolePage() {
             <ContractTemplatesPanel />
           ) : masterTab === 'PAYMENT_ASSIST' ? (
             <PaymentAssistancePanel authToken={session.token} />
+          ) : masterTab === 'WA_FONNTE' ? (
+            <WaFonnteGatewayPanel authToken={session.token} />
           ) : masterTab === 'WA_TEMPLATES' ? (
             <WaTemplatesPanel authToken={session.token} />
           ) : masterTab === 'ENV_SECRETS' ? (

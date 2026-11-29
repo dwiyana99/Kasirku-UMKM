@@ -35,6 +35,7 @@ export function ThermalReceiptModal({
   const waPolicy = evaluateWhatsappSendingPolicy({
     businessWhatsappNumber: tenant.settings.businessWhatsappNumber,
     hasFonnte: hasAddOn('ADDON_WA_FONNTE'),
+    preferredChannel: tenant.settings.whatsappChannelMode,
   });
   const [paperWidth, setPaperWidth] = useState<'58mm' | '80mm'>(
     tenant.settings.thermalPaperWidth || '80mm'

@@ -68,8 +68,9 @@ export function DigitalContractsPage() {
       evaluateWhatsappSendingPolicy({
         businessWhatsappNumber: tenant.settings.businessWhatsappNumber,
         hasFonnte: hasAddOn('ADDON_WA_FONNTE'),
+        preferredChannel: tenant.settings.whatsappChannelMode,
       }),
-    [tenant.settings.businessWhatsappNumber, hasAddOn]
+    [tenant.settings.businessWhatsappNumber, tenant.settings.whatsappChannelMode, hasAddOn]
   );
 
   const [activeTab, setActiveTab] = useState<'CREATE' | 'TEMPLATES' | 'ARCHIVE'>('CREATE');

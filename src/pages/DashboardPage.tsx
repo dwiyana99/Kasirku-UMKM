@@ -271,8 +271,13 @@ export function DashboardPage() {
       evaluateWhatsappSendingPolicy({
         businessWhatsappNumber: activeWorkspace.tenant.settings?.businessWhatsappNumber,
         hasFonnte: hasAddOn('ADDON_WA_FONNTE'),
+        preferredChannel: activeWorkspace.tenant.settings?.whatsappChannelMode,
       }),
-    [activeWorkspace.tenant.settings?.businessWhatsappNumber, hasAddOn]
+    [
+      activeWorkspace.tenant.settings?.businessWhatsappNumber,
+      activeWorkspace.tenant.settings?.whatsappChannelMode,
+      hasAddOn,
+    ]
   );
   const canOpenSettings = canAccessRouteWithStaffPermissions('/settings/custom-fields', session);
 

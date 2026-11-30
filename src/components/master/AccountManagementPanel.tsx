@@ -7,16 +7,23 @@ import {
   Copy,
   Database,
   Edit3,
+  Fingerprint,
   KeyRound,
   Loader2,
   Plus,
   RefreshCw,
   Search,
   ShieldCheck,
+  Smartphone,
   Trash2,
   Users,
 } from 'lucide-react';
 import { ModalShell } from '../ui/ModalShell';
+import {
+  bulkDeleteMasterPasskeys,
+  fetchMasterPasskeys,
+  type MasterPasskeyRecord,
+} from '../../lib/auth/passkey-client';
 import {
   DEFAULT_MASTER_IDLE_TIMEOUT_MINUTES,
   DEFAULT_USER_IDLE_TIMEOUT_MINUTES,
@@ -37,6 +44,11 @@ interface CustomerAccountRow extends ManagedCustomerAccount {
   businessName: string;
   vertical: BusinessVertical;
   tenantSlug: string;
+  passkeyCount?: number;
+}
+
+interface MasterAdminRow extends MasterAdminAccountSummary {
+  passkeyCount?: number;
 }
 
 interface AuthInfraStatus {
@@ -47,10 +59,12 @@ interface AuthInfraStatus {
   baseURL: string;
   googleCallbackUrl: string;
   pgUserCount: number;
+  pgPasskeyCount?: number | null;
+  totalPasskeys?: number;
 }
 
 interface AccountsApiResponse {
-  masterAccounts: MasterAdminAccountSummary[];
+  masterAccounts: MasterAdminRow[];
   realAccounts: CustomerAccountRow[];
   simulationAccounts?: CustomerAccountRow[];
   demoAccounts: CustomerAccountRow[];
@@ -73,6 +87,8 @@ interface UnifiedAccountItem {
   status: string;
   allowGoogleLogin: boolean;
   allowPasswordLogin: boolean;
+  allowPasskeyLogin: boolean;
+  passkeyCount: number;
   isPrimaryOwner: boolean;
   businessName?: string;
   vertical?: BusinessVertical;
@@ -142,7 +158,7 @@ export function AccountManagementPanel({
   const [feedback, setFeedback] = useState('');
   const [copiedCallback, setCopiedCallback] = useState(false);
 
-  const [masterAccounts, setMasterAccounts] = useState<MasterAdminAccountSummary[]>([]);
+  const [masterAccounts, setMasterAccounts] = useState<MasterAdminRow[]>([]);
   const [realAccounts, setRealAccounts] = useState<CustomerAccountRow[]>([]);
   const [simulationAccounts, setSimulationAccounts] = useState<CustomerAccountRow[]>([]);
   const [demoAccounts, setDemoAccounts] = useState<CustomerAccountRow[]>([]);
@@ -151,6 +167,25 @@ export function AccountManagementPanel({
 
   const [scopeFilter, setScopeFilter] = useState<AccountScopeFilter>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+
+  // Multi-select Bulk Account Delete
+  const [selectedAccountKeys, setSelectedAccountKeys] = useState<string[]>([]);
+  const [bulkDeleteAccountsOpen, setBulkDeleteAccountsOpen] = useState(false);
+  const [bulkDeletingAccounts, setBulkDeletingAccounts] = useState(false);
+
+  // Master Passkey Directory & Bulk Delete state
+  const [passkeyRecords, setPasskeyRecords] = useState<MasterPasskeyRecord[]>([]);
+  const [passkeyLoading, setPasskeyLoading] = useState(true);
+  const [passkeyError, setPasskeyError] = useState('');
+  const [passkeyStorageMode, setPasskeyStorageMode] = useState<'POSTGRES_SYNCED' | 'LOCAL_ONLY'>('LOCAL_ONLY');
+  const [passkeyScopeFilter, setPasskeyScopeFilter] = useState<AccountScopeFilter>('ALL');
+  const [selectedPasskeyIds, setSelectedPasskeyIds] = useState<string[]>([]);
+  const [bulkDeletingPasskeys, setBulkDeletingPasskeys] = useState(false);
+  const [confirmPasskeyBulkAction, setConfirmPasskeyBulkAction] = useState<
+    | { mode: 'SELECTED'; ids: string[] }
+    | { mode: 'SCOPE'; scope: 'DEMO' | 'SIMULATION' | 'REAL' | 'MASTER'; count: number }
+    | null
+  >(null);
 
   // Create Account Modal
   const [createOpen, setCreateOpen] = useState(false);
@@ -164,6 +199,7 @@ export function AccountManagementPanel({
   const [newPassword, setNewPassword] = useState('');
   const [newAllowGoogle, setNewAllowGoogle] = useState(true);
   const [newAllowPassword, setNewAllowPassword] = useState(true);
+  const [newAllowPasskey, setNewAllowPasskey] = useState(true);
   const [newIdleTimeout, setNewIdleTimeout] = useState<number>(DEFAULT_USER_IDLE_TIMEOUT_MINUTES);
   const [newBusinessName, setNewBusinessName] = useState('');
   const [newVertical, setNewVertical] = useState<BusinessVertical>('WARUNG_SEMBAKO');
@@ -182,6 +218,7 @@ export function AccountManagementPanel({
   const [editStatus, setEditStatus] = useState<string>('ACTIVE');
   const [editAllowGoogle, setEditAllowGoogle] = useState(true);
   const [editAllowPassword, setEditAllowPassword] = useState(true);
+  const [editAllowPasskey, setEditAllowPasskey] = useState(true);
   const [editIdleTimeout, setEditIdleTimeout] = useState<number>(0);
   const [editNewPassword, setEditNewPassword] = useState('');
   const [editPlan, setEditPlan] = useState<SubscriptionPlanCode>('PRO');
@@ -210,6 +247,26 @@ export function AccountManagementPanel({
     }
   }, []);
 
+  const fetchPasskeysDirectory = useCallback(async () => {
+    if (!authToken) return;
+    setPasskeyLoading(true);
+    setPasskeyError('');
+    try {
+      const res = await fetchMasterPasskeys(authToken);
+      if (!res.ok) {
+        setPasskeyError(res.error || 'Gagal memuat daftar Passkey perangkat.');
+        return;
+      }
+      setPasskeyRecords(res.passkeys);
+      setPasskeyStorageMode(res.storageMode);
+      setSelectedPasskeyIds((prev) =>
+        prev.filter((id) => res.passkeys.some((pk) => pk.credentialId === id)),
+      );
+    } finally {
+      setPasskeyLoading(false);
+    }
+  }, [authToken]);
+
   const fetchDirectory = useCallback(async () => {
     if (!authToken) return;
     setLoading(true);
@@ -233,7 +290,8 @@ export function AccountManagementPanel({
 
   useEffect(() => {
     void fetchDirectory();
-  }, [fetchDirectory]);
+    void fetchPasskeysDirectory();
+  }, [fetchDirectory, fetchPasskeysDirectory]);
 
   const unifiedRows = useMemo<UnifiedAccountItem[]>(() => {
     const masters: UnifiedAccountItem[] = masterAccounts.map((m) => ({
@@ -246,6 +304,8 @@ export function AccountManagementPanel({
       status: m.status,
       allowGoogleLogin: m.allowGoogleLogin,
       allowPasswordLogin: m.allowPasswordLogin,
+      allowPasskeyLogin: m.allowPasskeyLogin ?? true,
+      passkeyCount: m.passkeyCount ?? 0,
       isPrimaryOwner: m.isPrimaryOwner,
       idleTimeoutMinutes: m.idleTimeoutMinutes ?? DEFAULT_MASTER_IDLE_TIMEOUT_MINUTES,
       notes: m.notes,
@@ -263,6 +323,8 @@ export function AccountManagementPanel({
       status: c.status,
       allowGoogleLogin: c.allowGoogleLogin ?? true,
       allowPasswordLogin: c.allowPasswordLogin ?? true,
+      allowPasskeyLogin: c.allowPasskeyLogin ?? true,
+      passkeyCount: c.passkeyCount ?? 0,
       isPrimaryOwner: false,
       businessName: c.businessName,
       vertical: c.vertical,
@@ -284,6 +346,8 @@ export function AccountManagementPanel({
       status: c.status,
       allowGoogleLogin: c.allowGoogleLogin ?? true,
       allowPasswordLogin: c.allowPasswordLogin ?? true,
+      allowPasskeyLogin: c.allowPasskeyLogin ?? true,
+      passkeyCount: c.passkeyCount ?? 0,
       isPrimaryOwner: false,
       businessName: c.businessName,
       vertical: c.vertical,
@@ -305,6 +369,8 @@ export function AccountManagementPanel({
       status: c.status,
       allowGoogleLogin: c.allowGoogleLogin ?? true,
       allowPasswordLogin: c.allowPasswordLogin ?? true,
+      allowPasskeyLogin: c.allowPasskeyLogin ?? true,
+      passkeyCount: c.passkeyCount ?? 0,
       isPrimaryOwner: false,
       businessName: c.businessName,
       vertical: c.vertical,
@@ -335,6 +401,39 @@ export function AccountManagementPanel({
       );
     });
   }, [scopeFilter, searchQuery, unifiedRows]);
+
+  const getRowKey = (row: UnifiedAccountItem) => `${row.accountType}:${row.id}`;
+  const isRowDeletable = useCallback(
+    (row: UnifiedAccountItem) => {
+      const isCurrentActor =
+        row.accountType === 'MASTER' &&
+        row.email.toLowerCase() === currentMasterEmail.toLowerCase();
+      return !isCurrentActor && !row.isPrimaryOwner;
+    },
+    [currentMasterEmail],
+  );
+
+  const deletableVisibleRows = useMemo(
+    () => filteredRows.filter(isRowDeletable),
+    [filteredRows, isRowDeletable],
+  );
+
+  const allVisibleSelected =
+    deletableVisibleRows.length > 0 &&
+    deletableVisibleRows.every((r) => selectedAccountKeys.includes(getRowKey(r)));
+
+  const filteredPasskeys = useMemo(() => {
+    return passkeyRecords.filter((pk) => {
+      if (passkeyScopeFilter === 'ALL') return true;
+      if (passkeyScopeFilter === 'MASTER') return pk.principalRole === 'MASTER_ADMIN';
+      return pk.accountScope === passkeyScopeFilter && pk.principalRole !== 'MASTER_ADMIN';
+    });
+  }, [passkeyRecords, passkeyScopeFilter]);
+
+  const demoPasskeyCount = useMemo(
+    () => passkeyRecords.filter((pk) => pk.accountScope === 'DEMO').length,
+    [passkeyRecords],
+  );
 
   const handleCopyCallback = async () => {
     if (!infraStatus?.googleCallbackUrl) return;
@@ -383,6 +482,7 @@ export function AccountManagementPanel({
     setNewPassword('');
     setNewAllowGoogle(true);
     setNewAllowPassword(true);
+    setNewAllowPasskey(true);
     setNewIdleTimeout(
       defaultType === 'MASTER'
         ? DEFAULT_MASTER_IDLE_TIMEOUT_MINUTES
@@ -411,7 +511,7 @@ export function AccountManagementPanel({
       return;
     }
     if (!newAllowPassword && !newAllowGoogle) {
-      setCreateError('Aktifkan minimal satu metode login (Email/Username & Sandi atau Google OAuth).');
+      setCreateError('Aktifkan minimal satu metode login utama (Email/Username & Sandi atau Google OAuth).');
       return;
     }
 
@@ -429,6 +529,7 @@ export function AccountManagementPanel({
           password: newPassword || undefined,
           allowGoogleLogin: newAllowGoogle,
           allowPasswordLogin: newAllowPassword,
+          allowPasskeyLogin: newAllowPasskey,
           idleTimeoutMinutes: Math.max(0, Math.min(1440, Math.round(newIdleTimeout || 0))),
           notes: newNotes.trim(),
           businessName: newType === 'MASTER' ? undefined : newBusinessName.trim() || undefined,
@@ -462,6 +563,7 @@ export function AccountManagementPanel({
     setEditStatus(item.status);
     setEditAllowGoogle(item.allowGoogleLogin);
     setEditAllowPassword(item.allowPasswordLogin);
+    setEditAllowPasskey(item.allowPasskeyLogin);
     setEditIdleTimeout(item.idleTimeoutMinutes);
     setEditNewPassword('');
     setEditPlan(item.subscriptionPlan || 'PRO');
@@ -494,6 +596,7 @@ export function AccountManagementPanel({
         status: editStatus as CustomerAccountStatus,
         allowGoogleLogin: editAllowGoogle,
         allowPasswordLogin: editAllowPassword,
+        allowPasskeyLogin: editAllowPasskey,
         idleTimeoutMinutes: Math.max(0, Math.min(1440, Math.round(editIdleTimeout || 0))),
         notes: editNotes.trim(),
       };
@@ -611,12 +714,104 @@ export function AccountManagementPanel({
       }
       applyServerPayload(data);
       setDeleteTarget(null);
+      setSelectedAccountKeys((prev) => prev.filter((k) => k !== getRowKey(deleteTarget)));
       setFeedback(data.message || 'Akun berhasil dihapus.');
       await onAccountsMutated();
+      void fetchPasskeysDirectory();
     } catch {
       setError('Gagal menghubungi server saat menghapus akun.');
     } finally {
       setDeleting(false);
+    }
+  };
+
+  const toggleSelectAccount = (row: UnifiedAccountItem) => {
+    const key = getRowKey(row);
+    setSelectedAccountKeys((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key],
+    );
+  };
+
+  const handleToggleSelectAllVisible = () => {
+    const visibleKeys = deletableVisibleRows.map(getRowKey);
+    if (allVisibleSelected) {
+      setSelectedAccountKeys((prev) => prev.filter((k) => !visibleKeys.includes(k)));
+    } else {
+      setSelectedAccountKeys((prev) => Array.from(new Set([...prev, ...visibleKeys])));
+    }
+  };
+
+  const handleSelectAllDemoAccounts = () => {
+    const demoKeys = unifiedRows
+      .filter((r) => r.accountType === 'DEMO' && isRowDeletable(r))
+      .map(getRowKey);
+    setSelectedAccountKeys(demoKeys);
+  };
+
+  const handleConfirmBulkDeleteAccounts = async () => {
+    if (selectedAccountKeys.length === 0) return;
+    setBulkDeletingAccounts(true);
+    setError('');
+    setFeedback('');
+    try {
+      const targets = selectedAccountKeys
+        .map((key) => {
+          const [accountType, ...rest] = key.split(':');
+          return {
+            accountType: accountType as AccountTypeKey,
+            id: rest.join(':'),
+          };
+        })
+        .filter((t) => Boolean(t.id));
+
+      const res = await fetch('/api/master/accounts/bulk-delete', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ targets }),
+      });
+      const data = (await res.json()) as AccountsApiResponse;
+      if (!res.ok) {
+        setError(data.error || 'Gagal menghapus akun terpilih secara massal.');
+        setBulkDeleteAccountsOpen(false);
+        return;
+      }
+      applyServerPayload(data);
+      setSelectedAccountKeys([]);
+      setBulkDeleteAccountsOpen(false);
+      setFeedback(data.message || 'Akun terpilih berhasil dihapus secara massal.');
+      await onAccountsMutated();
+      void fetchPasskeysDirectory();
+    } catch {
+      setError('Gagal menghubungi server saat melakukan hapus massal akun.');
+    } finally {
+      setBulkDeletingAccounts(false);
+    }
+  };
+
+  const handleConfirmBulkDeletePasskeys = async () => {
+    if (!authToken || !confirmPasskeyBulkAction) return;
+    setBulkDeletingPasskeys(true);
+    setPasskeyError('');
+    setFeedback('');
+    try {
+      const payload =
+        confirmPasskeyBulkAction.mode === 'SELECTED'
+          ? { credentialIds: confirmPasskeyBulkAction.ids }
+          : { scope: confirmPasskeyBulkAction.scope };
+      const res = await bulkDeleteMasterPasskeys(authToken, payload);
+      if (!res.ok) {
+        setPasskeyError(res.error || 'Gagal menghapus Passkey.');
+        setConfirmPasskeyBulkAction(null);
+        return;
+      }
+      setPasskeyRecords(res.passkeys);
+      setPasskeyStorageMode(res.storageMode);
+      setSelectedPasskeyIds([]);
+      setConfirmPasskeyBulkAction(null);
+      setFeedback(res.message || `${res.deletedCount ?? 0} Passkey berhasil dihapus.`);
+      void fetchDirectory();
+    } finally {
+      setBulkDeletingPasskeys(false);
     }
   };
 
@@ -838,6 +1033,50 @@ export function AccountManagementPanel({
           </div>
         </div>
 
+        {/* Multi-Select Bulk Account Delete Bar */}
+        <div
+          data-testid="accounts-bulk-bar"
+          className="px-4 sm:px-5 py-2.5 bg-stone-50 border-b border-stone-200 flex flex-wrap items-center justify-between gap-2 text-xs"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-mono tabular-nums text-stone-600">
+              {selectedAccountKeys.length > 0
+                ? `${selectedAccountKeys.length} akun terpilih`
+                : 'Centang akun untuk hapus massal'}
+            </span>
+            {demoAccounts.length > 0 && (
+              <button
+                type="button"
+                data-testid="select-all-demo-accounts-btn"
+                onClick={handleSelectAllDemoAccounts}
+                className="px-2.5 py-1 text-[11px] font-semibold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+              >
+                Pilih Semua Demo ({demoAccounts.length})
+              </button>
+            )}
+            {selectedAccountKeys.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSelectedAccountKeys([])}
+                className="px-2 py-1 text-[11px] font-medium text-stone-600 hover:text-stone-900"
+              >
+                Bersihkan Pilihan
+              </button>
+            )}
+          </div>
+          {selectedAccountKeys.length > 0 && (
+            <button
+              type="button"
+              data-testid="bulk-delete-accounts-btn"
+              onClick={() => setBulkDeleteAccountsOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-600 whitespace-nowrap"
+            >
+              <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <span>Hapus Terpilih ({selectedAccountKeys.length})</span>
+            </button>
+          )}
+        </div>
+
         {loading ? (
           <div className="p-10 text-center text-xs text-stone-500 flex items-center justify-center gap-2">
             <Loader2 className="w-4 h-4 animate-spin text-emerald-700" />
@@ -856,6 +1095,17 @@ export function AccountManagementPanel({
             >
               <thead>
                 <tr className="bg-stone-50 border-b border-stone-200 text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                  <th className="py-3 pl-4 pr-2 w-9">
+                    <input
+                      type="checkbox"
+                      aria-label="Pilih semua akun yang dapat dihapus"
+                      data-testid="select-all-visible-accounts-checkbox"
+                      checked={allVisibleSelected}
+                      disabled={deletableVisibleRows.length === 0}
+                      onChange={handleToggleSelectAllVisible}
+                      className="rounded border-stone-300 text-emerald-600 focus:ring-emerald-600"
+                    />
+                  </th>
                   <th className="py-3 px-4">Pemilik / Email Login</th>
                   <th className="py-3 px-4">Tipe &amp; Ruang Kerja</th>
                   <th className="py-3 px-4">Metode Login</th>
@@ -872,13 +1122,28 @@ export function AccountManagementPanel({
                   const isCurrentActor =
                     row.accountType === 'MASTER' &&
                     row.email.toLowerCase() === currentMasterEmail.toLowerCase();
+                  const rowDeletable = isRowDeletable(row);
+                  const rowSelected = selectedAccountKeys.includes(getRowKey(row));
 
                   return (
                     <tr
                       key={`${row.accountType}-${row.id}`}
                       data-testid={`account-row-${row.email}`}
-                      className="hover:bg-stone-50/70 transition-colors"
+                      className={`hover:bg-stone-50/70 transition-colors ${
+                        rowSelected ? 'bg-rose-50/40' : ''
+                      }`}
                     >
+                      <td className="py-3.5 pl-4 pr-2 align-top">
+                        <input
+                          type="checkbox"
+                          aria-label={`Pilih akun ${row.email}`}
+                          data-testid={`account-select-${row.email}`}
+                          disabled={!rowDeletable}
+                          checked={rowSelected}
+                          onChange={() => toggleSelectAccount(row)}
+                          className="mt-0.5 rounded border-stone-300 text-emerald-600 focus:ring-emerald-600 disabled:opacity-30"
+                        />
+                      </td>
                       <td className="py-3.5 px-4 align-top">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="font-semibold text-stone-900">{row.fullName}</span>
@@ -973,6 +1238,16 @@ export function AccountManagementPanel({
                           >
                             Google OAuth: {row.allowGoogleLogin ? 'Diizinkan' : 'Diblokir'}
                           </p>
+                          <p
+                            className={
+                              row.allowPasskeyLogin ? 'text-emerald-700 font-medium' : 'text-stone-400'
+                            }
+                          >
+                            Sidik Jari / Passkey: {row.allowPasskeyLogin ? 'Diizinkan' : 'Diblokir'}{' '}
+                            <span className="font-mono tabular-nums text-stone-500">
+                              ({row.passkeyCount})
+                            </span>
+                          </p>
                           <p className="text-stone-500 font-mono tabular-nums">
                             Auto-Logout: {formatIdleTimeoutLabel(row.idleTimeoutMinutes)}
                           </p>
@@ -1050,6 +1325,275 @@ export function AccountManagementPanel({
                             </button>
                           )}
                         </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* Master Passkey Directory & Bulk Delete Section */}
+      <section
+        data-testid="master-passkeys-section"
+        className="bg-white border border-stone-200 rounded-xl overflow-hidden"
+      >
+        <div className="p-4 sm:p-5 border-b border-stone-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="space-y-1">
+            <h2 className="text-sm font-bold text-stone-900 flex items-center gap-2">
+              <Fingerprint className="w-4 h-4 text-emerald-700 shrink-0" strokeWidth={1.75} />
+              <span>Manajemen Passkey Perangkat (Sidik Jari / Face ID)</span>
+              <span className="font-mono text-xs font-semibold tabular-nums text-stone-500">
+                ({passkeyRecords.length})
+              </span>
+            </h2>
+            <p className="text-xs text-stone-600 max-w-[65ch]">
+              {passkeyStorageMode === 'POSTGRES_SYNCED'
+                ? 'Passkey seluruh akun (termasuk Demo, Simulasi, Real, dan Master) tersimpan permanen di PostgreSQL. Hapus massal Passkey Demo kapan saja tanpa mengganggu akun aktif.'
+                : 'Passkey tersimpan di direktori server lokal dan akan otomatis tersinkron ke PostgreSQL saat DATABASE_URL aktif. Kelola atau hapus massal Passkey Demo di sini.'}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => void fetchPasskeysDirectory()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-stone-700 bg-stone-50 hover:bg-stone-100 border border-stone-200 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+            >
+              <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <span>Muat Ulang</span>
+            </button>
+            {demoPasskeyCount > 0 && (
+              <button
+                type="button"
+                data-testid="bulk-delete-demo-passkeys-btn"
+                onClick={() =>
+                  setConfirmPasskeyBulkAction({
+                    mode: 'SCOPE',
+                    scope: 'DEMO',
+                    count: demoPasskeyCount,
+                  })
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-950 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 whitespace-nowrap"
+              >
+                <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <span>Hapus Semua Passkey Demo ({demoPasskeyCount})</span>
+              </button>
+            )}
+            {selectedPasskeyIds.length > 0 && (
+              <button
+                type="button"
+                data-testid="bulk-delete-selected-passkeys-btn"
+                onClick={() =>
+                  setConfirmPasskeyBulkAction({
+                    mode: 'SELECTED',
+                    ids: selectedPasskeyIds,
+                  })
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-600 whitespace-nowrap"
+              >
+                <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <span>Hapus Passkey Terpilih ({selectedPasskeyIds.length})</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Passkey Scope Filter Bar */}
+        <div className="px-4 sm:px-5 py-2.5 bg-stone-50 border-b border-stone-200 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { id: 'ALL', label: `Semua (${passkeyRecords.length})` },
+                { id: 'DEMO', label: `Demo (${demoPasskeyCount})` },
+                {
+                  id: 'SIMULATION',
+                  label: `Simulasi (${passkeyRecords.filter((p) => p.accountScope === 'SIMULATION').length})`,
+                },
+                {
+                  id: 'REAL',
+                  label: `Real (${passkeyRecords.filter((p) => p.accountScope === 'REAL' && p.principalRole !== 'MASTER_ADMIN').length})`,
+                },
+                {
+                  id: 'MASTER',
+                  label: `Master (${passkeyRecords.filter((p) => p.principalRole === 'MASTER_ADMIN').length})`,
+                },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                data-testid={`passkey-filter-${tab.id.toLowerCase()}`}
+                onClick={() => setPasskeyScopeFilter(tab.id)}
+                className={`px-2.5 py-1 text-[11px] font-semibold rounded-md border transition-colors ${
+                  passkeyScopeFilter === tab.id
+                    ? 'bg-stone-900 text-white border-stone-900'
+                    : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-100'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+          <span className="text-[11px] font-mono text-stone-500">
+            Penyimpanan: {passkeyStorageMode === 'POSTGRES_SYNCED' ? 'PostgreSQL Permanen' : 'Lokal Server'}
+          </span>
+        </div>
+
+        {passkeyError && (
+          <div
+            role="alert"
+            className="mx-4 mt-4 flex items-center justify-between gap-2 px-3.5 py-2.5 text-xs text-rose-900 bg-rose-50 border border-rose-200 rounded-lg"
+          >
+            <div className="flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" strokeWidth={1.75} />
+              <span>{passkeyError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void fetchPasskeysDirectory()}
+              className="text-xs font-semibold underline"
+            >
+              Coba Lagi
+            </button>
+          </div>
+        )}
+
+        {passkeyLoading ? (
+          <div className="p-6 space-y-2.5" aria-label="Memuat daftar Passkey">
+            <div className="h-10 rounded-lg bg-stone-100 animate-pulse" />
+            <div className="h-10 rounded-lg bg-stone-100 animate-pulse" />
+          </div>
+        ) : filteredPasskeys.length === 0 ? (
+          <div
+            data-testid="master-passkeys-empty"
+            className="p-8 text-center text-xs text-stone-500 space-y-1.5"
+          >
+            <Smartphone className="w-6 h-6 text-stone-300 mx-auto" strokeWidth={1.75} />
+            <p className="font-medium text-stone-700">
+              Belum ada perangkat Passkey terdaftar pada kategori ini.
+            </p>
+            <p className="text-[11px] text-stone-500">
+              Passkey akan muncul otomatis begitu pengguna mengaktifkan login sidik jari setelah masuk.
+            </p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table
+              data-testid="master-passkeys-table"
+              className="w-full text-left border-collapse text-xs"
+            >
+              <thead>
+                <tr className="bg-stone-50 border-b border-stone-200 text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                  <th className="py-2.5 pl-4 pr-2 w-9">
+                    <input
+                      type="checkbox"
+                      aria-label="Pilih semua Passkey terlihat"
+                      data-testid="select-all-passkeys-checkbox"
+                      checked={
+                        filteredPasskeys.length > 0 &&
+                        filteredPasskeys.every((pk) =>
+                          selectedPasskeyIds.includes(pk.credentialId),
+                        )
+                      }
+                      onChange={() => {
+                        const visibleIds = filteredPasskeys.map((pk) => pk.credentialId);
+                        const allChecked = visibleIds.every((id) =>
+                          selectedPasskeyIds.includes(id),
+                        );
+                        if (allChecked) {
+                          setSelectedPasskeyIds((prev) =>
+                            prev.filter((id) => !visibleIds.includes(id)),
+                          );
+                        } else {
+                          setSelectedPasskeyIds((prev) =>
+                            Array.from(new Set([...prev, ...visibleIds])),
+                          );
+                        }
+                      }}
+                      className="rounded border-stone-300 text-emerald-600 focus:ring-emerald-600"
+                    />
+                  </th>
+                  <th className="py-2.5 px-4">Akun &amp; Scope</th>
+                  <th className="py-2.5 px-4">Perangkat / RP ID</th>
+                  <th className="py-2.5 px-4">Terdaftar / Dipakai</th>
+                  <th className="py-2.5 px-4 text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-stone-200">
+                {filteredPasskeys.map((pk) => {
+                  const checked = selectedPasskeyIds.includes(pk.credentialId);
+                  return (
+                    <tr
+                      key={pk.credentialId}
+                      data-testid={`master-passkey-row-${pk.credentialId}`}
+                      className={`hover:bg-stone-50/70 transition-colors ${
+                        checked ? 'bg-rose-50/40' : ''
+                      }`}
+                    >
+                      <td className="py-3 pl-4 pr-2 align-top">
+                        <input
+                          type="checkbox"
+                          aria-label={`Pilih passkey ${pk.email} ${pk.deviceLabel}`}
+                          data-testid={`passkey-select-${pk.credentialId}`}
+                          checked={checked}
+                          onChange={() =>
+                            setSelectedPasskeyIds((prev) =>
+                              prev.includes(pk.credentialId)
+                                ? prev.filter((id) => id !== pk.credentialId)
+                                : [...prev, pk.credentialId],
+                            )
+                          }
+                          className="mt-0.5 rounded border-stone-300 text-emerald-600 focus:ring-emerald-600"
+                        />
+                      </td>
+                      <td className="py-3 px-4 align-top">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-semibold text-stone-900">{pk.fullName}</span>
+                          <span
+                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${
+                              pk.principalRole === 'MASTER_ADMIN'
+                                ? 'bg-stone-900 text-white border-stone-900'
+                                : pk.accountScope === 'DEMO'
+                                ? 'bg-amber-50 text-amber-900 border-amber-300'
+                                : pk.accountScope === 'SIMULATION'
+                                ? 'bg-stone-100 text-stone-900 border-stone-300'
+                                : 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                            }`}
+                          >
+                            {pk.principalRole === 'MASTER_ADMIN' ? 'MASTER' : pk.accountScope}
+                          </span>
+                        </div>
+                        <p className="font-mono text-[11px] text-stone-600 mt-0.5">{pk.email}</p>
+                      </td>
+                      <td className="py-3 px-4 align-top">
+                        <p className="font-medium text-stone-800">{pk.deviceLabel}</p>
+                        <p className="font-mono text-[11px] text-stone-500 mt-0.5">
+                          Domain: {pk.rpId} · Counter: {pk.counter}
+                        </p>
+                      </td>
+                      <td className="py-3 px-4 align-top font-mono tabular-nums text-[11px] text-stone-600">
+                        <p>Daftar: {formatIndoDateShort(pk.createdAt)}</p>
+                        <p className="text-stone-400">
+                          Pakai: {formatIndoDateShort(pk.lastUsedAt)}
+                        </p>
+                      </td>
+                      <td className="py-3 px-4 align-top text-right">
+                        <button
+                          type="button"
+                          data-testid={`master-passkey-delete-${pk.credentialId}`}
+                          onClick={() =>
+                            setConfirmPasskeyBulkAction({
+                              mode: 'SELECTED',
+                              ids: [pk.credentialId],
+                            })
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 bg-white hover:bg-rose-50 border border-stone-200 hover:border-rose-200 rounded-lg transition-colors"
+                        >
+                          <Trash2 className="w-3 h-3" strokeWidth={1.75} />
+                          <span>Cabut</span>
+                        </button>
                       </td>
                     </tr>
                   );
@@ -1330,7 +1874,7 @@ export function AccountManagementPanel({
             </div>
           </div>
 
-          <div className="grid sm:grid-cols-2 gap-3 text-xs">
+          <div className="grid sm:grid-cols-3 gap-3 text-xs">
             <label className="flex items-start gap-2 p-3 rounded-lg border border-stone-200 cursor-pointer">
               <input
                 type="checkbox"
@@ -1339,9 +1883,9 @@ export function AccountManagementPanel({
                 className="mt-0.5 rounded border-stone-300 text-emerald-600"
               />
               <span>
-                <strong className="block text-stone-900">Login Email &amp; Sandi</strong>
+                <strong className="block text-stone-900">Email &amp; Sandi</strong>
                 <span className="text-[11px] text-stone-500">
-                  Verifikasi via Better Auth &amp; scrypt hash
+                  Verifikasi via Better Auth &amp; scrypt
                 </span>
               </span>
             </label>
@@ -1353,9 +1897,24 @@ export function AccountManagementPanel({
                 className="mt-0.5 rounded border-stone-300 text-emerald-600"
               />
               <span>
-                <strong className="block text-stone-900">Login Google OAuth</strong>
+                <strong className="block text-stone-900">Google OAuth</strong>
                 <span className="text-[11px] text-stone-500">
-                  Izinkan masuk 1-klik dengan email Google ini
+                  Masuk 1-klik dengan email Google
+                </span>
+              </span>
+            </label>
+            <label className="flex items-start gap-2 p-3 rounded-lg border border-stone-200 cursor-pointer">
+              <input
+                type="checkbox"
+                data-testid="new-allow-passkey-checkbox"
+                checked={newAllowPasskey}
+                onChange={(e) => setNewAllowPasskey(e.target.checked)}
+                className="mt-0.5 rounded border-stone-300 text-emerald-600"
+              />
+              <span>
+                <strong className="block text-stone-900">Sidik Jari / Passkey</strong>
+                <span className="text-[11px] text-stone-500">
+                  Biometrik perangkat (WebAuthn)
                 </span>
               </span>
             </label>
@@ -1530,7 +2089,7 @@ export function AccountManagementPanel({
               </div>
             )}
 
-            <div className="grid sm:grid-cols-2 gap-3 text-xs">
+            <div className="grid sm:grid-cols-3 gap-2.5 text-xs">
               <label className="flex items-center gap-2 p-2.5 rounded-lg border border-stone-200 cursor-pointer">
                 <input
                   type="checkbox"
@@ -1538,7 +2097,7 @@ export function AccountManagementPanel({
                   onChange={(e) => setEditAllowPassword(e.target.checked)}
                   className="rounded border-stone-300 text-emerald-600"
                 />
-                <span className="font-medium text-stone-800">Izinkan Email &amp; Sandi</span>
+                <span className="font-medium text-stone-800">Email &amp; Sandi</span>
               </label>
               <label className="flex items-center gap-2 p-2.5 rounded-lg border border-stone-200 cursor-pointer">
                 <input
@@ -1547,7 +2106,17 @@ export function AccountManagementPanel({
                   onChange={(e) => setEditAllowGoogle(e.target.checked)}
                   className="rounded border-stone-300 text-emerald-600"
                 />
-                <span className="font-medium text-stone-800">Izinkan Google OAuth</span>
+                <span className="font-medium text-stone-800">Google OAuth</span>
+              </label>
+              <label className="flex items-center gap-2 p-2.5 rounded-lg border border-stone-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  data-testid="edit-allow-passkey-checkbox"
+                  checked={editAllowPasskey}
+                  onChange={(e) => setEditAllowPasskey(e.target.checked)}
+                  className="rounded border-stone-300 text-emerald-600"
+                />
+                <span className="font-medium text-stone-800">Sidik Jari / Passkey</span>
               </label>
             </div>
 
@@ -1667,6 +2236,94 @@ export function AccountManagementPanel({
               >
                 {deleting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 <span>{deleting ? 'Menghapus...' : 'Ya, Hapus Akun'}</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </ModalShell>
+
+      {/* Modal Konfirmasi Hapus Massal Akun */}
+      <ModalShell
+        open={bulkDeleteAccountsOpen}
+        onClose={() => setBulkDeleteAccountsOpen(false)}
+        headerId="bulk-delete-accounts-modal-title"
+        testId="bulk-delete-accounts-modal"
+        title={`Hapus ${selectedAccountKeys.length} Akun Terpilih?`}
+        subtitle="Pembersihan menyeluruh akun, akses Google OAuth, dan Passkey terkait"
+        maxWidthClass="max-w-md"
+      >
+        <div className="p-6 space-y-4 text-xs">
+          <div className="flex items-start gap-2.5 p-3.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-900">
+            <ShieldCheck className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" strokeWidth={1.75} />
+            <p className="leading-relaxed">
+              Sebanyak <strong className="font-mono tabular-nums">{selectedAccountKeys.length}</strong> akun
+              terpilih beserta data Google OAuth di PostgreSQL dan seluruh Passkey perangkat miliknya akan
+              dihapus permanen. Akun Master Admin aktif dan Pemilik Utama tetap dilindungi.
+            </p>
+          </div>
+          <div className="flex items-center justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setBulkDeleteAccountsOpen(false)}
+              className="px-4 py-2 text-xs font-medium text-stone-600 hover:text-stone-900"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              data-testid="confirm-bulk-delete-accounts-btn"
+              disabled={bulkDeletingAccounts}
+              onClick={() => void handleConfirmBulkDeleteAccounts()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg disabled:opacity-60"
+            >
+              {bulkDeletingAccounts && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              <span>
+                {bulkDeletingAccounts
+                  ? 'Menghapus...'
+                  : `Ya, Hapus ${selectedAccountKeys.length} Akun`}
+              </span>
+            </button>
+          </div>
+        </div>
+      </ModalShell>
+
+      {/* Modal Konfirmasi Hapus Massal Passkey */}
+      <ModalShell
+        open={Boolean(confirmPasskeyBulkAction)}
+        onClose={() => setConfirmPasskeyBulkAction(null)}
+        headerId="bulk-delete-passkeys-modal-title"
+        testId="bulk-delete-passkeys-modal"
+        title="Cabut & Hapus Passkey Perangkat?"
+        subtitle="Penghapusan disinkronkan langsung ke database PostgreSQL"
+        maxWidthClass="max-w-md"
+      >
+        {confirmPasskeyBulkAction && (
+          <div className="p-6 space-y-4 text-xs">
+            <div className="flex items-start gap-2.5 p-3.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-950">
+              <Fingerprint className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" strokeWidth={1.75} />
+              <p className="leading-relaxed">
+                {confirmPasskeyBulkAction.mode === 'SCOPE'
+                  ? `Seluruh ${confirmPasskeyBulkAction.count} Passkey pada akun ${confirmPasskeyBulkAction.scope} akan dihapus permanen. Pengguna tetap dapat masuk kembali lewat Email/Sandi atau Google OAuth dan mendaftarkan Passkey baru kapan saja.`
+                  : `Sebanyak ${confirmPasskeyBulkAction.ids.length} perangkat Passkey terpilih akan dicabut dari server dan PostgreSQL.`}
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setConfirmPasskeyBulkAction(null)}
+                className="px-4 py-2 text-xs font-medium text-stone-600 hover:text-stone-900"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                data-testid="confirm-bulk-delete-passkeys-btn"
+                disabled={bulkDeletingPasskeys}
+                onClick={() => void handleConfirmBulkDeletePasskeys()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg disabled:opacity-60"
+              >
+                {bulkDeletingPasskeys && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{bulkDeletingPasskeys ? 'Menghapus...' : 'Ya, Hapus Passkey'}</span>
               </button>
             </div>
           </div>

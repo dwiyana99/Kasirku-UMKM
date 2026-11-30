@@ -68,6 +68,8 @@ export function AccountModal({
     isCrossOriginIframe: false,
   });
   const [passkeys, setPasskeys] = useState<PublicPasskeySummary[]>([]);
+  const [allowPasskeyLogin, setAllowPasskeyLogin] = useState(true);
+  const [passkeyStorageMode, setPasskeyStorageMode] = useState<'POSTGRES_SYNCED' | 'LOCAL_ONLY'>('LOCAL_ONLY');
   const [passkeyLoading, setPasskeyLoading] = useState(false);
   const [passkeyRegistering, setPasskeyRegistering] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
@@ -97,6 +99,8 @@ export function AccountModal({
         setPasskeyError(res.error || 'Gagal memuat daftar Passkey perangkat.');
       } else {
         setPasskeys(res.passkeys);
+        setAllowPasskeyLogin(res.allowPasskeyLogin);
+        setPasskeyStorageMode(res.storageMode);
       }
     } finally {
       setPasskeyLoading(false);
@@ -443,12 +447,28 @@ export function AccountModal({
               </p>
               <p className="mt-0.5 text-[11px] text-stone-500 leading-relaxed">
                 Masuk 1 ketukan pakai sidik jari, Face ID, atau PIN perangkat. Unik per akun, aman dipakai bergantian di HP/tablet yang sama.
+                {passkeyStorageMode === 'POSTGRES_SYNCED'
+                  ? ' Tersinkron permanen di database.'
+                  : ''}
               </p>
             </div>
             <span className="font-mono text-[11px] font-semibold tabular-nums text-stone-700 shrink-0">
               {passkeys.length} perangkat
             </span>
           </div>
+
+          {!allowPasskeyLogin && (
+            <div
+              role="alert"
+              data-testid="account-passkey-disabled-notice"
+              className="flex items-start gap-2 px-3 py-2 text-[11px] font-medium text-amber-900 bg-amber-50 border border-amber-200 rounded-lg"
+            >
+              <AlertCircle className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" strokeWidth={1.75} />
+              <span>
+                Login Sidik Jari / Passkey sedang dinonaktifkan oleh Master Admin untuk akun ini.
+              </span>
+            </div>
+          )}
 
           {passkeyFeedback && (
             <div
@@ -555,7 +575,7 @@ export function AccountModal({
             <button
               type="button"
               data-testid="account-register-passkey-btn"
-              disabled={passkeyRegistering || !passkeyCap.supported}
+              disabled={passkeyRegistering || !passkeyCap.supported || !allowPasskeyLogin}
               onClick={() => void handleRegisterPasskey()}
               className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 shrink-0"
             >

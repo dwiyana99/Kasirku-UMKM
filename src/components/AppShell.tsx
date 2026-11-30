@@ -35,6 +35,7 @@ import { useApp } from '../context/AppContext';
 import { AccountModal } from './AccountModal';
 import { AiAssistantDrawer } from './ai/AiAssistantDrawer';
 import { Navbar } from './Navbar';
+import { PasskeySetupPromptBanner } from './PasskeySetupPromptBanner';
 import { PWAInstallButton } from './PWAInstallButton';
 import { getVerticalCapabilities } from '../lib/catalog/recipe-bom-utils';
 import { evaluateStockAlerts } from '../lib/inventory/stock-monitoring';
@@ -717,6 +718,7 @@ export function AppShell({
             isKioskFocus ? 'max-w-[1440px]' : 'max-w-[1320px]'
           }`}
         >
+          {!isKioskFocus && <PasskeySetupPromptBanner />}
           {routeAllowedForStaff ? (
             children
           ) : (

@@ -214,6 +214,9 @@ model SubscriptionInvoice {
 
   user            User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
 
+  @@index([userId], map: "idx_subscription_invoices_user")
+  @@index([customerEmail, createdAt(sort: Desc)], map: "idx_subscription_invoices_email_date")
+  @@index([paymentStatus], map: "idx_subscription_invoices_status")
   @@map("subscription_invoices")
 }
 
@@ -230,6 +233,7 @@ model Tenant {
   logoUrl                String?                 @map("logo_url")
   receiptFooter          String?                 @default("Terima kasih atas kunjungan Anda!") @map("receipt_footer")
   planCode               String                  @default("BASIC") @map("plan_code") @db.VarChar(30)
+  version                Int                     @default(1)
   settings               Json                    @default("{}") @db.JsonB
   verticalOpsJson        Json                    @default("{}") @map("vertical_ops_json") @db.JsonB
   createdAt              DateTime                @default(now()) @map("created_at") @db.Timestamptz()
@@ -275,6 +279,7 @@ model Tenant {
   contractTemplates      ContractTemplate[]
   digitalContracts       DigitalContract[]
 
+  @@index([vertical], map: "idx_tenants_vertical")
   @@map("tenants")
 }
 
@@ -419,6 +424,8 @@ model PurchaseOrder {
 
   @@unique([tenantId, poNumber])
   @@index([tenantId, branchId], map: "idx_po_tenant_branch")
+  @@index([tenantId, status, createdAt(sort: Desc)], map: "idx_po_tenant_status_date")
+  @@index([supplierId], map: "idx_po_supplier")
   @@map("purchase_orders")
 }
 
@@ -434,6 +441,8 @@ model PurchaseOrderItem {
   purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
   product         Product       @relation(fields: [productId], references: [id], onDelete: Restrict)
 
+  @@index([purchaseOrderId], map: "idx_po_items_order")
+  @@index([productId], map: "idx_po_items_product")
   @@map("purchase_order_items")
 }
 
@@ -455,6 +464,7 @@ model StockOpnameSession {
   items          StockOpnameItem[]
 
   @@unique([tenantId, sessionNumber])
+  @@index([tenantId, branchId, status], map: "idx_stock_opname_tenant_branch_status")
   @@map("stock_opname_sessions")
 }
 
@@ -472,6 +482,8 @@ model StockOpnameItem {
   session          StockOpnameSession @relation(fields: [opnameSessionId], references: [id], onDelete: Cascade)
   product          Product            @relation(fields: [productId], references: [id], onDelete: Restrict)
 
+  @@index([opnameSessionId], map: "idx_stock_opname_items_session")
+  @@index([productId], map: "idx_stock_opname_items_product")
   @@map("stock_opname_items")
 }
 
@@ -512,6 +524,8 @@ model BoardingTenant {
   room             BoardingRoom?     @relation(fields: [roomId], references: [id], onDelete: SetNull)
   invoices         BoardingInvoice[]
 
+  @@index([tenantId, isActive], map: "idx_boarding_tenants_tenant_active")
+  @@index([roomId], map: "idx_boarding_tenants_room")
   @@map("boarding_tenants")
 }
 
@@ -535,6 +549,9 @@ model BoardingInvoice {
   boardingTenant  BoardingTenant       @relation(fields: [boardingTenantId], references: [id], onDelete: Restrict)
   paymentTxns     PaymentTransaction[]
 
+  @@index([tenantId, periodMonth, paymentStatus], map: "idx_boarding_invoices_tenant_period_status")
+  @@index([boardingTenantId], map: "idx_boarding_invoices_tenant_ref")
+  @@index([roomId], map: "idx_boarding_invoices_room")
   @@map("boarding_invoices")
 }
 
@@ -554,6 +571,7 @@ model AgroBatch {
   usages           AgroBatchUsage[]
   harvests         AgroHarvest[]
 
+  @@index([tenantId, status], map: "idx_agro_batches_tenant_status")
   @@map("agro_batches")
 }
 
@@ -571,6 +589,7 @@ model AgroBatchUsage {
 
   batch       AgroBatch @relation(fields: [agroBatchId], references: [id], onDelete: Cascade)
 
+  @@index([agroBatchId], map: "idx_agro_batch_usage_batch")
   @@map("agro_batch_usages")
 }
 
@@ -587,6 +606,7 @@ model AgroHarvest {
 
   batch           AgroBatch @relation(fields: [agroBatchId], references: [id], onDelete: Cascade)
 
+  @@index([agroBatchId], map: "idx_agro_harvests_batch")
   @@map("agro_harvests")
 }
 
@@ -609,6 +629,7 @@ model CashierShift {
   branch            Branch?   @relation(fields: [branchId], references: [id], onDelete: SetNull)
 
   @@index([tenantId, branchId], map: "idx_cashier_shifts_tenant_branch")
+  @@index([tenantId, status, openedAt(sort: Desc)], map: "idx_cashier_shifts_tenant_status_date")
   @@map("cashier_shifts")
 }
 
@@ -627,6 +648,7 @@ model AuditLog {
   tenant     Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@index([tenantId, actionType], map: "idx_audit_logs_tenant_action")
+  @@index([tenantId, createdAt(sort: Desc)], map: "idx_audit_logs_tenant_date")
   @@map("audit_logs")
 }
 
@@ -736,6 +758,7 @@ model DemoAppointmentRequest {
   magicAccessToken  String?           @unique @map("magic_access_token") @db.VarChar(120)
   createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz()
 
+  @@index([status, createdAt(sort: Desc)], map: "idx_demo_appointments_status_date")
   @@map("demo_appointment_requests")
 }
 
@@ -750,6 +773,7 @@ model TenantMembership {
   tenant   Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@unique([userId, tenantId])
+  @@index([tenantId], map: "idx_tenant_memberships_tenant")
   @@map("tenant_memberships")
 }
 
@@ -803,6 +827,7 @@ model Category {
   tenant    Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   products  Product[]
 
+  @@index([tenantId, sortOrder], map: "idx_categories_tenant_sort")
   @@map("categories")
 }
 
@@ -842,6 +867,7 @@ model Product {
   priceTiers         PriceTier[]
 
   @@index([tenantId, barcodeQr], map: "idx_products_tenant_barcode")
+  @@index([tenantId, sku], map: "idx_products_tenant_sku")
   @@index([tenantId, showOnLanding, isAvailable], map: "idx_products_tenant_landing_avail")
   @@index([tenantId, categoryId, isAvailable], map: "idx_products_tenant_category_avail")
   @@index([customAttributes], type: Gin, map: "idx_products_custom_attr")
@@ -968,6 +994,8 @@ model Payment {
   tenant            Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   order             Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
 
+  @@index([orderId], map: "idx_payments_order")
+  @@index([tenantId, paidAt(sort: Desc)], map: "idx_payments_tenant_paid_at")
   @@map("payments")
 }
 
@@ -989,6 +1017,8 @@ model OperationalExpense {
   tenant               Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   branch               Branch?  @relation(fields: [branchId], references: [id], onDelete: SetNull)
 
+  @@index([tenantId, expenseDate(sort: Desc)], map: "idx_op_expenses_tenant_date")
+  @@index([tenantId, branchId], map: "idx_op_expenses_tenant_branch")
   @@map("operational_expenses")
 }
 
@@ -1010,6 +1040,7 @@ model FixedAsset {
 
   tenant                  Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
+  @@index([tenantId, status], map: "idx_fixed_assets_tenant_status")
   @@map("fixed_assets")
 }
 
@@ -1049,6 +1080,8 @@ model JournalEntry {
   lines           JournalLine[]
 
   @@index([tenantId, branchId], map: "idx_journal_entries_tenant_branch")
+  @@index([tenantId, entryDate(sort: Desc)], map: "idx_journal_entries_tenant_date")
+  @@index([tenantId, sourceModule, sourceId], map: "idx_journal_entries_tenant_source")
   @@map("journal_entries")
 }
 
@@ -1063,6 +1096,7 @@ model JournalLine {
   journalEntry   JournalEntry @relation(fields: [journalEntryId], references: [id], onDelete: Cascade)
   account        Account      @relation(fields: [accountId], references: [id], onDelete: Restrict)
 
+  @@index([journalEntryId], map: "idx_journal_lines_entry")
   @@index([accountId], map: "idx_journal_lines_account")
   @@map("journal_lines")
 }
@@ -1134,6 +1168,8 @@ model PaymentTransaction {
 
   @@index([tenantId, status], map: "idx_payment_txns_tenant_status")
   @@index([branchId, createdAt(sort: Desc)], map: "idx_payment_txns_branch_date")
+  @@index([orderId], map: "idx_payment_txns_order")
+  @@index([boardingInvoiceId], map: "idx_payment_txns_boarding_invoice")
   @@map("payment_transactions")
 }
 
@@ -1313,6 +1349,7 @@ model SalesReturn {
 
   @@unique([tenantId, returnNumber], map: "uq_sales_returns_tenant_number")
   @@index([tenantId, createdAt(sort: Desc)], map: "idx_sales_returns_tenant_date")
+  @@index([orderId], map: "idx_sales_returns_order")
   @@map("sales_returns")
 }
 
@@ -1416,6 +1453,7 @@ model Session {
 
   @@index([userId], map: "idx_sessions_user_id")
   @@index([token], map: "idx_sessions_token")
+  @@index([expiresAt], map: "idx_sessions_expires_at")
   @@map("sessions")
 }
 
@@ -1450,6 +1488,7 @@ model Verification {
   updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz()
 
   @@index([identifier], map: "idx_verifications_identifier")
+  @@index([expiresAt], map: "idx_verifications_expires_at")
   @@map("verifications")
 }
 
@@ -1462,6 +1501,48 @@ model MasterEnvVaultItem {
 
   @@map("master_env_vault_items")
 }
+
+model UserPasskey {
+  credentialId       String    @id @map("credential_id") @db.VarChar(512)
+  publicKeyBase64Url String    @map("public_key_base64url") @db.Text
+  counter            Int       @default(0)
+  transportsJson     String    @default("[]") @map("transports_json") @db.Text
+  deviceType         String    @default("singleDevice") @map("device_type") @db.VarChar(30)
+  backedUp           Boolean   @default(false) @map("backed_up")
+  principalKey       String    @map("principal_key") @db.VarChar(255)
+  role               String    @db.VarChar(30)
+  accountScope       String    @default("REAL") @map("account_scope") @db.VarChar(20)
+  ownerAccountId     String    @map("owner_account_id") @db.VarChar(120)
+  staffId            String?   @map("staff_id") @db.VarChar(120)
+  staffTenantId      String?   @map("staff_tenant_id") @db.VarChar(120)
+  email              String    @db.VarChar(255)
+  displayName        String    @default("") @map("display_name") @db.VarChar(150)
+  deviceLabel        String    @default("Perangkat Ini") @map("device_label") @db.VarChar(120)
+  rpId               String    @default("localhost") @map("rp_id") @db.VarChar(255)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  lastUsedAt         DateTime? @map("last_used_at") @db.Timestamptz()
+
+  @@index([principalKey], map: "idx_user_passkeys_principal")
+  @@index([email], map: "idx_user_passkeys_email")
+  @@map("user_passkeys")
+}
+
+model IdempotencyRecord {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId         String   @map("tenant_id") @db.VarChar(120)
+  idempotencyKey   String   @map("idempotency_key") @db.VarChar(160)
+  requestHash      String   @map("request_hash") @db.VarChar(64)
+  responseStatus   Int      @default(200) @map("response_status")
+  workspaceVersion Int      @default(1) @map("workspace_version")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  expiresAt        DateTime @map("expires_at") @db.Timestamptz()
+
+  @@unique([tenantId, idempotencyKey], map: "uq_idempotency_tenant_key")
+  @@index([expiresAt], map: "idx_idempotency_expires_at")
+  @@map("idempotency_records")
+}
+
+
 
 
 

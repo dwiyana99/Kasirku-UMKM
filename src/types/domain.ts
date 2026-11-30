@@ -191,6 +191,7 @@ export interface Tenant {
   extraStaffCount?: number;
   accountScope?: AccountScope; // 'DEMO' vs 'REAL' database isolation scope
   ownerAccountId?: string; // Strict per-user ownership ID
+  workspaceVersion?: number; // Optimistic Concurrency Control monotonic version (ACID Isolation)
   settings: {
     autoPrintQrOrders: boolean;
     thermalPaperWidth: '58mm' | '80mm';
@@ -1104,6 +1105,7 @@ export interface ManagedCustomerAccount {
   passwordHash?: string;
   allowGoogleLogin?: boolean;
   allowPasswordLogin?: boolean;
+  allowPasskeyLogin?: boolean;
   phone: string;
   role: MemberRole;
   status: CustomerAccountStatus;
@@ -1138,6 +1140,7 @@ export interface MasterAdminAccountSummary {
   status: 'ACTIVE' | 'SUSPENDED';
   allowGoogleLogin: boolean;
   allowPasswordLogin: boolean;
+  allowPasskeyLogin?: boolean;
   isPrimaryOwner: boolean;
   hasPassword: boolean;
   notes: string;

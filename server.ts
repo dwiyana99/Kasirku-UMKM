@@ -99,9 +99,15 @@ import {
   hydrateWorkspaceFromPostgresByTenantId,
   syncCustomerUpdateToPostgres,
   syncTenantWorkspaceOnlyToPostgres,
+  syncTenantWorkspaceOnlyToPostgresAcid,
   syncTenantWorkspaceToPostgres,
   syncUserAccountToPostgres,
 } from './src/lib/auth/postgres-sync.ts';
+import {
+  commitWorkspaceAcid,
+  validateWorkspaceAcidInvariants,
+  withTenantLock,
+} from './src/lib/db/acid-transaction-manager.ts';
 import { checkDatabaseHealth, getPrismaClient } from './src/lib/prisma.ts';
 import { isS3StorageConfigured } from './src/lib/storage/s3-client.ts';
 import type {
@@ -1794,7 +1800,11 @@ export async function createExpressApp(
       return res.status(401).json({ error: 'Autentikasi diperlukan untuk menyimpan data usaha.' });
     }
     const tenantId = String(req.params.tenantId || '');
-    const incoming = req.body as { workspace?: TenantWorkspaceData };
+    const incoming = req.body as {
+      workspace?: TenantWorkspaceData;
+      expectedVersion?: number | null;
+      idempotencyKey?: string | null;
+    };
     if (!incoming?.workspace?.tenant?.id || incoming.workspace.tenant.id !== tenantId) {
       return res.status(400).json({ error: 'Payload workspace tidak sesuai dengan tenantId.' });
     }
@@ -1823,10 +1833,58 @@ export async function createExpressApp(
       });
     }
 
-    const saved = tenantDb.saveWorkspace(targetScope, targetOwnerId, incoming.workspace);
+    const rawHeaderVersion = req.headers['x-workspace-version'] ?? req.headers['if-match'];
+    const parsedHeaderVersion =
+      typeof rawHeaderVersion === 'string' && /^\d+$/.test(rawHeaderVersion.replace(/"/g, '').trim())
+        ? Number.parseInt(rawHeaderVersion.replace(/"/g, '').trim(), 10)
+        : null;
+    const expectedVersion =
+      typeof incoming.expectedVersion === 'number' && Number.isInteger(incoming.expectedVersion)
+        ? incoming.expectedVersion
+        : parsedHeaderVersion;
+
+    const headerIdempotencyKey =
+      typeof req.headers['idempotency-key'] === 'string' ? req.headers['idempotency-key'] : null;
+    const idempotencyKey = incoming.idempotencyKey || headerIdempotencyKey;
+
     const ownerCust = tenantDb.findCustomerById(targetOwnerId);
-    await syncTenantWorkspaceOnlyToPostgres(saved, ownerCust?.email || session.email);
-    return res.status(200).json({ saved: true, workspace: saved });
+    const ownerEmail = ownerCust?.email || session.email;
+
+    const commitRes = await commitWorkspaceAcid({
+      tenantDb,
+      scope: targetScope,
+      ownerAccountId: targetOwnerId,
+      incomingWorkspace: incoming.workspace,
+      expectedVersion,
+      idempotencyKey,
+      syncToPostgres: (wsToSync, expVer) =>
+        syncTenantWorkspaceOnlyToPostgresAcid(wsToSync, ownerEmail, expVer),
+    });
+
+    if (!commitRes.ok) {
+      if (commitRes.status === 422) {
+        return res.status(422).json({
+          saved: false,
+          code: commitRes.code,
+          error: commitRes.error,
+          details: commitRes.details,
+        });
+      }
+      return res.status(409).json({
+        saved: false,
+        code: commitRes.code,
+        error: commitRes.error,
+        currentVersion: commitRes.currentVersion,
+        latestWorkspace: commitRes.latestWorkspace,
+      });
+    }
+
+    return res.status(200).json({
+      saved: true,
+      workspaceVersion: commitRes.workspaceVersion,
+      idempotencyReplayed: commitRes.idempotencyReplayed,
+      workspace: commitRes.workspace,
+    });
   });
 
   // 0a-6. Persist Managed Customer Account Update (Master Admin or Self-Owner + Neon Sync)
@@ -3464,34 +3522,65 @@ export async function createExpressApp(
       }
     }
 
-    const merged = mergeOfflineTransactionsIdempotently({
-      existingOrders: record.workspace.orders,
-      existingMovements: record.workspace.inventoryMovements,
-      existingJournals: record.workspace.journalEntries,
-      incoming: validBatch.map((item) => ({
-        clientTxId: item.clientTxId,
-        order: item.order as unknown as typeof record.workspace.orders[number],
-        inventoryMovements: item.inventoryMovements as unknown as typeof record.workspace.inventoryMovements,
-        journalEntries: item.journalEntries as unknown as typeof record.workspace.journalEntries,
-      })),
+    const syncResult = await withTenantLock(tenantId, async () => {
+      const freshRecord = tenantDb.findWorkspaceByTenantId(tenantId);
+      if (!freshRecord) {
+        return { notFound: true as const };
+      }
+
+      const merged = mergeOfflineTransactionsIdempotently({
+        existingOrders: freshRecord.workspace.orders,
+        existingMovements: freshRecord.workspace.inventoryMovements,
+        existingJournals: freshRecord.workspace.journalEntries,
+        incoming: validBatch.map((item) => ({
+          clientTxId: item.clientTxId,
+          order: item.order as unknown as typeof freshRecord.workspace.orders[number],
+          inventoryMovements:
+            item.inventoryMovements as unknown as typeof freshRecord.workspace.inventoryMovements,
+          journalEntries:
+            item.journalEntries as unknown as typeof freshRecord.workspace.journalEntries,
+        })),
+      });
+
+      if (merged.syncedIds.length > 0) {
+        const nextVersion = (freshRecord.workspace.tenant.workspaceVersion ?? 0) + 1;
+        const nextWorkspace = {
+          ...freshRecord.workspace,
+          tenant: {
+            ...freshRecord.workspace.tenant,
+            workspaceVersion: nextVersion,
+          },
+          orders: merged.mergedOrders,
+          inventoryMovements: merged.mergedMovements,
+          journalEntries: merged.mergedJournals,
+        };
+        const validation = validateWorkspaceAcidInvariants(nextWorkspace);
+        if (!validation.valid) {
+          return { invariantError: validation.errors[0] || 'Jurnal transaksi offline tidak seimbang.' };
+        }
+        const saved = tenantDb.saveWorkspace(
+          freshRecord.scope,
+          freshRecord.ownerAccountId,
+          nextWorkspace,
+        );
+        const ownerCust = tenantDb.findCustomerById(freshRecord.ownerAccountId);
+        await syncTenantWorkspaceOnlyToPostgres(saved, ownerCust?.email || session.email);
+      }
+
+      return { merged };
     });
 
-    if (merged.syncedIds.length > 0) {
-      const nextWorkspace = {
-        ...record.workspace,
-        orders: merged.mergedOrders,
-        inventoryMovements: merged.mergedMovements,
-        journalEntries: merged.mergedJournals,
-      };
-      const saved = tenantDb.saveWorkspace(record.scope, record.ownerAccountId, nextWorkspace);
-      const ownerCust = tenantDb.findCustomerById(record.ownerAccountId);
-      await syncTenantWorkspaceOnlyToPostgres(saved, ownerCust?.email || session.email);
+    if ('notFound' in syncResult) {
+      return res.status(404).json({ ok: false, error: 'Workspace usaha tidak ditemukan.' });
+    }
+    if ('invariantError' in syncResult) {
+      return res.status(422).json({ ok: false, error: syncResult.invariantError });
     }
 
     return res.status(200).json({
       ok: true,
-      syncedIds: merged.syncedIds,
-      duplicateIds: merged.duplicateIds,
+      syncedIds: syncResult.merged.syncedIds,
+      duplicateIds: syncResult.merged.duplicateIds,
       failedItems,
       syncedAt: new Date().toISOString(),
     });

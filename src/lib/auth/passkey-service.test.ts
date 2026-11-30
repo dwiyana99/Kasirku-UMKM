@@ -21,6 +21,7 @@ import {
   type SignedSessionPayload,
 } from '../db/tenant-db.ts';
 import { mountPasskeyRoutes } from '../../server/passkey-routes.ts';
+import { mountMasterAccountsRoutes } from '../../server/master-accounts-routes.ts';
 import type { ManagedCustomerAccount, TenantWorkspaceData } from '../../types/domain.ts';
 
 function createTempDb(): { db: PartitionedTenantDatabase; dir: string } {
@@ -386,4 +387,217 @@ describe('Passkey HTTP API Routes Security & Ownership', () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('enforces allowPasskeyLogin policy and supports Master Admin bulk delete for Passkeys and Accounts', async () => {
+    const { db, dir } = createTempDb();
+
+    const realCust = {
+      id: 'cust-real-1',
+      accountScope: 'REAL',
+      isDemoAccount: false,
+      fullName: 'Rina Real',
+      email: 'rina@usaha.id',
+      phone: '081234567891',
+      status: 'ACTIVE',
+      allowGoogleLogin: true,
+      allowPasswordLogin: true,
+      allowPasskeyLogin: false,
+      billingCycle: 'MONTHLY',
+      activeAddOns: [],
+      activeModules: ['POS_BASIC'],
+      primaryTenantId: 'tenant-real-1',
+      tenantIds: ['tenant-real-1'],
+      createdAt: new Date().toISOString(),
+    } as unknown as ManagedCustomerAccount;
+
+    const demoCust1 = {
+      id: 'cust-demo-1',
+      accountScope: 'DEMO',
+      isDemoAccount: true,
+      fullName: 'Demo Warung 1',
+      email: 'demo1@kasirakun.id',
+      phone: '081200000001',
+      status: 'TRIAL',
+      allowGoogleLogin: true,
+      allowPasswordLogin: true,
+      allowPasskeyLogin: true,
+      billingCycle: 'MONTHLY',
+      activeAddOns: [],
+      activeModules: ['POS_BASIC'],
+      primaryTenantId: 'tenant-demo-1',
+      tenantIds: ['tenant-demo-1'],
+      createdAt: new Date().toISOString(),
+    } as unknown as ManagedCustomerAccount;
+
+    const demoCust2 = {
+      id: 'cust-demo-2',
+      accountScope: 'DEMO',
+      isDemoAccount: true,
+      fullName: 'Demo Warung 2',
+      email: 'demo2@kasirakun.id',
+      phone: '081200000002',
+      status: 'TRIAL',
+      allowGoogleLogin: true,
+      allowPasswordLogin: true,
+      allowPasskeyLogin: true,
+      billingCycle: 'MONTHLY',
+      activeAddOns: [],
+      activeModules: ['POS_BASIC'],
+      primaryTenantId: 'tenant-demo-2',
+      tenantIds: ['tenant-demo-2'],
+      createdAt: new Date().toISOString(),
+    } as unknown as ManagedCustomerAccount;
+
+    db.upsertCustomer(realCust);
+    db.upsertCustomer(demoCust1);
+    db.upsertCustomer(demoCust2);
+
+    db.upsertPasskey(
+      makeDummyPasskey({
+        credentialId: 'cred-demo-1',
+        principalKey: 'CUSTOMER:DEMO:cust-demo-1',
+        accountScope: 'DEMO',
+        ownerAccountId: 'cust-demo-1',
+        email: 'demo1@kasirakun.id',
+        displayName: 'Demo Warung 1',
+      }),
+    );
+    db.upsertPasskey(
+      makeDummyPasskey({
+        credentialId: 'cred-demo-2',
+        principalKey: 'CUSTOMER:DEMO:cust-demo-2',
+        accountScope: 'DEMO',
+        ownerAccountId: 'cust-demo-2',
+        email: 'demo2@kasirakun.id',
+        displayName: 'Demo Warung 2',
+      }),
+    );
+    db.upsertPasskey(
+      makeDummyPasskey({
+        credentialId: 'cred-real-1',
+        principalKey: 'CUSTOMER:REAL:cust-real-1',
+        accountScope: 'REAL',
+        ownerAccountId: 'cust-real-1',
+        email: 'rina@usaha.id',
+        displayName: 'Rina Real',
+      }),
+    );
+
+    const app = express();
+    app.use(express.json());
+    const extractSession = (req: express.Request): SignedSessionPayload | null => {
+      const auth = req.headers.authorization || '';
+      if (!auth.startsWith('Bearer ')) return null;
+      return verifySessionToken(auth.slice(7).trim());
+    };
+    mountPasskeyRoutes(app, { tenantDb: db, extractSessionFromRequest: extractSession });
+    mountMasterAccountsRoutes(app, { tenantDb: db, extractSessionFromRequest: extractSession });
+
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const address = server.address();
+    assert.ok(address && typeof address === 'object');
+    const baseUrl = `http://127.0.0.1:${address.port}`;
+
+    try {
+      const realToken = signSessionToken({
+        role: 'CUSTOMER',
+        accountScope: 'REAL',
+        ownerAccountId: 'cust-real-1',
+        email: 'rina@usaha.id',
+        allowedTenantIds: ['tenant-real-1'],
+        issuedAt: Date.now(),
+      });
+      const masterToken = signSessionToken({
+        role: 'MASTER_ADMIN',
+        accountScope: 'REAL',
+        ownerAccountId: 'master-owner-1',
+        email: 'master@kasirakun.id',
+        allowedTenantIds: ['*'],
+        issuedAt: Date.now(),
+      });
+
+      // 1. Account with allowPasskeyLogin: false is blocked from registering new Passkeys
+      const blockedReg = await fetch(`${baseUrl}/api/auth/passkey/register/options`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${realToken}`, 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      assert.equal(blockedReg.status, 403);
+
+      const listWithPolicy = await fetch(`${baseUrl}/api/auth/passkey/list`, {
+        headers: { Authorization: `Bearer ${realToken}` },
+      });
+      assert.equal(listWithPolicy.status, 200);
+      const listJson = (await listWithPolicy.json()) as { allowPasskeyLogin: boolean };
+      assert.equal(listJson.allowPasskeyLogin, false);
+
+      // 2. Non-master cannot call Master Passkey endpoints
+      const forbiddenMaster = await fetch(`${baseUrl}/api/master/passkeys`, {
+        headers: { Authorization: `Bearer ${realToken}` },
+      });
+      assert.equal(forbiddenMaster.status, 403);
+
+      // 3. Master Admin lists all 3 passkeys
+      const masterListRes = await fetch(`${baseUrl}/api/master/passkeys`, {
+        headers: { Authorization: `Bearer ${masterToken}` },
+      });
+      assert.equal(masterListRes.status, 200);
+      const masterListJson = (await masterListRes.json()) as { passkeys: Array<{ credentialId: string }> };
+      assert.equal(masterListJson.passkeys.length, 3);
+
+      // 4. Master Admin bulk-deletes DEMO passkeys while keeping REAL passkey intact
+      const bulkDemoPasskeys = await fetch(`${baseUrl}/api/master/passkeys/bulk-delete`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${masterToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scope: 'DEMO' }),
+      });
+      assert.equal(bulkDemoPasskeys.status, 200);
+      const bulkDemoJson = (await bulkDemoPasskeys.json()) as {
+        ok: boolean;
+        deletedCount: number;
+        passkeys: Array<{ credentialId: string }>;
+      };
+      assert.equal(bulkDemoJson.ok, true);
+      assert.equal(bulkDemoJson.deletedCount, 2);
+      assert.equal(bulkDemoJson.passkeys.length, 1);
+      assert.equal(bulkDemoJson.passkeys[0]?.credentialId, 'cred-real-1');
+
+      // 5. Re-add a passkey on demoCust1 and bulk-delete demo accounts -> cascades passkey deletion
+      db.upsertPasskey(
+        makeDummyPasskey({
+          credentialId: 'cred-demo-cascade',
+          principalKey: 'CUSTOMER:DEMO:cust-demo-1',
+          accountScope: 'DEMO',
+          ownerAccountId: 'cust-demo-1',
+          email: 'demo1@kasirakun.id',
+        }),
+      );
+      const bulkDelAcc = await fetch(`${baseUrl}/api/master/accounts/bulk-delete`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${masterToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          targets: [
+            { accountType: 'DEMO', id: 'cust-demo-1' },
+            { accountType: 'DEMO', id: 'cust-demo-2' },
+          ],
+        }),
+      });
+      assert.equal(bulkDelAcc.status, 200);
+      const bulkAccJson = (await bulkDelAcc.json()) as {
+        ok: boolean;
+        deletedAccounts: number;
+        deletedPasskeys: number;
+      };
+      assert.equal(bulkAccJson.ok, true);
+      assert.equal(bulkAccJson.deletedAccounts, 2);
+      assert.equal(bulkAccJson.deletedPasskeys, 1);
+      assert.equal(db.findPasskeyByCredentialId('cred-demo-cascade'), null);
+      assert.ok(db.findPasskeyByCredentialId('cred-real-1'));
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
+

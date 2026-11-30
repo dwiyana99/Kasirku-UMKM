@@ -15,6 +15,7 @@ import {
 import type { Product } from '../types/domain';
 import { formatRupiah } from '../lib/pos/checkout-service';
 import {
+  classifyCameraBootError,
   computeScannerViewportLayout,
   createInitialHidBufferState,
   describeActiveCamera,
@@ -24,6 +25,7 @@ import {
   playScannerBeep,
   processHidKeystroke,
   sortCamerasRearFirst,
+  type CameraBootErrorGuidance,
   type CameraDeviceInfo,
 } from '../lib/pos/barcode-scanner-engine';
 
@@ -87,7 +89,7 @@ export function BarcodeScannerModal({
   const readerDomId = `kasirakun-barcode-reader-${reactId}`;
 
   const [cameraStatus, setCameraStatus] = useState<CameraStatus>('INITIALIZING');
-  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [cameraErrorGuidance, setCameraErrorGuidance] = useState<CameraBootErrorGuidance | null>(null);
   const [manualCode, setManualCode] = useState('');
   const [continuousMode, setContinuousMode] = useState<boolean>(continuousDefault);
   const [cameras, setCameras] = useState<CameraDeviceInfo[]>([]);
@@ -257,7 +259,7 @@ export function BarcodeScannerModal({
 
     async function bootCamera() {
       setCameraStatus('INITIALIZING');
-      setCameraError(null);
+      setCameraErrorGuidance(null);
       // Wait for any previous modal unmount's camera teardown to fully finish releasing mobile hardware
       await pendingCameraStopPromise.catch(() => {});
       await stopActiveScanner();
@@ -401,13 +403,9 @@ export function BarcodeScannerModal({
         }
       } catch (err) {
         if (!isMountedRef.current || currentRunId !== runIdRef.current) return;
-        const denied = isCameraPermissionError(err);
+        const guidance = classifyCameraBootError(err);
         setCameraStatus('ERROR');
-        setCameraError(
-          denied
-            ? 'Izin akses kamera belum diberikan. Izinkan kamera di browser lalu ketuk Coba Kamera Lagi, atau gunakan Scanner USB/Bluetooth / ketik kode di bawah.'
-            : 'Kamera belum aktif pada perangkat ini. Tetap bisa langsung tembak pakai Scanner USB/Bluetooth atau ketik kode di bawah.'
-        );
+        setCameraErrorGuidance(guidance);
       }
     }
 
@@ -521,15 +519,18 @@ export function BarcodeScannerModal({
   const canSwitchCamera = cameras.length > 1 && cameraStatus === 'ACTIVE';
   const canToggleTorch = torchSupported && cameraStatus === 'ACTIVE';
 
-  // Compact height ONLY on phones / short screens where tall camera pushes status & manual input off-screen.
-  // Tablet (>= 768x760) & PC keep full comfortable camera height.
-  const cameraHeightClass = !isCompact
-    ? 'min-h-[240px]'
-    : viewportLayout.cameraHeightPx <= 155
-    ? 'h-[144px] max-h-[144px]'
-    : viewportLayout.cameraHeightPx <= 178
-    ? 'h-[168px] max-h-[168px]'
-    : 'h-[188px] max-h-[188px]';
+  // Compact height ONLY on phones / short screens when camera is live/initializing.
+  // Expand slightly in ERROR mode so the 3-step manual permission recovery guide never clips.
+  const cameraHeightClass =
+    cameraStatus === 'ERROR'
+      ? 'min-h-[236px]'
+      : !isCompact
+      ? 'min-h-[240px]'
+      : viewportLayout.cameraHeightPx <= 155
+      ? 'h-[144px] max-h-[144px]'
+      : viewportLayout.cameraHeightPx <= 178
+      ? 'h-[168px] max-h-[168px]'
+      : 'h-[188px] max-h-[188px]';
 
   return (
     <div
@@ -735,16 +736,36 @@ export function BarcodeScannerModal({
               </div>
             )}
 
-            {cameraStatus === 'ERROR' && (
-              <div className="absolute inset-0 bg-stone-950/95 flex flex-col items-center justify-center gap-2 p-3.5 text-center">
-                <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0" strokeWidth={1.75} />
-                <p className="text-[11px] sm:text-xs text-stone-200 leading-snug max-w-xs">
-                  {cameraError}
+            {cameraStatus === 'ERROR' && cameraErrorGuidance && (
+              <div
+                data-testid="scanner-camera-error-overlay"
+                data-error-kind={cameraErrorGuidance.kind}
+                className="absolute inset-0 bg-stone-950/95 flex flex-col items-center justify-center gap-2 p-3.5 text-center overflow-y-auto"
+              >
+                <div className="flex items-center gap-1.5 text-amber-400">
+                  <AlertTriangle className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                  <p className="text-xs font-semibold text-white">
+                    {cameraErrorGuidance.title}
+                  </p>
+                </div>
+                <p className="text-[11px] text-stone-300 leading-snug max-w-xs">
+                  {cameraErrorGuidance.summary}
                 </p>
+                {cameraErrorGuidance.steps.length > 0 && (
+                  <ol
+                    data-testid="scanner-permission-guide"
+                    className="w-full max-w-xs text-left bg-stone-900 border border-stone-700 rounded-lg px-2.5 py-2 space-y-1 text-[11px] text-stone-200 leading-snug list-decimal list-inside"
+                  >
+                    {cameraErrorGuidance.steps.map((step, idx) => (
+                      <li key={idx}>{step}</li>
+                    ))}
+                  </ol>
+                )}
                 <button
                   type="button"
+                  data-testid="scanner-retry-camera-btn"
                   onClick={() => setRestartNonce((n) => n + 1)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-stone-950 bg-white hover:bg-stone-100 rounded-lg"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-stone-950 bg-white hover:bg-stone-100 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 shrink-0"
                 >
                   <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />
                   <span>Coba Kamera Lagi</span>

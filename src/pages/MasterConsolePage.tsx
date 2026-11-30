@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { AccountModal } from '../components/AccountModal';
+import { PasskeySetupPromptBanner } from '../components/PasskeySetupPromptBanner';
 import { AccountManagementPanel } from '../components/master/AccountManagementPanel';
 import { ContractTemplatesPanel } from '../components/master/ContractTemplatesPanel';
 import { DemoControlPanel } from '../components/master/DemoControlPanel';
@@ -636,6 +637,7 @@ export function MasterConsolePage() {
         </header>
 
         <main className="flex-1 max-w-[1320px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+          <PasskeySetupPromptBanner />
           {/* Show Executive SaaS KPIs on Customers Overview (Hairline Divided Warm Stone Strip) */}
           {masterTab === 'CUSTOMERS' && (
             <section className="bg-white border border-stone-200 rounded-xl grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-stone-200">

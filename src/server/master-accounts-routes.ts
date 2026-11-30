@@ -29,11 +29,16 @@ import {
 } from '../lib/auth/session-timeout.ts';
 import {
   countPostgresUsersSafe,
-  removeUserFromPostgresByEmail,
+  removeUserAndPasskeysFromPostgresAtomic,
   syncAllAccountsToPostgres,
   syncTenantWorkspaceToPostgres,
   syncUserAccountToPostgres,
 } from '../lib/auth/postgres-sync.ts';
+import {
+  countPostgresPasskeysSafe,
+  hydrateAllPasskeysFromPostgres,
+  syncAllPasskeysToPostgres,
+} from '../lib/auth/passkey-postgres-sync.ts';
 import type { PartitionedTenantDatabase, SignedSessionPayload } from '../lib/db/tenant-db.ts';
 import { calculateHybridPricing, deriveLegacyModulesFromHybrid } from '../lib/saas/hybrid-pricing.ts';
 import type { BusinessVertical, ManagedCustomerAccount, TenantWorkspaceData } from '../types/domain.ts';
@@ -73,6 +78,7 @@ const createMasterAccountSchema = z.object({
   phone: z.string().trim().max(30).optional().default(''),
   allowGoogleLogin: z.boolean().optional().default(true),
   allowPasswordLogin: z.boolean().optional().default(true),
+  allowPasskeyLogin: z.boolean().optional().default(true),
   idleTimeoutMinutes: z.number().int().min(0).max(1440).optional(),
   status: z.enum(['ACTIVE', 'TRIAL', 'SUSPENDED']).optional(),
   notes: z.string().trim().max(400).optional().default(''),
@@ -92,6 +98,7 @@ const patchAccountSchema = z.object({
   status: z.enum(['ACTIVE', 'TRIAL', 'SUSPENDED', 'DEACTIVATED']).optional(),
   allowGoogleLogin: z.boolean().optional(),
   allowPasswordLogin: z.boolean().optional(),
+  allowPasskeyLogin: z.boolean().optional(),
   idleTimeoutMinutes: z.number().int().min(0).max(1440).optional(),
   notes: z.string().trim().max(400).optional(),
   newPassword: z.string().min(6, 'Kata sandi baru minimal 6 karakter.').max(120).optional(),
@@ -99,6 +106,18 @@ const patchAccountSchema = z.object({
   billingCycle: z.enum(['MONTHLY', 'ANNUAL']).optional(),
   maxTenantsAllowed: z.number().int().min(1).max(100).optional(),
   extendDemoDays: z.number().int().min(1).max(365).optional(),
+});
+
+const bulkDeleteAccountsSchema = z.object({
+  targets: z
+    .array(
+      z.object({
+        accountType: z.enum(['MASTER', 'REAL', 'SIMULATION', 'DEMO']),
+        id: z.string().min(1),
+      }),
+    )
+    .min(1, 'Pilih minimal satu akun untuk dihapus.')
+    .max(200),
 });
 
 interface MountMasterAccountsDeps {
@@ -113,7 +132,18 @@ export function mountMasterAccountsRoutes(
   const { tenantDb, extractSessionFromRequest } = deps;
 
   const buildPayload = async () => {
-    const masterAccounts = tenantDb.listMasterAccounts().map(sanitizeMasterAdminAccount);
+    await hydrateAllPasskeysFromPostgres(tenantDb);
+    const allPasskeys = tenantDb.listAllPasskeys();
+    const passkeyCountByEmail = new Map<string, number>();
+    for (const pk of allPasskeys) {
+      const k = pk.email.trim().toLowerCase();
+      passkeyCountByEmail.set(k, (passkeyCountByEmail.get(k) ?? 0) + 1);
+    }
+
+    const masterAccounts = tenantDb.listMasterAccounts().map((m) => ({
+      ...sanitizeMasterAdminAccount(m),
+      passkeyCount: passkeyCountByEmail.get(m.email.trim().toLowerCase()) ?? 0,
+    }));
     const allCustomers = tenantDb.listCustomers();
     const allWorkspaces = tenantDb.listAllWorkspaces();
     const workspaceByTenant = new Map<string, TenantWorkspaceData>(
@@ -128,6 +158,7 @@ export function mountMasterAccountsRoutes(
         businessName: ws?.tenant.name || c.fullName,
         vertical: ws?.tenant.vertical || c.demoVertical || 'WARUNG_SEMBAKO',
         tenantSlug: ws?.tenant.slug || '',
+        passkeyCount: passkeyCountByEmail.get(c.email.trim().toLowerCase()) ?? 0,
       };
     };
 
@@ -142,7 +173,10 @@ export function mountMasterAccountsRoutes(
       .map(mapCustomer);
 
     const authStatus = getAuthConfigurationStatus();
-    const pgUserCount = await countPostgresUsersSafe();
+    const [pgUserCount, pgPasskeyCount] = await Promise.all([
+      countPostgresUsersSafe(),
+      countPostgresPasskeysSafe(),
+    ]);
 
     return {
       masterAccounts,
@@ -153,6 +187,7 @@ export function mountMasterAccountsRoutes(
         ...authStatus,
         googleCallbackUrl: `${authStatus.baseURL}/api/auth/callback/google`,
         pgUserCount,
+        pgPasskeyCount,
       },
     };
   };
@@ -237,6 +272,7 @@ export function mountMasterAccountsRoutes(
         status: input.status === 'SUSPENDED' ? 'SUSPENDED' : 'ACTIVE',
         allowGoogleLogin: input.allowGoogleLogin,
         allowPasswordLogin: input.allowPasswordLogin && Boolean(input.password),
+        allowPasskeyLogin: input.allowPasskeyLogin,
         isPrimaryOwner: false,
         idleTimeoutMinutes: normalizeIdleTimeoutMinutes(
           input.idleTimeoutMinutes,
@@ -301,6 +337,7 @@ export function mountMasterAccountsRoutes(
       demoDurationDays: input.demoDurationDays,
       allowGoogleLogin: input.allowGoogleLogin,
       allowPasswordLogin: input.allowPasswordLogin,
+      allowPasskeyLogin: input.allowPasskeyLogin,
       idleTimeoutMinutes: normalizeIdleTimeoutMinutes(
         input.idleTimeoutMinutes,
         DEFAULT_USER_IDLE_TIMEOUT_MINUTES,
@@ -415,6 +452,7 @@ export function mountMasterAccountsRoutes(
             : existing.status,
         allowGoogleLogin: patch.allowGoogleLogin ?? existing.allowGoogleLogin,
         allowPasswordLogin: patch.allowPasswordLogin ?? existing.allowPasswordLogin,
+        allowPasskeyLogin: patch.allowPasskeyLogin ?? existing.allowPasskeyLogin ?? true,
         idleTimeoutMinutes:
           patch.idleTimeoutMinutes !== undefined
             ? normalizeIdleTimeoutMinutes(
@@ -507,6 +545,7 @@ export function mountMasterAccountsRoutes(
         status: patch.status ?? existing.status,
         allowGoogleLogin: patch.allowGoogleLogin ?? existing.allowGoogleLogin ?? true,
         allowPasswordLogin: patch.allowPasswordLogin ?? existing.allowPasswordLogin ?? true,
+        allowPasskeyLogin: patch.allowPasskeyLogin ?? existing.allowPasskeyLogin ?? true,
         subscriptionPlan: nextPlan,
         billingCycle: nextCycle,
         activeModules: nextModules,
@@ -602,11 +641,12 @@ export function mountMasterAccountsRoutes(
         return res.status(409).json({ error: guard.reason });
       }
       tenantDb.deleteMasterAccount(targetId);
-      await removeUserFromPostgresByEmail(target.email);
+      tenantDb.deletePasskeysByEmail(target.email);
+      await removeUserAndPasskeysFromPostgresAtomic(target.email);
       const payload = await buildPayload();
       return res.status(200).json({
         ok: true,
-        message: `Akun Master Admin ${target.email} berhasil dihapus.`,
+        message: `Akun Master Admin ${target.email} beserta Passkey & akses Google-nya berhasil dihapus.`,
         ...payload,
       });
     }
@@ -617,7 +657,8 @@ export function mountMasterAccountsRoutes(
         return res.status(404).json({ error: 'Akun pengguna tidak ditemukan.' });
       }
       tenantDb.deleteCustomer(targetId);
-      await removeUserFromPostgresByEmail(target.email);
+      tenantDb.deletePasskeysByEmail(target.email);
+      await removeUserAndPasskeysFromPostgresAtomic(target.email);
       const payload = await buildPayload();
       return res.status(200).json({
         ok: true,
@@ -627,12 +668,74 @@ export function mountMasterAccountsRoutes(
             : accountType === 'SIMULATION'
             ? 'Simulasi'
             : 'Real'
-        } ${target.email} berhasil dihapus.`,
+        } ${target.email} beserta Passkey & akses Google-nya berhasil dihapus.`,
         ...payload,
       });
     }
 
     return res.status(400).json({ error: 'Tipe akun tidak valid.' });
+  });
+
+  // POST /api/master/accounts/bulk-delete — Bulk delete accounts + cascade Passkeys & PostgreSQL Google OAuth links
+  app.post('/api/master/accounts/bulk-delete', async (req, res) => {
+    const session = extractSessionFromRequest(req);
+    if (!session || session.role !== 'MASTER_ADMIN') {
+      return res.status(403).json({
+        error: 'Hanya Master Admin yang berwenang menghapus akun secara massal.',
+      });
+    }
+
+    const parsed = bulkDeleteAccountsSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: parsed.error.issues[0]?.message || 'Daftar akun untuk dihapus tidak valid.',
+      });
+    }
+
+    let deletedAccounts = 0;
+    let deletedPasskeys = 0;
+    const skippedReasons: string[] = [];
+
+    for (const item of parsed.data.targets) {
+      if (item.accountType === 'MASTER') {
+        const target = tenantDb.findMasterAccountById(item.id);
+        if (!target) continue;
+        const guard = canDeactivateOrDeleteMasterAdmin({
+          allMasters: tenantDb.listMasterAccounts(),
+          targetId: item.id,
+          actorEmail: session.email,
+          action: 'DELETE',
+        });
+        if (!guard.allowed) {
+          skippedReasons.push(`${target.email}: ${guard.reason || 'dilindungi'}`);
+          continue;
+        }
+        tenantDb.deleteMasterAccount(item.id);
+        deletedPasskeys += tenantDb.deletePasskeysByEmail(target.email);
+        await removeUserAndPasskeysFromPostgresAtomic(target.email);
+        deletedAccounts += 1;
+      } else {
+        const target = tenantDb.findCustomerById(item.id);
+        if (!target) continue;
+        tenantDb.deleteCustomer(item.id);
+        deletedPasskeys += tenantDb.deletePasskeysByEmail(target.email);
+        await removeUserAndPasskeysFromPostgresAtomic(target.email);
+        deletedAccounts += 1;
+      }
+    }
+
+    const payload = await buildPayload();
+    return res.status(200).json({
+      ok: true,
+      deletedAccounts,
+      deletedPasskeys,
+      skippedCount: skippedReasons.length,
+      message:
+        skippedReasons.length > 0
+          ? `${deletedAccounts} akun & ${deletedPasskeys} Passkey berhasil dihapus (${skippedReasons.length} akun aktif/terlindungi dilewati).`
+          : `${deletedAccounts} akun beserta ${deletedPasskeys} Passkey & data login PostgreSQL berhasil dihapus permanen.`,
+      ...payload,
+    });
   });
 
   // POST /api/master/accounts/simulation/:id/reset — Reset simulation workspace transactions/stock cleanly
@@ -712,11 +815,14 @@ export function mountMasterAccountsRoutes(
       });
     }
 
+    const passkeySync = await syncAllPasskeysToPostgres(tenantDb.listAllPasskeys());
+
     const payload = await buildPayload();
     return res.status(200).json({
       ok: true,
       ...syncRes,
-      message: `Sinkronisasi ke Neon PostgreSQL selesai: ${syncRes.masterSynced} Master Admin, ${syncRes.realSynced} Akun Real, ${syncRes.simulationSynced} Akun Simulasi, ${syncRes.demoSynced} Akun Demo berhasil disinkronkan.`,
+      passkeysSynced: passkeySync.synced,
+      message: `Sinkronisasi ke PostgreSQL selesai: ${syncRes.masterSynced} Master, ${syncRes.realSynced} Real, ${syncRes.simulationSynced} Simulasi, ${syncRes.demoSynced} Demo, dan ${passkeySync.synced} Passkey berhasil disinkronkan.`,
       ...payload,
     });
   });

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useState, useCallback } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import Decimal from 'decimal.js';
 import type {
   AccountScope,
@@ -868,45 +868,134 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [activeTenantId]);
 
-  // Persist workspace changes to backend partitioned database API (with IndexedDB offline fallback)
+  // Track latest confirmed server workspaceVersion per tenant & serialize outgoing PUTs per tenant
+  const latestVersionByTenantRef = useRef<Map<string, number>>(new Map());
+  const syncQueueByTenantRef = useRef<Map<string, Promise<boolean>>>(new Map());
+
+  useEffect(() => {
+    for (const ws of workspaces) {
+      const ver = ws.tenant.workspaceVersion;
+      if (typeof ver === 'number' && Number.isFinite(ver) && ver > 0) {
+        const current = latestVersionByTenantRef.current.get(ws.tenant.id) ?? 0;
+        if (ver > current) {
+          latestVersionByTenantRef.current.set(ws.tenant.id, ver);
+        }
+      }
+    }
+  }, [workspaces]);
+
+  // Persist workspace changes to backend ACID API (with Idempotency-Key, Optimistic Concurrency Control & IndexedDB offline fallback)
   const syncWorkspaceToServer = useCallback(
     async (token: string | undefined, ws: TenantWorkspaceData) => {
+      const tenantId = ws.tenant.id;
       const offline = typeof navigator !== 'undefined' && !navigator.onLine;
       if (offline || !token) {
         if (offline) {
-          await savePendingWorkspaceSnapshot(ws.tenant.id, ws);
+          await savePendingWorkspaceSnapshot(tenantId, ws);
         }
         setSyncStatus('local');
         return false;
       }
-      setSyncStatus('saving');
-      try {
-        const res = await fetch(`/api/db/workspace/${encodeURIComponent(ws.tenant.id)}`, {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ workspace: ws }),
+
+      const idempotencyKey =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? `ws-${tenantId}-${crypto.randomUUID()}`
+          : `ws-${tenantId}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
+      const prevQueue = syncQueueByTenantRef.current.get(tenantId) ?? Promise.resolve(true);
+      const task = prevQueue
+        .catch(() => false)
+        .then(async () => {
+          setSyncStatus('saving');
+          const knownVersion =
+            latestVersionByTenantRef.current.get(tenantId) ??
+            (typeof ws.tenant.workspaceVersion === 'number' ? ws.tenant.workspaceVersion : null);
+          try {
+            const headers: Record<string, string> = {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+              'Idempotency-Key': idempotencyKey,
+            };
+            if (typeof knownVersion === 'number' && knownVersion > 0) {
+              headers['x-workspace-version'] = String(knownVersion);
+            }
+            const res = await fetch(`/api/db/workspace/${encodeURIComponent(tenantId)}`, {
+              method: 'PUT',
+              headers,
+              body: JSON.stringify({
+                workspace: ws,
+                expectedVersion: typeof knownVersion === 'number' && knownVersion > 0 ? knownVersion : undefined,
+                idempotencyKey,
+              }),
+            });
+            if (res.ok) {
+              const data = (await res.json().catch(() => ({}))) as {
+                workspaceVersion?: number;
+                workspace?: TenantWorkspaceData;
+              };
+              const committedVersion =
+                typeof data.workspaceVersion === 'number'
+                  ? data.workspaceVersion
+                  : data.workspace?.tenant?.workspaceVersion;
+              if (typeof committedVersion === 'number' && Number.isFinite(committedVersion)) {
+                latestVersionByTenantRef.current.set(tenantId, committedVersion);
+                setWorkspaces((prev) =>
+                  prev.map((item) =>
+                    item.tenant.id === tenantId
+                      ? {
+                          ...item,
+                          tenant: { ...item.tenant, workspaceVersion: committedVersion },
+                        }
+                      : item,
+                  ),
+                );
+              }
+              await deletePendingWorkspaceSnapshot(tenantId);
+              removeOfflineTransactionsForTenant(tenantId);
+              setSyncStatus('synced');
+              return true;
+            }
+            if (res.status === 409) {
+              const conflictBody = (await res.json().catch(() => ({}))) as {
+                code?: string;
+                currentVersion?: number;
+                latestWorkspace?: TenantWorkspaceData | null;
+              };
+              if (
+                conflictBody.code === 'VERSION_CONFLICT' &&
+                conflictBody.latestWorkspace?.tenant?.id === tenantId
+              ) {
+                const serverWs = conflictBody.latestWorkspace;
+                const serverVer =
+                  typeof conflictBody.currentVersion === 'number'
+                    ? conflictBody.currentVersion
+                    : serverWs.tenant.workspaceVersion ?? 0;
+                if (serverVer > 0) {
+                  latestVersionByTenantRef.current.set(tenantId, serverVer);
+                }
+                setWorkspaces((prev) =>
+                  prev.map((item) => (item.tenant.id === tenantId ? serverWs : item)),
+                );
+                setSyncStatus('synced');
+                return false;
+              }
+            }
+            await savePendingWorkspaceSnapshot(tenantId, ws, {
+              lastSyncError: `Server menolak sinkronisasi (HTTP ${res.status})`,
+            });
+            setSyncStatus('local');
+            return false;
+          } catch {
+            await savePendingWorkspaceSnapshot(tenantId, ws, {
+              lastSyncError: 'Koneksi terputus saat menyimpan ke server',
+            });
+            setSyncStatus('local');
+            return false;
+          }
         });
-        if (res.ok) {
-          await deletePendingWorkspaceSnapshot(ws.tenant.id);
-          removeOfflineTransactionsForTenant(ws.tenant.id);
-          setSyncStatus('synced');
-          return true;
-        }
-        await savePendingWorkspaceSnapshot(ws.tenant.id, ws, {
-          lastSyncError: `Server menolak sinkronisasi (HTTP ${res.status})`,
-        });
-        setSyncStatus('local');
-        return false;
-      } catch {
-        await savePendingWorkspaceSnapshot(ws.tenant.id, ws, {
-          lastSyncError: 'Koneksi terputus saat menyimpan ke server',
-        });
-        setSyncStatus('local');
-        return false;
-      }
+
+      syncQueueByTenantRef.current.set(tenantId, task);
+      return task;
     },
     []
   );

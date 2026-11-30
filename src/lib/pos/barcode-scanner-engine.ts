@@ -653,3 +653,87 @@ export function buildCameraStartTargets(params: {
   targets.push({ facingMode: 'user' });
   return targets;
 }
+
+export type CameraBootErrorKind =
+  | 'PERMISSION_DENIED'
+  | 'NO_CAMERA_DEVICE'
+  | 'CAMERA_BUSY'
+  | 'GENERIC_ERROR';
+
+export interface CameraBootErrorGuidance {
+  kind: CameraBootErrorKind;
+  title: string;
+  summary: string;
+  steps: string[];
+}
+
+/**
+ * Classifies `html5-qrcode` / `getUserMedia` errors into actionable Indonesian fallback instructions
+ * so cashiers immediately know how to unlock camera permissions in browser settings.
+ */
+export function classifyCameraBootError(err: unknown): CameraBootErrorGuidance {
+  if (isCameraPermissionError(err)) {
+    return {
+      kind: 'PERMISSION_DENIED',
+      title: 'Izin Kamera Ditolak Browser',
+      summary:
+        'Akses kamera belum diizinkan pada browser ini. Ikuti langkah berikut atau langsung pakai Scanner USB/ketik kode di bawah:',
+      steps: [
+        'Ketuk ikon gembok atau pengaturan situs di sebelah kiri alamat URL browser.',
+        'Buka menu Izin (Permissions), lalu ubah Kamera dari Blokir ke Izinkan atau Tanya.',
+        'Ketuk tombol Coba Kamera Lagi di bawah (atau muat ulang halaman jika diminta browser).',
+      ],
+    };
+  }
+
+  const name =
+    err && typeof err === 'object' && 'name' in err
+      ? String((err as { name?: unknown }).name || '')
+      : '';
+  const msg =
+    err instanceof Error
+      ? err.message
+      : typeof err === 'string'
+      ? err
+      : '';
+  const combined = `${name} ${msg}`.toLowerCase();
+
+  if (
+    name === 'NotFoundError' ||
+    name === 'DevicesNotFoundError' ||
+    combined.includes('requested device not found') ||
+    combined.includes('no video input')
+  ) {
+    return {
+      kind: 'NO_CAMERA_DEVICE',
+      title: 'Kamera Tidak Terdeteksi',
+      summary:
+        'Perangkat ini tidak memiliki kamera aktif yang terhubung. Gunakan Scanner USB/Bluetooth atau ketik kode barcode manual di bawah.',
+      steps: [],
+    };
+  }
+
+  if (
+    name === 'NotReadableError' ||
+    name === 'TrackStartError' ||
+    combined.includes('could not start video source') ||
+    combined.includes('in use')
+  ) {
+    return {
+      kind: 'CAMERA_BUSY',
+      title: 'Kamera Sedang Dipakai Aplikasi Lain',
+      summary:
+        'Tutup aplikasi atau tab lain yang sedang mengakses kamera (mis. WhatsApp/Zoom), lalu ketuk Coba Kamera Lagi.',
+      steps: [],
+    };
+  }
+
+  return {
+    kind: 'GENERIC_ERROR',
+    title: 'Kamera Belum Aktif',
+    summary:
+      'Kamera belum dapat dijalankan saat ini. Anda tetap bisa langsung menembak pakai Scanner USB/Bluetooth atau ketik kode manual di bawah.',
+    steps: [],
+  };
+}
+

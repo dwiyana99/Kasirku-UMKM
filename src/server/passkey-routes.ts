@@ -1,5 +1,6 @@
 /**
- * KasirAkun UMKM — WebAuthn / Passkey Authentication & Device Management Routes
+ * KasirAkun UMKM — WebAuthn / Passkey Authentication, Permanent PostgreSQL Sync,
+ * & Master Admin Bulk Management Routes
  *
  * Security invariants:
  * - Registration, listing, and revocation require a valid signed Bearer session token.
@@ -8,7 +9,9 @@
  *   users sharing one phone/tablet never collide.
  * - Challenges are single-use (consumed atomically on first verify) with a 5-minute TTL.
  * - RP ID and expected origins are derived strictly from trusted HTTP headers, never client body.
- * - Login re-verifies LIVE account status (ACTIVE / not suspended / not expired) before issuing a token.
+ * - Login re-verifies LIVE account status AND `allowPasskeyLogin` policy before issuing a token.
+ * - Permanent PostgreSQL sync (`user_passkeys`) ensures Passkeys survive cold starts & redeploys
+ *   across Gemini AI Studio, Vercel Serverless, Neon, Cloud SQL, and self-hosted servers.
  */
 
 import type express from 'express';
@@ -46,6 +49,15 @@ import {
   type PasskeyLoginTab,
   type UserPasskeyRecord,
 } from '../lib/auth/passkey-service.ts';
+import {
+  bulkDeletePasskeysFromPostgres,
+  deletePasskeyFromPostgres,
+  findPasskeyWithPostgresFallback,
+  hydrateAllPasskeysFromPostgres,
+  listPasskeysByPrincipalWithPostgresFallback,
+  syncPasskeyToPostgres,
+} from '../lib/auth/passkey-postgres-sync.ts';
+import { isDatabaseConfigured } from '../lib/prisma.ts';
 
 export interface MountPasskeyRoutesDeps {
   tenantDb: PartitionedTenantDatabase;
@@ -68,6 +80,12 @@ const loginVerifySchema = z.object({
   challengeId: z.string().trim().min(8).max(200),
   response: z.record(z.string(), z.unknown()),
   targetTab: z.enum(['CUSTOMER', 'MASTER']).optional(),
+});
+
+const masterBulkDeletePasskeysSchema = z.object({
+  credentialIds: z.array(z.string().trim().min(1).max(512)).max(500).optional(),
+  scope: z.enum(['DEMO', 'SIMULATION', 'REAL', 'MASTER']).optional(),
+  email: z.string().trim().max(255).optional(),
 });
 
 interface ResolvedLivePrincipal {
@@ -98,6 +116,13 @@ function resolveLivePrincipalForSession(
         ok: false,
         status: 403,
         error: 'Akun Master Admin ini sedang ditangguhkan sehingga tidak dapat mendaftarkan Passkey.',
+      };
+    }
+    if (master && master.allowPasskeyLogin === false) {
+      return {
+        ok: false,
+        status: 403,
+        error: 'Login sidik jari / Passkey sedang dinonaktifkan untuk akun Master Admin ini.',
       };
     }
     const email = master?.email || session.email;
@@ -137,6 +162,13 @@ function resolveLivePrincipalForSession(
     if (owner && (owner.status === 'SUSPENDED' || owner.status === 'DEACTIVATED')) {
       return { ok: false, status: 403, error: 'Akun pemilik usaha sedang nonaktif.' };
     }
+    if (owner && owner.allowPasskeyLogin === false) {
+      return {
+        ok: false,
+        status: 403,
+        error: 'Login sidik jari / Passkey dinonaktifkan oleh Master Admin untuk usaha ini.',
+      };
+    }
     return {
       ok: true,
       principal: {
@@ -161,6 +193,13 @@ function resolveLivePrincipalForSession(
       ok: false,
       status: 403,
       error: `Akun ini berstatus ${customer.status}. Hubungi Master Admin.`,
+    };
+  }
+  if (customer.allowPasskeyLogin === false) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Login sidik jari / Passkey dinonaktifkan oleh Master Admin untuk akun ini.',
     };
   }
   if (
@@ -242,6 +281,37 @@ function resolveCandidatePasskeysForIdentifier(
   return all.filter((rec) => matchedKeys.has(rec.principalKey));
 }
 
+function formatMasterPasskeyItem(rec: UserPasskeyRecord) {
+  const scopeTag: 'MASTER' | 'DEMO' | 'SIMULATION' | 'REAL' =
+    rec.role === 'MASTER_ADMIN'
+      ? 'MASTER'
+      : rec.accountScope === 'DEMO'
+      ? 'DEMO'
+      : rec.accountScope === 'SIMULATION'
+      ? 'SIMULATION'
+      : 'REAL';
+
+  return {
+    credentialId: rec.credentialId,
+    principalId: rec.principalKey,
+    principalKey: rec.principalKey,
+    principalRole: rec.role,
+    role: rec.role,
+    accountScope: rec.accountScope,
+    scopeTag,
+    email: rec.email,
+    fullName: rec.displayName || rec.email,
+    displayName: rec.displayName || rec.email,
+    deviceLabel: rec.deviceLabel,
+    deviceType: rec.deviceType,
+    backedUp: rec.backedUp,
+    counter: rec.counter,
+    rpId: rec.rpId,
+    createdAt: rec.createdAt,
+    lastUsedAt: rec.lastUsedAt,
+  };
+}
+
 export function mountPasskeyRoutes(
   app: express.Express,
   deps: MountPasskeyRoutesDeps,
@@ -249,8 +319,8 @@ export function mountPasskeyRoutes(
   const { tenantDb, extractSessionFromRequest } = deps;
   const challengeStore = deps.challengeStore ?? new PasskeyChallengeStore();
 
-  // 1. List caller's own registered Passkeys
-  app.get('/api/auth/passkey/list', (req, res) => {
+  // 1. List caller's own registered Passkeys (hydrates from PostgreSQL when configured)
+  app.get('/api/auth/passkey/list', async (req, res) => {
     const session = extractSessionFromRequest(req);
     if (!session) {
       return res.status(401).json({ error: 'Sesi login diperlukan untuk melihat daftar Passkey.' });
@@ -261,10 +331,13 @@ export function mountPasskeyRoutes(
       ownerAccountId: session.ownerAccountId,
       staffId: session.staffId,
     });
-    const passkeys = tenantDb
-      .listPasskeysByPrincipal(principalKey)
-      .map(sanitizePasskeySummary);
-    return res.status(200).json({ passkeys });
+    const list = await listPasskeysByPrincipalWithPostgresFallback(tenantDb, principalKey);
+    const liveCheck = resolveLivePrincipalForSession(tenantDb, session);
+    return res.status(200).json({
+      passkeys: list.map(sanitizePasskeySummary),
+      allowPasskeyLogin: liveCheck.ok,
+      storageMode: isDatabaseConfigured() ? 'POSTGRES_PERMANENT' : 'LOCAL_DISK',
+    });
   });
 
   // 2. Generate WebAuthn registration options for the currently logged-in user
@@ -280,7 +353,10 @@ export function mountPasskeyRoutes(
     }
 
     const { rpID, expectedOrigins } = resolveRequestWebAuthnOriginAndRpId(req.headers);
-    const existing = tenantDb.listPasskeysByPrincipal(live.principal.principalKey);
+    const existing = await listPasskeysByPrincipalWithPostgresFallback(
+      tenantDb,
+      live.principal.principalKey,
+    );
 
     try {
       const options = await generateRegistrationOptions({
@@ -320,7 +396,7 @@ export function mountPasskeyRoutes(
     }
   });
 
-  // 3. Verify WebAuthn registration response and bind public key to caller's unique principalKey
+  // 3. Verify WebAuthn registration response and bind public key to caller's unique principalKey (+ permanent PostgreSQL sync)
   app.post('/api/auth/passkey/register/verify', async (req, res) => {
     const session = extractSessionFromRequest(req);
     if (!session) {
@@ -360,7 +436,7 @@ export function mountPasskeyRoutes(
       }
 
       const { credential, credentialDeviceType, credentialBackedUp } = verification.registrationInfo;
-      const existingOwner = tenantDb.findPasskeyByCredentialId(credential.id);
+      const existingOwner = await findPasskeyWithPostgresFallback(tenantDb, credential.id);
       if (existingOwner && existingOwner.principalKey !== live.principal.principalKey) {
         return res.status(409).json({
           error: 'Kredensial Passkey ini sudah terdaftar pada akun pengguna lain.',
@@ -393,12 +469,15 @@ export function mountPasskeyRoutes(
       };
 
       tenantDb.upsertPasskey(record);
+      const pgSynced = await syncPasskeyToPostgres(record);
+
       const passkeys = tenantDb
         .listPasskeysByPrincipal(live.principal.principalKey)
         .map(sanitizePasskeySummary);
 
       return res.status(201).json({
         ok: true,
+        pgSynced,
         passkey: sanitizePasskeySummary(record),
         passkeys,
       });
@@ -409,8 +488,8 @@ export function mountPasskeyRoutes(
     }
   });
 
-  // 4. Revoke one of caller's own Passkeys (strict per-principal ownership check)
-  app.delete('/api/auth/passkey/:credentialId', (req, res) => {
+  // 4. Revoke one of caller's own Passkeys (strict per-principal ownership check + PostgreSQL delete)
+  app.delete('/api/auth/passkey/:credentialId', async (req, res) => {
     const session = extractSessionFromRequest(req);
     if (!session) {
       return res.status(401).json({ error: 'Sesi login diperlukan untuk menghapus Passkey.' });
@@ -427,12 +506,17 @@ export function mountPasskeyRoutes(
       staffId: session.staffId,
     });
 
+    // Hydrate caller's passkeys first in case of serverless cold start
+    await listPasskeysByPrincipalWithPostgresFallback(tenantDb, principalKey);
+
     const deleted = tenantDb.deletePasskeyForPrincipal(credentialId, principalKey);
     if (!deleted) {
       return res.status(404).json({
         error: 'Passkey tidak ditemukan atau bukan milik akun Anda.',
       });
     }
+
+    await deletePasskeyFromPostgres(credentialId, principalKey);
 
     const passkeys = tenantDb
       .listPasskeysByPrincipal(principalKey)
@@ -449,6 +533,9 @@ export function mountPasskeyRoutes(
 
     const { rpID, expectedOrigins } = resolveRequestWebAuthnOriginAndRpId(req.headers);
     const identifier = parsed.data.identifier?.trim() || '';
+    if (identifier && isDatabaseConfigured()) {
+      await hydrateAllPasskeysFromPostgres(tenantDb);
+    }
     const candidates = identifier
       ? resolveCandidatePasskeysForIdentifier(tenantDb, identifier, parsed.data.targetTab)
       : [];
@@ -457,7 +544,6 @@ export function mountPasskeyRoutes(
       const options = await generateAuthenticationOptions({
         rpID,
         userVerification: 'preferred',
-        // When empty, browser shows native Passkey account picker for all users registered on this device
         allowCredentials: candidates.map((c) => ({
           id: c.credentialId,
           transports: c.transports as AuthenticatorTransport[],
@@ -483,7 +569,7 @@ export function mountPasskeyRoutes(
     }
   });
 
-  // 6. Verify WebAuthn assertion, re-check live account status, and issue fresh signed session token
+  // 6. Verify WebAuthn assertion (with PostgreSQL cold-start fallback), re-check live status & policy, and issue signed session token
   app.post('/api/auth/passkey/login/verify', async (req, res) => {
     const parsed = loginVerifySchema.safeParse(req.body);
     if (!parsed.success) {
@@ -503,7 +589,7 @@ export function mountPasskeyRoutes(
       return res.status(400).json({ error: 'ID kredensial Passkey tidak ditemukan pada respons perangkat.' });
     }
 
-    const passkey = tenantDb.findPasskeyByCredentialId(credentialId);
+    const passkey = await findPasskeyWithPostgresFallback(tenantDb, credentialId);
     if (!passkey) {
       return res.status(401).json({
         error: 'Passkey ini tidak terdaftar atau sudah dicabut dari akun Anda. Silakan masuk dengan Google atau kata sandi.',
@@ -539,15 +625,16 @@ export function mountPasskeyRoutes(
         });
       }
 
-      // Update authenticator counter & lastUsedAt timestamp
       const nowIso = new Date().toISOString();
-      tenantDb.upsertPasskey({
+      const updatedPasskey: UserPasskeyRecord = {
         ...passkey,
         counter: verification.authenticationInfo.newCounter,
         lastUsedAt: nowIso,
-      });
+      };
+      tenantDb.upsertPasskey(updatedPasskey);
+      void syncPasskeyToPostgres(updatedPasskey);
 
-      // Re-verify LIVE account status before signing session token
+      // Re-verify LIVE account status & allowPasskeyLogin policy before signing session token
       if (passkey.role === 'MASTER_ADMIN') {
         const masterAcc =
           tenantDb.findMasterAccountById(passkey.ownerAccountId) ||
@@ -560,6 +647,11 @@ export function mountPasskeyRoutes(
         if (masterAcc.status !== 'ACTIVE') {
           return res.status(403).json({
             error: 'Akun Master Admin ini sedang ditangguhkan. Hubungi pengelola utama.',
+          });
+        }
+        if (masterAcc.allowPasskeyLogin === false) {
+          return res.status(403).json({
+            error: 'Akses login Sidik Jari / Passkey dinonaktifkan untuk akun Master Admin ini.',
           });
         }
 
@@ -607,6 +699,11 @@ export function mountPasskeyRoutes(
         if (customer.status === 'SUSPENDED' || customer.status === 'DEACTIVATED') {
           return res.status(403).json({
             error: `Akun ini berstatus ${customer.status}. Hubungi Master Admin untuk mengaktifkan kembali.`,
+          });
+        }
+        if (customer.allowPasskeyLogin === false) {
+          return res.status(403).json({
+            error: 'Akses login Sidik Jari / Passkey dinonaktifkan oleh Master Admin untuk akun ini.',
           });
         }
         if (
@@ -676,6 +773,11 @@ export function mountPasskeyRoutes(
           error: 'Akun pemilik usaha sedang nonaktif. Hubungi pemilik usaha.',
         });
       }
+      if (ownerAccount && ownerAccount.allowPasskeyLogin === false) {
+        return res.status(403).json({
+          error: 'Akses login Sidik Jari / Passkey dinonaktifkan oleh Master Admin untuk usaha ini.',
+        });
+      }
 
       const token = signSessionToken({
         role: 'STAFF',
@@ -706,6 +808,103 @@ export function mountPasskeyRoutes(
         error: 'Verifikasi Passkey ditolak oleh server. Silakan coba ulangi atau masuk dengan kata sandi.',
       });
     }
+  });
+
+  // ==================== MASTER ADMIN PASSKEY DIRECTORY & BULK DELETE ====================
+
+  app.get('/api/master/passkeys', async (req, res) => {
+    const session = extractSessionFromRequest(req);
+    if (!session || session.role !== 'MASTER_ADMIN') {
+      return res.status(403).json({
+        error: 'Hanya Master Admin yang berwenang melihat seluruh daftar Passkey perangkat.',
+      });
+    }
+
+    await hydrateAllPasskeysFromPostgres(tenantDb);
+    const all = tenantDb.listAllPasskeys().map(formatMasterPasskeyItem);
+    const pgConfigured = isDatabaseConfigured();
+    const stats = {
+      total: all.length,
+      demo: all.filter((p) => p.scopeTag === 'DEMO').length,
+      simulation: all.filter((p) => p.scopeTag === 'SIMULATION').length,
+      real: all.filter((p) => p.scopeTag === 'REAL').length,
+      master: all.filter((p) => p.scopeTag === 'MASTER').length,
+      pgConfigured,
+    };
+    return res.status(200).json({
+      passkeys: all,
+      storageMode: pgConfigured ? 'POSTGRES_SYNCED' : 'LOCAL_ONLY',
+      stats,
+    });
+  });
+
+  app.post('/api/master/passkeys/bulk-delete', async (req, res) => {
+    const session = extractSessionFromRequest(req);
+    if (!session || session.role !== 'MASTER_ADMIN') {
+      return res.status(403).json({
+        error: 'Hanya Master Admin yang berwenang menghapus Passkey secara massal.',
+      });
+    }
+
+    const parsed = masterBulkDeletePasskeysSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Parameter hapus massal Passkey tidak valid.' });
+    }
+
+    await hydrateAllPasskeysFromPostgres(tenantDb);
+    const all = tenantDb.listAllPasskeys();
+    const targetIds = new Set<string>();
+
+    if (parsed.data.credentialIds?.length) {
+      for (const id of parsed.data.credentialIds) {
+        targetIds.add(id);
+      }
+    }
+    if (parsed.data.scope) {
+      for (const rec of all) {
+        const item = formatMasterPasskeyItem(rec);
+        if (item.scopeTag === parsed.data.scope) {
+          targetIds.add(rec.credentialId);
+        }
+      }
+    }
+    if (parsed.data.email) {
+      const normEmail = parsed.data.email.trim().toLowerCase();
+      for (const rec of all) {
+        if (rec.email.trim().toLowerCase() === normEmail) {
+          targetIds.add(rec.credentialId);
+        }
+      }
+    }
+
+    if (targetIds.size === 0) {
+      return res.status(400).json({ error: 'Pilih minimal satu Passkey atau kategori yang ingin dihapus.' });
+    }
+
+    const idsArray = Array.from(targetIds);
+    const removedLocal = tenantDb.deletePasskeysByCredentialIds(idsArray);
+    const removedPg = await bulkDeletePasskeysFromPostgres(idsArray);
+    const deletedCount = Math.max(removedLocal, removedPg);
+
+    const remaining = tenantDb.listAllPasskeys().map(formatMasterPasskeyItem);
+    const pgConfigured = isDatabaseConfigured();
+    const stats = {
+      total: remaining.length,
+      demo: remaining.filter((p) => p.scopeTag === 'DEMO').length,
+      simulation: remaining.filter((p) => p.scopeTag === 'SIMULATION').length,
+      real: remaining.filter((p) => p.scopeTag === 'REAL').length,
+      master: remaining.filter((p) => p.scopeTag === 'MASTER').length,
+      pgConfigured,
+    };
+
+    return res.status(200).json({
+      ok: true,
+      deletedCount,
+      message: `${deletedCount} Passkey perangkat berhasil dihapus permanen.`,
+      passkeys: remaining,
+      storageMode: pgConfigured ? 'POSTGRES_SYNCED' : 'LOCAL_ONLY',
+      stats,
+    });
   });
 
   return { challengeStore };

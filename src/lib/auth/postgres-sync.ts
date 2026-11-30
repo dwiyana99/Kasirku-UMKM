@@ -6,8 +6,9 @@
  */
 
 import crypto from 'node:crypto';
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { getPrismaClient, isDatabaseConfigured } from '../prisma.ts';
+import { runSerializablePrismaTransaction } from '../db/acid-transaction-manager.ts';
 import type {
   BusinessVertical,
   ManagedCustomerAccount,
@@ -67,6 +68,12 @@ export function buildTenantSettingsPayload(params: {
     billingCycle: params.customer?.billingCycle ?? prev.billingCycle ?? 'MONTHLY',
     selectedAddOns: params.customer?.activeAddOns ?? ws.tenant.activeAddOns ?? [],
     businessWhatsappNumber: ws.tenant.settings?.businessWhatsappNumber ?? null,
+    workspaceVersion:
+      typeof ws.tenant.workspaceVersion === 'number' && Number.isFinite(ws.tenant.workspaceVersion)
+        ? ws.tenant.workspaceVersion
+        : typeof prev.workspaceVersion === 'number'
+        ? prev.workspaceVersion
+        : 1,
     workspaceSnapshot: cleanSnapshot,
     snapshotUpdatedAt: new Date().toISOString(),
   };
@@ -123,51 +130,58 @@ export async function syncUserAccountToPostgres(
   const safePhone = input.phone ? input.phone.trim().slice(0, 30) : null;
 
   try {
-    const user = await prisma.user.upsert({
-      where: { email: emailNorm },
-      create: {
-        email: emailNorm,
-        name: safeName,
-        fullName: safeName,
-        phone: safePhone,
-        passwordHash: input.passwordHash || null,
-        emailVerified: input.emailVerified ?? true,
-        isSuperAdmin: input.isSuperAdmin,
-        accountStatus: safeStatus,
-        maxTenantsAllowed: Math.max(1, input.maxTenantsAllowed ?? 3),
-      },
-      update: {
-        name: safeName,
-        fullName: safeName,
-        ...(safePhone !== null ? { phone: safePhone } : {}),
-        ...(input.passwordHash ? { passwordHash: input.passwordHash } : {}),
-        isSuperAdmin: input.isSuperAdmin,
-        accountStatus: safeStatus,
-        ...(input.maxTenantsAllowed !== undefined
-          ? { maxTenantsAllowed: Math.max(1, input.maxTenantsAllowed) }
-          : {}),
-      },
-    });
-
-    if (input.passwordHash) {
-      await prisma.authAccount.upsert({
-        where: {
-          providerId_accountId: {
-            providerId: 'credential',
-            accountId: user.id,
+    const user = await prisma.$transaction(
+      async (tx) => {
+        const upserted = await tx.user.upsert({
+          where: { email: emailNorm },
+          create: {
+            email: emailNorm,
+            name: safeName,
+            fullName: safeName,
+            phone: safePhone,
+            passwordHash: input.passwordHash || null,
+            emailVerified: input.emailVerified ?? true,
+            isSuperAdmin: input.isSuperAdmin,
+            accountStatus: safeStatus,
+            maxTenantsAllowed: Math.max(1, input.maxTenantsAllowed ?? 3),
           },
-        },
-        create: {
-          providerId: 'credential',
-          accountId: user.id,
-          userId: user.id,
-          password: input.passwordHash,
-        },
-        update: {
-          password: input.passwordHash,
-        },
-      });
-    }
+          update: {
+            name: safeName,
+            fullName: safeName,
+            ...(safePhone !== null ? { phone: safePhone } : {}),
+            ...(input.passwordHash ? { passwordHash: input.passwordHash } : {}),
+            isSuperAdmin: input.isSuperAdmin,
+            accountStatus: safeStatus,
+            ...(input.maxTenantsAllowed !== undefined
+              ? { maxTenantsAllowed: Math.max(1, input.maxTenantsAllowed) }
+              : {}),
+          },
+        });
+
+        if (input.passwordHash) {
+          await tx.authAccount.upsert({
+            where: {
+              providerId_accountId: {
+                providerId: 'credential',
+                accountId: upserted.id,
+              },
+            },
+            create: {
+              providerId: 'credential',
+              accountId: upserted.id,
+              userId: upserted.id,
+              password: input.passwordHash,
+            },
+            update: {
+              password: input.passwordHash,
+            },
+          });
+        }
+
+        return upserted;
+      },
+      { maxWait: 5000, timeout: 15000 },
+    );
 
     return { synced: true, userId: user.id };
   } catch {
@@ -186,166 +200,72 @@ export async function syncTenantWorkspaceToPostgres(params: {
 
   const emailNorm = params.email.trim().toLowerCase();
   try {
-    const user = await prisma.user.findUnique({
-      where: { email: emailNorm },
-      select: { id: true },
-    });
-    if (!user) return false;
+    return await prisma.$transaction(
+      async (tx) => {
+        const user = await tx.user.findUnique({
+          where: { email: emailNorm },
+          select: { id: true },
+        });
+        if (!user) return false;
 
-    const ws = params.workspace;
-    const tenantUuid = toDeterministicUuid(ws.tenant.id);
-    const slug = (ws.tenant.slug || ws.tenant.id).slice(0, 100);
-    const safeVertical = ws.tenant.vertical as BusinessVertical;
-    const safeTaxEntity = (ws.tenant.taxEntity || 'WP_OP') as TaxEntityType;
+        const ws = params.workspace;
+        const tenantUuid = toDeterministicUuid(ws.tenant.id);
+        const slug = (ws.tenant.slug || ws.tenant.id).slice(0, 100);
+        const safeVertical = ws.tenant.vertical as BusinessVertical;
+        const safeTaxEntity = (ws.tenant.taxEntity || 'WP_OP') as TaxEntityType;
 
-    const existingTenant = await prisma.tenant.findFirst({
-      where: { OR: [{ id: tenantUuid }, { slug }] },
-      select: { id: true, settings: true },
-    });
-
-    const settingsPayload = buildTenantSettingsPayload({
-      customer: params.customer,
-      workspace: ws,
-      existingSettings: existingTenant?.settings,
-    }) as unknown as Prisma.InputJsonValue;
-
-    const verticalOpsPayload = (ws.verticalOps ?? {}) as unknown as Prisma.InputJsonValue;
-
-    const tenant = existingTenant
-      ? await prisma.tenant.update({
-          where: { id: existingTenant.id },
-          data: {
-            name: ws.tenant.name.slice(0, 150),
-            slug,
-            vertical: safeVertical,
-            taxEntity: safeTaxEntity,
-            isPkp: Boolean(ws.tenant.isPkp),
-            npwp16: ws.tenant.npwp16?.slice(0, 16) ?? null,
-            nitku22: ws.tenant.nitku22?.slice(0, 22) ?? null,
-            address: ws.tenant.address ?? null,
-            logoUrl: ws.tenant.logoUrl ?? null,
-            receiptFooter: ws.tenant.receiptFooter ?? undefined,
-            planCode: (params.customer.subscriptionPlan ?? ws.tenant.subscriptionPlan ?? 'BASIC').slice(0, 30),
-            settings: settingsPayload,
-            verticalOpsJson: verticalOpsPayload,
-          },
-        })
-      : await prisma.tenant.create({
-          data: {
-            id: tenantUuid,
-            name: ws.tenant.name.slice(0, 150),
-            slug,
-            vertical: safeVertical,
-            taxEntity: safeTaxEntity,
-            isPkp: Boolean(ws.tenant.isPkp),
-            npwp16: ws.tenant.npwp16?.slice(0, 16) ?? null,
-            nitku22: ws.tenant.nitku22?.slice(0, 22) ?? null,
-            address: ws.tenant.address ?? null,
-            logoUrl: ws.tenant.logoUrl ?? null,
-            receiptFooter: ws.tenant.receiptFooter ?? undefined,
-            planCode: (params.customer.subscriptionPlan ?? ws.tenant.subscriptionPlan ?? 'BASIC').slice(0, 30),
-            settings: settingsPayload,
-            verticalOpsJson: verticalOpsPayload,
-          },
+        const existingTenant = await tx.tenant.findFirst({
+          where: { OR: [{ id: tenantUuid }, { slug }] },
+          select: { id: true, settings: true },
         });
 
-    await prisma.tenantMembership.upsert({
-      where: {
-        userId_tenantId: {
-          userId: user.id,
-          tenantId: tenant.id,
-        },
-      },
-      create: {
-        userId: user.id,
-        tenantId: tenant.id,
-        role: 'OWNER',
-        isActive: true,
-      },
-      update: {
-        role: 'OWNER',
-        isActive: true,
-      },
-    });
+        const settingsPayload = buildTenantSettingsPayload({
+          customer: params.customer,
+          workspace: ws,
+          existingSettings: existingTenant?.settings,
+        }) as unknown as Prisma.InputJsonValue;
 
-    return true;
-  } catch {
-    return false;
-  }
-}
+        const verticalOpsPayload = (ws.verticalOps ?? {}) as unknown as Prisma.InputJsonValue;
 
-export async function syncTenantWorkspaceOnlyToPostgres(
-  workspace: TenantWorkspaceData,
-  ownerEmail?: string,
-): Promise<boolean> {
-  if (!isDatabaseConfigured()) return false;
-  const prisma = getPrismaClient();
-  if (!prisma) return false;
+        const tenant = existingTenant
+          ? await tx.tenant.update({
+              where: { id: existingTenant.id },
+              data: {
+                name: ws.tenant.name.slice(0, 150),
+                slug,
+                vertical: safeVertical,
+                taxEntity: safeTaxEntity,
+                isPkp: Boolean(ws.tenant.isPkp),
+                npwp16: ws.tenant.npwp16?.slice(0, 16) ?? null,
+                nitku22: ws.tenant.nitku22?.slice(0, 22) ?? null,
+                address: ws.tenant.address ?? null,
+                logoUrl: ws.tenant.logoUrl ?? null,
+                receiptFooter: ws.tenant.receiptFooter ?? undefined,
+                planCode: (params.customer.subscriptionPlan ?? ws.tenant.subscriptionPlan ?? 'BASIC').slice(0, 30),
+                settings: settingsPayload,
+                verticalOpsJson: verticalOpsPayload,
+              },
+            })
+          : await tx.tenant.create({
+              data: {
+                id: tenantUuid,
+                name: ws.tenant.name.slice(0, 150),
+                slug,
+                vertical: safeVertical,
+                taxEntity: safeTaxEntity,
+                isPkp: Boolean(ws.tenant.isPkp),
+                npwp16: ws.tenant.npwp16?.slice(0, 16) ?? null,
+                nitku22: ws.tenant.nitku22?.slice(0, 22) ?? null,
+                address: ws.tenant.address ?? null,
+                logoUrl: ws.tenant.logoUrl ?? null,
+                receiptFooter: ws.tenant.receiptFooter ?? undefined,
+                planCode: (params.customer.subscriptionPlan ?? ws.tenant.subscriptionPlan ?? 'BASIC').slice(0, 30),
+                settings: settingsPayload,
+                verticalOpsJson: verticalOpsPayload,
+              },
+            });
 
-  try {
-    const ws = workspace;
-    const tenantUuid = toDeterministicUuid(ws.tenant.id);
-    const slug = (ws.tenant.slug || ws.tenant.id).slice(0, 100);
-    const safeVertical = ws.tenant.vertical as BusinessVertical;
-    const safeTaxEntity = (ws.tenant.taxEntity || 'WP_OP') as TaxEntityType;
-
-    const existingTenant = await prisma.tenant.findFirst({
-      where: { OR: [{ id: tenantUuid }, { slug }] },
-      select: { id: true, settings: true },
-    });
-
-    const settingsPayload = buildTenantSettingsPayload({
-      workspace: ws,
-      existingSettings: existingTenant?.settings,
-    }) as unknown as Prisma.InputJsonValue;
-
-    const verticalOpsPayload = (ws.verticalOps ?? {}) as unknown as Prisma.InputJsonValue;
-
-    const tenant = existingTenant
-      ? await prisma.tenant.update({
-          where: { id: existingTenant.id },
-          data: {
-            name: ws.tenant.name.slice(0, 150),
-            slug,
-            vertical: safeVertical,
-            taxEntity: safeTaxEntity,
-            isPkp: Boolean(ws.tenant.isPkp),
-            npwp16: ws.tenant.npwp16?.slice(0, 16) ?? null,
-            nitku22: ws.tenant.nitku22?.slice(0, 22) ?? null,
-            address: ws.tenant.address ?? null,
-            logoUrl: ws.tenant.logoUrl ?? null,
-            receiptFooter: ws.tenant.receiptFooter ?? undefined,
-            planCode: (ws.tenant.subscriptionPlan ?? 'BASIC').slice(0, 30),
-            settings: settingsPayload,
-            verticalOpsJson: verticalOpsPayload,
-          },
-        })
-      : await prisma.tenant.create({
-          data: {
-            id: tenantUuid,
-            name: ws.tenant.name.slice(0, 150),
-            slug,
-            vertical: safeVertical,
-            taxEntity: safeTaxEntity,
-            isPkp: Boolean(ws.tenant.isPkp),
-            npwp16: ws.tenant.npwp16?.slice(0, 16) ?? null,
-            nitku22: ws.tenant.nitku22?.slice(0, 22) ?? null,
-            address: ws.tenant.address ?? null,
-            logoUrl: ws.tenant.logoUrl ?? null,
-            receiptFooter: ws.tenant.receiptFooter ?? undefined,
-            planCode: (ws.tenant.subscriptionPlan ?? 'BASIC').slice(0, 30),
-            settings: settingsPayload,
-            verticalOpsJson: verticalOpsPayload,
-          },
-        });
-
-    if (ownerEmail) {
-      const user = await prisma.user.findUnique({
-        where: { email: ownerEmail.trim().toLowerCase() },
-        select: { id: true },
-      });
-      if (user) {
-        await prisma.tenantMembership.upsert({
+        await tx.tenantMembership.upsert({
           where: {
             userId_tenantId: {
               userId: user.id,
@@ -363,13 +283,139 @@ export async function syncTenantWorkspaceOnlyToPostgres(
             isActive: true,
           },
         });
-      }
-    }
 
-    return true;
+        return true;
+      },
+      { maxWait: 5000, timeout: 15000 },
+    );
   } catch {
     return false;
   }
+}
+
+export async function syncTenantWorkspaceOnlyToPostgresAcid(
+  workspace: TenantWorkspaceData,
+  ownerEmail?: string,
+  expectedVersion?: number | null,
+): Promise<{ ok: boolean; conflict?: boolean; currentVersion?: number }> {
+  if (!isDatabaseConfigured()) return { ok: false };
+  const prisma = getPrismaClient();
+  if (!prisma) return { ok: false };
+
+  try {
+    return await runSerializablePrismaTransaction(async (tx) => {
+      const ws = workspace;
+      const tenantUuid = toDeterministicUuid(ws.tenant.id);
+      const slug = (ws.tenant.slug || ws.tenant.id).slice(0, 100);
+      const safeVertical = ws.tenant.vertical as BusinessVertical;
+      const safeTaxEntity = (ws.tenant.taxEntity || 'WP_OP') as TaxEntityType;
+
+      const existingTenant = await tx.tenant.findFirst({
+        where: { OR: [{ id: tenantUuid }, { slug }] },
+        select: { id: true, settings: true },
+      });
+
+      if (existingTenant && typeof expectedVersion === 'number' && expectedVersion > 0) {
+        const existingSettings =
+          existingTenant.settings &&
+          typeof existingTenant.settings === 'object' &&
+          !Array.isArray(existingTenant.settings)
+            ? (existingTenant.settings as Record<string, unknown>)
+            : {};
+        const pgVersion =
+          typeof existingSettings.workspaceVersion === 'number'
+            ? existingSettings.workspaceVersion
+            : 0;
+        if (pgVersion > 0 && pgVersion !== expectedVersion) {
+          return { ok: false, conflict: true, currentVersion: pgVersion };
+        }
+      }
+
+      const settingsPayload = buildTenantSettingsPayload({
+        workspace: ws,
+        existingSettings: existingTenant?.settings,
+      }) as unknown as Prisma.InputJsonValue;
+
+      const verticalOpsPayload = (ws.verticalOps ?? {}) as unknown as Prisma.InputJsonValue;
+
+      const tenant = existingTenant
+        ? await tx.tenant.update({
+            where: { id: existingTenant.id },
+            data: {
+              name: ws.tenant.name.slice(0, 150),
+              slug,
+              vertical: safeVertical,
+              taxEntity: safeTaxEntity,
+              isPkp: Boolean(ws.tenant.isPkp),
+              npwp16: ws.tenant.npwp16?.slice(0, 16) ?? null,
+              nitku22: ws.tenant.nitku22?.slice(0, 22) ?? null,
+              address: ws.tenant.address ?? null,
+              logoUrl: ws.tenant.logoUrl ?? null,
+              receiptFooter: ws.tenant.receiptFooter ?? undefined,
+              planCode: (ws.tenant.subscriptionPlan ?? 'BASIC').slice(0, 30),
+              settings: settingsPayload,
+              verticalOpsJson: verticalOpsPayload,
+            },
+          })
+        : await tx.tenant.create({
+            data: {
+              id: tenantUuid,
+              name: ws.tenant.name.slice(0, 150),
+              slug,
+              vertical: safeVertical,
+              taxEntity: safeTaxEntity,
+              isPkp: Boolean(ws.tenant.isPkp),
+              npwp16: ws.tenant.npwp16?.slice(0, 16) ?? null,
+              nitku22: ws.tenant.nitku22?.slice(0, 22) ?? null,
+              address: ws.tenant.address ?? null,
+              logoUrl: ws.tenant.logoUrl ?? null,
+              receiptFooter: ws.tenant.receiptFooter ?? undefined,
+              planCode: (ws.tenant.subscriptionPlan ?? 'BASIC').slice(0, 30),
+              settings: settingsPayload,
+              verticalOpsJson: verticalOpsPayload,
+            },
+          });
+
+      if (ownerEmail) {
+        const user = await tx.user.findUnique({
+          where: { email: ownerEmail.trim().toLowerCase() },
+          select: { id: true },
+        });
+        if (user) {
+          await tx.tenantMembership.upsert({
+            where: {
+              userId_tenantId: {
+                userId: user.id,
+                tenantId: tenant.id,
+              },
+            },
+            create: {
+              userId: user.id,
+              tenantId: tenant.id,
+              role: 'OWNER',
+              isActive: true,
+            },
+            update: {
+              role: 'OWNER',
+              isActive: true,
+            },
+          });
+        }
+      }
+
+      return { ok: true };
+    });
+  } catch {
+    return { ok: false };
+  }
+}
+
+export async function syncTenantWorkspaceOnlyToPostgres(
+  workspace: TenantWorkspaceData,
+  ownerEmail?: string,
+): Promise<boolean> {
+  const res = await syncTenantWorkspaceOnlyToPostgresAcid(workspace, ownerEmail, null);
+  return res.ok;
 }
 
 export async function syncCustomerUpdateToPostgres(
@@ -488,6 +534,10 @@ function hydrateTenantRowToWorkspace(params: {
       subscriptionPlan: planCode,
       accountScope: scope,
       ownerAccountId: resolvedCustomerId,
+      workspaceVersion:
+        typeof settingsObj.workspaceVersion === 'number' && Number.isFinite(settingsObj.workspaceVersion)
+          ? settingsObj.workspaceVersion
+          : baseWorkspace.tenant.workspaceVersion ?? 1,
     },
   };
 
@@ -906,6 +956,40 @@ export async function removeUserFromPostgresByEmail(email: string): Promise<bool
     await prisma.user.deleteMany({
       where: { email: emailNorm },
     });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Atomic ACID deletion of a user account + sessions/OAuth links + WebAuthn passkeys
+ * inside a single PostgreSQL transaction so orphaned passkeys or half-deleted accounts
+ * can never occur.
+ */
+export async function removeUserAndPasskeysFromPostgresAtomic(email: string): Promise<boolean> {
+  if (!isDatabaseConfigured()) return false;
+  const prisma = getPrismaClient();
+  if (!prisma) return false;
+  const emailNorm = email.trim().toLowerCase();
+  if (!emailNorm) return false;
+  try {
+    await prisma.$transaction(
+      async (tx) => {
+        try {
+          await tx.$executeRaw`
+            DELETE FROM user_passkeys
+            WHERE LOWER(email) = ${emailNorm}
+          `;
+        } catch {
+          // Table may not exist yet on fresh DB before first passkey registration
+        }
+        await tx.user.deleteMany({
+          where: { email: emailNorm },
+        });
+      },
+      { maxWait: 5000, timeout: 15000 },
+    );
     return true;
   } catch {
     return false;

@@ -97,7 +97,13 @@ export function translateWebAuthnError(err: unknown, mode: 'REGISTER' | 'LOGIN')
 
 export async function fetchMyPasskeys(
   token: string,
-): Promise<{ ok: boolean; passkeys: PublicPasskeySummary[]; error?: string }> {
+): Promise<{
+  ok: boolean;
+  passkeys: PublicPasskeySummary[];
+  allowPasskeyLogin: boolean;
+  storageMode: 'POSTGRES_SYNCED' | 'LOCAL_ONLY';
+  error?: string;
+}> {
   try {
     const res = await fetch('/api/auth/passkey/list', {
       method: 'GET',
@@ -107,14 +113,33 @@ export async function fetchMyPasskeys(
     });
     const data = (await res.json().catch(() => ({}))) as {
       passkeys?: PublicPasskeySummary[];
+      allowPasskeyLogin?: boolean;
+      storageMode?: 'POSTGRES_SYNCED' | 'LOCAL_ONLY';
       error?: string;
     };
     if (!res.ok) {
-      return { ok: false, passkeys: [], error: data.error || 'Gagal memuat daftar Passkey.' };
+      return {
+        ok: false,
+        passkeys: [],
+        allowPasskeyLogin: true,
+        storageMode: 'LOCAL_ONLY',
+        error: data.error || 'Gagal memuat daftar Passkey.',
+      };
     }
-    return { ok: true, passkeys: Array.isArray(data.passkeys) ? data.passkeys : [] };
+    return {
+      ok: true,
+      passkeys: Array.isArray(data.passkeys) ? data.passkeys : [],
+      allowPasskeyLogin: data.allowPasskeyLogin !== false,
+      storageMode: data.storageMode === 'POSTGRES_SYNCED' ? 'POSTGRES_SYNCED' : 'LOCAL_ONLY',
+    };
   } catch {
-    return { ok: false, passkeys: [], error: 'Tidak dapat terhubung ke server untuk memuat Passkey.' };
+    return {
+      ok: false,
+      passkeys: [],
+      allowPasskeyLogin: true,
+      storageMode: 'LOCAL_ONLY',
+      error: 'Tidak dapat terhubung ke server untuk memuat Passkey.',
+    };
   }
 }
 
@@ -297,3 +322,102 @@ export async function authenticateWithPasskey(params: {
     };
   }
 }
+
+export interface MasterPasskeyRecord extends PublicPasskeySummary {
+  principalId: string;
+  principalRole: 'MASTER_ADMIN' | 'CUSTOMER' | 'STAFF';
+  accountScope: AccountScope;
+  email: string;
+  username?: string;
+  fullName: string;
+  rpId: string;
+  counter: number;
+}
+
+export interface MasterPasskeysResponse {
+  ok: boolean;
+  passkeys: MasterPasskeyRecord[];
+  storageMode: 'POSTGRES_SYNCED' | 'LOCAL_ONLY';
+  pgPasskeyCount: number | null;
+  deletedCount?: number;
+  message?: string;
+  error?: string;
+}
+
+export async function fetchMasterPasskeys(token: string): Promise<MasterPasskeysResponse> {
+  try {
+    const res = await fetch('/api/master/passkeys', {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    });
+    const data = (await res.json().catch(() => ({}))) as Partial<MasterPasskeysResponse>;
+    if (!res.ok) {
+      return {
+        ok: false,
+        passkeys: [],
+        storageMode: 'LOCAL_ONLY',
+        pgPasskeyCount: null,
+        error: data.error || 'Gagal memuat daftar Passkey perangkat.',
+      };
+    }
+    return {
+      ok: true,
+      passkeys: Array.isArray(data.passkeys) ? data.passkeys : [],
+      storageMode: data.storageMode === 'POSTGRES_SYNCED' ? 'POSTGRES_SYNCED' : 'LOCAL_ONLY',
+      pgPasskeyCount: typeof data.pgPasskeyCount === 'number' ? data.pgPasskeyCount : null,
+    };
+  } catch {
+    return {
+      ok: false,
+      passkeys: [],
+      storageMode: 'LOCAL_ONLY',
+      pgPasskeyCount: null,
+      error: 'Gagal terhubung ke server untuk memuat Passkey.',
+    };
+  }
+}
+
+export async function bulkDeleteMasterPasskeys(
+  token: string,
+  payload: { credentialIds?: string[]; scope?: 'DEMO' | 'SIMULATION' | 'REAL' | 'MASTER' },
+): Promise<MasterPasskeysResponse> {
+  try {
+    const res = await fetch('/api/master/passkeys/bulk-delete', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    });
+    const data = (await res.json().catch(() => ({}))) as Partial<MasterPasskeysResponse>;
+    if (!res.ok) {
+      return {
+        ok: false,
+        passkeys: [],
+        storageMode: 'LOCAL_ONLY',
+        pgPasskeyCount: null,
+        error: data.error || 'Gagal menghapus Passkey secara massal.',
+      };
+    }
+    return {
+      ok: true,
+      passkeys: Array.isArray(data.passkeys) ? data.passkeys : [],
+      storageMode: data.storageMode === 'POSTGRES_SYNCED' ? 'POSTGRES_SYNCED' : 'LOCAL_ONLY',
+      pgPasskeyCount: typeof data.pgPasskeyCount === 'number' ? data.pgPasskeyCount : null,
+      deletedCount: data.deletedCount ?? 0,
+      message: data.message,
+    };
+  } catch {
+    return {
+      ok: false,
+      passkeys: [],
+      storageMode: 'LOCAL_ONLY',
+      pgPasskeyCount: null,
+      error: 'Gagal menghubungi server saat menghapus Passkey.',
+    };
+  }
+}
+

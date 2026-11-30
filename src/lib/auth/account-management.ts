@@ -42,6 +42,7 @@ export interface MasterAdminAccountRecord {
   status: 'ACTIVE' | 'SUSPENDED';
   allowGoogleLogin: boolean;
   allowPasswordLogin: boolean;
+  allowPasskeyLogin?: boolean;
   isPrimaryOwner: boolean;
   idleTimeoutMinutes?: number;
   notes: string;
@@ -128,6 +129,7 @@ export function sanitizeMasterAdminAccount(
     status: rec.status,
     allowGoogleLogin: rec.allowGoogleLogin,
     allowPasswordLogin: rec.allowPasswordLogin,
+    allowPasskeyLogin: rec.allowPasskeyLogin ?? true,
     isPrimaryOwner: rec.isPrimaryOwner,
     hasPassword: Boolean(rec.passwordHash && rec.passwordHash.trim().length > 0),
     idleTimeoutMinutes: normalizeIdleTimeoutMinutes(
@@ -154,6 +156,7 @@ export function sanitizeCustomerForApi(
       : cust.passwordDemo,
     allowGoogleLogin: cust.allowGoogleLogin ?? true,
     allowPasswordLogin: cust.allowPasswordLogin ?? true,
+    allowPasskeyLogin: cust.allowPasskeyLogin ?? true,
     idleTimeoutMinutes: normalizeIdleTimeoutMinutes(
       cust.idleTimeoutMinutes,
       DEFAULT_USER_IDLE_TIMEOUT_MINUTES,
@@ -187,6 +190,7 @@ export async function buildInitialMasterAdminAccounts(params?: {
       status: 'ACTIVE',
       allowGoogleLogin: true,
       allowPasswordLogin: true,
+      allowPasskeyLogin: true,
       isPrimaryOwner: true,
       idleTimeoutMinutes: DEFAULT_MASTER_IDLE_TIMEOUT_MINUTES,
       notes: 'Akun utama pengelola platform KasirAkun UMKM',
@@ -207,6 +211,7 @@ export async function buildInitialMasterAdminAccounts(params?: {
       status: 'ACTIVE',
       allowGoogleLogin: true,
       allowPasswordLogin: true,
+      allowPasskeyLogin: true,
       isPrimaryOwner: true,
       idleTimeoutMinutes: DEFAULT_MASTER_IDLE_TIMEOUT_MINUTES,
       notes: 'Akun Google Pemilik Utama terhubung dengan konsol Master Admin',
@@ -409,6 +414,7 @@ export interface MasterProvisionCustomerInput {
   demoDurationDays?: number;
   allowGoogleLogin?: boolean;
   allowPasswordLogin?: boolean;
+  allowPasskeyLogin?: boolean;
   idleTimeoutMinutes?: number;
   taxEntity?: TaxEntityType;
   notes?: string;
@@ -523,6 +529,7 @@ export function buildMasterProvisionedAccountAndWorkspace(
       passwordHash: input.passwordHash,
       allowGoogleLogin: input.allowGoogleLogin ?? true,
       allowPasswordLogin: input.allowPasswordLogin ?? true,
+      allowPasskeyLogin: input.allowPasskeyLogin ?? true,
       phone: input.phone?.trim() || '081200000000',
       role: 'OWNER',
       status: input.status || 'TRIAL',
@@ -627,6 +634,7 @@ export function buildMasterProvisionedAccountAndWorkspace(
       passwordHash: input.passwordHash,
       allowGoogleLogin: input.allowGoogleLogin ?? true,
       allowPasswordLogin: input.allowPasswordLogin ?? true,
+      allowPasskeyLogin: input.allowPasskeyLogin ?? true,
       phone: input.phone?.trim() || '081200000000',
       role: 'OWNER',
       status: input.status || 'ACTIVE',
@@ -707,6 +715,7 @@ export function buildMasterProvisionedAccountAndWorkspace(
     passwordHash: input.passwordHash,
     allowGoogleLogin: input.allowGoogleLogin ?? true,
     allowPasswordLogin: input.allowPasswordLogin ?? true,
+    allowPasskeyLogin: input.allowPasskeyLogin ?? true,
     status: input.status || 'ACTIVE',
     maxTenantsAllowed: Math.max(1, input.maxTenantsAllowed ?? provisioned.customer.maxTenantsAllowed),
     idleTimeoutMinutes: normalizeIdleTimeoutMinutes(

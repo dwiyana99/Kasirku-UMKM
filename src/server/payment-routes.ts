@@ -13,6 +13,8 @@ import {
   type PartitionedTenantDatabase,
   type SignedSessionPayload,
 } from '../lib/db/tenant-db.ts';
+import { withTenantLock } from '../lib/db/acid-transaction-manager.ts';
+import { syncTenantWorkspaceOnlyToPostgres } from '../lib/auth/postgres-sync.ts';
 import { encryptSecret, decryptSecret, maskSecretKey } from '../lib/payments/crypto.ts';
 import {
   DEFAULT_ENABLED_CHANNELS,
@@ -251,17 +253,18 @@ export function mountPaymentAndWaRoutes(app: express.Express, deps: PaymentRoute
    * posts balanced Double-Entry Journal (including 2109 Titipan Biaya Admin PG anti-tax-inflation),
    * and updates live Customer Facing Display state -> PAID.
    */
-  function applyPaidPaymentSettlement(
+  async function applyPaidPaymentSettlement(
     txn: PaymentTransaction,
     rawWebhookPayload: Record<string, unknown> | null
-  ): {
+  ): Promise<{
     transaction: PaymentTransaction;
     journalEntryId: string | null;
     idempotentReplay: boolean;
-  } {
-    if (txn.status === 'PAID' || txn.status === 'SETTLED') {
-      return { transaction: txn, journalEntryId: null, idempotentReplay: true };
-    }
+  }> {
+    return withTenantLock(txn.tenantId, async () => {
+      if (txn.status === 'PAID' || txn.status === 'SETTLED') {
+        return { transaction: txn, journalEntryId: null, idempotentReplay: true };
+      }
 
     const paidAt = new Date().toISOString();
     txn.status = 'PAID';
@@ -413,7 +416,13 @@ export function mountPaymentAndWaRoutes(app: express.Express, deps: PaymentRoute
         }
       }
 
-      tenantDb.saveWorkspace(wsRecord.scope, wsRecord.ownerAccountId, ws);
+      ws.tenant = {
+        ...ws.tenant,
+        workspaceVersion: (ws.tenant.workspaceVersion ?? 0) + 1,
+      };
+      const savedWs = tenantDb.saveWorkspace(wsRecord.scope, wsRecord.ownerAccountId, ws);
+      const ownerCust = tenantDb.findCustomerById(wsRecord.ownerAccountId);
+      await syncTenantWorkspaceOnlyToPostgres(savedWs, ownerCust?.email);
 
       // Push live KDS ticket for mobile self-order / F&B
       if (txn.orderId) {
@@ -468,6 +477,7 @@ export function mountPaymentAndWaRoutes(app: express.Express, deps: PaymentRoute
       journalEntryId: createdJournalId,
       idempotentReplay: false,
     };
+    });
   }
 
   // =========================================================================
@@ -921,7 +931,7 @@ export function mountPaymentAndWaRoutes(app: express.Express, deps: PaymentRoute
   // 4. UNIVERSAL MULTI-PROVIDER WEBHOOK + CHECK STATUS + SIMULATE PAY
   // =========================================================================
 
-  app.post('/api/webhooks/payment/:provider/:tenantId', (req, res) => {
+  app.post('/api/webhooks/payment/:provider/:tenantId', async (req, res) => {
     const providerRaw = String(req.params.provider || '').toUpperCase();
     const tenantId = String(req.params.tenantId || '');
     if (!(PROVIDERS_ENUM as readonly string[]).includes(providerRaw)) {
@@ -966,7 +976,7 @@ export function mountPaymentAndWaRoutes(app: express.Express, deps: PaymentRoute
     }
 
     if (verification.isPaid) {
-      const settled = applyPaidPaymentSettlement(txn, parsedBody);
+      const settled = await applyPaidPaymentSettlement(txn, parsedBody);
       return res.status(200).json({
         verified: true,
         status: 'PAID',
@@ -990,7 +1000,7 @@ export function mountPaymentAndWaRoutes(app: express.Express, deps: PaymentRoute
     });
   });
 
-  app.post('/api/payments/:id/simulate-pay', (req, res) => {
+  app.post('/api/payments/:id/simulate-pay', async (req, res) => {
     const txn = paymentTransactions.find((t) => t.id === req.params.id);
     if (!txn) {
       return res.status(404).json({ error: 'Transaksi pembayaran tidak ditemukan.' });
@@ -1015,7 +1025,7 @@ export function mountPaymentAndWaRoutes(app: express.Express, deps: PaymentRoute
     if (!verify.isValid || !verify.isPaid) {
       return res.status(500).json({ error: 'Gagal memverifikasi simulasi webhook.' });
     }
-    const settled = applyPaidPaymentSettlement(txn, payloadObj);
+    const settled = await applyPaidPaymentSettlement(txn, payloadObj);
     return res.status(200).json({
       verified: true,
       status: 'PAID',
@@ -1025,7 +1035,7 @@ export function mountPaymentAndWaRoutes(app: express.Express, deps: PaymentRoute
     });
   });
 
-  app.post('/api/payments/:id/check-status', (req, res) => {
+  app.post('/api/payments/:id/check-status', async (req, res) => {
     const txn = paymentTransactions.find((t) => t.id === req.params.id);
     if (!txn) {
       return res.status(404).json({ error: 'Transaksi tidak ditemukan.' });
@@ -1037,7 +1047,7 @@ export function mountPaymentAndWaRoutes(app: express.Express, deps: PaymentRoute
       if (!session || !rec || !assertTenantAccess(session, txn.tenantId, rec.scope)) {
         return res.status(403).json({ error: 'Hanya kasir/pemilik usaha yang dapat menyetujui transfer manual.' });
       }
-      const settled = applyPaidPaymentSettlement(txn, {
+      const settled = await applyPaidPaymentSettlement(txn, {
         approvedBy: session.email,
         approvedAt: new Date().toISOString(),
         source: 'MANUAL_BANK_VERIFICATION',
@@ -1119,7 +1129,7 @@ export function mountPaymentAndWaRoutes(app: express.Express, deps: PaymentRoute
     notes: z.string().max(300).optional(),
   });
 
-  app.post('/api/payments/settlements', (req, res) => {
+  app.post('/api/payments/settlements', async (req, res) => {
     const session = extractSessionFromRequest(req);
     if (!session) return res.status(401).json({ error: 'Unauthorized' });
     const parsed = settlementCreateSchema.safeParse(req.body);
@@ -1130,79 +1140,93 @@ export function mountPaymentAndWaRoutes(app: express.Express, deps: PaymentRoute
       });
     }
     const d = parsed.data;
-    const rec = tenantDb.findWorkspaceByTenantId(d.tenantId);
-    if (!rec || !assertTenantAccess(session, d.tenantId, rec.scope)) {
+    const initialRec = tenantDb.findWorkspaceByTenantId(d.tenantId);
+    if (!initialRec || !assertTenantAccess(session, d.tenantId, initialRec.scope)) {
       return res.status(403).json({ error: 'Akses ditolak.' });
     }
 
-    const ws = structuredClone(rec.workspace);
-    const acc1102 = ensureSystemAccount(ws.accounts, d.tenantId, '1102', 'Bank Utama UMKM', 'ASSET', 'DEBIT');
-    const acc1103 = ensureSystemAccount(ws.accounts, d.tenantId, '1103', 'Piutang Settlement Payment Gateway', 'ASSET', 'DEBIT');
+    const result = await withTenantLock(d.tenantId, async () => {
+      const rec = tenantDb.findWorkspaceByTenantId(d.tenantId);
+      if (!rec) return null;
 
-    const journalDraft = buildSettlementBatchJournalLines({
-      provider: d.provider,
-      settlementDate: d.settlementDate,
-      totalNetReceived: d.totalNetReceived,
-      destinationBankAccountCode: '1102',
-      destinationBankAccountName: acc1102.name,
-    });
+      const ws = structuredClone(rec.workspace);
+      const acc1102 = ensureSystemAccount(ws.accounts, d.tenantId, '1102', 'Bank Utama UMKM', 'ASSET', 'DEBIT');
+      const acc1103 = ensureSystemAccount(ws.accounts, d.tenantId, '1103', 'Piutang Settlement Payment Gateway', 'ASSET', 'DEBIT');
 
-    const journalId = `je-stl-${Date.now().toString(36)}`;
-    const nowIso = new Date().toISOString();
-    const newEntry: JournalEntry = {
-      id: journalId,
-      tenantId: d.tenantId,
-      entryNumber: `JRN-STL-${d.settlementDate.replace(/-/g, '')}-${String(
-        ws.journalEntries.length + 1
-      ).padStart(4, '0')}`,
-      entryDate: d.settlementDate,
-      sourceModule: 'POS',
-      sourceId: journalId,
-      description: `Rekonsiliasi Pencairan Settlement ${d.provider} ke Rekening Bank UMKM`,
-      status: 'POSTED',
-      reversedEntryId: null,
-      lines: journalDraft.lines.map((l, idx) => ({
-        id: `${journalId}-ln-${idx + 1}`,
+      const journalDraft = buildSettlementBatchJournalLines({
+        provider: d.provider,
+        settlementDate: d.settlementDate,
+        totalNetReceived: d.totalNetReceived,
+        destinationBankAccountCode: '1102',
+        destinationBankAccountName: acc1102.name,
+      });
+
+      const journalId = `je-stl-${Date.now().toString(36)}`;
+      const nowIso = new Date().toISOString();
+      const newEntry: JournalEntry = {
+        id: journalId,
+        tenantId: d.tenantId,
+        entryNumber: `JRN-STL-${d.settlementDate.replace(/-/g, '')}-${String(
+          ws.journalEntries.length + 1
+        ).padStart(4, '0')}`,
+        entryDate: d.settlementDate,
+        sourceModule: 'POS',
+        sourceId: journalId,
+        description: `Rekonsiliasi Pencairan Settlement ${d.provider} ke Rekening Bank UMKM`,
+        status: 'POSTED',
+        reversedEntryId: null,
+        lines: journalDraft.lines.map((l, idx) => ({
+          id: `${journalId}-ln-${idx + 1}`,
+          journalEntryId: journalId,
+          accountId: l.accountCode === '1102' ? acc1102.id : acc1103.id,
+          accountCodeSnapshot: l.accountCode,
+          accountNameSnapshot: l.accountName,
+          debit: l.debit,
+          credit: l.credit,
+          memo: l.memo,
+        })),
+        createdAt: nowIso,
+      };
+
+      ws.journalEntries = [newEntry, ...ws.journalEntries];
+      ws.tenant = {
+        ...ws.tenant,
+        workspaceVersion: (ws.tenant.workspaceVersion ?? 0) + 1,
+      };
+      const savedWs = tenantDb.saveWorkspace(rec.scope, rec.ownerAccountId, ws);
+      const ownerCust = tenantDb.findCustomerById(rec.ownerAccountId);
+      await syncTenantWorkspaceOnlyToPostgres(savedWs, ownerCust?.email || session.email);
+
+      // Mark matching PAID transactions as SETTLED
+      paymentTransactions = paymentTransactions.map((t) =>
+        t.tenantId === d.tenantId && t.status === 'PAID' ? { ...t, status: 'SETTLED' } : t
+      );
+      saveJsonFile(PAYMENT_TXNS_PATH, paymentTransactions);
+
+      const batch: SettlementBatch = {
+        id: `stl-${Date.now().toString(36)}`,
+        tenantId: d.tenantId,
+        provider: d.provider,
+        settlementDate: d.settlementDate,
+        totalGross: new Decimal(d.totalGross).toFixed(4),
+        totalGatewayFee: new Decimal(d.totalGatewayFee).toFixed(4),
+        totalNetReceived: new Decimal(d.totalNetReceived).toFixed(4),
+        destinationBankAccountId: d.destinationBankAccountId,
         journalEntryId: journalId,
-        accountId: l.accountCode === '1102' ? acc1102.id : acc1103.id,
-        accountCodeSnapshot: l.accountCode,
-        accountNameSnapshot: l.accountName,
-        debit: l.debit,
-        credit: l.credit,
-        memo: l.memo,
-      })),
-      createdAt: nowIso,
-    };
+        notes: d.notes ?? null,
+        createdAt: nowIso,
+      };
+      settlementBatches = [batch, ...settlementBatches];
+      saveJsonFile(SETTLEMENT_BATCHES_PATH, settlementBatches);
 
-    ws.journalEntries = [newEntry, ...ws.journalEntries];
-    tenantDb.saveWorkspace(rec.scope, rec.ownerAccountId, ws);
-
-    // Mark matching PAID transactions as SETTLED
-    paymentTransactions = paymentTransactions.map((t) =>
-      t.tenantId === d.tenantId && t.status === 'PAID' ? { ...t, status: 'SETTLED' } : t
-    );
-    saveJsonFile(PAYMENT_TXNS_PATH, paymentTransactions);
-
-    const batch: SettlementBatch = {
-      id: `stl-${Date.now().toString(36)}`,
-      tenantId: d.tenantId,
-      provider: d.provider,
-      settlementDate: d.settlementDate,
-      totalGross: new Decimal(d.totalGross).toFixed(4),
-      totalGatewayFee: new Decimal(d.totalGatewayFee).toFixed(4),
-      totalNetReceived: new Decimal(d.totalNetReceived).toFixed(4),
-      destinationBankAccountId: d.destinationBankAccountId,
-      journalEntryId: journalId,
-      notes: d.notes ?? null,
-      createdAt: nowIso,
-    };
-    settlementBatches = [batch, ...settlementBatches];
-    saveJsonFile(SETTLEMENT_BATCHES_PATH, settlementBatches);
-
-    return res.status(201).json({
-      batch,
-      journalEntry: newEntry,
+      return { batch, journalEntry: newEntry };
     });
+
+    if (!result) {
+      return res.status(404).json({ error: 'Workspace usaha tidak ditemukan.' });
+    }
+
+    return res.status(201).json(result);
   });
 
   // =========================================================================

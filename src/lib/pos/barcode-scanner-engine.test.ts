@@ -4,6 +4,7 @@ import {
   buildCameraStartTargets,
   buildQuickCashSuggestions,
   calculateCashChange,
+  classifyCameraBootError,
   computeScannerViewportLayout,
   createInitialHidBufferState,
   describeActiveCamera,
@@ -346,4 +347,29 @@ test('buildCameraStartTargets starts fresh devices directly with environment fac
   });
   assert.equal(manualTargets[0], 'cam-front');
 });
+
+test('classifyCameraBootError returns clear manual browser unlock steps when permission is denied', () => {
+  const denied = classifyCameraBootError(
+    Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' }),
+  );
+  assert.equal(denied.kind, 'PERMISSION_DENIED');
+  assert.ok(denied.steps.length >= 3);
+  assert.ok(denied.steps.some((s) => s.toLowerCase().includes('pengaturan') || s.toLowerCase().includes('gembok')));
+
+  const noDevice = classifyCameraBootError(
+    Object.assign(new Error('Requested device not found'), { name: 'NotFoundError' }),
+  );
+  assert.equal(noDevice.kind, 'NO_CAMERA_DEVICE');
+  assert.equal(noDevice.steps.length, 0);
+
+  const busy = classifyCameraBootError(
+    Object.assign(new Error('Could not start video source'), { name: 'NotReadableError' }),
+  );
+  assert.equal(busy.kind, 'CAMERA_BUSY');
+  assert.ok(busy.summary.toLowerCase().includes('aplikasi'));
+
+  const generic = classifyCameraBootError(new Error('Unknown stream glitch'));
+  assert.equal(generic.kind, 'GENERIC_ERROR');
+});
+
 

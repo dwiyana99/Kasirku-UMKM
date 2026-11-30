@@ -172,8 +172,15 @@ export class PartitionedTenantDatabase {
   }
 
   private writeJsonAtomic(filePath: string, data: unknown): void {
-    const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
+    const tmp = `${filePath}.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    const serialized = JSON.stringify(data, null, 2);
+    const fd = fs.openSync(tmp, 'w');
+    try {
+      fs.writeFileSync(fd, serialized, 'utf8');
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
     fs.renameSync(tmp, filePath);
   }
 
@@ -683,5 +690,83 @@ export class PartitionedTenantDatabase {
     }
     return removed;
   }
+
+  public deletePasskeysByCredentialIds(credentialIds: string[]): number {
+    const idSet = new Set(credentialIds.map((id) => id.trim()).filter(Boolean));
+    if (idSet.size === 0) return 0;
+    const existing = this.listAllPasskeys();
+    const next = existing.filter((p) => !idSet.has(p.credentialId));
+    const removed = existing.length - next.length;
+    if (removed > 0) {
+      this.saveAllPasskeys(next);
+    }
+    return removed;
+  }
+
+  public deletePasskeysByEmail(email: string): number {
+    const norm = email.trim().toLowerCase();
+    if (!norm) return 0;
+    const existing = this.listAllPasskeys();
+    const next = existing.filter((p) => p.email.trim().toLowerCase() !== norm);
+    const removed = existing.length - next.length;
+    if (removed > 0) {
+      this.saveAllPasskeys(next);
+    }
+    return removed;
+  }
+
+  // ==================== ACID IDEMPOTENCY RECORDS STORE ====================
+
+  private getIdempotencyPath(): string {
+    return path.join(this.rootDir, '_idempotency.json');
+  }
+
+  private listAllIdempotencyRecords(): LocalIdempotencyRecord[] {
+    const data = this.readJsonSafe<{ version: number; records: LocalIdempotencyRecord[] }>(
+      this.getIdempotencyPath(),
+    );
+    return data?.records ?? [];
+  }
+
+  public getIdempotencyRecord(
+    tenantId: string,
+    idempotencyKey: string,
+  ): LocalIdempotencyRecord | null {
+    const nowMs = Date.now();
+    const rec =
+      this.listAllIdempotencyRecords().find(
+        (r) =>
+          r.tenantId === tenantId &&
+          r.idempotencyKey === idempotencyKey &&
+          new Date(r.expiresAt).getTime() > nowMs,
+      ) ?? null;
+    return rec;
+  }
+
+  public saveIdempotencyRecord(record: LocalIdempotencyRecord): void {
+    const nowMs = Date.now();
+    const existing = this.listAllIdempotencyRecords().filter(
+      (r) =>
+        new Date(r.expiresAt).getTime() > nowMs &&
+        !(r.tenantId === record.tenantId && r.idempotencyKey === record.idempotencyKey),
+    );
+    // Cap retained entries to prevent unbounded file growth while keeping recent 24h transactions
+    const next = [record, ...existing].slice(0, 2000);
+    this.writeJsonAtomic(this.getIdempotencyPath(), {
+      version: 1,
+      records: next,
+    });
+  }
 }
+
+export interface LocalIdempotencyRecord {
+  tenantId: string;
+  idempotencyKey: string;
+  requestHash: string;
+  responseStatus: number;
+  workspaceVersion: number;
+  createdAt: string;
+  expiresAt: string;
+}
+
 

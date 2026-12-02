@@ -255,7 +255,7 @@ function AppRouter() {
       return (
         <AppShell
           title="Pembayaran & QRIS Dinamis"
-          subtitle="Terima QRIS, E-Wallet, Transfer Manual, Layar Pelanggan, dan pencairan dana otomatis H+1 ke rekening usaha"
+          subtitle="Terima QRIS Dinamis cepat dengan validasi otomatis DOKU, Layar Pelanggan, dan pencairan dana H+1 ke rekening usaha"
         >
           <PaymentSettingsPage />
         </AppShell>

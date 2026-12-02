@@ -1,10 +1,7 @@
 /**
  * Mode 2: Smart Mobile Self-Order & Checkout (/order/:tenantSlug/:qrToken & /order/:qrToken/status/:orderId)
  * Supports:
- * - Direct App-to-App E-Wallet (GoPay, ShopeePay, DANA) with "Buka Aplikasi & Bayar Sekarang" + return status page
- * - OVO Push-to-Pay (08... phone input + 55-second countdown instruction)
- * - Dynamic QRIS with "Download / Simpan Gambar QRIS" & "Cek Status Pembayaran"
- * - Virtual Account (BCA, Mandiri, BRI, BNI, BSI, Permata) with 1-Klik Salin Nomor VA
+ * - Dynamic QRIS Only (DOKU) with "Download / Simpan Gambar QRIS" & "Cek Status Pembayaran"
  * - Live Kitchen Progress Stepper: Menunggu -> Dimasak -> Siap Saji
  */
 
@@ -20,13 +17,8 @@ import {
   QrCode,
   ChefHat,
   ShieldCheck,
-  Smartphone,
-  CreditCard,
-  Copy,
-  Check,
   Download,
   RefreshCw,
-  Clock,
   ExternalLink,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
@@ -46,45 +38,13 @@ interface QrOrderPageProps {
   initialStatusOrderId?: string;
 }
 
-type MobilePaymentOptionId =
-  | 'QRIS'
-  | 'GOPAY'
-  | 'SHOPEEPAY'
-  | 'DANA'
-  | 'OVO'
-  | 'VA_BCA'
-  | 'VA_MANDIRI'
-  | 'VA_BRI'
-  | 'VA_BNI'
-  | 'VA_BSI'
-  | 'VA_PERMATA';
+type MobilePaymentOptionId = 'QRIS';
 
 interface ActiveMobilePayment {
   order: Order;
   transaction: PaymentTransaction;
   instructions: string;
 }
-
-const DIRECT_WALLETS: Array<{
-  id: 'GOPAY' | 'SHOPEEPAY' | 'DANA' | 'OVO';
-  label: string;
-  desc: string;
-  badge: string;
-}> = [
-  { id: 'GOPAY', label: 'GoPay', desc: 'Langsung buka aplikasi Gojek', badge: 'App-to-App' },
-  { id: 'SHOPEEPAY', label: 'ShopeePay', desc: 'Langsung buka aplikasi Shopee', badge: 'App-to-App' },
-  { id: 'DANA', label: 'DANA', desc: 'Langsung buka aplikasi DANA', badge: 'App-to-App' },
-  { id: 'OVO', label: 'OVO Push', desc: 'Notifikasi langsung ke HP (55 dtk)', badge: 'Push-to-Pay' },
-];
-
-const VA_BANKS: Array<{ id: MobilePaymentOptionId; label: string }> = [
-  { id: 'VA_BCA', label: 'BCA VA' },
-  { id: 'VA_MANDIRI', label: 'Mandiri VA' },
-  { id: 'VA_BRI', label: 'BRI VA' },
-  { id: 'VA_BNI', label: 'BNI VA' },
-  { id: 'VA_BSI', label: 'BSI VA' },
-  { id: 'VA_PERMATA', label: 'Permata VA' },
-];
 
 export function QrOrderPage({
   tenantSlug,
@@ -126,16 +86,13 @@ export function QrOrderPage({
 
   const [cart, setCart] = useState<Array<{ product: Product; qty: number; notes: string }>>([]);
   const [customerName, setCustomerName] = useState('');
-  const [selectedPayOption, setSelectedPayOption] = useState<MobilePaymentOptionId>('QRIS');
-  const [ovoPhone, setOvoPhone] = useState('');
+  const [selectedPayOption] = useState<MobilePaymentOptionId>('QRIS');
   const [activePayment, setActivePayment] = useState<ActiveMobilePayment | null>(null);
   const [paidOrder, setPaidOrder] = useState<Order | null>(null);
   const [paidTxn, setPaidTxn] = useState<PaymentTransaction | null>(null);
   const [kitchenStatus, setKitchenStatus] = useState<'PENDING' | 'COOKING' | 'READY' | 'SERVED'>(
     'PENDING'
   );
-  const [ovoCountdown, setOvoCountdown] = useState<number>(55);
-  const [copiedVa, setCopiedVa] = useState(false);
   const [loading, setLoading] = useState(false);
   const [checkingStatus, setCheckingStatus] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -177,15 +134,7 @@ export function QrOrderPage({
     };
   }, [initialStatusOrderId, workspace.orders]);
 
-  // OVO 55-second Push-to-Pay countdown
-  useEffect(() => {
-    if (!activePayment || activePayment.transaction.channelCode !== 'OVO') return;
-    setOvoCountdown(55);
-    const timer = window.setInterval(() => {
-      setOvoCountdown((prev) => (prev > 0 ? prev - 1 : 0));
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [activePayment?.transaction.id, activePayment?.transaction.channelCode]);
+  // (QRIS Dinamis only: no OVO countdown needed)
 
   // Live poll kitchen progress once paid
   useEffect(() => {
@@ -269,18 +218,10 @@ export function QrOrderPage({
     [cart, workspace.orders, menuItems]
   );
 
-  const resolveOptionCategory = (opt: MobilePaymentOptionId): PaymentCategory => {
-    if (opt === 'QRIS') return 'QRIS_DYNAMIC';
-    if (opt.startsWith('VA_')) return 'VIRTUAL_ACCOUNT';
-    return 'EWALLET_DIRECT';
-  };
+  const resolveOptionCategory = (): PaymentCategory => 'QRIS_DYNAMIC';
 
   const handleCreateMobilePayment = async () => {
     if (!cart.length) return;
-    if (selectedPayOption === 'OVO' && !/^08\d{8,12}$/.test(ovoPhone.replace(/\D/g, ''))) {
-      setErrorMsg('Masukkan nomor HP terdaftar di OVO yang valid (diawali 08...).');
-      return;
-    }
     setErrorMsg(null);
     setLoading(true);
     try {
@@ -310,10 +251,9 @@ export function QrOrderPage({
           customerName: pendingOrder.customerName,
           tableNumber: table.tableNumber,
           checkoutMode: 'MOBILE_SELF_ORDER',
-          paymentCategory: resolveOptionCategory(selectedPayOption),
+          paymentCategory: resolveOptionCategory(),
           channelCode: selectedPayOption,
           baseAmount: pendingOrder.grandTotal,
-          ovoPhoneNumber: selectedPayOption === 'OVO' ? ovoPhone.trim() : undefined,
           returnUrl,
         }),
       });
@@ -413,16 +353,6 @@ export function QrOrderPage({
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
-  };
-
-  const handleCopyVa = async (va: string) => {
-    try {
-      await navigator.clipboard.writeText(va);
-      setCopiedVa(true);
-      window.setTimeout(() => setCopiedVa(false), 2000);
-    } catch {
-      setCopiedVa(true);
-    }
   };
 
   const kitchenStepIdx =
@@ -587,102 +517,50 @@ export function QrOrderPage({
               <p className="text-xs text-slate-500">{activePayment.instructions}</p>
             </div>
 
-            {/* 2A. Direct App-to-App Deeplink (GoPay / ShopeePay / DANA) */}
-            {activePayment.transaction.paymentCategory === 'EWALLET_DIRECT' &&
-              activePayment.transaction.channelCode !== 'OVO' && (
-                <div className="space-y-3 bg-emerald-50/70 border border-emerald-200 rounded-2xl p-5">
-                  <Smartphone className="w-10 h-10 text-emerald-600 mx-auto" />
-                  <p className="text-xs text-slate-700">
-                    Tidak perlu screenshot! Klik tombol di bawah untuk langsung membuka aplikasi{' '}
-                    <strong>{activePayment.transaction.channelCode}</strong> di HP Anda.
-                  </p>
-                  {activePayment.transaction.deeplinkUrl && (
-                    <a
-                      href={activePayment.transaction.deeplinkUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      data-testid="mobile-deeplink-btn"
-                      className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-slate-900 text-white text-sm font-bold hover:bg-slate-800"
-                    >
-                      Buka Aplikasi &amp; Bayar Sekarang
-                      <ExternalLink className="w-4 h-4 text-emerald-400" />
-                    </a>
-                  )}
-                </div>
-              )}
-
-            {/* 2B. OVO Push-to-Pay 55s Countdown */}
-            {activePayment.transaction.channelCode === 'OVO' && (
-              <div className="space-y-3 bg-purple-50 border border-purple-200 rounded-2xl p-5">
-                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-purple-600 text-white text-xs font-bold">
-                  <Clock className="w-4 h-4" />
-                  Sisa Waktu Konfirmasi OVO: {ovoCountdown} detik
-                </div>
-                <p className="text-xs text-purple-900">
-                  Notifikasi pembayaran telah dikirim ke nomor OVO{' '}
-                  <strong className="font-mono">{activePayment.transaction.ovoPhoneNumber}</strong>.
-                  Buka aplikasi OVO Anda sekarang dan tekan <strong>Bayar</strong>.
-                </p>
-              </div>
-            )}
-
-            {/* 2C. Dynamic QRIS + Download QRIS Image */}
-            {activePayment.transaction.paymentCategory === 'QRIS_DYNAMIC' && (
-              <div className="space-y-3">
-                <div
-                  ref={qrContainerRef}
-                  className="inline-flex p-4 bg-white border-2 border-slate-900 rounded-2xl"
-                >
+            {/* Dynamic QRIS + Download QRIS Image + Optional DOKU Checkout Link */}
+            <div className="space-y-3">
+              <div
+                ref={qrContainerRef}
+                className="inline-flex p-4 bg-white border-2 border-slate-900 rounded-2xl"
+              >
+                {activePayment.transaction.qrImageUrl ? (
+                  <img
+                    src={activePayment.transaction.qrImageUrl}
+                    alt="QRIS Dinamis DOKU"
+                    className="w-[210px] h-[210px] object-contain"
+                  />
+                ) : (
                   <QRCodeSVG
                     value={activePayment.transaction.qrString || 'QRIS'}
                     size={210}
                     level="M"
                   />
-                </div>
-                <div>
-                  <button
-                    type="button"
-                    data-testid="btn-download-qris"
-                    onClick={handleDownloadQrisImage}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs font-bold hover:bg-slate-50"
-                  >
-                    <Download className="w-4 h-4 text-emerald-600" />
-                    Download / Simpan Gambar QRIS
-                  </button>
-                </div>
+                )}
               </div>
-            )}
-
-            {/* 2D. Bank Virtual Account + 1-Klik Salin Nomor VA */}
-            {activePayment.transaction.paymentCategory === 'VIRTUAL_ACCOUNT' && (
-              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-5 space-y-3">
-                <p className="text-xs font-bold text-slate-500 uppercase">
-                  Nomor Virtual Account ({activePayment.transaction.channelCode.replace('VA_', '')})
-                </p>
-                <p
-                  data-testid="mobile-va-number"
-                  className="text-2xl font-extrabold font-mono tracking-wider text-slate-900 break-all"
-                >
-                  {activePayment.transaction.vaNumber}
-                </p>
+              <div className="flex flex-wrap items-center justify-center gap-2">
                 <button
                   type="button"
-                  data-testid="btn-copy-va"
-                  onClick={() => void handleCopyVa(activePayment.transaction.vaNumber || '')}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800"
+                  data-testid="btn-download-qris"
+                  onClick={handleDownloadQrisImage}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs font-bold hover:bg-slate-50"
                 >
-                  {copiedVa ? (
-                    <>
-                      <Check className="w-4 h-4 text-emerald-400" /> Nomor VA Tersalin!
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-4 h-4" /> 1-Klik Salin Nomor VA
-                    </>
-                  )}
+                  <Download className="w-4 h-4 text-emerald-600" />
+                  Download / Simpan Gambar QRIS
                 </button>
+                {activePayment.transaction.deeplinkUrl && (
+                  <a
+                    href={activePayment.transaction.deeplinkUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="mobile-deeplink-btn"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800"
+                  >
+                    Buka QRIS DOKU
+                    <ExternalLink className="w-3.5 h-3.5 text-emerald-400" />
+                  </a>
+                )}
               </div>
-            )}
+            </div>
 
             {errorMsg && (
               <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg p-3">
@@ -843,125 +721,35 @@ export function QrOrderPage({
               })}
             </section>
 
-            {/* Smart Payment Selector for Mobile Guests (when cart has items) */}
+            {/* Dynamic QRIS Only Payment Card for Mobile Guests (when cart has items) */}
             {cart.length > 0 && (
               <section
                 data-testid="mobile-payment-method-picker"
-                className="bg-white border border-slate-200 rounded-2xl p-4 space-y-4"
+                className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3"
               >
                 <div>
                   <h2 className="text-sm font-bold text-slate-900">
-                    Pilih Metode Pembayaran Langsung dari HP
+                    Pembayaran Instan QRIS Dinamis (DOKU)
                   </h2>
                   <p className="text-[11px] text-slate-500">
-                    Bisa langsung buka aplikasi GoPay/ShopeePay/DANA, Push OVO, QRIS, atau Virtual Account.
+                    Scan langsung atau simpan gambar QRIS untuk dibayar via GoPay, OVO, DANA, ShopeePay, atau semua m-Banking.
                   </p>
                 </div>
 
-                {/* Direct E-Wallet App-to-App */}
-                <div className="space-y-2">
-                  <p className="text-[11px] font-bold text-slate-600 uppercase">
-                    1. Bayar Langsung via Aplikasi (Tanpa Scan QR)
-                  </p>
-                  <div className="grid grid-cols-2 gap-2">
-                    {DIRECT_WALLETS.map((w) => {
-                      const active = selectedPayOption === w.id;
-                      return (
-                        <button
-                          key={w.id}
-                          type="button"
-                          data-testid={`mobile-opt-${w.id}`}
-                          onClick={() => setSelectedPayOption(w.id)}
-                          className={`text-left p-3 rounded-xl border-2 transition-all ${
-                            active
-                              ? 'border-emerald-600 bg-emerald-50/70'
-                              : 'border-slate-200 hover:border-slate-300'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="text-xs font-bold text-slate-900">{w.label}</span>
-                            <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
-                              {w.badge}
-                            </span>
-                          </div>
-                          <p className="text-[10px] text-slate-500 mt-0.5">{w.desc}</p>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {selectedPayOption === 'OVO' && (
-                    <div className="pt-1">
-                      <label className="block text-xs font-bold text-purple-900 mb-1">
-                        Nomor HP Terdaftar di OVO
-                      </label>
-                      <input
-                        type="tel"
-                        value={ovoPhone}
-                        onChange={(e) => setOvoPhone(e.target.value)}
-                        placeholder="0812xxxxxxxx"
-                        className="w-full px-3 py-2 rounded-xl border border-purple-300 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-purple-400"
-                      />
+                <div
+                  data-testid="mobile-opt-QRIS"
+                  className="w-full text-left p-3 rounded-xl border-2 border-emerald-600 bg-emerald-50/70 flex items-center justify-between"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <QrCode className="w-5 h-5 text-emerald-700 shrink-0" />
+                    <div>
+                      <p className="text-xs font-bold text-slate-900">QRIS Dinamis · Validasi Otomatis</p>
+                      <p className="text-[10px] text-slate-600">
+                        Nominal tagihan otomatis terisi &amp; langsung masuk dapur setelah lunas
+                      </p>
                     </div>
-                  )}
-                </div>
-
-                {/* Dynamic QRIS */}
-                <div className="space-y-1.5">
-                  <p className="text-[11px] font-bold text-slate-600 uppercase">
-                    2. QRIS Dinamis (Simpan Gambar / Scan m-Banking)
-                  </p>
-                  <button
-                    type="button"
-                    data-testid="mobile-opt-QRIS"
-                    onClick={() => setSelectedPayOption('QRIS')}
-                    className={`w-full text-left p-3 rounded-xl border-2 flex items-center justify-between ${
-                      selectedPayOption === 'QRIS'
-                        ? 'border-emerald-600 bg-emerald-50/70'
-                        : 'border-slate-200 hover:border-slate-300'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <QrCode className="w-5 h-5 text-emerald-700" />
-                      <div>
-                        <p className="text-xs font-bold text-slate-900">QRIS Dinamis Semua Bank</p>
-                        <p className="text-[10px] text-slate-500">
-                          Bisa download gambar QR lalu unggah dari galeri m-Banking
-                        </p>
-                      </div>
-                    </div>
-                    {selectedPayOption === 'QRIS' && (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                    )}
-                  </button>
-                </div>
-
-                {/* Virtual Account Banks */}
-                <div className="space-y-1.5">
-                  <p className="text-[11px] font-bold text-slate-600 uppercase">
-                    3. Transfer Virtual Account Bank (1-Klik Salin)
-                  </p>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {VA_BANKS.map((bank) => {
-                      const active = selectedPayOption === bank.id;
-                      return (
-                        <button
-                          key={bank.id}
-                          type="button"
-                          data-testid={`mobile-opt-${bank.id}`}
-                          onClick={() => setSelectedPayOption(bank.id)}
-                          className={`py-2 px-2 rounded-lg border text-xs font-bold flex items-center justify-center gap-1 ${
-                            active
-                              ? 'border-emerald-600 bg-emerald-600 text-white'
-                              : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300'
-                          }`}
-                        >
-                          <CreditCard className="w-3 h-3" />
-                          <span>{bank.label}</span>
-                        </button>
-                      );
-                    })}
                   </div>
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                 </div>
 
                 {errorMsg && (

@@ -991,7 +991,8 @@ test('Neon PostgreSQL Migration Validators, Pre-flight Audit & Idempotent SQL Du
   assert.ok(envSnippet.includes('DATABASE_URL='));
   assert.ok(envSnippet.includes('DIRECT_URL='));
   assert.ok(envSnippet.includes('BETTER_AUTH_SECRET='));
-  assert.ok(envSnippet.includes('MIDTRANS_SERVER_KEY='));
+  assert.ok(envSnippet.includes('DOKU_CLIENT_ID='));
+  assert.ok(envSnippet.includes('DOKU_SECRET_KEY='));
   assert.ok(envSnippet.includes('FONNTE_TOKEN='));
 });
 

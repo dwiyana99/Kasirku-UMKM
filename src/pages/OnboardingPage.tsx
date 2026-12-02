@@ -11,6 +11,7 @@ import {
   CheckCircle2,
   Coffee,
   Droplets,
+  ExternalLink,
   Factory,
   GraduationCap,
   Hammer,
@@ -21,6 +22,7 @@ import {
   Minus,
   PawPrint,
   Plus,
+  RefreshCw,
   Scissors,
   Search,
   ShieldCheck,
@@ -209,13 +211,16 @@ export function OnboardingPage() {
   const [extraStaffQty, setExtraStaffQty] = useState<number>(1);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('QRIS_DYNAMIC');
 
-  // Step 2: Payment Checkout & Auto-Verification
+  // Step 2: Payment Checkout & Auto-Verification (DOKU QRIS Dinamis + Simulator fallback)
   const [checkoutLoading, setCheckoutLoading] = useState(false);
   const [verifyingPayment, setVerifyingPayment] = useState(false);
   const [paymentError, setPaymentError] = useState('');
   const [invoice, setInvoice] = useState<SubscriptionInvoice | null>(null);
   const [qrisString, setQrisString] = useState('');
   const [vaNumber, setVaNumber] = useState('');
+  const [gatewayMode, setGatewayMode] = useState<'DOKU' | 'SIMULATOR'>('SIMULATOR');
+  const [dokuEnvironment, setDokuEnvironment] = useState<'SANDBOX' | 'PRODUCTION'>('SANDBOX');
+  const [dokuCheckoutUrl, setDokuCheckoutUrl] = useState<string | null>(null);
   const [simWebhookBody, setSimWebhookBody] = useState<Record<string, unknown> | null>(null);
   const [simSignature, setSimSignature] = useState('');
 
@@ -246,6 +251,26 @@ export function OnboardingPage() {
     setEmail((prev) => prev || oauthPendingUser.email);
     setFullName((prev) => prev || oauthPendingUser.fullName);
   }, [oauthPendingUser]);
+
+  useEffect(() => {
+    if (isSimulationMode) return;
+    let cancelled = false;
+    fetch('/api/subscriptions/gateway-status')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { gatewayMode?: 'DOKU' | 'SIMULATOR'; dokuEnvironment?: 'SANDBOX' | 'PRODUCTION' } | null) => {
+        if (cancelled || !data) return;
+        if (data.gatewayMode === 'DOKU' || data.gatewayMode === 'SIMULATOR') {
+          setGatewayMode(data.gatewayMode);
+        }
+        if (data.dokuEnvironment === 'SANDBOX' || data.dokuEnvironment === 'PRODUCTION') {
+          setDokuEnvironment(data.dokuEnvironment);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isSimulationMode]);
 
   const regionalTaxLookup = useMemo(
     () =>
@@ -439,10 +464,15 @@ export function OnboardingPage() {
         return;
       }
       setInvoice(data.invoice);
-      setQrisString(data.qrisString);
-      setVaNumber(data.virtualAccountNumber);
-      setSimWebhookBody(data.simulationWebhookBody);
-      setSimSignature(data.simulationSignature);
+      setQrisString(data.qrisString || '');
+      setVaNumber(data.virtualAccountNumber || '');
+      setGatewayMode(data.gatewayMode === 'DOKU' ? 'DOKU' : 'SIMULATOR');
+      if (data.dokuEnvironment === 'PRODUCTION' || data.dokuEnvironment === 'SANDBOX') {
+        setDokuEnvironment(data.dokuEnvironment);
+      }
+      setDokuCheckoutUrl(typeof data.dokuCheckoutUrl === 'string' ? data.dokuCheckoutUrl : null);
+      setSimWebhookBody(data.simulationWebhookBody || null);
+      setSimSignature(data.simulationSignature || '');
       setStep(2);
     } catch {
       setPaymentError('Tidak dapat terhubung ke server pembayaran.');
@@ -450,6 +480,55 @@ export function OnboardingPage() {
       setCheckoutLoading(false);
     }
   };
+
+  const handleCheckDokuStatus = async (silent = false) => {
+    if (!invoice || isSimulationMode) return;
+    if (!silent) {
+      setPaymentError('');
+      setVerifyingPayment(true);
+    }
+    try {
+      const res = await fetch(`/api/subscriptions/${encodeURIComponent(invoice.id)}/check-status`, {
+        method: 'POST',
+      });
+      const data = await res.json();
+      if (res.ok && data.invoice) {
+        setInvoice(data.invoice);
+        if (!silent && !data.verified) {
+          setPaymentError(
+            'Status DOKU masih MENUNGGU PEMBAYARAN. Selesaikan scan QRIS DOKU lalu klik cek ulang.'
+          );
+        }
+      } else if (!silent && !res.ok) {
+        setPaymentError(data.error || 'Gagal mengecek status pembayaran DOKU.');
+      }
+    } catch {
+      if (!silent) {
+        setPaymentError('Tidak dapat terhubung ke server untuk mengecek status DOKU.');
+      }
+    } finally {
+      if (!silent) {
+        setVerifyingPayment(false);
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (
+      step !== 2 ||
+      isSimulationMode ||
+      gatewayMode !== 'DOKU' ||
+      !invoice ||
+      invoice.paymentStatus === 'VERIFIED_PAID'
+    ) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      void handleCheckDokuStatus(true);
+    }, 4000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, isSimulationMode, gatewayMode, invoice?.id, invoice?.paymentStatus]);
 
   const handleVerifyPaymentWebhook = async () => {
     if (!invoice) return;
@@ -462,6 +541,10 @@ export function OnboardingPage() {
         gatewayRefId: `SIM-VERIFIED-${Date.now().toString(36).toUpperCase()}`,
         paidAt: nowIso,
       });
+      return;
+    }
+    if (gatewayMode === 'DOKU') {
+      await handleCheckDokuStatus(false);
       return;
     }
     if (!simWebhookBody || !simSignature) return;
@@ -1167,26 +1250,49 @@ export function OnboardingPage() {
               </div>
 
               <div className="space-y-2">
-                <p className="text-xs font-medium text-slate-700">
-                  Metode Pembayaran (Verifikasi Otomatis · 0 Token AI)
-                </p>
-                <div className="grid grid-cols-2 gap-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-medium text-slate-700">
+                    Metode Pembayaran (QRIS · DOKU)
+                  </p>
+                  {!isSimulationMode && (
+                    <span
+                      data-testid="onb-gateway-mode-badge"
+                      className={`text-[11px] font-semibold px-2 py-0.5 rounded border whitespace-nowrap shrink-0 ${
+                        gatewayMode === 'DOKU'
+                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                          : 'bg-amber-50 text-amber-800 border-amber-200'
+                      }`}
+                    >
+                      {gatewayMode === 'DOKU'
+                        ? `DOKU ${dokuEnvironment}`
+                        : 'Mode Simulasi'}
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-1 gap-1.5">
                   {NON_CASH_PAYMENT_CHANNELS.map((ch) => (
                     <button
                       key={ch.id}
                       type="button"
                       data-testid={`onb-pay-${ch.id}`}
                       onClick={() => setPaymentMethod(ch.id)}
-                      className={`py-2 px-2.5 text-[11px] font-semibold rounded-lg border text-center truncate transition-colors ${
+                      className={`py-2.5 px-3 text-xs font-semibold rounded-lg border text-center transition-colors ${
                         paymentMethod === ch.id
                           ? 'border-slate-900 bg-slate-900 text-white'
                           : 'border-slate-200 text-slate-700 hover:bg-slate-50'
                       }`}
                     >
-                      {ch.shortLabel}
+                      {ch.label}
                     </button>
                   ))}
                 </div>
+                {!isSimulationMode && gatewayMode === 'SIMULATOR' && (
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    Kredensial <span className="font-mono">DOKU_CLIENT_ID</span> &amp;{' '}
+                    <span className="font-mono">DOKU_SECRET_KEY</span> Master belum diisi, sehingga
+                    pembelian paket memakai mode simulasi webhook otomatis.
+                  </p>
+                )}
               </div>
 
               {paymentError && (
@@ -1282,33 +1388,49 @@ export function OnboardingPage() {
             ) : (
               <div className="space-y-5">
                 <div className="bg-slate-50 border border-slate-200 rounded-2xl p-6 flex flex-col items-center text-center space-y-4">
-                  <p className="text-xs font-medium text-slate-500">
-                    Total Tagihan · {getPaymentChannelMeta(paymentMethod).label}
-                  </p>
+                  <div className="flex items-center gap-2">
+                    <p className="text-xs font-medium text-slate-500">
+                      Total Tagihan · {getPaymentChannelMeta(paymentMethod).label}
+                    </p>
+                    {!isSimulationMode && (
+                      <span
+                        className={`text-[11px] font-semibold px-2 py-0.5 rounded border ${
+                          gatewayMode === 'DOKU'
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                            : 'bg-amber-50 text-amber-800 border-amber-200'
+                        }`}
+                      >
+                        {gatewayMode === 'DOKU' ? `DOKU ${dokuEnvironment}` : 'Simulasi'}
+                      </span>
+                    )}
+                  </div>
                   <p className="text-3xl font-bold font-mono tabular-nums text-slate-900">
                     {formatRupiah(invoice.grandTotal)}
                   </p>
 
-                  {paymentMethod === 'QRIS_DYNAMIC' || paymentMethod.startsWith('EWALLET_') ? (
-                    <div className="p-4 bg-white border border-slate-200 rounded-xl">
-                      <QRCodeSVG value={qrisString || invoice.invoiceNumber} size={184} />
-                    </div>
-                  ) : (
-                    <div className="w-full max-w-sm bg-white border border-slate-200 rounded-xl p-4 space-y-1">
-                      <p className="text-xs text-slate-500">
-                        {paymentMethod === 'VIRTUAL_ACCOUNT'
-                          ? 'Nomor Virtual Account (BCA / Mandiri / BRI / BNI)'
-                          : 'Rekening Transfer Bank (Cek Mutasi Otomatis)'}
-                      </p>
-                      <p className="text-lg font-bold font-mono tracking-wider text-slate-900 break-all">
-                        {vaNumber}
-                      </p>
-                    </div>
+                  <div className="p-4 bg-white border border-slate-200 rounded-xl">
+                    <QRCodeSVG value={qrisString || invoice.invoiceNumber} size={184} />
+                  </div>
+
+                  {!isSimulationMode && gatewayMode === 'DOKU' && dokuCheckoutUrl && (
+                    <a
+                      href={dokuCheckoutUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid="onb-doku-checkout-link"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors"
+                    >
+                      <span>Buka Halaman Pembayaran QRIS DOKU</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
                   )}
 
                   <p className="text-xs text-slate-500 max-w-sm">
-                    Klik tombol di bawah untuk memverifikasi callback payment gateway bertanda tangan
-                    HMAC-SHA256 secara otomatis (0 Token AI).
+                    {isSimulationMode
+                      ? 'Mode simulasi Rp 0 aktif. Klik konfirmasi untuk langsung melanjutkan pembuatan akun usaha.'
+                      : gatewayMode === 'DOKU'
+                      ? 'Scan QRIS DOKU di atas (GoPay, OVO, DANA, ShopeePay, atau Mobile Banking). Sistem mengecek status lunas otomatis setiap 4 detik via webhook/API DOKU.'
+                      : 'Kredensial DOKU Master belum dikonfigurasi. Klik tombol di bawah untuk memverifikasi callback webhook bertanda tangan HMAC-SHA256 secara otomatis.'}
                   </p>
                 </div>
 
@@ -1326,22 +1448,39 @@ export function OnboardingPage() {
                   >
                     Ubah Paket
                   </button>
+                  {!isSimulationMode && gatewayMode === 'DOKU' ? (
                     <button
-                    type="button"
-                    data-testid="onb-verify-payment-btn"
-                    disabled={verifyingPayment}
-                    onClick={() => void handleVerifyPaymentWebhook()}
-                    className="flex-1 inline-flex items-center justify-center gap-2 py-3 px-4 text-sm font-semibold text-white bg-stone-900 hover:bg-stone-800 rounded-xl transition-colors disabled:opacity-60"
-                  >
-                    <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                    <span>
-                      {verifyingPayment
-                        ? 'Memverifikasi Pembayaran...'
-                        : isSimulationMode
-                        ? 'Konfirmasi Pembayaran Simulasi (Rp 0)'
-                        : 'Simulasikan & Verifikasi Pembayaran Lunas'}
-                    </span>
-                  </button>
+                      type="button"
+                      data-testid="onb-check-doku-status-btn"
+                      disabled={verifyingPayment}
+                      onClick={() => void handleCheckDokuStatus(false)}
+                      className="flex-1 inline-flex items-center justify-center gap-2 py-3 px-4 text-sm font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-xl transition-colors disabled:opacity-60"
+                    >
+                      <RefreshCw className={`w-4 h-4 ${verifyingPayment ? 'animate-spin' : ''}`} />
+                      <span>
+                        {verifyingPayment
+                          ? 'Mengecek Status DOKU...'
+                          : 'Cek Status Pembayaran DOKU'}
+                      </span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid="onb-verify-payment-btn"
+                      disabled={verifyingPayment}
+                      onClick={() => void handleVerifyPaymentWebhook()}
+                      className="flex-1 inline-flex items-center justify-center gap-2 py-3 px-4 text-sm font-semibold text-white bg-stone-900 hover:bg-stone-800 rounded-xl transition-colors disabled:opacity-60"
+                    >
+                      <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                      <span>
+                        {verifyingPayment
+                          ? 'Memverifikasi Pembayaran...'
+                          : isSimulationMode
+                          ? 'Konfirmasi Pembayaran Simulasi (Rp 0)'
+                          : 'Simulasikan & Verifikasi Pembayaran Lunas'}
+                      </span>
+                    </button>
+                  )}
                 </div>
               </div>
             )}

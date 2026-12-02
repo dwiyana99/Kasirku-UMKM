@@ -20,17 +20,17 @@ Decimal.set({ precision: 24, rounding: Decimal.ROUND_HALF_UP });
 export const DEFAULT_ENABLED_CHANNELS: EnabledPaymentChannels = {
   cash: true,
   qris_dynamic: true,
-  ewallet_gopay: true,
-  ewallet_shopeepay: true,
-  ewallet_dana: true,
-  ewallet_ovo: true,
-  va_bca: true,
-  va_mandiri: true,
-  va_bri: true,
-  va_bni: true,
-  va_bsi: true,
-  va_permata: true,
-  manual_transfer: true,
+  ewallet_gopay: false,
+  ewallet_shopeepay: false,
+  ewallet_dana: false,
+  ewallet_ovo: false,
+  va_bca: false,
+  va_mandiri: false,
+  va_bri: false,
+  va_bni: false,
+  va_bsi: false,
+  va_permata: false,
+  manual_transfer: false,
 };
 
 export const DEFAULT_PAYMENT_CONFIG_RATES = {

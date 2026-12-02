@@ -44,17 +44,21 @@ export const PAYMENT_CHANNELS: PaymentChannelMeta[] = [
   },
   {
     id: 'QRIS_DYNAMIC',
-    label: 'QRIS Dinamis',
-    shortLabel: 'QRIS',
+    label: 'QRIS Dinamis (DOKU)',
+    shortLabel: 'QRIS Dinamis',
     group: 'QRIS',
     requiresAutoVerify: true,
     defaultMdrRate: '0.007',
     settlementAccountCode: '1103',
-    settlementAccountLabel: 'Piutang QRIS / E-Wallet (1103)',
-    providerHint: 'Scan dari semua e-wallet & mobile banking · Auto-Verify Callback',
+    settlementAccountLabel: 'Piutang Settlement QRIS DOKU (1103)',
+    providerHint: 'Scan cepat semua e-wallet & m-banking · Validasi otomatis via webhook DOKU',
     accentBg: 'bg-sky-50 border-sky-200',
     accentText: 'text-sky-800',
   },
+];
+
+// Preserved purely for displaying historical orders or old seed data labels accurately
+const LEGACY_PAYMENT_CHANNELS: PaymentChannelMeta[] = [
   {
     id: 'EWALLET_GOPAY',
     label: 'GoPay',
@@ -64,7 +68,7 @@ export const PAYMENT_CHANNELS: PaymentChannelMeta[] = [
     defaultMdrRate: '0.015',
     settlementAccountCode: '1103',
     settlementAccountLabel: 'Piutang QRIS / E-Wallet (1103)',
-    providerHint: 'GoPay Deeplink / QR · Verifikasi webhook otomatis',
+    providerHint: 'GoPay · Riwayat historis',
     accentBg: 'bg-cyan-50 border-cyan-200',
     accentText: 'text-cyan-800',
   },
@@ -77,7 +81,7 @@ export const PAYMENT_CHANNELS: PaymentChannelMeta[] = [
     defaultMdrRate: '0.015',
     settlementAccountCode: '1103',
     settlementAccountLabel: 'Piutang QRIS / E-Wallet (1103)',
-    providerHint: 'DANA Checkout · Verifikasi webhook otomatis',
+    providerHint: 'DANA · Riwayat historis',
     accentBg: 'bg-blue-50 border-blue-200',
     accentText: 'text-blue-800',
   },
@@ -90,7 +94,7 @@ export const PAYMENT_CHANNELS: PaymentChannelMeta[] = [
     defaultMdrRate: '0.015',
     settlementAccountCode: '1103',
     settlementAccountLabel: 'Piutang QRIS / E-Wallet (1103)',
-    providerHint: 'OVO Push-to-Pay · Verifikasi webhook otomatis',
+    providerHint: 'OVO · Riwayat historis',
     accentBg: 'bg-violet-50 border-violet-200',
     accentText: 'text-violet-800',
   },
@@ -103,33 +107,33 @@ export const PAYMENT_CHANNELS: PaymentChannelMeta[] = [
     defaultMdrRate: '0.015',
     settlementAccountCode: '1103',
     settlementAccountLabel: 'Piutang QRIS / E-Wallet (1103)',
-    providerHint: 'ShopeePay QR / Jump App · Verifikasi webhook otomatis',
+    providerHint: 'ShopeePay · Riwayat historis',
     accentBg: 'bg-orange-50 border-orange-200',
     accentText: 'text-orange-800',
   },
   {
     id: 'VIRTUAL_ACCOUNT',
-    label: 'Virtual Account (BCA/Mandiri/BRI/BNI)',
+    label: 'Virtual Account (Bank)',
     shortLabel: 'VA Bank',
     group: 'BANK_VA',
     requiresAutoVerify: true,
     defaultMdrRate: '0',
     settlementAccountCode: '1102',
     settlementAccountLabel: 'Kas di Bank (1102)',
-    providerHint: 'Nomor VA unik per transaksi · Auto-reconcile mutasi bank',
+    providerHint: 'Virtual Account · Riwayat historis',
     accentBg: 'bg-indigo-50 border-indigo-200',
     accentText: 'text-indigo-800',
   },
   {
     id: 'BANK_TRANSFER',
-    label: 'Transfer Bank (Cek Mutasi Otomatis)',
+    label: 'Transfer Bank',
     shortLabel: 'Transfer',
     group: 'BANK_VA',
     requiresAutoVerify: true,
     defaultMdrRate: '0',
     settlementAccountCode: '1102',
     settlementAccountLabel: 'Kas di Bank (1102)',
-    providerHint: 'Transfer dengan kode unik / API mutasi rekening otomatis',
+    providerHint: 'Transfer Bank · Riwayat historis',
     accentBg: 'bg-slate-100 border-slate-300',
     accentText: 'text-slate-800',
   },
@@ -138,7 +142,11 @@ export const PAYMENT_CHANNELS: PaymentChannelMeta[] = [
 export const NON_CASH_PAYMENT_CHANNELS = PAYMENT_CHANNELS.filter((c) => c.requiresAutoVerify);
 
 export function getPaymentChannelMeta(method: PaymentMethod): PaymentChannelMeta {
-  return PAYMENT_CHANNELS.find((c) => c.id === method) ?? PAYMENT_CHANNELS[0];
+  return (
+    PAYMENT_CHANNELS.find((c) => c.id === method) ??
+    LEGACY_PAYMENT_CHANNELS.find((c) => c.id === method) ??
+    PAYMENT_CHANNELS[0]
+  );
 }
 
 export function calculateChannelMdr(params: {

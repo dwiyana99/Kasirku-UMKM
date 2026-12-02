@@ -1,11 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Decimal from 'decimal.js';
 import {
+  AlertTriangle,
   Camera,
+  CheckCircle2,
   FileText,
   FlaskConical,
   ImagePlus,
+  Loader2,
   Plus,
+  ScanBarcode,
+  Search,
   Sparkles,
   Trash2,
   Upload,
@@ -21,6 +26,7 @@ import {
 import { uploadImageWithS3Fallback } from '../../lib/catalog/image-upload';
 import {
   buildSuggestedProductName,
+  getAllowedMeasurementUnitsForSelection,
   getBrandsForSelection,
   getEffectiveTaxonomy,
   getProductTypesForCategory,
@@ -28,7 +34,6 @@ import {
   getUnitsForSelection,
   resolveAutoFilledProductName,
   shouldKeepNameAutoSyncAfterManualEdit,
-  WEIGHT_VOLUME_MEASUREMENT_UNITS,
 } from '../../lib/catalog/taxonomy-presets';
 import { formatRupiah } from '../../lib/pos/checkout-service';
 import { useHardwareBarcodeScanner } from '../../hooks/useHardwareBarcodeScanner';
@@ -38,6 +43,10 @@ import { ModalShell } from '../ui/ModalShell';
 import { UnifiedPricingSection } from './UnifiedPricingSection';
 import { WholesalePricingSection } from './WholesalePricingSection';
 import { evaluateWholesalePrice } from '../../lib/catalog/wholesale-pricing-engine';
+import {
+  lookupBarcodeForAutofill,
+  saveLearnedBarcodeMapping,
+} from '../../lib/catalog/barcode-catalog-lookup';
 import type {
   ItemType,
   Product,
@@ -50,6 +59,7 @@ interface AddEditItemModalProps {
   editingProduct: Product | null;
   preselectedTemplate?: RecipeTemplate | null;
   onClose: () => void;
+  onSwitchToEditProduct?: (product: Product) => void;
   onNotify: (msg: string) => void;
   onError: (msg: string) => void;
   onGoToBomTab?: () => void;
@@ -61,6 +71,7 @@ export function AddEditItemModal({
   editingProduct,
   preselectedTemplate,
   onClose,
+  onSwitchToEditProduct,
   onNotify,
   onError,
   onGoToBomTab,
@@ -120,14 +131,98 @@ export function AddEditItemModal({
   const [sku, setSku] = useState('');
   const [barcodeQr, setBarcodeQr] = useState('');
   const [barcodeScannerOpen, setBarcodeScannerOpen] = useState(false);
+  const [barcodeLookupStatus, setBarcodeLookupStatus] = useState<
+    'IDLE' | 'LOADING' | 'FOUND' | 'DUPLICATE' | 'NOT_FOUND'
+  >('IDLE');
+  const [barcodeLookupMessage, setBarcodeLookupMessage] = useState<string | null>(null);
+  const [duplicateProduct, setDuplicateProduct] = useState<Product | null>(null);
+  const lookupAbortRef = useRef<AbortController | null>(null);
   const [unit, setUnit] = useState('pcs');
+
+  const runBarcodeAutofill = async (rawCode: string) => {
+    const clean = rawCode.trim();
+    if (clean.length < 6) {
+      setDuplicateProduct(null);
+      setBarcodeLookupStatus('NOT_FOUND');
+      setBarcodeLookupMessage('Masukkan minimal 6 digit angka barcode untuk cek otomatis.');
+      return;
+    }
+
+    setBarcodeQr(clean);
+    lookupAbortRef.current?.abort();
+    const controller = new AbortController();
+    lookupAbortRef.current = controller;
+
+    setBarcodeLookupStatus('LOADING');
+    setBarcodeLookupMessage('Mencari data produk dari katalog barcode...');
+    setDuplicateProduct(null);
+
+    const resolved = await lookupBarcodeForAutofill({
+      barcode: clean,
+      workspace: activeWorkspace,
+      excludeProductId: editingProduct?.id ?? null,
+      signal: controller.signal,
+    });
+
+    if (controller.signal.aborted) return;
+
+    if (resolved.source === 'STORE_EXISTING' && resolved.existingStoreProduct) {
+      setDuplicateProduct(resolved.existingStoreProduct);
+      setBarcodeLookupStatus('DUPLICATE');
+      setBarcodeLookupMessage(
+        `Barcode ${clean} sudah terdaftar di toko ini sebagai "${resolved.existingStoreProduct.name}".`
+      );
+      return;
+    }
+
+    if (resolved.found) {
+      if (resolved.categoryId) setCategoryId(resolved.categoryId);
+      if (resolved.productType) setProductType(resolved.productType);
+      if (resolved.brand) setBrand(resolved.brand);
+      if (resolved.sizeLabel) setSizeLabel(resolved.sizeLabel);
+      if (resolved.unit) setUnit(resolved.unit);
+      if (resolved.name) {
+        setIsNameAutoSynced(false);
+        setName(resolved.name);
+      }
+      if (typeof resolved.isTaxExempt === 'boolean' && itemType === 'RETAIL_GOODS') {
+        setIsTaxExempt(resolved.isTaxExempt);
+      }
+
+      const sourceLabel =
+        resolved.source === 'VERIFIED_ID_REGISTRY'
+          ? 'Katalog FMCG Indonesia'
+          : resolved.source === 'LEARNED_STORE_CACHE'
+          ? 'Riwayat Barcode Toko'
+          : 'Katalog Publik Open Food Facts';
+
+      setBarcodeLookupStatus('FOUND');
+      setBarcodeLookupMessage(
+        `Terisi otomatis dari ${sourceLabel}. Silakan periksa & isi Harga Beli, Harga Jual, dan Stok.`
+      );
+      window.setTimeout(() => {
+        const costEl = document.getElementById('cat-cost') as HTMLInputElement | null;
+        costEl?.focus({ preventScroll: true });
+      }, 60);
+      return;
+    }
+
+    setBarcodeLookupStatus('NOT_FOUND');
+    setBarcodeLookupMessage(
+      `Barcode ${clean} belum ada di katalog publik. Silakan pilih Kategori/Jenis dan isi nama barang secara manual.`
+    );
+  };
 
   const { hardwareDetected } = useHardwareBarcodeScanner({
     enabled: open && !barcodeScannerOpen,
     onHardwareScan: (code) => {
       setBarcodeQr(code);
       playScannerBeep('success');
-      onNotify(`Barcode "${code}" otomatis terisi dari Scanner USB/Bluetooth.`);
+      if (!editingProduct) {
+        void runBarcodeAutofill(code);
+      } else {
+        onNotify(`Barcode "${code}" otomatis terisi dari Scanner USB/Bluetooth.`);
+      }
     },
   });
   const [sellingPrice, setSellingPrice] = useState('');
@@ -156,8 +251,14 @@ export function AddEditItemModal({
 
   // Initialize form whenever modal opens
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      lookupAbortRef.current?.abort();
+      return;
+    }
     setLocalError(null);
+    setBarcodeLookupStatus('IDLE');
+    setBarcodeLookupMessage(null);
+    setDuplicateProduct(null);
 
     if (editingProduct) {
       setItemType(editingProduct.itemType);
@@ -358,14 +459,43 @@ export function AddEditItemModal({
   );
 
   const cascadingSizeItems = useMemo(
-    () => getSizesForSelection(taxonomy, categoryId || null, selectedTypeObj?.id ?? null),
-    [taxonomy, categoryId, selectedTypeObj]
+    () =>
+      getSizesForSelection(
+        taxonomy,
+        categoryId || null,
+        selectedTypeObj?.id ?? null,
+        brand || null
+      ),
+    [taxonomy, categoryId, selectedTypeObj, brand]
   );
 
   const cascadingUnitItems = useMemo(
-    () => getUnitsForSelection(taxonomy, categoryId || null, selectedTypeObj?.id ?? null),
-    [taxonomy, categoryId, selectedTypeObj]
+    () =>
+      getUnitsForSelection(
+        taxonomy,
+        categoryId || null,
+        selectedTypeObj?.id ?? null,
+        brand || null
+      ),
+    [taxonomy, categoryId, selectedTypeObj, brand]
   );
+
+  const allowedMeasurementUnits = useMemo(
+    () =>
+      getAllowedMeasurementUnitsForSelection({
+        taxonomy,
+        categoryId: categoryId || null,
+        productTypeId: selectedTypeObj?.id ?? null,
+        productTypeName: productType || null,
+      }),
+    [taxonomy, categoryId, selectedTypeObj, productType]
+  );
+
+  useEffect(() => {
+    if (allowedMeasurementUnits.length > 0 && !allowedMeasurementUnits.includes(customSizeUnit)) {
+      setCustomSizeUnit(allowedMeasurementUnits[0]);
+    }
+  }, [allowedMeasurementUnits, customSizeUnit]);
 
   const typeOptions = useMemo(() => {
     const base = cascadingTypeItems.map((t) => t.name);
@@ -394,23 +524,28 @@ export function AddEditItemModal({
   const handleCategoryChange = (nextCategoryId: string) => {
     setCategoryId(nextCategoryId);
     const nextTypes = getProductTypesForCategory(taxonomy, nextCategoryId || null);
-    const typeStillValid = nextTypes.some(
+    const matchedType = nextTypes.find(
       (t) => t.name.trim().toLowerCase() === productType.trim().toLowerCase()
     );
-    if (!typeStillValid) {
+    if (!matchedType) {
       setProductType('');
       setBrand('');
       setSizeLabel('');
     } else {
-      const matched = nextTypes.find(
-        (t) => t.name.trim().toLowerCase() === productType.trim().toLowerCase()
+      const nextBrands = getBrandsForSelection(
+        taxonomy,
+        nextCategoryId || null,
+        matchedType.id
       );
-      const nextBrands = getBrandsForSelection(taxonomy, nextCategoryId || null, matched?.id ?? null);
       if (!nextBrands.some((b) => b.name.trim().toLowerCase() === brand.trim().toLowerCase())) {
         setBrand('');
       }
     }
-    const nextUnits = getUnitsForSelection(taxonomy, nextCategoryId || null, null);
+    const nextUnits = getUnitsForSelection(
+      taxonomy,
+      nextCategoryId || null,
+      matchedType?.id ?? null
+    );
     if (nextUnits.length > 0 && itemType === 'RETAIL_GOODS') {
       setUnit(nextUnits[0].name);
     }
@@ -422,27 +557,74 @@ export function AddEditItemModal({
       (t) => t.name.trim().toLowerCase() === nextTypeName.trim().toLowerCase()
     );
     const nextBrands = getBrandsForSelection(taxonomy, categoryId || null, matched?.id ?? null);
-    if (!nextBrands.some((b) => b.name.trim().toLowerCase() === brand.trim().toLowerCase())) {
+    const nextBrand = nextBrands.some(
+      (b) => b.name.trim().toLowerCase() === brand.trim().toLowerCase()
+    )
+      ? brand
+      : '';
+    if (nextBrand !== brand) {
       setBrand('');
     }
-    const nextSizes = getSizesForSelection(taxonomy, categoryId || null, matched?.id ?? null);
+    const nextSizes = getSizesForSelection(
+      taxonomy,
+      categoryId || null,
+      matched?.id ?? null,
+      nextBrand || null
+    );
     const sizeStillValid = nextSizes.some(
       (s) => s.label.trim().toLowerCase() === sizeLabel.trim().toLowerCase()
     );
     if (!nextTypeName) {
       setSizeLabel('');
-    } else if (
-      matched &&
-      nextSizes.length > 0 &&
-      nextSizes[0].productTypeId === matched.id &&
-      (!sizeLabel || !sizeStillValid)
-    ) {
+    } else if (matched && nextSizes.length > 0 && (!sizeLabel || !sizeStillValid)) {
       setSizeLabel(nextSizes[0].label);
     } else if (!sizeStillValid) {
       setSizeLabel('');
     }
-    const nextUnits = getUnitsForSelection(taxonomy, categoryId || null, matched?.id ?? null);
-    if (matched && nextUnits.length > 0 && nextUnits[0].productTypeId === matched.id) {
+    const nextUnits = getUnitsForSelection(
+      taxonomy,
+      categoryId || null,
+      matched?.id ?? null,
+      nextBrand || null
+    );
+    if (matched && nextUnits.length > 0) {
+      setUnit(nextUnits[0].name);
+    }
+    const nextAllowedMu = getAllowedMeasurementUnitsForSelection({
+      taxonomy,
+      categoryId: categoryId || null,
+      productTypeId: matched?.id ?? null,
+      productTypeName: nextTypeName || null,
+    });
+    if (nextAllowedMu.length > 0 && !nextAllowedMu.includes(customSizeUnit)) {
+      setCustomSizeUnit(nextAllowedMu[0]);
+    }
+  };
+
+  const handleBrandChange = (nextBrand: string) => {
+    setBrand(nextBrand);
+    const nextSizes = getSizesForSelection(
+      taxonomy,
+      categoryId || null,
+      selectedTypeObj?.id ?? null,
+      nextBrand || null
+    );
+    if (
+      nextSizes.length > 0 &&
+      !nextSizes.some((s) => s.label.trim().toLowerCase() === sizeLabel.trim().toLowerCase())
+    ) {
+      setSizeLabel(nextSizes[0].label);
+    }
+    const nextUnits = getUnitsForSelection(
+      taxonomy,
+      categoryId || null,
+      selectedTypeObj?.id ?? null,
+      nextBrand || null
+    );
+    if (
+      nextUnits.length > 0 &&
+      !nextUnits.some((u) => u.name.trim().toLowerCase() === unit.trim().toLowerCase())
+    ) {
       setUnit(nextUnits[0].name);
     }
   };
@@ -668,6 +850,21 @@ export function AddEditItemModal({
         }
       }
 
+      if (itemType === 'RETAIL_GOODS' && barcodeQr.trim().length >= 8) {
+        const selectedCategoryName =
+          activeWorkspace.categories.find((c) => c.id === payload.categoryId)?.name ?? '';
+        saveLearnedBarcodeMapping({
+          barcode: payload.barcodeQr,
+          name: payload.name,
+          categoryName: selectedCategoryName,
+          productType: payload.productType,
+          brand: payload.brand,
+          sizeLabel: payload.sizeLabel,
+          unit: payload.unit,
+          isTaxExempt: payload.isTaxExempt,
+        });
+      }
+
       if (itemType === 'MENU_ITEM' && validBomRows.length > 0) {
         const res = saveProductRecipes(
           targetId,
@@ -711,7 +908,7 @@ export function AddEditItemModal({
       }
       subtitle={
         isWarungSembako
-          ? 'Pilih kategori, jenis, merek, ukuran & satuan dari master — unggah bukti nota pembelian bila ada.'
+          ? 'Pilih kategori, jenis, merek, ukuran & satuan dari master. Unggah bukti nota pembelian bila ada.'
           : 'Kolom formulir otomatis menyesuaikan jenis item (Menu BOM vs Barang Ritel/Stok).'
       }
       testId="add-item-modal"
@@ -724,6 +921,108 @@ export function AddEditItemModal({
             className="px-3.5 py-2.5 text-xs font-medium text-rose-800 bg-rose-50 border border-rose-200 rounded-lg"
           >
             {localError}
+          </div>
+        )}
+
+        {/* Quick Factory Barcode Auto-Fill Strip (for adding retail/sembako items fast) */}
+        {isRetailType && !editingProduct && (
+          <div
+            data-testid="modal-barcode-autofill-bar"
+            className="p-3.5 bg-stone-50 border border-stone-200 rounded-xl space-y-2.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ScanBarcode className="w-4 h-4 text-emerald-700 shrink-0" strokeWidth={1.75} />
+                <span className="text-xs font-semibold text-stone-900">
+                  Scan / Cek Barcode Pabrik (Isi Otomatis)
+                </span>
+              </div>
+              <span className="text-[11px] text-stone-500">
+                Nama, Kategori, Jenis, Merek &amp; Ukuran terisi otomatis bila tersedia
+              </span>
+            </div>
+
+            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+              <input
+                type="text"
+                data-testid="quick-barcode-lookup-input"
+                aria-label="Scan atau ketik kode barcode produk"
+                value={barcodeQr}
+                onChange={(e) => setBarcodeQr(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void runBarcodeAutofill(barcodeQr);
+                  }
+                }}
+                placeholder="Scan pakai scanner / kamera, atau ketik 899..."
+                className="flex-1 min-w-[180px] px-3 py-2 text-xs font-mono tabular-nums bg-white border border-stone-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+              />
+              <button
+                type="button"
+                data-testid="quick-barcode-lookup-btn"
+                disabled={barcodeLookupStatus === 'LOADING' || !barcodeQr.trim()}
+                onClick={() => void runBarcodeAutofill(barcodeQr)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-stone-800 bg-white hover:bg-stone-100 disabled:opacity-50 border border-stone-300 rounded-lg shrink-0"
+              >
+                {barcodeLookupStatus === 'LOADING' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-700" strokeWidth={1.75} />
+                ) : (
+                  <Search className="w-3.5 h-3.5 text-emerald-700" strokeWidth={1.75} />
+                )}
+                <span>Cek Barcode</span>
+              </button>
+              <button
+                type="button"
+                data-testid="quick-barcode-scan-camera-btn"
+                onClick={() => setBarcodeScannerOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shrink-0"
+              >
+                <Camera className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <span>Scan Kamera</span>
+              </button>
+            </div>
+
+            {barcodeLookupStatus === 'FOUND' && barcodeLookupMessage && (
+              <div
+                data-testid="barcode-autofill-success-banner"
+                className="flex items-start gap-2 px-3 py-2 rounded-lg border border-emerald-200 bg-emerald-50 text-xs text-emerald-900"
+              >
+                <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" strokeWidth={1.75} />
+                <span>{barcodeLookupMessage}</span>
+              </div>
+            )}
+
+            {barcodeLookupStatus === 'DUPLICATE' && barcodeLookupMessage && (
+              <div
+                data-testid="barcode-autofill-duplicate-banner"
+                className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border border-amber-300 bg-amber-50 text-xs text-amber-950"
+              >
+                <div className="flex items-start gap-2 min-w-0">
+                  <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" strokeWidth={1.75} />
+                  <span>{barcodeLookupMessage}</span>
+                </div>
+                {duplicateProduct && onSwitchToEditProduct && (
+                  <button
+                    type="button"
+                    data-testid="barcode-switch-to-edit-btn"
+                    onClick={() => onSwitchToEditProduct(duplicateProduct)}
+                    className="px-2.5 py-1 text-[11px] font-semibold text-amber-950 bg-white hover:bg-amber-100 border border-amber-300 rounded-md shrink-0"
+                  >
+                    Edit Barang Ini
+                  </button>
+                )}
+              </div>
+            )}
+
+            {barcodeLookupStatus === 'NOT_FOUND' && barcodeLookupMessage && (
+              <div
+                data-testid="barcode-autofill-notfound-banner"
+                className="px-3 py-2 rounded-lg border border-stone-200 bg-white text-[11px] text-stone-600"
+              >
+                {barcodeLookupMessage}
+              </div>
+            )}
           </div>
         )}
 
@@ -842,11 +1141,11 @@ export function AddEditItemModal({
                 id="cat-brand"
                 data-testid="select-brand"
                 value={brand}
-                onChange={(e) => setBrand(e.target.value)}
+                onChange={(e) => handleBrandChange(e.target.value)}
                 className="w-full px-2.5 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600"
               >
                 <option value="">
-                  {brandOptions.length > 0 ? '-- Pilih Merek --' : '-- Belum ada merek --'}
+                  {brandOptions.length > 0 ? '-- Tanpa Merek / Pilih Merek --' : '-- Tanpa Merek --'}
                 </option>
                 {brandOptions.map((opt) => (
                   <option key={opt} value={opt}>
@@ -907,17 +1206,18 @@ export function AddEditItemModal({
               min="0"
               value={customSizeAmount}
               onChange={(e) => setCustomSizeAmount(e.target.value)}
-              placeholder="Angka (mis. 500)"
+              placeholder="Mis. 500"
               aria-label="Angka ukuran berat atau volume"
-              className="w-28 px-2.5 py-1 text-xs font-mono bg-white border border-slate-200 rounded-md focus:outline-none focus:border-emerald-600"
+              className="w-32 px-2.5 py-1 text-xs font-mono bg-white border border-slate-200 rounded-md focus:outline-none focus:border-emerald-600"
             />
             <select
               value={customSizeUnit}
               onChange={(e) => setCustomSizeUnit(e.target.value)}
               aria-label="Satuan berat atau volume"
+              data-testid="select-custom-size-unit"
               className="px-2 py-1 text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:border-emerald-600"
             >
-              {WEIGHT_VOLUME_MEASUREMENT_UNITS.map((mu) => (
+              {allowedMeasurementUnits.map((mu) => (
                 <option key={mu} value={mu}>
                   {mu}
                 </option>
@@ -1225,9 +1525,26 @@ export function AddEditItemModal({
                   type="text"
                   value={barcodeQr}
                   onChange={(e) => setBarcodeQr(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void runBarcodeAutofill(barcodeQr);
+                    }
+                  }}
                   placeholder="Scan / 899..."
                   className="flex-1 min-w-0 px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-lg"
                 />
+                <button
+                  type="button"
+                  onClick={() => void runBarcodeAutofill(barcodeQr)}
+                  disabled={barcodeLookupStatus === 'LOADING' || !barcodeQr.trim()}
+                  title="Cek data produk dari barcode"
+                  aria-label="Cek data produk dari barcode"
+                  className="px-2.5 py-2 text-xs font-semibold text-stone-700 bg-white hover:bg-stone-100 disabled:opacity-50 border border-stone-200 rounded-lg inline-flex items-center gap-1 shrink-0"
+                >
+                  <Search className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  <span>Cek</span>
+                </button>
                 <button
                   type="button"
                   data-testid="catalog-scan-barcode-btn"
@@ -1576,17 +1893,26 @@ export function AddEditItemModal({
           hardwareDetected={hardwareDetected}
           onDetected={(code) => {
             setBarcodeQr(code);
+            if (!editingProduct) {
+              void runBarcodeAutofill(code);
+            }
             return {
               ok: true,
               code,
               title: `Barcode ${code} terisi`,
-              detail: 'Siap disimpan ke katalog barang.',
+              detail: editingProduct
+                ? 'Siap disimpan ke katalog barang.'
+                : 'Mencocokkan nama, kategori & merek secara otomatis.',
             };
           }}
           onHardwareAutoSwitch={(code) => {
             setBarcodeQr(code);
             playScannerBeep('handoff');
-            onNotify(`Scanner USB/Bluetooth terdeteksi — barcode "${code}" otomatis terisi.`);
+            if (!editingProduct) {
+              void runBarcodeAutofill(code);
+            } else {
+              onNotify(`Scanner USB/Bluetooth terdeteksi, barcode "${code}" otomatis terisi.`);
+            }
           }}
           onClose={() => setBarcodeScannerOpen(false)}
         />

@@ -18,17 +18,24 @@ export interface CartQtyEntry {
 }
 
 /**
- * Warung Sembako and Kedai Makan use scan/search-first POS mode:
- * The product & barcode list starts empty and only reveals items once the cashier
- * scans a barcode or types a product name / SKU.
+ * Retail, Warung/Minimarket, and Kedai POS verticals use clean scan/search-first POS mode:
+ * The product area stays clean (zero unsolicited product suggestions) and reveals
+ * matching items as soon as the cashier scans a barcode or types a product name / SKU.
  */
 export function isSearchFirstPosVertical(vertical: BusinessVertical): boolean {
-  return vertical === 'WARUNG_SEMBAKO' || vertical === 'KEDAI_MAKAN';
+  return (
+    vertical === 'WARUNG_SEMBAKO' ||
+    vertical === 'TOKO_RETAIL' ||
+    vertical === 'TOKO_FASHION' ||
+    vertical === 'TOKO_BANGUNAN' ||
+    vertical === 'PET_SHOP' ||
+    vertical === 'KEDAI_MAKAN'
+  );
 }
 
 /**
  * Filters sellable products for POS.
- * In search-first verticals (WARUNG_SEMBAKO / KEDAI_MAKAN), returns empty array
+ * In search-first retail/warung/toko verticals, returns empty array
  * until a non-empty search query / barcode scan is entered.
  */
 export function filterPosProducts(params: {

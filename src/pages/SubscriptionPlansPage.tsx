@@ -1,5 +1,16 @@
-import React, { useMemo, useState } from 'react';
-import { Check, CheckCircle2, MessageSquarePlus, Send, Sparkles } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { QRCodeSVG } from 'qrcode.react';
+import {
+  Check,
+  CheckCircle2,
+  ExternalLink,
+  MessageSquarePlus,
+  QrCode,
+  RefreshCw,
+  Send,
+  ShieldCheck,
+  Sparkles,
+} from 'lucide-react';
 import { AppShell } from '../components/AppShell';
 import { useApp } from '../context/AppContext';
 import {
@@ -11,11 +22,16 @@ import { formatRupiah } from '../lib/pos/checkout-service';
 import type {
   AddOnModuleCode,
   BillingCycle,
+  SubscriptionInvoice,
   SubscriptionPlanCode,
 } from '../types/domain';
 
 export function SubscriptionPlansPage() {
-  const { activeWorkspace, switchHybridPlan } = useApp();
+  const { activeWorkspace, switchHybridPlan, session } = useApp();
+  const isFreeSwitchScope =
+    activeWorkspace.tenant.accountScope === 'DEMO' ||
+    activeWorkspace.tenant.accountScope === 'SIMULATION' ||
+    !activeWorkspace.tenant.accountScope;
 
   const [selectedPlan, setSelectedPlan] = useState<SubscriptionPlanCode>(
     activeWorkspace.tenant.subscriptionPlan ?? 'BASIC'
@@ -27,6 +43,35 @@ export function SubscriptionPlansPage() {
     activeWorkspace.tenant.billingCycle ?? 'MONTHLY'
   );
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [gatewayMode, setGatewayMode] = useState<'DOKU' | 'SIMULATOR'>('SIMULATOR');
+  const [dokuEnvironment, setDokuEnvironment] = useState<'SANDBOX' | 'PRODUCTION'>('SANDBOX');
+  const [checkoutLoading, setCheckoutLoading] = useState(false);
+  const [checkingPayment, setCheckingPayment] = useState(false);
+  const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [pendingInvoice, setPendingInvoice] = useState<SubscriptionInvoice | null>(null);
+  const [qrisString, setQrisString] = useState<string>('');
+  const [dokuCheckoutUrl, setDokuCheckoutUrl] = useState<string | null>(null);
+  const [simWebhookBody, setSimWebhookBody] = useState<Record<string, unknown> | null>(null);
+  const [simSignature, setSimSignature] = useState<string>('');
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/subscriptions/gateway-status')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { gatewayMode?: 'DOKU' | 'SIMULATOR'; dokuEnvironment?: 'SANDBOX' | 'PRODUCTION' } | null) => {
+        if (cancelled || !data) return;
+        if (data.gatewayMode === 'DOKU' || data.gatewayMode === 'SIMULATOR') {
+          setGatewayMode(data.gatewayMode);
+        }
+        if (data.dokuEnvironment === 'SANDBOX' || data.dokuEnvironment === 'PRODUCTION') {
+          setDokuEnvironment(data.dokuEnvironment);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Custom Add-On / Special Feature Request State (strictly inside /billing)
   interface CustomAddOnRequestItem {
@@ -97,11 +142,141 @@ export function SubscriptionPlansPage() {
     setSavedNotice(null);
   };
 
-  const handleApplyPlan = () => {
-    switchHybridPlan(selectedPlan, selectedAddOns);
+  const finalizePaidUpgrade = async (paidInv: SubscriptionInvoice) => {
+    if (session?.token) {
+      await fetch(`/api/subscriptions/${encodeURIComponent(paidInv.id)}/activate-plan`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.token}`,
+        },
+        body: JSON.stringify({ tenantId: activeWorkspace.tenant.id }),
+      }).catch(() => {});
+    }
+    switchHybridPlan(paidInv.planCode ?? selectedPlan, paidInv.selectedAddOns ?? selectedAddOns);
+    setPendingInvoice(null);
     setSavedNotice(
-      `Langganan ${activeWorkspace.tenant.name} berhasil diperbarui ke Paket ${selectedPlan} (${selectedAddOns.length} add-on aktif).`
+      `Pembayaran QRIS DOKU (${paidInv.invoiceNumber}) terverifikasi lunas. Paket ${paidInv.planCode ?? selectedPlan} aktif di ${activeWorkspace.tenant.name}.`
     );
+  };
+
+  const handleCheckUpgradeStatus = async (silent = false) => {
+    if (!pendingInvoice) return;
+    if (!silent) {
+      setCheckoutError(null);
+      setCheckingPayment(true);
+    }
+    try {
+      const res = await fetch(
+        `/api/subscriptions/${encodeURIComponent(pendingInvoice.id)}/check-status`,
+        { method: 'POST' }
+      );
+      const data = await res.json();
+      if (res.ok && data.verified && data.invoice) {
+        await finalizePaidUpgrade(data.invoice);
+      } else if (!silent && res.ok && !data.verified) {
+        setCheckoutError(
+          'Status DOKU masih menunggu pembayaran. Silakan scan QRIS Dinamis DOKU lalu cek ulang.'
+        );
+      } else if (!silent && !res.ok) {
+        setCheckoutError(data.error || 'Gagal memeriksa status pembayaran DOKU.');
+      }
+    } catch {
+      if (!silent) {
+        setCheckoutError('Tidak dapat terhubung ke server untuk memeriksa status DOKU.');
+      }
+    } finally {
+      if (!silent) {
+        setCheckingPayment(false);
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (
+      !pendingInvoice ||
+      pendingInvoice.paymentStatus === 'VERIFIED_PAID' ||
+      pendingInvoice.gatewayProvider !== 'DOKU'
+    ) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      void handleCheckUpgradeStatus(true);
+    }, 4000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingInvoice?.id, pendingInvoice?.paymentStatus, pendingInvoice?.gatewayProvider]);
+
+  const handleSimulateUpgradeWebhook = async () => {
+    if (!pendingInvoice || !simWebhookBody || !simSignature) return;
+    setCheckoutError(null);
+    setCheckingPayment(true);
+    try {
+      const res = await fetch('/api/webhooks/subscription', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-qris-signature': simSignature,
+        },
+        body: JSON.stringify(simWebhookBody),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.verified || !data.invoice) {
+        setCheckoutError(data.error || 'Verifikasi pembayaran simulasi gagal.');
+        return;
+      }
+      await finalizePaidUpgrade(data.invoice);
+    } catch {
+      setCheckoutError('Gagal memverifikasi webhook pembayaran.');
+    } finally {
+      setCheckingPayment(false);
+    }
+  };
+
+  const handleApplyPlan = async () => {
+    setCheckoutError(null);
+    if (isFreeSwitchScope) {
+      switchHybridPlan(selectedPlan, selectedAddOns);
+      setSavedNotice(
+        `Langganan ${activeWorkspace.tenant.name} berhasil diperbarui ke Paket ${selectedPlan} (${selectedAddOns.length} add-on aktif).`
+      );
+      return;
+    }
+
+    setCheckoutLoading(true);
+    try {
+      const res = await fetch('/api/subscriptions/checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerEmail: session?.email || 'owner@umkm.id',
+          customerName: session?.fullName || activeWorkspace.tenant.name,
+          customerPhone: session?.phone || '081200000000',
+          tenantId: activeWorkspace.tenant.id,
+          billingCycle,
+          planCode: selectedPlan,
+          selectedAddOns,
+          paymentMethod: 'QRIS_DYNAMIC',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.invoice) {
+        setCheckoutError(data.error || 'Gagal membuat tagihan QRIS Dinamis DOKU.');
+        return;
+      }
+      setPendingInvoice(data.invoice);
+      setQrisString(data.qrisString || '');
+      setDokuCheckoutUrl(typeof data.dokuCheckoutUrl === 'string' ? data.dokuCheckoutUrl : null);
+      setSimWebhookBody(data.simulationWebhookBody || null);
+      setSimSignature(data.simulationSignature || '');
+      if (data.gatewayMode === 'DOKU') {
+        setGatewayMode('DOKU');
+      }
+    } catch {
+      setCheckoutError('Tidak dapat terhubung ke gateway pembayaran DOKU.');
+    } finally {
+      setCheckoutLoading(false);
+    }
   };
 
   const regularAddOns = ADDON_DEFINITIONS.filter((a) => !a.isSeparateAi);
@@ -502,14 +677,99 @@ export function SubscriptionPlansPage() {
               </span>
             </div>
 
+            {!isFreeSwitchScope && (
+              <div className="flex items-center justify-between text-[11px] bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                <span className="inline-flex items-center gap-1.5 text-slate-700 font-medium">
+                  <QrCode className="w-3.5 h-3.5 text-emerald-700" />
+                  <span>QRIS Dinamis · DOKU</span>
+                </span>
+                <span className="font-semibold text-emerald-800">
+                  {gatewayMode === 'DOKU' ? `DOKU ${dokuEnvironment} Aktif` : 'Mode Simulasi'}
+                </span>
+              </div>
+            )}
+
+            {checkoutError && (
+              <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+                {checkoutError}
+              </p>
+            )}
+
             <button
               type="button"
               data-testid="apply-hybrid-plan-btn"
-              onClick={handleApplyPlan}
-              className="w-full py-3 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl transition-colors"
+              disabled={checkoutLoading}
+              onClick={() => void handleApplyPlan()}
+              className="w-full py-3 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl transition-colors disabled:opacity-60"
             >
-              Terapkan Paket &amp; Add-On ke {activeWorkspace.tenant.name}
+              {checkoutLoading
+                ? 'Membuat Tagihan QRIS DOKU...'
+                : isFreeSwitchScope
+                ? `Terapkan Paket & Add-On ke ${activeWorkspace.tenant.name}`
+                : 'Bayar & Aktifkan via QRIS Dinamis (DOKU)'}
             </button>
+
+            {pendingInvoice && (
+              <div
+                data-testid="billing-doku-qris-panel"
+                className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3 text-center"
+              >
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-mono font-semibold text-slate-700">
+                    {pendingInvoice.invoiceNumber}
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 font-semibold text-[11px]">
+                    MENUNGGU QRIS DOKU
+                  </span>
+                </div>
+                <div className="inline-block p-3 bg-white border border-slate-200 rounded-xl">
+                  <QRCodeSVG value={qrisString || pendingInvoice.invoiceNumber} size={156} />
+                </div>
+                {dokuCheckoutUrl && (
+                  <div>
+                    <a
+                      href={dokuCheckoutUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 hover:underline"
+                    >
+                      <span>Buka Halaman QRIS DOKU</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  </div>
+                )}
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPendingInvoice(null)}
+                    className="px-3 py-2 text-xs font-medium text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-100"
+                  >
+                    Batal
+                  </button>
+                  {pendingInvoice.gatewayProvider === 'DOKU' ? (
+                    <button
+                      type="button"
+                      disabled={checkingPayment}
+                      onClick={() => void handleCheckUpgradeStatus(false)}
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg disabled:opacity-60"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${checkingPayment ? 'animate-spin' : ''}`} />
+                      <span>{checkingPayment ? 'Mengecek...' : 'Cek Status Pembayaran DOKU'}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={checkingPayment}
+                      onClick={() => void handleSimulateUpgradeWebhook()}
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-semibold text-white bg-stone-900 hover:bg-stone-800 rounded-lg disabled:opacity-60"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>{checkingPayment ? 'Memverifikasi...' : 'Konfirmasi Simulasi Lunas'}</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>

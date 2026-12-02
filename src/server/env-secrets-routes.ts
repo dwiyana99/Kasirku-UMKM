@@ -190,7 +190,7 @@ export const STANDARD_ENV_CATALOG: EnvSecretCatalogItem[] = [
     isSecret: true,
     placeholder: 'Kunci acak minimal 32 karakter dari https://generate-secret.vercel.app/32',
     description:
-      'Kunci rahasia utama Better Auth di Neon. Otomatis juga menurunkan kunci sesi API Vercel, enkripsi AES-256 Midtrans, dan verifikasi webhook.',
+      'Kunci rahasia utama Better Auth di Neon. Otomatis juga menurunkan kunci sesi API Vercel, enkripsi AES-256 DOKU, dan verifikasi webhook.',
     portalUrl: 'https://generate-secret.vercel.app/32',
     guideSteps: [
       'Buka https://generate-secret.vercel.app/32 di tab browser baru lalu salin teks acak yang muncul (tanpa perlu terminal).',
@@ -240,33 +240,46 @@ export const STANDARD_ENV_CATALOG: EnvSecretCatalogItem[] = [
     ],
   },
   {
-    key: 'MIDTRANS_SERVER_KEY',
-    label: 'Midtrans Server Key (Akun Master Admin)',
+    key: 'DOKU_CLIENT_ID',
+    label: 'DOKU Client-Id (Akun Master Admin)',
     category: 'PAYMENT_GATEWAY',
-    serviceName: 'Midtrans',
-    isSecret: true,
-    placeholder: 'SB-Mid-server-xxxx (Sandbox) atau Mid-server-xxxx (Production)',
+    serviceName: 'DOKU QRIS Dinamis',
+    isSecret: false,
+    placeholder: 'BRN-0248-xxxxxxxx (Sandbox / Production)',
     description:
-      'Kunci server Midtrans akun Master Admin untuk menerima pembayaran langganan SaaS dan QRIS Dinamis / VA / E-Wallet.',
-    portalUrl: 'https://dashboard.midtrans.com',
+      'Client-Id resmi dari DOKU Back Office untuk membuat QRIS Dinamis dan memvalidasi notifikasi pembayaran otomatis.',
+    portalUrl: 'https://dashboard.doku.com',
     guideSteps: [
-      'Masuk ke dashboard.midtrans.com, pilih mode Sandbox (uji coba) atau Production (live).',
-      'Buka Settings > Access Keys lalu salin Server Key (diawali SB-Mid-server- atau Mid-server-).',
-      'Di Settings > Configuration, isi Payment Notification URL dengan: https://DOMAIN-VERCEL-ANDA/api/webhooks/payment/midtrans/master',
+      'Masuk ke dashboard.doku.com (DOKU Back Office), pilih mode Sandbox (uji coba) atau Production (live).',
+      'Buka menu Integration > Credentials lalu salin Client-Id (diawali BRN-... atau MCH-...).',
+      'Pastikan metode pembayaran QRIS sudah aktif di DOKU Back Office, lalu isi Notification URL dengan: https://DOMAIN-VERCEL-ANDA/api/webhooks/payment/doku/master (otomatis memvalidasi pembelian paket langganan KasirAkun UMKM sekaligus QRIS kasir Master).',
     ],
   },
   {
-    key: 'MIDTRANS_CLIENT_KEY',
-    label: 'Midtrans Client Key (Akun Master Admin)',
+    key: 'DOKU_SECRET_KEY',
+    label: 'DOKU Secret Key (Akun Master Admin)',
     category: 'PAYMENT_GATEWAY',
-    serviceName: 'Midtrans',
-    isSecret: false,
-    placeholder: 'SB-Mid-client-xxxx (Sandbox) atau Mid-client-xxxx (Production)',
-    description: 'Pasangan Client Key dari akun Midtrans Master Admin untuk inisialisasi checkout.',
-    portalUrl: 'https://dashboard.midtrans.com',
+    serviceName: 'DOKU QRIS Dinamis',
+    isSecret: true,
+    placeholder: 'SK-xxxxxxxxxxxxxxxxxxxxxxxx',
+    description: 'Pasangan Secret Key DOKU untuk menandatangani request QRIS Dinamis dan memverifikasi signature HMAC-SHA256 webhook DOKU.',
+    portalUrl: 'https://dashboard.doku.com',
     guideSteps: [
-      'Di dashboard.midtrans.com > Settings > Access Keys, salin Client Key pada mode yang sama dengan Server Key.',
-      'Simpan bersama MIDTRANS_SERVER_KEY di Vercel Environment Variables.',
+      'Di dashboard.doku.com > Integration > Credentials, salin Secret Key (diawali SK-...) pada mode yang sama dengan Client-Id.',
+      'Simpan bersama DOKU_CLIENT_ID di Vercel Environment Variables atau Brankas Master Admin.',
+    ],
+  },
+  {
+    key: 'DOKU_ENVIRONMENT',
+    label: 'Mode Lingkungan DOKU (SANDBOX / PRODUCTION)',
+    category: 'PAYMENT_GATEWAY',
+    serviceName: 'DOKU QRIS Dinamis',
+    isSecret: false,
+    placeholder: 'SANDBOX atau PRODUCTION',
+    description: 'Menentukan endpoint DOKU yang dipakai saat memakai kredensial platform: SANDBOX (api-sandbox.doku.com) atau PRODUCTION (api.doku.com).',
+    portalUrl: 'https://dashboard.doku.com',
+    guideSteps: [
+      'Isi SANDBOX saat masih uji coba, atau ganti ke PRODUCTION setelah KYB DOKU disetujui dan metode QRIS aktif.',
     ],
   },
   {
@@ -323,7 +336,7 @@ const saveEnvSecretSchema = z.object({
     .trim()
     .min(2)
     .max(80)
-    .regex(/^[A-Z][A-Z0-9_]*$/, 'Nama key wajib HURUF KAPITAL, angka, dan garis bawah (contoh: MIDTRANS_CLIENT_KEY).'),
+    .regex(/^[A-Z][A-Z0-9_]*$/, 'Nama key wajib HURUF KAPITAL, angka, dan garis bawah (contoh: DOKU_CLIENT_ID).'),
   value: z.string().trim().min(1, 'Nilai API / Secret Key tidak boleh kosong.').max(4000),
   label: z.string().trim().max(120).optional(),
   category: z.enum(['AUTH_SSO', 'DATABASE_STORAGE', 'PAYMENT_GATEWAY', 'WHATSAPP_AI', 'SECURITY_CUSTOM']).optional(),

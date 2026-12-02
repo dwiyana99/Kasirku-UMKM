@@ -14,10 +14,11 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import {
+  findMatchingPresetGroup,
+  getAllowedMeasurementUnitsForSelection,
   getEffectiveTaxonomy,
   getProductTypesForCategory,
   VERTICAL_TAXONOMY_PRESETS,
-  WEIGHT_VOLUME_MEASUREMENT_UNITS,
 } from '../../lib/catalog/taxonomy-presets';
 import { DataTable, type DataTableColumn } from '../ui/DataTable';
 import { ModalShell } from '../ui/ModalShell';
@@ -159,6 +160,26 @@ export function TaxonomyManager({ categoryTabLabel, onNotify }: TaxonomyManagerP
     [taxonomy, editCategoryId]
   );
 
+  const sizeAllowedMeasurementUnits = useMemo(
+    () =>
+      getAllowedMeasurementUnitsForSelection({
+        taxonomy,
+        categoryId: sizeCategoryId || null,
+        productTypeId: sizeCategoryId ? sizeTypeId || null : null,
+      }),
+    [taxonomy, sizeCategoryId, sizeTypeId]
+  );
+
+  const editAllowedMeasurementUnits = useMemo(
+    () =>
+      getAllowedMeasurementUnitsForSelection({
+        taxonomy,
+        categoryId: editCategoryId || null,
+        productTypeId: editCategoryId ? editTypeId || null : null,
+      }),
+    [taxonomy, editCategoryId, editTypeId]
+  );
+
   const q = searchQuery.trim().toLowerCase();
 
   // Filtered datasets for each DataTable
@@ -232,8 +253,16 @@ export function TaxonomyManager({ categoryTabLabel, onNotify }: TaxonomyManagerP
     setNewCategoryName('');
   };
 
+  const isPresetCategoryPresent = (presetName: string) => {
+    if (existingCategoryNamesLower.has(presetName.toLowerCase())) return true;
+    const matchedGroup = findMatchingPresetGroup(activeWorkspace.tenant.vertical, presetName);
+    return Boolean(
+      matchedGroup?.aliases?.some((a) => existingCategoryNamesLower.has(a.trim().toLowerCase()))
+    );
+  };
+
   const handleTogglePresetCategory = (presetName: string) => {
-    if (existingCategoryNamesLower.has(presetName.toLowerCase())) return;
+    if (isPresetCategoryPresent(presetName)) return;
     addCategory(presetName);
     onNotify(`Kategori umum "${presetName}" ditambahkan beserta preset Jenis & Merek-nya.`);
   };
@@ -242,8 +271,8 @@ export function TaxonomyManager({ categoryTabLabel, onNotify }: TaxonomyManagerP
     const addedCount = applyCommonCategoryPresets(presets.commonCategories);
     onNotify(
       addedCount > 0
-        ? `${addedCount} kategori umum beserta struktur Jenis, Merek, Ukuran & Satuan berhasil dimuat.`
-        : 'Seluruh kategori umum sudah tersedia.'
+        ? `${addedCount} kategori standar ritel beserta struktur Jenis, Merek, Ukuran & Satuan berhasil dimuat.`
+        : 'Seluruh kategori standar beserta struktur Jenis, Merek, Ukuran & Satuan sudah sinkron.'
     );
   };
 
@@ -808,7 +837,7 @@ export function TaxonomyManager({ categoryTabLabel, onNotify }: TaxonomyManagerP
               </p>
               <div className="flex flex-wrap gap-1.5">
                 {presets.commonCategories.map((presetName) => {
-                  const exists = existingCategoryNamesLower.has(presetName.toLowerCase());
+                  const exists = isPresetCategoryPresent(presetName);
                   return (
                     <button
                       key={presetName}
@@ -1087,11 +1116,15 @@ export function TaxonomyManager({ categoryTabLabel, onNotify }: TaxonomyManagerP
                 <select
                   id="new-size-unit"
                   data-testid="size-measurement-unit-select"
-                  value={newSizeUnit}
+                  value={
+                    sizeAllowedMeasurementUnits.includes(newSizeUnit)
+                      ? newSizeUnit
+                      : sizeAllowedMeasurementUnits[0] ?? 'pcs'
+                  }
                   onChange={(e) => setNewSizeUnit(e.target.value)}
                   className="w-full px-2.5 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600"
                 >
-                  {WEIGHT_VOLUME_MEASUREMENT_UNITS.map((u) => (
+                  {sizeAllowedMeasurementUnits.map((u) => (
                     <option key={u} value={u}>
                       {u}
                     </option>
@@ -1108,8 +1141,17 @@ export function TaxonomyManager({ categoryTabLabel, onNotify }: TaxonomyManagerP
                 id="size-parent-cat"
                 value={sizeCategoryId}
                 onChange={(e) => {
-                  setSizeCategoryId(e.target.value);
+                  const nextCatId = e.target.value;
+                  setSizeCategoryId(nextCatId);
                   setSizeTypeId('');
+                  const nextAllowed = getAllowedMeasurementUnitsForSelection({
+                    taxonomy,
+                    categoryId: nextCatId || null,
+                    productTypeId: null,
+                  });
+                  if (nextAllowed.length > 0 && !nextAllowed.includes(newSizeUnit)) {
+                    setNewSizeUnit(nextAllowed[0]);
+                  }
                 }}
                 className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600"
               >
@@ -1130,7 +1172,18 @@ export function TaxonomyManager({ categoryTabLabel, onNotify }: TaxonomyManagerP
                 <select
                   id="size-parent-type"
                   value={sizeTypeId}
-                  onChange={(e) => setSizeTypeId(e.target.value)}
+                  onChange={(e) => {
+                    const nextTypeId = e.target.value;
+                    setSizeTypeId(nextTypeId);
+                    const nextAllowed = getAllowedMeasurementUnitsForSelection({
+                      taxonomy,
+                      categoryId: sizeCategoryId || null,
+                      productTypeId: nextTypeId || null,
+                    });
+                    if (nextAllowed.length > 0 && !nextAllowed.includes(newSizeUnit)) {
+                      setNewSizeUnit(nextAllowed[0]);
+                    }
+                  }}
                   className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600"
                 >
                   <option value="">Semua Jenis dalam Kategori ini</option>
@@ -1371,11 +1424,15 @@ export function TaxonomyManager({ categoryTabLabel, onNotify }: TaxonomyManagerP
               </label>
               <select
                 id="edit-size-unit"
-                value={editMeasurementUnit}
+                value={
+                  editAllowedMeasurementUnits.includes(editMeasurementUnit)
+                    ? editMeasurementUnit
+                    : editAllowedMeasurementUnits[0] ?? 'pcs'
+                }
                 onChange={(e) => setEditMeasurementUnit(e.target.value)}
                 className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600"
               >
-                {WEIGHT_VOLUME_MEASUREMENT_UNITS.map((u) => (
+                {editAllowedMeasurementUnits.map((u) => (
                   <option key={u} value={u}>
                     {u}
                   </option>

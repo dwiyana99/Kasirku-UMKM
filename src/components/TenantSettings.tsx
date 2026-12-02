@@ -22,6 +22,7 @@ import {
   describeNationalAndRegionalTaxSummary,
   resolveEffectiveRegionalTax,
 } from '../lib/tax/regional-tax-indonesia';
+import { resolveCashierShiftModeEnabled } from '../lib/pos/shift-reconciliation';
 import type { TaxEntityType } from '../types/domain';
 
 const MAX_LOGO_BYTES = 200 * 1024; // 200 KB cap for fast server & Neon JSONB sync
@@ -91,6 +92,9 @@ export function TenantSettings({ onSaved }: TenantSettingsProps) {
   const [autoPrintQrOrders, setAutoPrintQrOrders] = useState<boolean>(
     tenant.settings.autoPrintQrOrders
   );
+  const [enableCashierShiftMode, setEnableCashierShiftMode] = useState<boolean>(() =>
+    resolveCashierShiftModeEnabled(tenant)
+  );
   const [businessWa, setBusinessWa] = useState<string>(
     tenant.settings.businessWhatsappNumber ?? ''
   );
@@ -134,6 +138,7 @@ export function TenantSettings({ onSaved }: TenantSettingsProps) {
     );
     setThermalPaperWidth(tenant.settings.thermalPaperWidth);
     setAutoPrintQrOrders(tenant.settings.autoPrintQrOrders);
+    setEnableCashierShiftMode(resolveCashierShiftModeEnabled(tenant));
     setBusinessWa(tenant.settings.businessWhatsappNumber ?? '');
     setRegionCode(tenant.settings.regionalTax?.regionCode ?? 'ID-NONE');
     setApplyRegionalTax(tenant.settings.regionalTax?.applyRegionalTax ?? false);
@@ -165,8 +170,10 @@ export function TenantSettings({ onSaved }: TenantSettingsProps) {
     tenant.npwp16,
     tenant.nitku22,
     tenant.serviceChargeRate,
+    tenant.vertical,
     tenant.settings.thermalPaperWidth,
     tenant.settings.autoPrintQrOrders,
+    tenant.settings.enableCashierShiftMode,
     tenant.settings.businessWhatsappNumber,
     tenant.settings.regionalTax,
   ]);
@@ -215,6 +222,7 @@ export function TenantSettings({ onSaved }: TenantSettingsProps) {
       serviceChargePercent !== savedServicePct ||
       thermalPaperWidth !== tenant.settings.thermalPaperWidth ||
       autoPrintQrOrders !== tenant.settings.autoPrintQrOrders ||
+      enableCashierShiftMode !== resolveCashierShiftModeEnabled(tenant) ||
       businessWa.trim() !== (tenant.settings.businessWhatsappNumber ?? '') ||
       regionCode !== (tenant.settings.regionalTax?.regionCode ?? 'ID-NONE') ||
       applyRegionalTax !== (tenant.settings.regionalTax?.applyRegionalTax ?? false) ||
@@ -233,6 +241,7 @@ export function TenantSettings({ onSaved }: TenantSettingsProps) {
     serviceChargePercent,
     thermalPaperWidth,
     autoPrintQrOrders,
+    enableCashierShiftMode,
     businessWa,
     regionCode,
     applyRegionalTax,
@@ -330,6 +339,7 @@ export function TenantSettings({ onSaved }: TenantSettingsProps) {
     );
     setThermalPaperWidth(tenant.settings.thermalPaperWidth);
     setAutoPrintQrOrders(tenant.settings.autoPrintQrOrders);
+    setEnableCashierShiftMode(resolveCashierShiftModeEnabled(tenant));
     setBusinessWa(tenant.settings.businessWhatsappNumber ?? '');
     setRegionCode(tenant.settings.regionalTax?.regionCode ?? 'ID-NONE');
     setApplyRegionalTax(tenant.settings.regionalTax?.applyRegionalTax ?? false);
@@ -399,6 +409,7 @@ export function TenantSettings({ onSaved }: TenantSettingsProps) {
       settings: {
         thermalPaperWidth,
         autoPrintQrOrders,
+        enableCashierShiftMode,
       },
     });
 
@@ -768,6 +779,27 @@ export function TenantSettings({ onSaved }: TenantSettingsProps) {
                 </label>
               </div>
             )}
+          </div>
+
+          <div className="pt-2">
+            <label className="flex items-start gap-2.5 text-sm text-slate-700 cursor-pointer p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+              <input
+                id="tenant-enable-shift-mode"
+                data-testid="settings-enable-shift-mode"
+                type="checkbox"
+                checked={enableCashierShiftMode}
+                onChange={(e) => setEnableCashierShiftMode(e.target.checked)}
+                className="mt-0.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-600"
+              />
+              <span>
+                <span className="block font-semibold text-slate-900">
+                  Aktifkan Mode Buka &amp; Tutup Shift Kasir di POS
+                </span>
+                <span className="block text-xs text-slate-500 mt-0.5 leading-relaxed">
+                  Cocok untuk warung, retail, atau kafe yang memakai kasir/laci uang harian dan ingin mencocokkan selisih uang fisik vs Tunai &amp; QRIS sistem. Matikan jika Anda kelola usaha sendiri (hitung manual) atau freelancer; tombol Rekap Hari Ini tetap tersedia tanpa mewajibkan buka/tutup shift.
+                </span>
+              </span>
+            </label>
           </div>
         </section>
 

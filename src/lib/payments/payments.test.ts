@@ -12,6 +12,17 @@ import {
   signSimulatorWebhook,
 } from './adapters';
 import {
+  buildDokuQrisCheckoutPayload,
+  generateDokuSignature,
+} from './adapters/doku';
+import {
+  buildSubscriptionDokuChargeInput,
+  hasDokuWebhookHeaders,
+  isDokuSubscriptionAmountValid,
+  resolvePlatformDokuCredentials,
+  verifySubscriptionDokuWebhook,
+} from './subscription-doku';
+import {
   computePaymentBreakdown,
   buildGatewayPaymentJournalLines,
   buildSettlementBatchJournalLines,
@@ -23,6 +34,7 @@ import {
   buildWaMeUrl,
 } from './wa-templates';
 import {
+  ADDON_DEFINITIONS,
   calculateHybridPricing,
   getHybridPlan,
   tenantHasAddOn,
@@ -58,9 +70,84 @@ test('decryptSecret rejects tampered ciphertext / auth tag', () => {
 });
 
 // =============================================================================
-// 2. PAYMENT GATEWAY SIGNATURE VERIFICATION (MIDTRANS & SIMULATOR)
+// 2. PAYMENT GATEWAY SIGNATURE VERIFICATION (DOKU QRIS, MIDTRANS LEGACY & SIMULATOR)
 // =============================================================================
-test('Midtrans SHA-512 webhook signature accepts valid payload and rejects tampered gross_amount', () => {
+test('DOKU QRIS-only payload and HMAC-SHA256 webhook signature accept valid callback and reject tampered body', () => {
+  const doku = getPaymentAdapter('DOKU');
+  const clientId = 'BRN-0210-TEST99';
+  const secretKey = 'SK-TEST-SECRET-DOKU-9988';
+  const requestId = 'req-doku-001';
+  const requestTimestamp = '2026-11-30T10:00:00Z';
+  const requestTarget = '/api/webhooks/payment/doku/tenant-1';
+
+  const checkoutPayload = buildDokuQrisCheckoutPayload({
+    tenantId: 'tenant-1',
+    tenantName: 'Warung Makmur',
+    orderNumber: 'INV-DOKU-001',
+    paymentCategory: 'QRIS_DYNAMIC',
+    channelCode: 'QRIS',
+    checkoutMode: 'COUNTER_SCREEN',
+    totalPayable: '75000.0000',
+    customerName: 'Pelanggan Umum',
+    callbackUrl: 'http://localhost:3000/api/webhooks/payment/doku/tenant-1',
+    returnUrl: 'http://localhost:3000',
+    credentials: { merchantCode: clientId, serverKey: secretKey, environment: 'SANDBOX' },
+  });
+  const paymentObj = checkoutPayload.payment as { payment_method_types: string[] };
+  assert.deepEqual(paymentObj.payment_method_types, ['QRIS']);
+
+  const parsedBody = {
+    order: { invoice_number: 'INV-DOKU-001', amount: 75000 },
+    transaction: { status: 'SUCCESS', original_request_id: 'doku-tx-001' },
+  };
+  const rawBody = JSON.stringify(parsedBody);
+  const signature = generateDokuSignature({
+    clientId,
+    secretKey,
+    requestId,
+    requestTimestamp,
+    requestTarget,
+    rawBody,
+  });
+
+  const valid = doku.verifyWebhook({
+    headers: {
+      'Client-Id': clientId,
+      'Request-Id': requestId,
+      'Request-Timestamp': requestTimestamp,
+      Signature: signature,
+    },
+    parsedBody,
+    rawBody,
+    requestTarget,
+    credentials: { merchantCode: clientId, serverKey: secretKey, environment: 'SANDBOX' },
+  });
+  assert.equal(valid.isValid, true);
+  assert.equal(valid.isPaid, true);
+  assert.equal(valid.orderNumber, 'INV-DOKU-001');
+  assert.equal(valid.gatewayRefId, 'doku-tx-001');
+
+  const tamperedBody = JSON.stringify({
+    order: { invoice_number: 'INV-DOKU-001', amount: 1000 },
+    transaction: { status: 'SUCCESS' },
+  });
+  const tampered = doku.verifyWebhook({
+    headers: {
+      'Client-Id': clientId,
+      'Request-Id': requestId,
+      'Request-Timestamp': requestTimestamp,
+      Signature: signature,
+    },
+    parsedBody: JSON.parse(tamperedBody),
+    rawBody: tamperedBody,
+    requestTarget,
+    credentials: { merchantCode: clientId, serverKey: secretKey, environment: 'SANDBOX' },
+  });
+  assert.equal(tampered.isValid, false);
+  assert.equal(tampered.isPaid, false);
+});
+
+test('Midtrans legacy SHA-512 webhook signature accepts valid payload and rejects tampered gross_amount', () => {
   const midtrans = getPaymentAdapter('MIDTRANS');
   const serverKey = 'SB-Mid-server-TESTKEY99';
   const orderId = 'ORD-2026-001';
@@ -239,7 +326,7 @@ test('MERCHANT feeBearer posts 6105 Beban MDR PG and 1103 net receivables accura
 
 test('H+1 Settlement batch journal transfers 1103 Saldo Payment Gateway to 1102 Bank', () => {
   const journal = buildSettlementBatchJournalLines({
-    provider: 'MIDTRANS',
+    provider: 'DOKU',
     settlementDate: '2026-11-20',
     totalNetReceived: '2500000.0000',
     destinationBankAccountName: 'Bank BCA Operasional',
@@ -257,6 +344,7 @@ test('Default WA templates include 4 Indonesian presets and anti-OTP/PIN safety 
   assert.equal(DEFAULT_WA_MESSAGE_TEMPLATES.length, 4);
   const combined = DEFAULT_WA_MESSAGE_TEMPLATES.map((t) => t.bodyTemplate).join('\n');
   assert.ok(combined.includes('OTP') && combined.includes('PIN'));
+  assert.ok(combined.includes('QRIS Dinamis'));
 });
 
 test('renderWaTemplate replaces placeholders and buildWaMeUrl formats Indonesian phone', () => {
@@ -265,17 +353,21 @@ test('renderWaTemplate replaces placeholders and buildWaMeUrl formats Indonesian
     {
       nama_pemilik: 'Pak Budi',
       nama_usaha: 'Warung Makmur',
-      provider: 'Midtrans',
-      link_daftar_provider: 'https://dashboard.midtrans.com/register',
+      provider: 'DOKU (QRIS Dinamis)',
+      link_daftar_provider: 'https://dashboard.doku.com/bo/register',
     }
   );
   assert.equal(
     rendered,
-    'Halo Pak Budi dari Warung Makmur, akun Midtrans siap: https://dashboard.midtrans.com/register'
+    'Halo Pak Budi dari Warung Makmur, akun DOKU (QRIS Dinamis) siap: https://dashboard.doku.com/bo/register'
   );
   assert.equal(normalizeWaPhone('0812-3456-7890'), '6281234567890');
   const url = buildWaMeUrl('0812-3456-7890', rendered);
   assert.ok(url.startsWith('https://wa.me/6281234567890?text='));
+
+  const nonCashAddon = ADDON_DEFINITIONS.find((a) => a.code === 'ADDON_NON_CASH_PAYMENT');
+  assert.ok(nonCashAddon?.name.includes('QRIS Dinamis'));
+  assert.ok(nonCashAddon?.description.includes('DOKU'));
 });
 
 // =============================================================================
@@ -320,4 +412,99 @@ test('Paket LITE with 3 modular add-ons triggers smart upsell to Paket BASIC', (
   // 49k + 65k = 114k > 95k BASIC
   assert.equal(new Decimal(pricing.effectiveMonthlySubtotal).toFixed(0), '114000');
   assert.ok(pricing.smartUpsellRecommendation?.includes('BASIC'));
+});
+
+// =============================================================================
+// 6. PLATFORM SAAS SUBSCRIPTION DOKU QRIS DINAMIS CHECKOUT & WEBHOOK
+// =============================================================================
+test('Platform SaaS Subscription resolves Master DOKU env vars, builds QRIS-only DOKU charge, and verifies signed webhook', () => {
+  const unconfigured = resolvePlatformDokuCredentials({});
+  assert.equal(unconfigured.configured, false);
+
+  const mockEnv: NodeJS.ProcessEnv = {
+    DOKU_CLIENT_ID: 'BRN-MASTER-9901',
+    DOKU_SECRET_KEY: 'SK-MASTER-SECRET-9901',
+    DOKU_ENVIRONMENT: 'SANDBOX',
+  };
+  const resolved = resolvePlatformDokuCredentials(mockEnv);
+  assert.equal(resolved.configured, true);
+  assert.equal(resolved.credentials.environment, 'SANDBOX');
+  assert.equal(resolved.credentials.merchantCode, 'BRN-MASTER-9901');
+
+  const pricing = calculateHybridPricing({
+    planCode: 'BASIC',
+    selectedAddOns: ['ADDON_WA_FONNTE'],
+    billingCycle: 'MONTHLY',
+  });
+  const chargeInput = buildSubscriptionDokuChargeInput({
+    invoiceNumber: 'SUB-20261130-8812',
+    grandTotal: pricing.grandTotal,
+    customerEmail: 'owner@toko.id',
+    customerName: 'Toko Sumber Rejeki',
+    callbackUrl: 'https://kasirakun.id/api/webhooks/payment/doku/master',
+    returnUrl: 'https://kasirakun.id/onboarding',
+    credentials: resolved.credentials,
+  });
+  const dokuPayload = buildDokuQrisCheckoutPayload(chargeInput);
+  assert.deepEqual((dokuPayload.payment as { payment_method_types: string[] }).payment_method_types, [
+    'QRIS',
+  ]);
+  assert.equal((dokuPayload.order as { invoice_number: string }).invoice_number, 'SUB-20261130-8812');
+
+  const parsedWebhook = {
+    order: {
+      invoice_number: 'SUB-20261130-8812',
+      amount: Number(new Decimal(pricing.grandTotal).toFixed(0)),
+    },
+    transaction: {
+      status: 'SUCCESS',
+      original_request_id: 'doku-sub-tx-77',
+    },
+  };
+  const rawBody = JSON.stringify(parsedWebhook);
+  const requestTarget = '/api/webhooks/payment/doku/master';
+  const requestId = 'req-sub-001';
+  const requestTimestamp = '2026-11-30T17:10:00Z';
+  const sig = generateDokuSignature({
+    clientId: 'BRN-MASTER-9901',
+    secretKey: 'SK-MASTER-SECRET-9901',
+    requestId,
+    requestTimestamp,
+    requestTarget,
+    rawBody,
+  });
+
+  const headers = {
+    'Client-Id': 'BRN-MASTER-9901',
+    'Request-Id': requestId,
+    'Request-Timestamp': requestTimestamp,
+    Signature: sig,
+  };
+  assert.equal(hasDokuWebhookHeaders(headers), true);
+
+  const verified = verifySubscriptionDokuWebhook({
+    rawBody,
+    parsedBody: parsedWebhook,
+    headers,
+    requestTarget,
+    env: mockEnv,
+  });
+  assert.equal(verified.isValid, true);
+  assert.equal(verified.isPaid, true);
+  assert.equal(verified.orderNumber, 'SUB-20261130-8812');
+  assert.equal(isDokuSubscriptionAmountValid(pricing.grandTotal, verified.grossAmount), true);
+  assert.equal(isDokuSubscriptionAmountValid(pricing.grandTotal, '1000'), false);
+
+  const tampered = verifySubscriptionDokuWebhook({
+    rawBody: JSON.stringify({
+      order: { invoice_number: 'SUB-20261130-8812', amount: 1000 },
+      transaction: { status: 'SUCCESS' },
+    }),
+    parsedBody: parsedWebhook,
+    headers,
+    requestTarget,
+    env: mockEnv,
+  });
+  assert.equal(tampered.isValid, false);
+  assert.equal(tampered.isPaid, false);
 });

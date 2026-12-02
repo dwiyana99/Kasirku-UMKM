@@ -203,6 +203,7 @@ export interface Tenant {
     whatsappChannelMode?: WhatsappChannelPreference; // User-selected channel: wa.me (free) vs Fonnte Master relay vs Own Fonnte (requires ADDON_WA_FONNTE)
     regionalTax?: TenantRegionalTaxSettings;
     manualMonthlyTurnoverAdjustments?: Record<string, string>; // Optional off-app monthly omzet adjustments keyed by YYYY-MM
+    enableCashierShiftMode?: boolean; // Optional override: true = tampilkan Buka/Tutup Shift Kasir di POS, false = sembunyikan (hitung manual)
   };
   createdAt: string;
 }
@@ -884,6 +885,8 @@ export interface TaxonomyProductType {
   id: string;
   categoryId: string;
   name: string;
+  allowedMeasurementUnits?: string[];
+  brandPacks?: Record<string, { sizes?: string[]; units?: string[] }>;
 }
 
 export interface TaxonomyBrand {
@@ -899,6 +902,7 @@ export interface TaxonomySize {
   productTypeId: string | null;
   label: string;
   measurementUnit?: string;
+  brandNames?: string[];
 }
 
 export interface TaxonomyUnit {
@@ -906,9 +910,11 @@ export interface TaxonomyUnit {
   categoryId: string | null;
   productTypeId: string | null;
   name: string;
+  brandNames?: string[];
 }
 
 export interface CatalogTaxonomy {
+  presetVersion?: number;
   productTypes: string[];
   brands: string[];
   sizes: string[];
@@ -1091,6 +1097,12 @@ export interface SubscriptionInvoice {
   grandTotal: string;
   paymentMethod: PaymentMethod;
   paymentStatus: 'PENDING_PAYMENT' | 'VERIFIED_PAID';
+  gatewayProvider?: 'DOKU' | 'SIMULATOR';
+  dokuEnvironment?: 'SANDBOX' | 'PRODUCTION';
+  dokuCheckoutUrl?: string | null;
+  qrString?: string | null;
+  tenantId?: string | null;
+  planAppliedAt?: string | null;
   gatewayRefId: string | null;
   paidAt: string | null;
   createdAt: string;
@@ -1178,12 +1190,13 @@ export interface AppSession {
 }
 
 // =========================================================================
-// MULTI-PROVIDER PAYMENT GATEWAY (MIDTRANS, DUITKU, TRIPAY, SIMULATOR),
+// MULTI-PROVIDER PAYMENT GATEWAY (DOKU QRIS DINAMIS, SIMULATOR, MANUAL),
 // CUSTOMER DISPLAY, ASSISTANCE REQUESTS, SETTLEMENTS & CUSTOM WA TEMPLATES
 // =========================================================================
 
 export type PaymentGatewayProvider =
   | 'SIMULATOR'
+  | 'DOKU'
   | 'MIDTRANS'
   | 'DUITKU'
   | 'TRIPAY'

@@ -47,11 +47,11 @@ const COMPARISON_ROWS: ComparisonRow[] = [
   {
     category: 'Kasir & Pembayaran',
     label: 'Metode Pembayaran',
-    hint: 'Paket LITE fokus Tunai agar cepat dan sederhana',
-    lite: 'Tunai (Non-Tunai via Add-On)',
-    basic: 'Tunai, QRIS, Transfer, E-Wallet',
-    pro: 'Lengkap + Multi Gateway',
-    expert: 'Lengkap + Multi Gateway',
+    hint: 'Paket LITE fokus Tunai; non-tunai memakai QRIS Dinamis cepat via DOKU',
+    lite: 'Tunai (QRIS Dinamis via Add-On)',
+    basic: 'Tunai & QRIS Dinamis (DOKU)',
+    pro: 'Tunai & QRIS Dinamis (DOKU)',
+    expert: 'Tunai & QRIS Dinamis (DOKU)',
   },
   {
     category: 'Kasir & Pembayaran',

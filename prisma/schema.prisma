@@ -152,6 +152,7 @@ enum DemoRequestStatus {
 
 enum PaymentGatewayProvider {
   SIMULATOR
+  DOKU
   MIDTRANS
   MANUAL_ONLY
 

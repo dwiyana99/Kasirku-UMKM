@@ -79,7 +79,7 @@ export const ALL_VERTICAL_DEFINITIONS: VerticalDefinition[] = [
       'Dibuat khusus untuk warung kelontong dan agen sembako agar cepat melayani pembeli dengan barcode, harga grosir otomatis, dan catatan kulakan harian.',
     keyBenefitTitle: 'Manfaat Langsung untuk Pemilik Warung',
     keyBenefits: [
-      'Paket LITE Rp49rb sangat ringkas: khusus bayar tunai tanpa cetak struk dan tanpa menu PO.',
+      'Paket LITE Rp49rb sangat ringkas: khusus bayar tunai tanpa cetak struk dan tanpa menu PO (bisa tambah Add-On QRIS Dinamis kapan saja).',
       'Beli per dus, jual eceran per bungkus atau pcs, stok otomatis terhitung.',
       'Peringatan otomatis saat stok barang laris mulai menipis.',
     ],
@@ -117,7 +117,7 @@ export const ALL_VERTICAL_DEFINITIONS: VerticalDefinition[] = [
       'Pantau barang paling laris dan barang yang lama tidak terjual.',
     ],
     features: [
-      { title: 'Kasir Barcode & Multi-Pembayaran', detail: 'Dukung Tunai, QRIS Dinamis, E-Wallet, dan Virtual Account otomatis.' },
+      { title: 'Kasir Barcode & QRIS Dinamis', detail: 'Dukung pembayaran cepat Tunai dan QRIS Dinamis tervalidasi otomatis via DOKU.' },
       { title: 'PO Supplier & Hutang Tempo', detail: 'Catat pembelian tempo ke distributor lengkap dengan ongkir masuk modal.' },
       { title: 'Kontrol Multi-Cabang', detail: 'Transfer stok dari gudang pusat ke cabang dengan catatan barang di jalan.' },
     ],
@@ -296,7 +296,7 @@ export const ALL_VERTICAL_DEFINITIONS: VerticalDefinition[] = [
       'Pajak daerah PBJT 10% (opsional sesuai batas UMKM daerah) terpisah dari omzet bersih.',
     ],
     features: [
-      { title: 'Kasir Klik Cepat', detail: 'Pilih menu, catatan level pedas/es, dan bayar tunai atau QRIS dalam hitungan detik.' },
+      { title: 'Kasir Klik Cepat', detail: 'Pilih menu, catatan level pedas/es, dan bayar Tunai atau QRIS Dinamis (DOKU) dalam hitungan detik.' },
       { title: 'Resep BOM & Bahan Mentah', detail: 'Atur takaran gram/ml per menu agar modal per porsi akurat.' },
       { title: 'Add-On QR Meja & KDS', detail: 'Bisa ditambah kapan saja jika kedai mulai ramai dan butuh layar dapur.' },
     ],

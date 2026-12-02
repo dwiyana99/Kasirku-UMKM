@@ -1,5 +1,5 @@
 /**
- * Payment Gateway Adapter Pattern Types (Midtrans, Simulator, Manual)
+ * Payment Gateway Adapter Pattern Types (DOKU, Simulator, Manual)
  */
 
 import type {
@@ -22,7 +22,7 @@ export interface CreateChargeInput {
   tenantName: string;
   orderNumber: string;
   paymentCategory: PaymentCategory;
-  channelCode: string; // QRIS | GOPAY | SHOPEEPAY | DANA | OVO | VA_BCA | VA_BRI | VA_MANDIRI | VA_BNI | VA_BSI | VA_PERMATA
+  channelCode: string; // QRIS (Dynamic QRIS only for fast non-cash validation)
   checkoutMode: PaymentCheckoutMode;
   totalPayable: string; // Decimal string e.g. '50350.0000'
   customerName: string;
@@ -70,6 +70,7 @@ export interface PaymentGatewayAdapter {
     parsedBody: Record<string, unknown>;
     headers: Record<string, string | string[] | undefined>;
     credentials: DecryptedGatewayCredentials;
+    requestTarget?: string;
   }): WebhookVerificationResult;
   testConnection(credentials: DecryptedGatewayCredentials): Promise<ConnectionTestResult>;
 }

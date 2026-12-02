@@ -103,22 +103,34 @@ const sampleRecipes: ProductRecipe[] = [
   },
 ];
 
-test('Search-First POS: WARUNG_SEMBAKO and KEDAI_MAKAN start empty until search or barcode scan', () => {
+test('Search-First POS: WARUNG_SEMBAKO, TOKO_RETAIL, TOKO_FASHION, TOKO_BANGUNAN, PET_SHOP, and KEDAI_MAKAN start clean without suggestions until search/scan', () => {
   assert.equal(isSearchFirstPosVertical('WARUNG_SEMBAKO'), true);
+  assert.equal(isSearchFirstPosVertical('TOKO_RETAIL'), true);
+  assert.equal(isSearchFirstPosVertical('TOKO_FASHION'), true);
+  assert.equal(isSearchFirstPosVertical('TOKO_BANGUNAN'), true);
+  assert.equal(isSearchFirstPosVertical('PET_SHOP'), true);
   assert.equal(isSearchFirstPosVertical('KEDAI_MAKAN'), true);
   assert.equal(isSearchFirstPosVertical('RESTORAN'), false);
   assert.equal(isSearchFirstPosVertical('FREELANCE'), false);
 
-  const emptyWarung = filterPosProducts({
-    vertical: 'WARUNG_SEMBAKO',
-    sellableProducts: sampleRetailProducts,
-    searchQuery: '',
-    selectedCategoryId: 'ALL',
-  });
-  assert.equal(emptyWarung.length, 0);
+  for (const cleanVertical of [
+    'WARUNG_SEMBAKO',
+    'TOKO_RETAIL',
+    'TOKO_FASHION',
+    'TOKO_BANGUNAN',
+    'PET_SHOP',
+  ] as const) {
+    const emptyRes = filterPosProducts({
+      vertical: cleanVertical,
+      sellableProducts: sampleRetailProducts,
+      searchQuery: '',
+      selectedCategoryId: 'ALL',
+    });
+    assert.equal(emptyRes.length, 0, `${cleanVertical} must stay clean until search or scan`);
+  }
 
   const byBarcode = filterPosProducts({
-    vertical: 'WARUNG_SEMBAKO',
+    vertical: 'TOKO_RETAIL',
     sellableProducts: sampleRetailProducts,
     searchQuery: '8991002003001',
     selectedCategoryId: 'ALL',

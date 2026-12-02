@@ -837,7 +837,8 @@ export async function syncTenantPaymentConfigToPostgres(
     });
     if (!tenant) return false;
 
-    const prismaProvider: 'MIDTRANS' | 'MANUAL_ONLY' | 'SIMULATOR' =
+    const prismaProvider: 'DOKU' | 'MIDTRANS' | 'MANUAL_ONLY' | 'SIMULATOR' =
+      config.provider === 'DOKU' ||
       config.provider === 'MIDTRANS' ||
       config.provider === 'MANUAL_ONLY' ||
       config.provider === 'SIMULATOR'

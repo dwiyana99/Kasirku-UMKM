@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Decimal from 'decimal.js';
-import { PackagePlus, ScanBarcode } from 'lucide-react';
+import { CheckCircle2, Loader2, PackagePlus, ScanBarcode, Search } from 'lucide-react';
 import { ModalShell } from '../ui/ModalShell';
 import { useApp } from '../../context/AppContext';
 import {
@@ -13,6 +13,10 @@ import {
   resolveAutoFilledProductName,
   shouldKeepNameAutoSyncAfterManualEdit,
 } from '../../lib/catalog/taxonomy-presets';
+import {
+  lookupBarcodeForAutofill,
+  saveLearnedBarcodeMapping,
+} from '../../lib/catalog/barcode-catalog-lookup';
 import { evaluateWholesalePrice } from '../../lib/catalog/wholesale-pricing-engine';
 import { UnifiedPricingSection } from '../catalog/UnifiedPricingSection';
 import { WholesalePricingSection } from '../catalog/WholesalePricingSection';
@@ -56,11 +60,67 @@ export function QuickAddBarcodeProductModal({
   const [enableWholesale, setEnableWholesale] = useState(false);
   const [wholesaleMinQty, setWholesaleMinQty] = useState('');
   const [wholesaleUnitPrice, setWholesaleUnitPrice] = useState('');
+  const [lookupStatus, setLookupStatus] = useState<'IDLE' | 'LOADING' | 'FOUND' | 'NOT_FOUND'>('IDLE');
+  const [lookupMessage, setLookupMessage] = useState<string | null>(null);
+  const lookupAbortRef = useRef<AbortController | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const runQuickBarcodeLookup = async (rawCode: string) => {
+    const clean = rawCode.trim();
+    if (clean.length < 6) {
+      setLookupStatus('NOT_FOUND');
+      setLookupMessage(null);
+      return;
+    }
+
+    lookupAbortRef.current?.abort();
+    const controller = new AbortController();
+    lookupAbortRef.current = controller;
+
+    setLookupStatus('LOADING');
+    setLookupMessage('Mencari data produk dari katalog barcode...');
+
+    const resolved = await lookupBarcodeForAutofill({
+      barcode: clean,
+      workspace: activeWorkspace,
+      signal: controller.signal,
+    });
+
+    if (controller.signal.aborted) return;
+
+    if (resolved.found && resolved.source !== 'STORE_EXISTING') {
+      if (resolved.categoryId) setCategoryId(resolved.categoryId);
+      if (resolved.productType) setProductType(resolved.productType);
+      if (resolved.brand) setBrand(resolved.brand);
+      if (resolved.sizeLabel) setSizeLabel(resolved.sizeLabel);
+      if (resolved.unit) setUnit(resolved.unit);
+      if (resolved.name) {
+        setIsNameAutoSynced(false);
+        setName(resolved.name);
+      }
+      if (typeof resolved.isTaxExempt === 'boolean') {
+        setIsTaxExempt(resolved.isTaxExempt);
+      }
+      setLookupStatus('FOUND');
+      setLookupMessage('Data produk ditemukan otomatis. Tinggal isi Harga Beli & Harga Jual.');
+      window.setTimeout(() => {
+        const costEl = document.getElementById('quick-add-cost') as HTMLInputElement | null;
+        costEl?.focus({ preventScroll: true });
+      }, 60);
+      return;
+    }
+
+    setLookupStatus('NOT_FOUND');
+    setLookupMessage('Barcode belum ada di katalog publik. Silakan isi manual di bawah.');
+  };
+
   useEffect(() => {
-    if (!open) return;
-    setBarcode(initialBarcode.trim());
+    if (!open) {
+      lookupAbortRef.current?.abort();
+      return;
+    }
+    const cleanInit = initialBarcode.trim();
+    setBarcode(cleanInit);
     setName('');
     setIsNameAutoSynced(true);
     setCategoryId(categories[0]?.id ?? '');
@@ -75,11 +135,18 @@ export function QuickAddBarcodeProductModal({
     setEnableWholesale(false);
     setWholesaleMinQty('');
     setWholesaleUnitPrice('');
+    setLookupStatus('IDLE');
+    setLookupMessage(null);
     setError(null);
-    window.setTimeout(() => {
-      nameInputRef.current?.focus();
-    }, 60);
-  }, [open, initialBarcode, categories, isWarung, taxonomy.units]);
+    if (cleanInit.length >= 6) {
+      void runQuickBarcodeLookup(cleanInit);
+    } else {
+      window.setTimeout(() => {
+        nameInputRef.current?.focus();
+      }, 60);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initialBarcode]);
 
   const cascadingTypeItems = useMemo(
     () => getProductTypesForCategory(taxonomy, categoryId || null),
@@ -100,9 +167,50 @@ export function QuickAddBarcodeProductModal({
   );
 
   const cascadingSizeItems = useMemo(
-    () => getSizesForSelection(taxonomy, categoryId || null, selectedTypeObj?.id ?? null),
-    [taxonomy, categoryId, selectedTypeObj]
+    () =>
+      getSizesForSelection(
+        taxonomy,
+        categoryId || null,
+        selectedTypeObj?.id ?? null,
+        brand || null
+      ),
+    [taxonomy, categoryId, selectedTypeObj, brand]
   );
+
+  const cascadingUnitItems = useMemo(
+    () =>
+      getUnitsForSelection(
+        taxonomy,
+        categoryId || null,
+        selectedTypeObj?.id ?? null,
+        brand || null
+      ),
+    [taxonomy, categoryId, selectedTypeObj, brand]
+  );
+
+  const typeOptions = useMemo(() => {
+    const base = cascadingTypeItems.map((t) => t.name);
+    if (productType && !base.includes(productType)) base.unshift(productType);
+    return base;
+  }, [cascadingTypeItems, productType]);
+
+  const brandOptions = useMemo(() => {
+    const base = cascadingBrandItems.map((b) => b.name);
+    if (brand && !base.includes(brand)) base.unshift(brand);
+    return base;
+  }, [cascadingBrandItems, brand]);
+
+  const sizeOptions = useMemo(() => {
+    const base = cascadingSizeItems.map((s) => s.label);
+    if (sizeLabel && !base.includes(sizeLabel)) base.unshift(sizeLabel);
+    return base;
+  }, [cascadingSizeItems, sizeLabel]);
+
+  const unitOptions = useMemo(() => {
+    const base = cascadingUnitItems.map((u) => u.name);
+    if (unit && !base.includes(unit)) base.unshift(unit);
+    return base.length > 0 ? base : ['pcs'];
+  }, [cascadingUnitItems, unit]);
 
   const suggestedName = useMemo(
     () => buildSuggestedProductName({ productType, brand, sizeLabel }),
@@ -126,10 +234,17 @@ export function QuickAddBarcodeProductModal({
   const handleCategoryChange = (nextCategoryId: string) => {
     setCategoryId(nextCategoryId);
     const nextTypes = getProductTypesForCategory(taxonomy, nextCategoryId || null);
-    if (!nextTypes.some((t) => t.name.trim().toLowerCase() === productType.trim().toLowerCase())) {
+    const matched = nextTypes.find(
+      (t) => t.name.trim().toLowerCase() === productType.trim().toLowerCase()
+    );
+    if (!matched) {
       setProductType('');
       setBrand('');
       setSizeLabel('');
+    }
+    const nextUnits = getUnitsForSelection(taxonomy, nextCategoryId || null, matched?.id ?? null);
+    if (nextUnits.length > 0) {
+      setUnit(nextUnits[0].name);
     }
   };
 
@@ -139,15 +254,64 @@ export function QuickAddBarcodeProductModal({
       (t) => t.name.trim().toLowerCase() === nextType.trim().toLowerCase()
     );
     const nextBrands = getBrandsForSelection(taxonomy, categoryId || null, matched?.id ?? null);
-    if (!nextBrands.some((b) => b.name.trim().toLowerCase() === brand.trim().toLowerCase())) {
+    const nextBrand = nextBrands.some(
+      (b) => b.name.trim().toLowerCase() === brand.trim().toLowerCase()
+    )
+      ? brand
+      : '';
+    if (nextBrand !== brand) {
       setBrand('');
     }
-    const nextSizes = getSizesForSelection(taxonomy, categoryId || null, matched?.id ?? null);
-    if (matched && nextSizes.length > 0 && nextSizes[0].productTypeId === matched.id && !sizeLabel) {
+    const nextSizes = getSizesForSelection(
+      taxonomy,
+      categoryId || null,
+      matched?.id ?? null,
+      nextBrand || null
+    );
+    if (!nextType) {
+      setSizeLabel('');
+    } else if (
+      matched &&
+      nextSizes.length > 0 &&
+      (!sizeLabel || !nextSizes.some((s) => s.label.trim().toLowerCase() === sizeLabel.trim().toLowerCase()))
+    ) {
       setSizeLabel(nextSizes[0].label);
     }
-    const nextUnits = getUnitsForSelection(taxonomy, categoryId || null, matched?.id ?? null);
-    if (matched && nextUnits.length > 0 && nextUnits[0].productTypeId === matched.id) {
+    const nextUnits = getUnitsForSelection(
+      taxonomy,
+      categoryId || null,
+      matched?.id ?? null,
+      nextBrand || null
+    );
+    if (matched && nextUnits.length > 0) {
+      setUnit(nextUnits[0].name);
+    }
+  };
+
+  const handleBrandChange = (nextBrand: string) => {
+    setBrand(nextBrand);
+    const nextSizes = getSizesForSelection(
+      taxonomy,
+      categoryId || null,
+      selectedTypeObj?.id ?? null,
+      nextBrand || null
+    );
+    if (
+      nextSizes.length > 0 &&
+      !nextSizes.some((s) => s.label.trim().toLowerCase() === sizeLabel.trim().toLowerCase())
+    ) {
+      setSizeLabel(nextSizes[0].label);
+    }
+    const nextUnits = getUnitsForSelection(
+      taxonomy,
+      categoryId || null,
+      selectedTypeObj?.id ?? null,
+      nextBrand || null
+    );
+    if (
+      nextUnits.length > 0 &&
+      !nextUnits.some((u) => u.name.trim().toLowerCase() === unit.trim().toLowerCase())
+    ) {
       setUnit(nextUnits[0].name);
     }
   };
@@ -223,6 +387,20 @@ export function QuickAddBarcodeProductModal({
       ]);
     }
 
+    if (barcode.trim().length >= 8) {
+      const catName = categories.find((c) => c.id === created.categoryId)?.name ?? '';
+      saveLearnedBarcodeMapping({
+        barcode: created.barcodeQr,
+        name: created.name,
+        categoryName: catName,
+        productType: created.productType,
+        brand: created.brand,
+        sizeLabel: created.sizeLabel,
+        unit: created.unit,
+        isTaxExempt: created.isTaxExempt,
+      });
+    }
+
     onCreated(created);
     onClose();
   };
@@ -244,20 +422,56 @@ export function QuickAddBarcodeProductModal({
           </div>
         )}
 
-        {/* Pre-filled Barcode Strip */}
-        <div className="flex items-center justify-between gap-2 px-3 py-2 bg-stone-50 border border-stone-200 rounded-lg">
-          <div className="flex items-center gap-2 min-w-0">
-            <ScanBarcode className="w-4 h-4 text-emerald-700 shrink-0" strokeWidth={1.75} />
-            <span className="text-xs text-stone-500">Barcode:</span>
+        {/* Pre-filled Barcode Strip + Lookup Status */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2 px-3 py-2 bg-stone-50 border border-stone-200 rounded-lg">
+            <div className="flex items-center gap-2 min-w-0">
+              <ScanBarcode className="w-4 h-4 text-emerald-700 shrink-0" strokeWidth={1.75} />
+              <span className="text-xs text-stone-500">Barcode:</span>
+            </div>
+            <input
+              type="text"
+              aria-label="Kode Barcode"
+              data-testid="quick-add-barcode-input"
+              value={barcode}
+              onChange={(e) => setBarcode(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void runQuickBarcodeLookup(barcode);
+                }
+              }}
+              className="flex-1 text-right text-xs font-mono font-semibold text-stone-900 bg-transparent focus:outline-none"
+            />
+            <button
+              type="button"
+              data-testid="quick-add-lookup-btn"
+              disabled={lookupStatus === 'LOADING' || barcode.trim().length < 6}
+              onClick={() => void runQuickBarcodeLookup(barcode)}
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-stone-700 bg-white hover:bg-stone-100 disabled:opacity-50 border border-stone-200 rounded-md shrink-0"
+            >
+              {lookupStatus === 'LOADING' ? (
+                <Loader2 className="w-3 h-3 animate-spin text-emerald-700" strokeWidth={1.75} />
+              ) : (
+                <Search className="w-3 h-3 text-emerald-700" strokeWidth={1.75} />
+              )}
+              <span>Cek</span>
+            </button>
           </div>
-          <input
-            type="text"
-            aria-label="Kode Barcode"
-            data-testid="quick-add-barcode-input"
-            value={barcode}
-            onChange={(e) => setBarcode(e.target.value)}
-            className="flex-1 text-right text-xs font-mono font-semibold text-stone-900 bg-transparent focus:outline-none"
-          />
+
+          {lookupStatus === 'FOUND' && lookupMessage && (
+            <div
+              data-testid="quick-add-autofill-found"
+              className="flex items-start gap-2 px-3 py-2 rounded-lg border border-emerald-200 bg-emerald-50 text-[11px] text-emerald-900"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" strokeWidth={1.75} />
+              <span>{lookupMessage}</span>
+            </div>
+          )}
+
+          {lookupStatus === 'NOT_FOUND' && lookupMessage && (
+            <p className="text-[11px] text-stone-500 px-1">{lookupMessage}</p>
+          )}
         </div>
 
         {/* Cascading Taxonomy Quick Picker -> Auto-fills Nama Barang */}
@@ -297,9 +511,9 @@ export function QuickAddBarcodeProductModal({
                 className="w-full px-2 py-1.5 text-xs bg-white border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600"
               >
                 <option value="">-- Pilih Jenis --</option>
-                {cascadingTypeItems.map((t) => (
-                  <option key={t.id} value={t.name}>
-                    {t.name}
+                {typeOptions.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
                   </option>
                 ))}
               </select>
@@ -312,13 +526,13 @@ export function QuickAddBarcodeProductModal({
                 id="quick-add-brand"
                 data-testid="quick-add-brand-select"
                 value={brand}
-                onChange={(e) => setBrand(e.target.value)}
+                onChange={(e) => handleBrandChange(e.target.value)}
                 className="w-full px-2 py-1.5 text-xs bg-white border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600"
               >
-                <option value="">-- Pilih Merek --</option>
-                {cascadingBrandItems.map((b) => (
-                  <option key={b.id} value={b.name}>
-                    {b.name}
+                <option value="">-- Tanpa Merek / Pilih Merek --</option>
+                {brandOptions.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
                   </option>
                 ))}
               </select>
@@ -335,9 +549,9 @@ export function QuickAddBarcodeProductModal({
                 className="w-full px-2 py-1.5 text-xs bg-white border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600"
               >
                 <option value="">-- Pilih Ukuran --</option>
-                {cascadingSizeItems.map((s) => (
-                  <option key={s.id} value={s.label}>
-                    {s.label}
+                {sizeOptions.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
                   </option>
                 ))}
               </select>
@@ -423,15 +637,19 @@ export function QuickAddBarcodeProductModal({
             >
               Satuan Jual
             </label>
-            <input
+            <select
               id="quick-add-unit"
               data-testid="quick-add-unit-input"
-              type="text"
               value={unit}
               onChange={(e) => setUnit(e.target.value)}
-              placeholder="pcs"
-              className="w-full px-2.5 py-2 text-sm border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600"
-            />
+              className="w-full px-2.5 py-2 text-sm bg-white border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600"
+            >
+              {unitOptions.map((opt) => (
+                <option key={opt} value={opt}>
+                  {opt}
+                </option>
+              ))}
+            </select>
           </div>
         </div>
 

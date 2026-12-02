@@ -2,7 +2,7 @@
  * Master Admin Panel: Pengaturan Pembayaran Non-Tunai per User (Terisolasi Penuh)
  * - Tab 1: Atur Langsung per User (Tanpa Perlu Request Terlebih Dahulu)
  *   Master Admin bisa langsung memilih akun usaha mana saja dan mengisi kredensial
- *   Midtrans / Transfer Manual secara terenkripsi & 100% terpisah per tenant.
+ *   DOKU (QRIS Dinamis) / Transfer Manual secara terenkripsi & 100% terpisah per tenant.
  * - Tab 2: Antrean Permintaan Bantuan (Tiket dari UMKM + Template WA 1-Klik)
  */
 
@@ -35,7 +35,7 @@ import type {
 } from '../../types/domain';
 
 interface SanitizedTenantPaymentConfig extends TenantPaymentConfig {
-  webhookUrls?: Record<'MIDTRANS', string>;
+  webhookUrls?: Partial<Record<'DOKU' | 'MIDTRANS', string>>;
 }
 
 interface DirectTenantPaymentItem {
@@ -80,7 +80,7 @@ export const PaymentAssistancePanel: React.FC<PaymentAssistancePanelProps> = ({ 
 
   // Unified Drawer state (works for both Direct per-user setup & Ticket-based setup)
   const [activeTarget, setActiveTarget] = useState<ActiveTarget | null>(null);
-  const [cfgProvider, setCfgProvider] = useState<PaymentGatewayProvider>('MIDTRANS');
+  const [cfgProvider, setCfgProvider] = useState<PaymentGatewayProvider>('DOKU');
   const [cfgEnv, setCfgEnv] = useState<GatewayEnvironment>('PRODUCTION');
   const [cfgMerchantCode, setCfgMerchantCode] = useState('');
   const [cfgServerKey, setCfgServerKey] = useState('');
@@ -152,7 +152,9 @@ export const PaymentAssistancePanel: React.FC<PaymentAssistancePanelProps> = ({ 
   const openDirectDrawer = (tenant: DirectTenantPaymentItem) => {
     setActiveTarget({ kind: 'DIRECT', tenant });
     setCfgProvider(
-      tenant.config.provider === 'SIMULATOR' ? 'MIDTRANS' : tenant.config.provider || 'MIDTRANS'
+      tenant.config.provider === 'SIMULATOR' || tenant.config.provider === 'MIDTRANS'
+        ? 'DOKU'
+        : tenant.config.provider || 'DOKU'
     );
     setCfgEnv(tenant.config.environment || 'PRODUCTION');
     setCfgMerchantCode(tenant.config.merchantCode || '');
@@ -192,8 +194,8 @@ export const PaymentAssistancePanel: React.FC<PaymentAssistancePanelProps> = ({ 
       templates[0];
 
     const webhookUrl =
-      ticket.currentConfig?.webhookUrls?.MIDTRANS ||
-      `${window.location.origin}/api/webhooks/payment/midtrans/${ticket.tenantId}`;
+      ticket.currentConfig?.webhookUrls?.DOKU ||
+      `${window.location.origin}/api/webhooks/payment/doku/${ticket.tenantId}`;
 
     const body = tpl?.bodyTemplate || 'Halo {{nama_pemilik}}, kami siap membantu setting {{provider}}.';
     const text = renderWaTemplate(body, {
@@ -349,7 +351,7 @@ export const PaymentAssistancePanel: React.FC<PaymentAssistancePanelProps> = ({ 
               <span>Pembayaran Non-Tunai Per User (Terpisah 100%)</span>
             </h2>
             <p className="text-xs text-stone-600 max-w-[68ch] leading-relaxed">
-              Master Admin dapat langsung mengatur Midtrans atau Transfer Manual
+              Master Admin dapat langsung mengatur DOKU (QRIS Dinamis) atau Transfer Manual
               untuk setiap akun usaha <strong>tanpa perlu menunggu user mengirim request</strong>.
               Kunci API dan alamat webhook disimpan terenkripsi khusus per akun usaha sehingga dana
               dan transaksi non-tunai 1 user tidak pernah tercampur dengan user lain.
@@ -463,8 +465,8 @@ export const PaymentAssistancePanel: React.FC<PaymentAssistancePanelProps> = ({ 
                   item.config.provider !== 'SIMULATOR' &&
                   item.config.provider !== 'MANUAL_ONLY';
                 const webhookPreview =
-                  item.config.webhookUrls?.MIDTRANS ||
-                  `${window.location.origin}/api/webhooks/payment/midtrans/${item.tenantId}`;
+                  item.config.webhookUrls?.DOKU ||
+                  `${window.location.origin}/api/webhooks/payment/doku/${item.tenantId}`;
 
                 return (
                   <div
@@ -768,7 +770,7 @@ export const PaymentAssistancePanel: React.FC<PaymentAssistancePanelProps> = ({ 
                     onChange={(e) => setCfgProvider(e.target.value as PaymentGatewayProvider)}
                     className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm bg-white"
                   >
-                    <option value="MIDTRANS">Midtrans (QRIS, GoPay, VA)</option>
+                    <option value="DOKU">DOKU (QRIS Dinamis Otomatis)</option>
                     <option value="MANUAL_ONLY">Transfer Bank Manual</option>
                   </select>
                 </div>
@@ -789,35 +791,34 @@ export const PaymentAssistancePanel: React.FC<PaymentAssistancePanelProps> = ({ 
               </div>
 
               {cfgProvider !== 'MANUAL_ONLY' && (
-                <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1">
-                    Server Key Midtrans
-                  </label>
-                  <input
-                    type="password"
-                    data-testid="drawer-payment-server-key"
-                    value={cfgServerKey}
-                    onChange={(e) => setCfgServerKey(e.target.value)}
-                    placeholder="Masukkan Server Key Midtrans milik user ini"
-                    className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm font-mono"
-                  />
-                </div>
-              )}
-
-              {cfgProvider === 'MIDTRANS' && (
-                <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1">
-                    Client Key Midtrans
-                  </label>
-                  <input
-                    type="password"
-                    data-testid="drawer-payment-client-key"
-                    value={cfgClientKey}
-                    onChange={(e) => setCfgClientKey(e.target.value)}
-                    placeholder="Masukkan Client Key Midtrans"
-                    className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm font-mono"
-                  />
-                </div>
+                <>
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-700 mb-1">
+                      Client-Id DOKU
+                    </label>
+                    <input
+                      type="text"
+                      data-testid="drawer-payment-client-id"
+                      value={cfgMerchantCode}
+                      onChange={(e) => setCfgMerchantCode(e.target.value)}
+                      placeholder="Contoh: BRN-0210-1234567890"
+                      className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-700 mb-1">
+                      Secret Key DOKU
+                    </label>
+                    <input
+                      type="password"
+                      data-testid="drawer-payment-server-key"
+                      value={cfgServerKey}
+                      onChange={(e) => setCfgServerKey(e.target.value)}
+                      placeholder="Masukkan Secret Key DOKU (SK-...)"
+                      className="w-full px-3 py-2 rounded-lg border border-stone-300 text-sm font-mono"
+                    />
+                  </div>
+                </>
               )}
 
               <div>

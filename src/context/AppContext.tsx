@@ -82,6 +82,7 @@ import {
   buildSalesReturnExecution,
   type ReturnLineRequest,
 } from '../lib/pos/sales-return-engine';
+import { computeLiveShiftReconciliation } from '../lib/pos/shift-reconciliation';
 import { DEFAULT_GLOBAL_CONTRACT_TEMPLATES } from '../lib/contracts/digital-contract-engine';
 import {
   enqueueOfflineTransaction,
@@ -159,10 +160,14 @@ import {
   type BulkAdjustmentLineInput,
 } from '../lib/inventory/stock-monitoring';
 import {
+  CURRENT_TAXONOMY_PRESET_VERSION,
+  findMatchingPresetGroup,
   getEffectiveTaxonomy,
   inferMeasurementUnit,
+  mergePresetTaxonomyWithExisting,
   mergeUniqueTaxonomyValues,
   syncFlatArraysFromItems,
+  upgradeWorkspaceRetailPresetsIfNeeded,
 } from '../lib/catalog/taxonomy-presets';
 import { getDefaultHomeRouteForSession } from '../lib/rbac/staff-rbac';
 import {
@@ -601,7 +606,10 @@ interface AppContextValue {
   approveOpnameSessionById: (sessionId: string) => void;
   // Advanced POS: Shift, Open/Split Bill, Move/Merge Table, Void Audit, Promo, PriceTier, CRM
   openCashierShift: (openingCash: string) => CashierShift;
-  closeActiveCashierShift: (actualClosingCash: string) => { variance: string };
+  closeActiveCashierShift: (actualClosingCash: string) => {
+    variance: string;
+    closedShift: CashierShift;
+  };
   holdOpenBill: (input: {
     cart: CartLineInput[];
     customerName: string;
@@ -698,19 +706,23 @@ const GUEST_SESSION: AppSession = {
   fullName: 'Tamu Demo',
 };
 
+function normalizeAndUpgradeWorkspaces(list: TenantWorkspaceData[]): TenantWorkspaceData[] {
+  return list.map(upgradeWorkspaceRetailPresetsIfNeeded);
+}
+
 function loadInitialWorkspaces(): TenantWorkspaceData[] {
   try {
     const raw = window.sessionStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as TenantWorkspaceData[];
       if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed;
+        return normalizeAndUpgradeWorkspaces(parsed);
       }
     }
   } catch {
     // fallback to clean seed
   }
-  return createInitialWorkspaces();
+  return normalizeAndUpgradeWorkspaces(createInitialWorkspaces());
 }
 
 function loadInitialCustomers(): ManagedCustomerAccount[] {
@@ -1273,11 +1285,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setCustomers(data.customers);
       }
       if (Array.isArray(data.workspaces) && data.workspaces.length > 0) {
-        setWorkspaces(data.workspaces);
+        const upgraded = normalizeAndUpgradeWorkspaces(data.workspaces);
+        setWorkspaces(upgraded);
         setActiveTenantId((prevId) =>
-          data.workspaces!.some((w) => w.tenant.id === prevId)
+          upgraded.some((w) => w.tenant.id === prevId)
             ? prevId
-            : data.workspaces![0].tenant.id
+            : upgraded[0].tenant.id
         );
       }
     } catch {
@@ -1320,8 +1333,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const wss = exchanged.workspaces as TenantWorkspaceData[];
       if (Array.isArray(custs)) setCustomers(custs);
       if (Array.isArray(wss) && wss.length > 0) {
-        setWorkspaces(wss);
-        setActiveTenantId(wss[0].tenant.id);
+        const upgraded = normalizeAndUpgradeWorkspaces(wss);
+        setWorkspaces(upgraded);
+        setActiveTenantId(upgraded[0].tenant.id);
       }
       setSession({
         role: 'MASTER_ADMIN',
@@ -1343,8 +1357,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const wss = exchanged.workspaces as TenantWorkspaceData[];
       setCustomers([cust]);
       if (Array.isArray(wss) && wss.length > 0) {
-        setWorkspaces(wss);
-        setActiveTenantId(cust.primaryTenantId || wss[0].tenant.id);
+        const upgraded = normalizeAndUpgradeWorkspaces(wss);
+        setWorkspaces(upgraded);
+        setActiveTenantId(cust.primaryTenantId || upgraded[0].tenant.id);
       }
       setSession({
         role: 'CUSTOMER',
@@ -1367,7 +1382,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const ownerAccount = exchanged.ownerAccount as ManagedCustomerAccount | null;
       const wss = exchanged.workspaces as TenantWorkspaceData[];
       if (Array.isArray(wss) && wss.length > 0) {
-        const staffWs = wss[0];
+        const staffWs = upgradeWorkspaceRetailPresetsIfNeeded(wss[0]);
         setCustomers(ownerAccount ? [ownerAccount] : []);
         setWorkspaces([staffWs]);
         setActiveTenantId(staffWs.tenant.id);
@@ -1458,9 +1473,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
         if (Array.isArray(data.workspaces) && data.workspaces.length > 0) {
           const pendingSnapshots = await listPendingWorkspaceSnapshots();
-          const mergedWorkspaces = mergeServerWorkspacesWithPendingSnapshots(
-            data.workspaces,
-            pendingSnapshots
+          const mergedWorkspaces = normalizeAndUpgradeWorkspaces(
+            mergeServerWorkspacesWithPendingSnapshots(data.workspaces, pendingSnapshots)
           );
           if (cancelled) return;
           setWorkspaces(mergedWorkspaces);
@@ -1526,8 +1540,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setCustomers(data.customers);
         }
         if (Array.isArray(data.workspaces) && data.workspaces.length > 0) {
-          setWorkspaces(data.workspaces);
-          setActiveTenantId(data.workspaces[0].tenant.id);
+          const upgraded = normalizeAndUpgradeWorkspaces(data.workspaces);
+          setWorkspaces(upgraded);
+          setActiveTenantId(upgraded[0].tenant.id);
         }
         setSession({
           role: 'MASTER_ADMIN',
@@ -1573,7 +1588,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           return { ok: false, error: data.error || 'Email atau kata sandi tidak sesuai.' };
         }
 
-        const isolatedWorkspaces = data.workspaces ?? [];
+        const isolatedWorkspaces = normalizeAndUpgradeWorkspaces(data.workspaces ?? []);
 
         if (data.role === 'CUSTOMER' && data.customer) {
           // Strictly isolate in-memory state to ONLY this authenticated user's own customer + workspaces
@@ -1662,8 +1677,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setCustomers(data.customers);
         }
         if (Array.isArray(data.workspaces) && data.workspaces.length > 0) {
-          setWorkspaces(data.workspaces);
-          setActiveTenantId(data.workspaces[0].tenant.id);
+          const upgraded = normalizeAndUpgradeWorkspaces(data.workspaces);
+          setWorkspaces(upgraded);
+          setActiveTenantId(upgraded[0].tenant.id);
         }
         setSession({
           role: 'MASTER_ADMIN',
@@ -1679,7 +1695,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return { ok: true, defaultRoute: '/master' };
       }
 
-      const isolatedWorkspaces = data.workspaces ?? [];
+      const isolatedWorkspaces = normalizeAndUpgradeWorkspaces(data.workspaces ?? []);
 
       if (data.role === 'CUSTOMER' && data.customer) {
         setCustomers([data.customer]);
@@ -1923,7 +1939,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const res = await fetch('/api/auth/register-onboarded', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ customer, workspace }),
+        body: JSON.stringify({ customer, workspace, invoiceId: input.invoice.id }),
       });
       const data = (await res.json()) as {
         authenticated?: boolean;
@@ -2191,27 +2207,50 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       );
 
       const normalizedCustKey = (params.customerName || '').trim().toLowerCase();
-      updateWorkspaceById(ws.tenant.id, (prev) => ({
-        ...prev,
-        products: result.updatedProducts,
-        inventoryMovements: [...result.newInventoryMovements, ...prev.inventoryMovements],
-        orders: [result.order, ...prev.orders],
-        journalEntries: [...result.newJournalEntries, ...prev.journalEntries],
-        crmCustomers: normalizedCustKey
-          ? (prev.crmCustomers ?? []).map((c) => {
-              if (c.name.trim().toLowerCase() !== normalizedCustKey) return c;
-              const nextSpend = new Decimal(c.totalSpent || c.totalSpend || '0')
-                .plus(new Decimal(result.order.grandTotal || '0'))
-                .toFixed(4);
-              return {
-                ...c,
-                totalSpend: nextSpend,
-                totalSpent: nextSpend,
-              };
-            })
-          : prev.crmCustomers,
-        activityLogs: [saleLog, ...(prev.activityLogs ?? [])].slice(0, 300),
-      }));
+      updateWorkspaceById(ws.tenant.id, (prev) => {
+        const orderGrand = new Decimal(result.order.grandTotal || '0');
+        const isCashOrder = (result.order.payment?.paymentMethod ?? params.paymentMethod) === 'CASH';
+        const updatedShifts = (prev.cashierShifts ?? []).map((sh) => {
+          if (sh.status !== 'OPEN') return sh;
+          if (sh.branchId && result.order.branchId && sh.branchId !== result.order.branchId) {
+            return sh;
+          }
+          if (isCashOrder) {
+            return {
+              ...sh,
+              expectedCash: new Decimal(sh.expectedCash || sh.openingCash || '0')
+                .plus(orderGrand)
+                .toFixed(4),
+            };
+          }
+          return {
+            ...sh,
+            nonCashTotal: new Decimal(sh.nonCashTotal || '0').plus(orderGrand).toFixed(4),
+          };
+        });
+        return {
+          ...prev,
+          products: result.updatedProducts,
+          inventoryMovements: [...result.newInventoryMovements, ...prev.inventoryMovements],
+          orders: [result.order, ...prev.orders],
+          journalEntries: [...result.newJournalEntries, ...prev.journalEntries],
+          cashierShifts: updatedShifts,
+          crmCustomers: normalizedCustKey
+            ? (prev.crmCustomers ?? []).map((c) => {
+                if (c.name.trim().toLowerCase() !== normalizedCustKey) return c;
+                const nextSpend = new Decimal(c.totalSpent || c.totalSpend || '0')
+                  .plus(new Decimal(result.order.grandTotal || '0'))
+                  .toFixed(4);
+                return {
+                  ...c,
+                  totalSpend: nextSpend,
+                  totalSpent: nextSpend,
+                };
+              })
+            : prev.crmCustomers,
+          activityLogs: [saleLog, ...(prev.activityLogs ?? [])].slice(0, 300),
+        };
+      });
 
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         enqueueOfflineTransaction({
@@ -2579,14 +2618,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         name: name.trim(),
         sortOrder: ws.categories.length + 1,
       };
-      updateWorkspaceById(ws.tenant.id, (prev) => ({
-        ...prev,
-        categories: [...prev.categories, created],
-        activityLogs: [
-          makeActivityLog(ws.tenant.id, 'CATALOG_CHANGE', `Menambahkan kategori "${created.name}"`),
-          ...(prev.activityLogs ?? []),
-        ],
-      }));
+      updateWorkspaceById(ws.tenant.id, (prev) => {
+        const nextCategories = [...prev.categories, created];
+        const nextTaxonomy = mergePresetTaxonomyWithExisting(
+          prev.tenant.vertical,
+          [created],
+          getEffectiveTaxonomy(prev)
+        );
+        return {
+          ...prev,
+          categories: nextCategories,
+          taxonomy: nextTaxonomy,
+          activityLogs: [
+            makeActivityLog(ws.tenant.id, 'CATALOG_CHANGE', `Menambahkan kategori "${created.name}"`),
+            ...(prev.activityLogs ?? []),
+          ],
+        };
+      });
       return created;
     },
     [activeWorkspace, makeActivityLog, updateWorkspaceById]
@@ -2705,6 +2753,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ...prev,
           taxonomy: syncFlatArraysFromItems({
             ...eff,
+            presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
             productTypeItems: [created, ...(eff.productTypeItems ?? [])],
           }),
           activityLogs: [
@@ -2729,6 +2778,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ...prev,
           taxonomy: syncFlatArraysFromItems({
             ...eff,
+            presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
             productTypeItems: (eff.productTypeItems ?? []).map((item) =>
               item.id === id ? { ...item, categoryId: patch.categoryId, name: clean } : item
             ),
@@ -2755,6 +2805,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ...prev,
           taxonomy: syncFlatArraysFromItems({
             ...eff,
+            presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
             productTypeItems: (eff.productTypeItems ?? []).filter((item) => item.id !== id),
             brandItems: (eff.brandItems ?? []).filter((b) => b.productTypeId !== id),
             sizeItems: (eff.sizeItems ?? []).filter((s) => s.productTypeId !== id),
@@ -2794,6 +2845,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ...prev,
           taxonomy: syncFlatArraysFromItems({
             ...eff,
+            presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
             brandItems: [created, ...(eff.brandItems ?? [])],
           }),
           activityLogs: [
@@ -2818,6 +2870,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ...prev,
           taxonomy: syncFlatArraysFromItems({
             ...eff,
+            presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
             brandItems: (eff.brandItems ?? []).map((item) =>
               item.id === id
                 ? { ...item, categoryId: patch.categoryId, productTypeId: patch.productTypeId || null, name: clean }
@@ -2843,6 +2896,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ...prev,
           taxonomy: syncFlatArraysFromItems({
             ...eff,
+            presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
             brandItems: (eff.brandItems ?? []).filter((item) => item.id !== id),
           }),
           activityLogs: [
@@ -2880,6 +2934,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ...prev,
           taxonomy: syncFlatArraysFromItems({
             ...eff,
+            presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
             sizeItems: [created, ...(eff.sizeItems ?? [])],
           }),
           activityLogs: [
@@ -2904,6 +2959,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ...prev,
           taxonomy: syncFlatArraysFromItems({
             ...eff,
+            presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
             sizeItems: (eff.sizeItems ?? []).map((item) =>
               item.id === id
                 ? {
@@ -2935,6 +2991,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ...prev,
           taxonomy: syncFlatArraysFromItems({
             ...eff,
+            presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
             sizeItems: (eff.sizeItems ?? []).filter((item) => item.id !== id),
           }),
           activityLogs: [
@@ -2971,6 +3028,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ...prev,
           taxonomy: syncFlatArraysFromItems({
             ...eff,
+            presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
             unitItems: [created, ...(eff.unitItems ?? [])],
           }),
           activityLogs: [
@@ -2995,6 +3053,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ...prev,
           taxonomy: syncFlatArraysFromItems({
             ...eff,
+            presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
             unitItems: (eff.unitItems ?? []).map((item) =>
               item.id === id
                 ? {
@@ -3025,6 +3084,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ...prev,
           taxonomy: syncFlatArraysFromItems({
             ...eff,
+            presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
             unitItems: (eff.unitItems ?? []).filter((item) => item.id !== id),
           }),
           activityLogs: [
@@ -3226,6 +3286,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (!clean) continue;
         const key = clean.toLowerCase();
         if (existingLower.has(key)) continue;
+        const matchedGroup = findMatchingPresetGroup(ws.tenant.vertical, clean);
+        const aliasExists = matchedGroup?.aliases?.some((a) =>
+          existingLower.has(a.trim().toLowerCase())
+        );
+        if (aliasExists) continue;
         existingLower.add(key);
         sortBase += 1;
         toCreate.push({
@@ -3236,20 +3301,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         });
       }
 
-      if (toCreate.length === 0) return 0;
-
-      updateWorkspaceById(ws.tenant.id, (prev) => ({
-        ...prev,
-        categories: [...prev.categories, ...toCreate],
-        activityLogs: [
-          makeActivityLog(
-            ws.tenant.id,
-            'CATALOG_CHANGE',
-            `Menambahkan ${toCreate.length} kategori preset umum (${toCreate.map((c) => c.name).join(', ')})`
-          ),
-          ...(prev.activityLogs ?? []),
-        ],
-      }));
+      updateWorkspaceById(ws.tenant.id, (prev) => {
+        const nextCategories = [...prev.categories, ...toCreate];
+        const nextTaxonomy = mergePresetTaxonomyWithExisting(
+          prev.tenant.vertical,
+          nextCategories,
+          getEffectiveTaxonomy(prev)
+        );
+        return {
+          ...prev,
+          categories: nextCategories,
+          taxonomy: nextTaxonomy,
+          activityLogs: [
+            makeActivityLog(
+              ws.tenant.id,
+              'CATALOG_CHANGE',
+              toCreate.length > 0
+                ? `Menambahkan ${toCreate.length} kategori preset umum beserta struktur Jenis, Merek, Ukuran & Satuan`
+                : 'Memperbarui struktur preset Jenis, Merek, Ukuran & Satuan pada kategori yang sudah ada'
+            ),
+            ...(prev.activityLogs ?? []),
+          ],
+        };
+      });
 
       return toCreate.length;
     },
@@ -4184,7 +4258,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setCustomers((prev) => [data.customer!, ...prev.filter((c) => c.id !== data.customer!.id)]);
         }
         if (data.workspace) {
-          setWorkspaces((prev) => [data.workspace!, ...prev.filter((w) => w.tenant.id !== data.workspace!.tenant.id)]);
+          const upgradedWs = upgradeWorkspaceRetailPresetsIfNeeded(data.workspace);
+          setWorkspaces((prev) => [upgradedWs, ...prev.filter((w) => w.tenant.id !== upgradedWs.tenant.id)]);
         }
         return { ok: true, request: data.request };
       } catch {
@@ -4275,6 +4350,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             requiresRegistration: data.requiresRegistration,
           };
         }
+        const upgradedDemoWorkspaces = normalizeAndUpgradeWorkspaces(data.workspaces);
         const nextSession: AppSession = {
           role: 'CUSTOMER',
           accountScope: 'DEMO',
@@ -4286,15 +4362,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         };
         try {
           window.sessionStorage.setItem(CUSTOMERS_STORAGE_KEY, JSON.stringify([data.customer]));
-          window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(data.workspaces));
+          window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(upgradedDemoWorkspaces));
           window.sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(nextSession));
-          window.sessionStorage.setItem(ACTIVE_TENANT_STORAGE_KEY, data.workspaces[0].tenant.id);
+          window.sessionStorage.setItem(ACTIVE_TENANT_STORAGE_KEY, upgradedDemoWorkspaces[0].tenant.id);
         } catch {
           // ignore storage quota errors
         }
         setCustomers([data.customer]);
-        setWorkspaces(data.workspaces);
-        setActiveTenantId(data.workspaces[0].tenant.id);
+        setWorkspaces(upgradedDemoWorkspaces);
+        setActiveTenantId(upgradedDemoWorkspaces[0].tenant.id);
         setSession(nextSession);
         setSyncStatus('synced');
         navigate('/dashboard');
@@ -4320,6 +4396,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (!res.ok || !data.authenticated || !data.customer || !data.workspaces?.length) {
           return { ok: false, error: data.error || 'Link demo tidak valid atau kadaluarsa.' };
         }
+        const upgradedMagicWorkspaces = normalizeAndUpgradeWorkspaces(data.workspaces);
         const nextSession: AppSession = {
           role: 'CUSTOMER',
           accountScope: 'DEMO',
@@ -4331,15 +4408,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         };
         try {
           window.sessionStorage.setItem(CUSTOMERS_STORAGE_KEY, JSON.stringify([data.customer]));
-          window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(data.workspaces));
+          window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(upgradedMagicWorkspaces));
           window.sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(nextSession));
-          window.sessionStorage.setItem(ACTIVE_TENANT_STORAGE_KEY, data.workspaces[0].tenant.id);
+          window.sessionStorage.setItem(ACTIVE_TENANT_STORAGE_KEY, upgradedMagicWorkspaces[0].tenant.id);
         } catch {
           // ignore storage quota errors
         }
         setCustomers([data.customer]);
-        setWorkspaces(data.workspaces);
-        setActiveTenantId(data.workspaces[0].tenant.id);
+        setWorkspaces(upgradedMagicWorkspaces);
+        setActiveTenantId(upgradedMagicWorkspaces[0].tenant.id);
         setSession(nextSession);
         setSyncStatus('synced');
         navigate('/dashboard');
@@ -5145,17 +5222,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const ws = activeWorkspace;
       const openShift = (ws.cashierShifts ?? []).find((s) => s.status === 'OPEN');
       if (!openShift) throw new Error('Tidak ada shift kasir yang sedang dibuka.');
-      const cashSalesSinceOpen = ws.orders
-        .filter(
-          (o) =>
-            o.paymentStatus === 'PAID' &&
-            o.payment?.paymentMethod === 'CASH' &&
-            new Date(o.createdAt).getTime() >= new Date(openShift.openedAt).getTime()
-        )
-        .reduce((sum, o) => sum.plus(new Decimal(o.grandTotal)), new Decimal(0));
+      const recon = computeLiveShiftReconciliation({
+        tenantName: ws.tenant.name,
+        shift: openShift,
+        orders: ws.orders,
+        expenses: ws.expenses,
+        actualCashCounted: actualClosingCash,
+      });
       const shiftWithExpected: CashierShift = {
         ...openShift,
-        expectedCash: new Decimal(openShift.openingCash).plus(cashSalesSinceOpen).toFixed(4),
+        expectedCash: recon.expectedCashInDrawer,
+        nonCashTotal: recon.totalNonCashSales,
       };
       const res = closeCashierShift({
         tenantId: ws.tenant.id,
@@ -5174,7 +5251,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           : prev.journalEntries,
         auditLogs: res.auditLog ? [res.auditLog, ...(prev.auditLogs ?? [])] : prev.auditLogs ?? [],
       }));
-      return { variance: res.closedShift.cashVariance ?? '0.0000' };
+      return {
+        variance: res.closedShift.cashVariance ?? '0.0000',
+        closedShift: res.closedShift,
+      };
     },
     [activeWorkspace, updateWorkspaceById]
   );
@@ -5253,12 +5333,31 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         isOpenBill: false,
         cashierEmail: session.email,
       };
-      updateWorkspaceById(ws.tenant.id, (prev) => ({
-        ...prev,
-        products: result.updatedProducts,
-        orders: prev.orders.map((o) => (o.id === openOrd.id ? settled : o)),
-        journalEntries: [...result.newJournalEntries, ...prev.journalEntries],
-      }));
+      updateWorkspaceById(ws.tenant.id, (prev) => {
+        const orderGrand = new Decimal(settled.grandTotal || '0');
+        const isCash = paymentMethod === 'CASH';
+        return {
+          ...prev,
+          products: result.updatedProducts,
+          orders: prev.orders.map((o) => (o.id === openOrd.id ? settled : o)),
+          journalEntries: [...result.newJournalEntries, ...prev.journalEntries],
+          cashierShifts: (prev.cashierShifts ?? []).map((sh) => {
+            if (sh.status !== 'OPEN') return sh;
+            if (sh.branchId && settled.branchId && sh.branchId !== settled.branchId) return sh;
+            return isCash
+              ? {
+                  ...sh,
+                  expectedCash: new Decimal(sh.expectedCash || sh.openingCash || '0')
+                    .plus(orderGrand)
+                    .toFixed(4),
+                }
+              : {
+                  ...sh,
+                  nonCashTotal: new Decimal(sh.nonCashTotal || '0').plus(orderGrand).toFixed(4),
+                };
+          }),
+        };
+      });
       return settled;
     },
     [activeWorkspace, session.email, updateWorkspaceById]
@@ -5403,19 +5502,50 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           entrySeq: ws.journalEntries.length + idx + 1,
         })
       );
-      updateWorkspaceById(ws.tenant.id, (prev) => ({
-        ...prev,
-        orders: prev.orders.map((o) =>
-          o.id === orderId ? { ...o, paymentStatus: 'VOID', isOpenBill: false } : o
-        ),
-        journalEntries: [
-          ...reversingEntries,
-          ...prev.journalEntries.map((je) =>
-            relatedJournals.some((r) => r.id === je.id) ? { ...je, status: 'REVERSED' as const } : je
+      updateWorkspaceById(ws.tenant.id, (prev) => {
+        const targetTs = new Date(target.createdAt).getTime();
+        const wasPaidCash = target.paymentStatus === 'PAID' && (target.payment?.paymentMethod ?? 'CASH') === 'CASH';
+        const wasPaidNonCash = target.paymentStatus === 'PAID' && target.payment?.paymentMethod && target.payment.paymentMethod !== 'CASH';
+        const voidGrand = new Decimal(target.grandTotal || '0');
+        return {
+          ...prev,
+          orders: prev.orders.map((o) =>
+            o.id === orderId ? { ...o, paymentStatus: 'VOID', isOpenBill: false } : o
           ),
-        ],
-        auditLogs: [audit, ...(prev.auditLogs ?? [])],
-      }));
+          cashierShifts: (prev.cashierShifts ?? []).map((sh) => {
+            if (sh.status !== 'OPEN') return sh;
+            const openTs = new Date(sh.openedAt).getTime();
+            if (Number.isNaN(targetTs) || Number.isNaN(openTs) || targetTs < openTs) return sh;
+            if (sh.branchId && target.branchId && sh.branchId !== target.branchId) return sh;
+            if (wasPaidCash) {
+              return {
+                ...sh,
+                expectedCash: Decimal.max(
+                  new Decimal(0),
+                  new Decimal(sh.expectedCash || sh.openingCash || '0').minus(voidGrand)
+                ).toFixed(4),
+              };
+            }
+            if (wasPaidNonCash) {
+              return {
+                ...sh,
+                nonCashTotal: Decimal.max(
+                  new Decimal(0),
+                  new Decimal(sh.nonCashTotal || '0').minus(voidGrand)
+                ).toFixed(4),
+              };
+            }
+            return sh;
+          }),
+          journalEntries: [
+            ...reversingEntries,
+            ...prev.journalEntries.map((je) =>
+              relatedJournals.some((r) => r.id === je.id) ? { ...je, status: 'REVERSED' as const } : je
+            ),
+          ],
+          auditLogs: [audit, ...(prev.auditLogs ?? [])],
+        };
+      });
     },
     [activeWorkspace, session.email, session.fullName, updateWorkspaceById]
   );

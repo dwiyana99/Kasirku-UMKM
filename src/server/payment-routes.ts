@@ -1,5 +1,5 @@
 /**
- * Express Routes for Payment Gateway (Midtrans, Simulator, Manual),
+ * Express Routes for Payment Gateway (DOKU QRIS Dinamis, Simulator, Manual),
  * Real-Time Customer Facing Display, Universal Webhook + Double-Entry Ledger Posting,
  * H+1 Settlement Reconciliation, Payment Setup Assistance Queue, and Master Admin Custom WA Templates.
  */
@@ -27,10 +27,15 @@ import {
   DEFAULT_WA_MESSAGE_TEMPLATES,
 } from '../lib/payments/wa-templates.ts';
 import {
+  DokuAdapter,
   getPaymentAdapter,
   signSimulatorWebhook,
   type DecryptedGatewayCredentials,
 } from '../lib/payments/adapters/index.ts';
+import {
+  hasRequiredGatewayCredentials,
+  resolveEffectiveGatewayCredentials,
+} from '../lib/payments/gateway-credentials.ts';
 import type {
   Account,
   CustomerDisplaySnapshot,
@@ -69,15 +74,21 @@ export interface PaymentRoutesDeps {
       paidAt: string | null;
     }
   >;
+  onMasterDokuWebhook?: (args: {
+    rawBody: string;
+    parsedBody: Record<string, unknown>;
+    headers: Record<string, string | string[] | undefined>;
+    requestTarget: string;
+  }) => Promise<{ handled: boolean; statusCode: number; body: Record<string, unknown> }>;
 }
 
-const PROVIDERS_ENUM = ['SIMULATOR', 'MIDTRANS', 'MANUAL_ONLY'] as const;
+const PROVIDERS_ENUM = ['SIMULATOR', 'DOKU', 'MANUAL_ONLY', 'MIDTRANS'] as const;
 
 function sanitizePaymentConfigForClient(
   config: TenantPaymentConfig,
   originBase: string
 ): Omit<TenantPaymentConfig, 'encryptedServerKey' | 'encryptedClientKey' | 'encryptedPrivateKey'> & {
-  webhookUrls: Record<'MIDTRANS', string>;
+  webhookUrls: Record<'DOKU', string>;
 } {
   const {
     encryptedServerKey: _es,
@@ -91,7 +102,7 @@ function sanitizePaymentConfigForClient(
     hasClientKey: Boolean(config.encryptedClientKey),
     hasPrivateKey: Boolean(config.encryptedPrivateKey),
     webhookUrls: {
-      MIDTRANS: `${originBase}/api/webhooks/payment/midtrans/${config.tenantId}`,
+      DOKU: `${originBase}/api/webhooks/payment/doku/${config.tenantId}`,
     },
   };
 }
@@ -654,16 +665,16 @@ export function mountPaymentAndWaRoutes(app: express.Express, deps: PaymentRoute
     }
 
     const cfg = getOrCreatePaymentConfig(tenantId);
-    const decrypted = decryptConfigCredentials(cfg);
+    const testProvider = (req.body?.provider || cfg.provider) as PaymentGatewayProvider;
+    const resolved = resolveEffectiveGatewayCredentials(cfg, process.env, testProvider);
     // Allow testing freshly typed credentials before saving too
     const testCreds: DecryptedGatewayCredentials = {
-      environment: (req.body?.environment || decrypted.environment) as 'SANDBOX' | 'PRODUCTION',
-      merchantCode: req.body?.merchantCode || decrypted.merchantCode,
-      serverKey: req.body?.serverKey || decrypted.serverKey,
-      clientKey: req.body?.clientKey || decrypted.clientKey,
-      privateKey: req.body?.privateKey || decrypted.privateKey,
+      environment: (req.body?.environment || resolved.environment) as 'SANDBOX' | 'PRODUCTION',
+      merchantCode: req.body?.merchantCode || resolved.merchantCode,
+      serverKey: req.body?.serverKey || resolved.serverKey,
+      clientKey: req.body?.clientKey || resolved.clientKey,
+      privateKey: req.body?.privateKey || resolved.privateKey,
     };
-    const testProvider = (req.body?.provider || cfg.provider) as PaymentGatewayProvider;
     const adapter = getPaymentAdapter(testProvider);
     const result = await adapter.testConnection(testCreds);
 
@@ -790,11 +801,11 @@ export function mountPaymentAndWaRoutes(app: express.Express, deps: PaymentRoute
         instructions: `Transfer tepat Rp${Number(breakdown.totalPayable).toLocaleString('id-ID')} (termasuk kode unik ${uniqueCode}) ke rekening tujuan.`,
       };
     } else {
-      const decrypted = decryptConfigCredentials(cfg);
+      const decrypted = resolveEffectiveGatewayCredentials(cfg, process.env, effectiveProvider);
       // Graceful fallback to Simulator if live provider selected but keys not filled yet (e.g. Demo mode)
       const hasRequiredLiveKey =
         effectiveProvider === 'SIMULATOR' ||
-        (effectiveProvider === 'MIDTRANS' && Boolean(decrypted.serverKey));
+        hasRequiredGatewayCredentials(effectiveProvider, decrypted);
 
       const chosenAdapter = getPaymentAdapter(hasRequiredLiveKey ? effectiveProvider : 'SIMULATOR');
       try {
@@ -939,7 +950,7 @@ export function mountPaymentAndWaRoutes(app: express.Express, deps: PaymentRoute
     }
     const provider = providerRaw as PaymentGatewayProvider;
     const cfg = getOrCreatePaymentConfig(tenantId);
-    const decrypted = decryptConfigCredentials(cfg);
+    const decrypted = resolveEffectiveGatewayCredentials(cfg, process.env, provider);
     const adapter = getPaymentAdapter(provider);
 
     const rawBody =
@@ -948,12 +959,26 @@ export function mountPaymentAndWaRoutes(app: express.Express, deps: PaymentRoute
       string,
       unknown
     >;
+    const requestTarget = req.originalUrl.split('?')[0];
+
+    if (provider === 'DOKU' && tenantId === 'master' && deps.onMasterDokuWebhook) {
+      const masterRes = await deps.onMasterDokuWebhook({
+        rawBody,
+        parsedBody,
+        headers: req.headers,
+        requestTarget,
+      });
+      if (masterRes.handled) {
+        return res.status(masterRes.statusCode).json(masterRes.body);
+      }
+    }
 
     const verification = adapter.verifyWebhook({
       rawBody,
       parsedBody,
       headers: req.headers,
       credentials: decrypted,
+      requestTarget,
     });
 
     if (!verification.isValid) {
@@ -1058,6 +1083,40 @@ export function mountPaymentAndWaRoutes(app: express.Express, deps: PaymentRoute
         transaction: settled.transaction,
         journalEntryId: settled.journalEntryId,
       });
+    }
+
+    if (txn.provider === 'DOKU' && txn.status === 'PENDING') {
+      const cfg = getOrCreatePaymentConfig(txn.tenantId);
+      const creds = resolveEffectiveGatewayCredentials(cfg, process.env, 'DOKU');
+      if (hasRequiredGatewayCredentials('DOKU', creds)) {
+        try {
+          const doku = getPaymentAdapter('DOKU') as DokuAdapter;
+          const statusCheck = await doku.checkOrderStatus({
+            orderNumber: txn.orderNumber || txn.id,
+            credentials: creds,
+          });
+          if (statusCheck.ok && statusCheck.status === 'PAID') {
+            const settled = await applyPaidPaymentSettlement(
+              txn,
+              statusCheck.raw ?? { source: 'DOKU_STATUS_POLLING' }
+            );
+            return res.status(200).json({
+              verified: true,
+              status: 'PAID',
+              idempotentReplay: settled.idempotentReplay,
+              transaction: settled.transaction,
+              journalEntryId: settled.journalEntryId,
+            });
+          }
+          if (statusCheck.ok && (statusCheck.status === 'EXPIRED' || statusCheck.status === 'FAILED')) {
+            txn.status = 'EXPIRED';
+            paymentTransactions = paymentTransactions.map((t) => (t.id === txn.id ? txn : t));
+            saveJsonFile(PAYMENT_TXNS_PATH, paymentTransactions);
+          }
+        } catch {
+          // Keep current PENDING status if DOKU API is temporarily unreachable
+        }
+      }
     }
 
     return res.status(200).json({
@@ -1235,7 +1294,7 @@ export function mountPaymentAndWaRoutes(app: express.Express, deps: PaymentRoute
 
   const assistRequestSchema = z.object({
     tenantId: z.string().min(1),
-    preferredProvider: z.enum(['MIDTRANS', 'MANUAL_ONLY']),
+    preferredProvider: z.enum(['DOKU', 'MANUAL_ONLY']),
     hasExistingAccount: z.boolean().default(false),
     settlementBankName: z.string().min(2).max(60),
     settlementAccountHolder: z.string().min(2).max(120),

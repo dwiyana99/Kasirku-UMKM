@@ -41,6 +41,14 @@ import {
   verifyAutoPaymentCallback,
   type AutoPaymentSession,
 } from './src/lib/pos/payment-verifier.ts';
+import { DokuAdapter } from './src/lib/payments/adapters/doku.ts';
+import {
+  buildSubscriptionDokuChargeInput,
+  hasDokuWebhookHeaders,
+  isDokuSubscriptionAmountValid,
+  resolvePlatformDokuCredentials,
+  verifySubscriptionDokuWebhook,
+} from './src/lib/payments/subscription-doku.ts';
 import {
   buildPostgresMigrationSql,
   buildProductionEnvSnippet,
@@ -58,6 +66,7 @@ import {
 import { mountLandingPageRoutes } from './src/server/landing-routes.ts';
 import { mountUploadRoutes } from './src/server/upload-routes.ts';
 import { mountMasterAccountsRoutes } from './src/server/master-accounts-routes.ts';
+import { mountBarcodeLookupRoutes } from './src/server/barcode-lookup-routes.ts';
 import { mountPasskeyRoutes } from './src/server/passkey-routes.ts';
 import { createSubdomainRewriteMiddleware } from './src/middleware.ts';
 import {
@@ -401,6 +410,8 @@ const MODULE_PRICES: Record<string, string> = {
   MULTI_BRANCH: '39000',
 };
 
+const SUBSCRIPTION_INVOICES_PATH = path.join(DATA_ROOT, '_subscription_invoices.json');
+
 interface StoredSubscriptionInvoice {
   id: string;
   invoiceNumber: string;
@@ -415,6 +426,12 @@ interface StoredSubscriptionInvoice {
   grandTotal: string;
   paymentMethod: PaymentMethod;
   paymentStatus: 'PENDING_PAYMENT' | 'VERIFIED_PAID';
+  gatewayProvider?: 'DOKU' | 'SIMULATOR';
+  dokuEnvironment?: 'SANDBOX' | 'PRODUCTION';
+  dokuCheckoutUrl?: string | null;
+  qrString?: string | null;
+  tenantId?: string | null;
+  planAppliedAt?: string | null;
   gatewayRefId: string;
   paidAt: string | null;
   createdAt: string;
@@ -422,6 +439,37 @@ interface StoredSubscriptionInvoice {
 
 const subscriptionInvoices = new Map<string, StoredSubscriptionInvoice>();
 const verifiedSubscriptionRefs = new Map<string, StoredSubscriptionInvoice>();
+
+const loadedSubscriptionInvoices = loadJsonFile<StoredSubscriptionInvoice[]>(
+  SUBSCRIPTION_INVOICES_PATH,
+  []
+);
+for (const inv of loadedSubscriptionInvoices) {
+  if (inv && inv.id) {
+    subscriptionInvoices.set(inv.id, inv);
+    if (inv.paymentStatus === 'VERIFIED_PAID' && inv.gatewayRefId) {
+      verifiedSubscriptionRefs.set(inv.gatewayRefId, inv);
+    }
+  }
+}
+
+function persistSubscriptionInvoices(): void {
+  const list = Array.from(subscriptionInvoices.values()).slice(-500);
+  saveJsonFile(SUBSCRIPTION_INVOICES_PATH, list);
+}
+
+function findSubscriptionInvoice(idOrNumber?: string | null): StoredSubscriptionInvoice | undefined {
+  const needle = (idOrNumber || '').trim();
+  if (!needle) return undefined;
+  const direct = subscriptionInvoices.get(needle);
+  if (direct) return direct;
+  for (const inv of subscriptionInvoices.values()) {
+    if (inv.invoiceNumber === needle || inv.gatewayRefId === needle) {
+      return inv;
+    }
+  }
+  return undefined;
+}
 
 const passwordRecoveryManager = new PasswordRecoveryManager();
 
@@ -449,6 +497,9 @@ const recoverAccountSchema = z.object({
 
 const subscriptionCheckoutSchema = z.object({
   customerEmail: z.string().email().optional().default('calon.user@umkm.id'),
+  customerName: z.string().trim().max(120).optional(),
+  customerPhone: z.string().trim().max(30).optional(),
+  tenantId: z.string().trim().max(120).optional(),
   billingCycle: z.enum(['MONTHLY', 'ANNUAL']).default('MONTHLY'),
   planCode: z.enum(['LITE', 'BASIC', 'PRO', 'EXPERT']).default('BASIC'),
   selectedAddOns: z.array(z.enum(ALL_ADDONS_ENUM)).optional().default([]),
@@ -1549,6 +1600,7 @@ export async function createExpressApp(
     const body = req.body as {
       customer?: ManagedCustomerAccount;
       workspace?: TenantWorkspaceData;
+      invoiceId?: string;
     };
     if (!body?.customer?.id || !body?.customer?.email || !body?.workspace?.tenant?.id) {
       return res.status(400).json({ error: 'Data pendaftaran akun dan usaha tidak lengkap.' });
@@ -1567,6 +1619,16 @@ export async function createExpressApp(
       body.workspace.tenant.accountScope === 'SIMULATION'
         ? 'SIMULATION'
         : 'REAL';
+
+    if (targetScope === 'REAL') {
+      const serverInvoice = findSubscriptionInvoice(body.invoiceId || body.customer.lastInvoiceNumber);
+      if (serverInvoice && serverInvoice.paymentStatus !== 'VERIFIED_PAID') {
+        return res.status(402).json({
+          error:
+            'Pembayaran QRIS Dinamis DOKU pada invoice paket ini belum terverifikasi lunas.',
+        });
+      }
+    }
 
     let resolvedUsername =
       normalizeUsername(body.customer.username) || suggestUsernameFromEmail(emailNorm);
@@ -1941,13 +2003,216 @@ export async function createExpressApp(
     });
   });
 
-  // 0b. SaaS Subscription Checkout (Hybrid Plan BASIC/PRO/EXPERT + Modular Add-Ons + PMK 131/2024 PPN 11/12)
-  app.post('/api/subscriptions/checkout', (req, res) => {
+  async function syncPlatformEnvVaultBestEffort(reason: string): Promise<void> {
+    if (!envSecretsHandle) return;
+    try {
+      await Promise.race([
+        envSecretsHandle.ensureSynced(reason),
+        new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+      ]);
+    } catch {
+      // non-fatal
+    }
+  }
+
+  async function applyPaidPlanUpgradeToTenant(
+    invoice: StoredSubscriptionInvoice
+  ): Promise<{ applied: boolean; workspace?: TenantWorkspaceData }> {
+    if (!invoice.tenantId || invoice.planAppliedAt) {
+      return { applied: false };
+    }
+    const rec = tenantDb.findWorkspaceByTenantId(invoice.tenantId);
+    if (!rec) {
+      return { applied: false };
+    }
+    const nextLegacy = deriveLegacyModulesFromHybrid(invoice.planCode, invoice.selectedAddOns);
+    const updatedWs = enforceWorkspacePlanEntitlements({
+      ...rec.workspace,
+      tenant: {
+        ...rec.workspace.tenant,
+        subscriptionPlan: invoice.planCode,
+        activeAddOns: invoice.selectedAddOns,
+        activeModules: nextLegacy,
+        billingCycle: invoice.billingCycle,
+      },
+    });
+    const savedWs = tenantDb.saveWorkspace(rec.scope, rec.ownerAccountId, updatedWs);
+    const owner = tenantDb.findCustomerById(rec.ownerAccountId);
+    if (owner) {
+      const mrrDec =
+        invoice.billingCycle === 'ANNUAL'
+          ? new Decimal(invoice.subtotalAmount).div(12).toDecimalPlaces(0, Decimal.ROUND_HALF_UP)
+          : new Decimal(invoice.subtotalAmount);
+      const updatedCustomer: ManagedCustomerAccount = {
+        ...owner,
+        subscriptionPlan: invoice.planCode,
+        activeAddOns: invoice.selectedAddOns,
+        activeModules: nextLegacy,
+        billingCycle: invoice.billingCycle,
+        lastInvoiceNumber: invoice.invoiceNumber,
+        lastPaidAt: invoice.paidAt || new Date().toISOString(),
+        monthlyRecurringRevenue:
+          rec.scope === 'DEMO' || rec.scope === 'SIMULATION' ? '0.0000' : mrrDec.toFixed(4),
+      };
+      tenantDb.upsertCustomer(updatedCustomer);
+      await syncCustomerUpdateToPostgres(updatedCustomer).catch(() => {});
+    }
+    await syncTenantWorkspaceOnlyToPostgres(savedWs).catch(() => {});
+    invoice.planAppliedAt = new Date().toISOString();
+    subscriptionInvoices.set(invoice.id, invoice);
+    persistSubscriptionInvoices();
+    return { applied: true, workspace: savedWs };
+  }
+
+  async function settleSubscriptionInvoice(
+    invoice: StoredSubscriptionInvoice,
+    gatewayRefId?: string | null
+  ): Promise<{ idempotentReplay: boolean; invoice: StoredSubscriptionInvoice }> {
+    const refKey = (gatewayRefId || invoice.gatewayRefId || invoice.id).trim();
+    const existingRef = verifiedSubscriptionRefs.get(refKey);
+    if (invoice.paymentStatus === 'VERIFIED_PAID' || existingRef) {
+      if (invoice.tenantId && !invoice.planAppliedAt && invoice.paymentStatus === 'VERIFIED_PAID') {
+        await applyPaidPlanUpgradeToTenant(invoice);
+      }
+      return { idempotentReplay: true, invoice: existingRef ?? invoice };
+    }
+
+    invoice.paymentStatus = 'VERIFIED_PAID';
+    invoice.paidAt = new Date().toISOString();
+    if (refKey) {
+      invoice.gatewayRefId = refKey;
+    }
+    subscriptionInvoices.set(invoice.id, invoice);
+    if (refKey) {
+      verifiedSubscriptionRefs.set(refKey, invoice);
+    }
+    persistSubscriptionInvoices();
+
+    if (invoice.tenantId) {
+      await applyPaidPlanUpgradeToTenant(invoice);
+    }
+    return { idempotentReplay: false, invoice };
+  }
+
+  async function processMasterSubscriptionDokuWebhook(args: {
+    rawBody: string;
+    parsedBody: Record<string, unknown>;
+    headers: Record<string, string | string[] | undefined>;
+    requestTarget: string;
+  }): Promise<{ handled: boolean; statusCode: number; body: Record<string, unknown> }> {
+    await syncPlatformEnvVaultBestEffort('subscription-doku-webhook');
+
+    const orderObj =
+      args.parsedBody.order && typeof args.parsedBody.order === 'object'
+        ? (args.parsedBody.order as Record<string, unknown>)
+        : {};
+    const orderNumber = String(
+      orderObj.invoice_number || args.parsedBody.invoice_number || args.parsedBody.order_id || ''
+    ).trim();
+
+    const invoice = findSubscriptionInvoice(orderNumber);
+    // For /api/webhooks/payment/doku/master, only intercept if invoice belongs to subscription checkout
+    if (!invoice && !orderNumber.startsWith('SUB-') && args.requestTarget.includes('/payment/doku/master')) {
+      return { handled: false, statusCode: 404, body: {} };
+    }
+
+    const verification = verifySubscriptionDokuWebhook({
+      rawBody: args.rawBody,
+      parsedBody: args.parsedBody,
+      headers: args.headers,
+      requestTarget: args.requestTarget,
+    });
+
+    if (!verification.isValid) {
+      return {
+        handled: true,
+        statusCode: 401,
+        body: {
+          verified: false,
+          error: verification.reason || 'Verifikasi tanda tangan HMAC-SHA256 DOKU gagal.',
+        },
+      };
+    }
+
+    const matchedInvoice =
+      invoice ||
+      findSubscriptionInvoice(verification.orderNumber) ||
+      findSubscriptionInvoice(verification.gatewayRefId);
+
+    if (!matchedInvoice) {
+      return {
+        handled: true,
+        statusCode: 404,
+        body: { error: 'Invoice langganan tidak ditemukan.' },
+      };
+    }
+
+    if (!isDokuSubscriptionAmountValid(matchedInvoice.grandTotal, verification.grossAmount)) {
+      return {
+        handled: true,
+        statusCode: 422,
+        body: { error: 'Nominal pembayaran DOKU tidak sesuai dengan total tagihan paket.' },
+      };
+    }
+
+    if (verification.isPaid) {
+      const settled = await settleSubscriptionInvoice(matchedInvoice, verification.gatewayRefId);
+      return {
+        handled: true,
+        statusCode: 200,
+        body: {
+          verified: true,
+          gatewayProvider: 'DOKU',
+          idempotentReplay: settled.idempotentReplay,
+          invoice: settled.invoice,
+        },
+      };
+    }
+
+    return {
+      handled: true,
+      statusCode: 200,
+      body: {
+        verified: false,
+        status: matchedInvoice.paymentStatus,
+        invoice: matchedInvoice,
+      },
+    };
+  }
+
+  // 0b-0. Safe non-secret status of Platform SaaS Subscription Gateway (DOKU vs Simulator)
+  app.get('/api/subscriptions/gateway-status', async (_req, res) => {
+    await syncPlatformEnvVaultBestEffort('subscription-gateway-status');
+    const platformDoku = resolvePlatformDokuCredentials(process.env);
+    return res.status(200).json({
+      gatewayMode: platformDoku.configured ? 'DOKU' : 'SIMULATOR',
+      dokuEnvironment: platformDoku.credentials.environment,
+      paymentMethod: 'QRIS_DYNAMIC',
+      notificationUrlPath: '/api/webhooks/payment/doku/master',
+      subscriptionWebhookPath: '/api/webhooks/subscription',
+    });
+  });
+
+  // 0b. SaaS Subscription Checkout (Hybrid Plan LITE/BASIC/PRO/EXPERT + Modular Add-Ons + DOKU QRIS Dinamis + PMK 131/2024 PPN 11/12)
+  app.post('/api/subscriptions/checkout', async (req, res) => {
+    await syncPlatformEnvVaultBestEffort('subscription-checkout');
     const parsed = subscriptionCheckoutSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ error: 'Pilihan paket langganan tidak valid.', details: parsed.error.flatten() });
     }
-    const { planCode, selectedAddOns, billingCycle, extraBranchQty, extraStaffQty, paymentMethod } = parsed.data;
+    const {
+      planCode,
+      selectedAddOns,
+      billingCycle,
+      extraBranchQty,
+      extraStaffQty,
+      customerName,
+      customerPhone,
+      tenantId,
+    } = parsed.data;
+    // SaaS non-cash checkout is standardized strictly on QRIS Dinamis
+    const paymentMethod: PaymentMethod = 'QRIS_DYNAMIC';
+
     const pricing = calculateHybridPricing({
       planCode,
       selectedAddOns,
@@ -1968,6 +2233,79 @@ export async function createExpressApp(
     const now = new Date().toISOString();
     const id = `subinv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const invoiceNumber = `SUB-${now.slice(0, 10).replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`;
+
+    const originBase =
+      extractRequestOrigin(req) || `http://${req.headers.host || `localhost:${PORT}`}`;
+    const platformDoku = resolvePlatformDokuCredentials(process.env);
+
+    if (platformDoku.configured) {
+      try {
+        const dokuAdapter = new DokuAdapter();
+        const callbackUrl = `${originBase}/api/webhooks/payment/doku/master`;
+        const returnUrl = tenantId ? `${originBase}/billing` : `${originBase}/onboarding`;
+        const dokuCharge = await dokuAdapter.createCharge(
+          buildSubscriptionDokuChargeInput({
+            invoiceNumber,
+            grandTotal: grandTotal.toFixed(4),
+            customerEmail: parsed.data.customerEmail,
+            customerName,
+            customerPhone,
+            callbackUrl,
+            returnUrl,
+            credentials: platformDoku.credentials,
+          })
+        );
+
+        const qrPayload = dokuCharge.qrString || dokuCharge.deeplinkUrl || invoiceNumber;
+        const invoice: StoredSubscriptionInvoice = {
+          id,
+          invoiceNumber,
+          customerEmail: parsed.data.customerEmail,
+          billingCycle,
+          planCode,
+          selectedAddOns,
+          selectedModules: uniqueMods,
+          subtotalAmount: subtotal.toFixed(4),
+          dppNilaiLain: dppNilaiLain.toFixed(4),
+          ppnAmount: ppnAmount.toFixed(4),
+          grandTotal: grandTotal.toFixed(4),
+          paymentMethod,
+          paymentStatus: 'PENDING_PAYMENT',
+          gatewayProvider: 'DOKU',
+          dokuEnvironment: platformDoku.credentials.environment,
+          dokuCheckoutUrl: dokuCharge.deeplinkUrl,
+          qrString: qrPayload,
+          tenantId: tenantId || null,
+          planAppliedAt: null,
+          gatewayRefId: dokuCharge.gatewayRefId,
+          paidAt: null,
+          createdAt: now,
+        };
+
+        subscriptionInvoices.set(id, invoice);
+        persistSubscriptionInvoices();
+
+        return res.status(201).json({
+          invoice,
+          gatewayMode: 'DOKU',
+          dokuEnvironment: platformDoku.credentials.environment,
+          dokuCheckoutUrl: dokuCharge.deeplinkUrl,
+          qrisString: qrPayload,
+          virtualAccountNumber: null,
+          webhookUrl: callbackUrl,
+          subscriptionWebhookUrl: `${originBase}/api/webhooks/subscription`,
+          instructions: dokuCharge.instructions,
+        });
+      } catch (err) {
+        return res.status(502).json({
+          error:
+            err instanceof Error
+              ? err.message
+              : 'DOKU gagal membuat tagihan QRIS Dinamis langganan.',
+        });
+      }
+    }
+
     const paymentChallenge = createAutoPaymentChallenge({
       paymentMethod,
       amount: grandTotal.toFixed(4),
@@ -1989,12 +2327,19 @@ export async function createExpressApp(
       grandTotal: grandTotal.toFixed(4),
       paymentMethod,
       paymentStatus: 'PENDING_PAYMENT',
+      gatewayProvider: 'SIMULATOR',
+      dokuEnvironment: platformDoku.credentials.environment,
+      dokuCheckoutUrl: null,
+      qrString: paymentChallenge.paymentCode,
+      tenantId: tenantId || null,
+      planAppliedAt: null,
       gatewayRefId,
       paidAt: null,
       createdAt: now,
     };
 
     subscriptionInvoices.set(id, invoice);
+    persistSubscriptionInvoices();
 
     const webhookBody = {
       invoiceId: id,
@@ -2006,11 +2351,111 @@ export async function createExpressApp(
 
     return res.status(201).json({
       invoice,
+      gatewayMode: 'SIMULATOR',
+      dokuEnvironment: platformDoku.credentials.environment,
+      dokuCheckoutUrl: null,
       qrisString: paymentChallenge.paymentCode,
       virtualAccountNumber: paymentChallenge.paymentCode,
       paymentChallenge,
       simulationWebhookBody: webhookBody,
       simulationSignature,
+      webhookUrl: `${originBase}/api/webhooks/payment/doku/master`,
+      subscriptionWebhookUrl: `${originBase}/api/webhooks/subscription`,
+    });
+  });
+
+  // 0b-2. Poll Real DOKU Order Status for Subscription Invoice
+  app.post('/api/subscriptions/:invoiceId/check-status', async (req, res) => {
+    await syncPlatformEnvVaultBestEffort('subscription-check-status');
+    const invoice = findSubscriptionInvoice(String(req.params.invoiceId || ''));
+    if (!invoice) {
+      return res.status(404).json({ error: 'Invoice langganan tidak ditemukan.' });
+    }
+    if (invoice.paymentStatus === 'VERIFIED_PAID') {
+      return res.status(200).json({
+        verified: true,
+        status: 'VERIFIED_PAID',
+        gatewayProvider: invoice.gatewayProvider ?? 'SIMULATOR',
+        invoice,
+      });
+    }
+
+    if (invoice.gatewayProvider === 'DOKU') {
+      const platformDoku = resolvePlatformDokuCredentials(process.env);
+      if (platformDoku.configured) {
+        try {
+          const doku = new DokuAdapter();
+          const statusCheck = await doku.checkOrderStatus({
+            orderNumber: invoice.invoiceNumber,
+            credentials: platformDoku.credentials,
+          });
+          if (statusCheck.ok && statusCheck.status === 'PAID') {
+            const rawTxn =
+              statusCheck.raw?.transaction && typeof statusCheck.raw.transaction === 'object'
+                ? (statusCheck.raw.transaction as Record<string, unknown>)
+                : {};
+            const settled = await settleSubscriptionInvoice(
+              invoice,
+              String(rawTxn.original_request_id || invoice.gatewayRefId || invoice.invoiceNumber)
+            );
+            return res.status(200).json({
+              verified: true,
+              status: 'VERIFIED_PAID',
+              gatewayProvider: 'DOKU',
+              idempotentReplay: settled.idempotentReplay,
+              invoice: settled.invoice,
+            });
+          }
+          return res.status(200).json({
+            verified: false,
+            status: invoice.paymentStatus,
+            dokuStatus: statusCheck.status,
+            gatewayProvider: 'DOKU',
+            invoice,
+          });
+        } catch {
+          // Non-fatal: keep PENDING_PAYMENT if DOKU status API is momentarily unreachable
+        }
+      }
+    }
+
+    return res.status(200).json({
+      verified: false,
+      status: invoice.paymentStatus,
+      gatewayProvider: invoice.gatewayProvider ?? 'SIMULATOR',
+      invoice,
+    });
+  });
+
+  // 0b-3. Apply Paid Plan Upgrade onto an Existing REAL Tenant Workspace
+  app.post('/api/subscriptions/:invoiceId/activate-plan', async (req, res) => {
+    const session = extractSessionFromRequest(req);
+    if (!session) {
+      return res.status(401).json({ error: 'Silakan login terlebih dahulu.' });
+    }
+    const invoice = findSubscriptionInvoice(String(req.params.invoiceId || ''));
+    if (!invoice) {
+      return res.status(404).json({ error: 'Invoice langganan tidak ditemukan.' });
+    }
+    if (invoice.paymentStatus !== 'VERIFIED_PAID') {
+      return res.status(402).json({
+        error: 'Pembayaran paket belum terverifikasi lunas oleh DOKU.',
+      });
+    }
+    const targetTenantId = String(req.body?.tenantId || invoice.tenantId || '').trim();
+    if (!targetTenantId) {
+      return res.status(400).json({ error: 'Tenant tujuan tidak ditemukan.' });
+    }
+    const rec = tenantDb.findWorkspaceByTenantId(targetTenantId);
+    if (!rec || !assertTenantAccess(session, targetTenantId, rec.scope)) {
+      return res.status(403).json({ error: 'Akses tenant ditolak.' });
+    }
+    invoice.tenantId = targetTenantId;
+    const result = await applyPaidPlanUpgradeToTenant(invoice);
+    return res.status(200).json({
+      activated: true,
+      invoice,
+      workspace: result.workspace ?? rec.workspace,
     });
   });
 
@@ -2063,38 +2508,56 @@ export async function createExpressApp(
     });
   });
 
-  // 0c. SaaS Subscription Payment Verification Webhook (HMAC-SHA256 + Idempotency)
-  app.post('/api/webhooks/subscription', (req, res) => {
+  // 0c. SaaS Subscription Payment Verification Webhook (DOKU Signed HTTP Notification + Simulator HMAC-SHA256 Fallback)
+  app.post('/api/webhooks/subscription', async (req, res) => {
+    if (hasDokuWebhookHeaders(req.headers)) {
+      const rawBody =
+        (req as express.Request & { rawBody?: string }).rawBody ?? JSON.stringify(req.body ?? {});
+      const parsedBody = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+        string,
+        unknown
+      >;
+      const result = await processMasterSubscriptionDokuWebhook({
+        rawBody,
+        parsedBody,
+        headers: req.headers,
+        requestTarget: req.originalUrl.split('?')[0],
+      });
+      return res.status(result.statusCode).json(result.body);
+    }
+
     const parsed = subscriptionWebhookSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ error: 'Payload verifikasi pembayaran tidak valid.' });
     }
-    const receivedSig = String(req.headers['x-qris-signature'] || '');
+    const receivedSig = String(req.headers['x-qris-signature'] || '').trim();
     const expectedSig = computeHmacSignature(JSON.stringify(parsed.data));
-    if (!receivedSig || receivedSig !== expectedSig) {
+    const sigMatch =
+      receivedSig.length === expectedSig.length &&
+      receivedSig.length > 0 &&
+      crypto.timingSafeEqual(Buffer.from(receivedSig, 'utf8'), Buffer.from(expectedSig, 'utf8'));
+    if (!sigMatch) {
       return res.status(401).json({ error: 'Verifikasi tanda tangan HMAC-SHA256 gagal.' });
     }
 
     const { invoiceId, gatewayRefId } = parsed.data;
-    const already = verifiedSubscriptionRefs.get(gatewayRefId);
-    if (already) {
-      return res.status(200).json({ verified: true, idempotentReplay: true, invoice: already });
-    }
-
     const invoice = subscriptionInvoices.get(invoiceId);
     if (!invoice) {
       return res.status(404).json({ error: 'Invoice langganan tidak ditemukan.' });
     }
+    if (invoice.gatewayProvider === 'DOKU') {
+      return res.status(403).json({
+        error:
+          'Invoice DOKU live hanya dapat diverifikasi melalui HTTP Notification DOKU resmi atau Cek Status DOKU.',
+      });
+    }
 
-    invoice.paymentStatus = 'VERIFIED_PAID';
-    invoice.paidAt = new Date().toISOString();
-    subscriptionInvoices.set(invoiceId, invoice);
-    verifiedSubscriptionRefs.set(gatewayRefId, invoice);
-
+    const settled = await settleSubscriptionInvoice(invoice, gatewayRefId);
     return res.status(200).json({
       verified: true,
-      idempotentReplay: false,
-      invoice,
+      gatewayProvider: 'SIMULATOR',
+      idempotentReplay: settled.idempotentReplay,
+      invoice: settled.invoice,
     });
   });
 
@@ -3615,7 +4078,12 @@ export async function createExpressApp(
         hasDatabaseUrl: authStatus.databaseConfigured,
         hasBetterAuthSecret: authStatus.betterAuthSecretConfigured,
         hasNeonObjectStorage,
-        hasMidtrans: Boolean(process.env.MIDTRANS_SERVER_KEY && !process.env.MIDTRANS_SERVER_KEY.includes('<ISI_')),
+        hasDoku: Boolean(
+          process.env.DOKU_CLIENT_ID &&
+            process.env.DOKU_SECRET_KEY &&
+            !process.env.DOKU_CLIENT_ID.includes('<ISI_') &&
+            !process.env.DOKU_SECRET_KEY.includes('<ISI_')
+        ),
         hasFonnteToken: Boolean(process.env.FONNTE_TOKEN && process.env.FONNTE_TOKEN !== 'YOUR_FONNTE_DEVICE_TOKEN'),
       },
     });
@@ -3805,8 +4273,11 @@ export async function createExpressApp(
     const hasDatabaseUrl = authStatus.databaseConfigured;
     const hasBetterAuthSecret = authStatus.betterAuthSecretConfigured;
     const hasNeonObjectStorage = isS3StorageConfigured();
-    const hasMidtrans = Boolean(
-      process.env.MIDTRANS_SERVER_KEY && !process.env.MIDTRANS_SERVER_KEY.includes('<ISI_')
+    const hasDoku = Boolean(
+      process.env.DOKU_CLIENT_ID &&
+        process.env.DOKU_SECRET_KEY &&
+        !process.env.DOKU_CLIENT_ID.includes('<ISI_') &&
+        !process.env.DOKU_SECRET_KEY.includes('<ISI_')
     );
     const hasFonnteToken = Boolean(
       process.env.FONNTE_TOKEN && process.env.FONNTE_TOKEN !== 'YOUR_FONNTE_DEVICE_TOKEN'
@@ -3850,7 +4321,7 @@ export async function createExpressApp(
         hasDatabaseUrl,
         hasBetterAuthSecret,
         hasNeonObjectStorage,
-        hasMidtrans,
+        hasDoku,
         hasFonnteToken,
       },
       envSnippet: buildProductionEnvSnippet(infraMigrationConfig),
@@ -3865,6 +4336,7 @@ export async function createExpressApp(
     loadJsonFile,
     saveJsonFile,
     liveTickets,
+    onMasterDokuWebhook: processMasterSubscriptionDokuWebhook,
   });
 
   // Mount Master Admin Encrypted Environment API & Secret Key Vault (Auto-Sync to process.env)
@@ -3891,6 +4363,9 @@ export async function createExpressApp(
   mountUploadRoutes(app, {
     extractSessionFromRequest,
   });
+
+  // Mount Deterministic Factory Barcode Metadata Proxy (`GET /api/barcode/lookup/:barcode`)
+  mountBarcodeLookupRoutes(app);
 
   // Mount Add-On Landing Page Usaha (+Rp25k/bln) APIs & Subdomain-Ready Middleware
   mountLandingPageRoutes(app, {

@@ -367,7 +367,7 @@ describe('Vercel Serverless Runtime Compatibility', () => {
 });
 
 describe('Environment Mapping, Gateway Env Fallback & Neon Workspace Snapshot Sync', () => {
-  it('synchronizes STANDARD_ENV_CATALOG and buildProductionEnvSnippet to the 16 Vercel + Neon + Midtrans + Fonnte + Google keys', async () => {
+  it('synchronizes STANDARD_ENV_CATALOG and buildProductionEnvSnippet to the 17 Vercel + Neon + DOKU + Fonnte + Google keys', async () => {
     const { STANDARD_ENV_CATALOG } = await import('../server/env-secrets-routes.ts');
     const { buildProductionEnvSnippet, DEFAULT_INFRA_MIGRATION_CONFIG } = await import(
       './infra/pg-migration-builder.ts'
@@ -386,8 +386,9 @@ describe('Environment Mapping, Gateway Env Fallback & Neon Workspace Snapshot Sy
       'BETTER_AUTH_URL',
       'MASTER_ADMIN_EMAIL',
       'MASTER_ADMIN_PASSWORD',
-      'MIDTRANS_SERVER_KEY',
-      'MIDTRANS_CLIENT_KEY',
+      'DOKU_CLIENT_ID',
+      'DOKU_SECRET_KEY',
+      'DOKU_ENVIRONMENT',
       'FONNTE_TOKEN',
       'GOOGLE_CLIENT_ID',
       'GOOGLE_CLIENT_SECRET',
@@ -402,6 +403,8 @@ describe('Environment Mapping, Gateway Env Fallback & Neon Workspace Snapshot Sy
       'SUPABASE_SERVICE_ROLE_KEY',
       'R2_ACCOUNT_ID',
       'R2_ACCESS_KEY_ID',
+      'MIDTRANS_SERVER_KEY',
+      'MIDTRANS_CLIENT_KEY',
       'DUITKU_MERCHANT_CODE',
       'DUITKU_API_KEY',
       'TRIPAY_MERCHANT_CODE',
@@ -430,14 +433,16 @@ describe('Environment Mapping, Gateway Env Fallback & Neon Workspace Snapshot Sy
       'AWS_ACCESS_KEY_ID=',
       'AWS_SECRET_ACCESS_KEY=',
       'S3_BUCKET=',
-      'MIDTRANS_SERVER_KEY=',
-      'MIDTRANS_CLIENT_KEY=',
+      'DOKU_CLIENT_ID=',
+      'DOKU_SECRET_KEY=',
+      'DOKU_ENVIRONMENT=',
       'FONNTE_TOKEN=',
       'GOOGLE_CLIENT_ID=',
       'GOOGLE_CLIENT_SECRET=',
     ]) {
       assert.ok(snippet.includes(token), `Missing ${token} in buildProductionEnvSnippet`);
     }
+    assert.equal(snippet.includes('MIDTRANS_'), false);
     assert.equal(snippet.includes('DUITKU_'), false);
     assert.equal(snippet.includes('TRIPAY_'), false);
     assert.equal(snippet.includes('SUPABASE_'), false);
@@ -445,14 +450,14 @@ describe('Environment Mapping, Gateway Env Fallback & Neon Workspace Snapshot Sy
     assert.equal(snippet.includes('GEMINI_'), false);
   });
 
-  it('resolves per-tenant encrypted payment credentials and falls back to platform env vars safely', async () => {
+  it('resolves per-tenant encrypted DOKU payment credentials and falls back to platform env vars safely', async () => {
     const { encryptSecret } = await import('./payments/crypto.ts');
     const { hasRequiredGatewayCredentials, resolveEffectiveGatewayCredentials } = await import(
       './payments/gateway-credentials.ts'
     );
 
-    const emptyCfg = {
-      provider: 'MIDTRANS' as const,
+    const emptyDokuCfg = {
+      provider: 'DOKU' as const,
       environment: 'SANDBOX' as const,
       merchantCode: null,
       encryptedServerKey: null,
@@ -460,36 +465,41 @@ describe('Environment Mapping, Gateway Env Fallback & Neon Workspace Snapshot Sy
       encryptedPrivateKey: null,
     };
 
-    const platformFallback = resolveEffectiveGatewayCredentials(emptyCfg, {
+    const dokuFallback = resolveEffectiveGatewayCredentials(emptyDokuCfg, {
+      DOKU_CLIENT_ID: 'BRN-0210-PROD',
+      DOKU_SECRET_KEY: 'SK-PROD-9999',
+      DOKU_ENVIRONMENT: 'PRODUCTION',
+    });
+    assert.equal(dokuFallback.merchantCode, 'BRN-0210-PROD');
+    assert.equal(dokuFallback.serverKey, 'SK-PROD-9999');
+    assert.equal(dokuFallback.environment, 'PRODUCTION');
+    assert.equal(hasRequiredGatewayCredentials('DOKU', dokuFallback), true);
+
+    const tenantDokuOverride = resolveEffectiveGatewayCredentials(
+      {
+        ...emptyDokuCfg,
+        merchantCode: 'BRN-TENANT-1',
+        encryptedServerKey: encryptSecret('SK-TENANT-SECRET'),
+      },
+      {
+        DOKU_CLIENT_ID: 'BRN-0210-PROD',
+        DOKU_SECRET_KEY: 'SK-PROD-9999',
+      },
+    );
+    assert.equal(tenantDokuOverride.merchantCode, 'BRN-TENANT-1');
+    assert.equal(tenantDokuOverride.serverKey, 'SK-TENANT-SECRET');
+
+    const emptyMidtransCfg = {
+      ...emptyDokuCfg,
+      provider: 'MIDTRANS' as const,
+    };
+    const midtransFallback = resolveEffectiveGatewayCredentials(emptyMidtransCfg, {
       MIDTRANS_SERVER_KEY: 'Mid-server-live123',
       MIDTRANS_CLIENT_KEY: 'Mid-client-live123',
     });
-    assert.equal(platformFallback.serverKey, 'Mid-server-live123');
-    assert.equal(platformFallback.clientKey, 'Mid-client-live123');
-    assert.equal(platformFallback.environment, 'PRODUCTION');
-    assert.equal(hasRequiredGatewayCredentials('MIDTRANS', platformFallback), true);
-
-    const tenantOverride = resolveEffectiveGatewayCredentials(
-      {
-        ...emptyCfg,
-        encryptedServerKey: encryptSecret('SB-Mid-server-tenant999'),
-      },
-      {
-        MIDTRANS_SERVER_KEY: 'Mid-server-live123',
-      },
-    );
-    assert.equal(tenantOverride.serverKey, 'SB-Mid-server-tenant999');
-
-    const tripayFallback = resolveEffectiveGatewayCredentials(
-      { ...emptyCfg, provider: 'TRIPAY' },
-      {
-        TRIPAY_MERCHANT_CODE: 'T9999',
-        TRIPAY_API_KEY: 'DEV-abc',
-        TRIPAY_PRIVATE_KEY: 'priv-xyz',
-      },
-    );
-    assert.equal(hasRequiredGatewayCredentials('TRIPAY', tripayFallback), true);
-    assert.equal(tripayFallback.merchantCode, 'T9999');
+    assert.equal(midtransFallback.serverKey, 'Mid-server-live123');
+    assert.equal(midtransFallback.environment, 'PRODUCTION');
+    assert.equal(hasRequiredGatewayCredentials('MIDTRANS', midtransFallback), true);
   });
 
   it('preserves and extracts full workspaceSnapshot inside Neon Tenant settings payload', async () => {

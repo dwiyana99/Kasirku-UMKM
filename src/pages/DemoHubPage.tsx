@@ -395,7 +395,7 @@ export function DemoHubPage() {
             <p className="text-sm text-slate-600 leading-relaxed">
               Pilih dari 22 jenis usaha UMKM terlebih dahulu, lalu pilih paket (LITE / BASIC / PRO /
               EXPERT) dan fitur tambahan yang ingin dicoba. Hak akses dan menu di dalam demo seperti
-              kasir tunai saja, kirim WA gratis lewat wa.me, QRIS non-tunai, kontrak rental, hingga
+              kasir tunai saja, kirim WA gratis lewat wa.me, QRIS Dinamis (DOKU), kontrak rental, hingga
               multi-cabang akan tampil 100% sesuai pilihan Anda.
             </p>
           </div>

@@ -511,6 +511,10 @@ export function CatalogInventoryPage({
           setEditingProduct(null);
           setPreselectedTemplate(null);
         }}
+        onSwitchToEditProduct={(existing) => {
+          setPreselectedTemplate(null);
+          setEditingProduct(existing);
+        }}
         onNotify={flashNotice}
         onError={flashError}
         onGoToBomTab={

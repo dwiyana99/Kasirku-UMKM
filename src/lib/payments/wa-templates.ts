@@ -16,20 +16,20 @@ export const WA_TEMPLATE_VARIABLES: WaTemplateVariableInfo[] = [
   { token: '{{nama_pemilik}}', key: 'nama_pemilik', label: 'Nama Pemilik', sampleValue: 'Bapak Budi Santoso' },
   { token: '{{nama_umkm}}', key: 'nama_umkm', label: 'Nama UMKM', sampleValue: 'Warung Barokah Jaya' },
   { token: '{{jenis_umkm}}', key: 'jenis_umkm', label: 'Jenis UMKM', sampleValue: 'Warung Sembako' },
-  { token: '{{provider}}', key: 'provider', label: 'Provider PG', sampleValue: 'Midtrans' },
+  { token: '{{provider}}', key: 'provider', label: 'Provider PG', sampleValue: 'DOKU' },
   { token: '{{nama_bank}}', key: 'nama_bank', label: 'Nama Bank Cair', sampleValue: 'Bank BCA' },
   { token: '{{nama_rekening}}', key: 'nama_rekening', label: 'Pemilik Rekening', sampleValue: 'Budi Santoso' },
   {
     token: '{{link_daftar_provider}}',
     key: 'link_daftar_provider',
     label: 'Link Daftar Provider',
-    sampleValue: 'https://dashboard.midtrans.com/register',
+    sampleValue: 'https://dashboard.doku.com/bo/register',
   },
   {
     token: '{{webhook_url}}',
     key: 'webhook_url',
     label: 'URL Webhook',
-    sampleValue: 'https://app.kasirakun.id/api/webhooks/payment/midtrans/tnt-warung-01',
+    sampleValue: 'https://app.kasirakun.id/api/webhooks/payment/doku/tnt-warung-01',
   },
   {
     token: '{{link_demo}}',
@@ -52,7 +52,7 @@ export const DEFAULT_WA_MESSAGE_TEMPLATES: WaMessageTemplate[] = [
     updatedByAdminId: 'system-seed',
     updatedAt: '2026-01-01T00:00:00.000Z',
     bodyTemplate: `Halo {{nama_pemilik}}, pemilik *{{nama_umkm}}* ({{jenis_umkm}}).
-Saya Tim Support *KasirAkun UMKM* yang siap membantu mengaktifkan pembayaran QRIS Dinamis, E-Wallet & Virtual Account menggunakan *{{provider}}* agar pencairan masuk langsung ke rekening *{{nama_bank}} a.n. {{nama_rekening}}*.
+Saya Tim Support *KasirAkun UMKM* yang siap membantu mengaktifkan pembayaran non-tunai *QRIS Dinamis* menggunakan *{{provider}}* agar pencairan masuk langsung ke rekening *{{nama_bank}} a.n. {{nama_rekening}}*.
 
 Sebagai langkah pertama, mohon konfirmasi:
 1. Apakah {{nama_pemilik}} sudah punya akun {{provider}} atau ingin kami pandu daftar dari awal?
@@ -69,17 +69,17 @@ Mohon JANGAN PERNAH mengirimkan foto KTP, PIN ATM, Password m-Banking, Password 
     isActive: true,
     updatedByAdminId: 'system-seed',
     updatedAt: '2026-01-01T00:00:00.000Z',
-    bodyTemplate: `Halo {{nama_pemilik}} (*{{nama_umkm}}*), berikut panduan singkat aktivasi *{{provider}}*:
+    bodyTemplate: `Halo {{nama_pemilik}} (*{{nama_umkm}}*), berikut panduan singkat aktivasi QRIS Dinamis *{{provider}}*:
 
 1️⃣ Daftar akun merchant langsung di website resmi:
 {{link_daftar_provider}}
 (Gunakan data pemilik usaha & rekening pencairan {{nama_bank}} a.n. {{nama_rekening}}).
 
-2️⃣ Setelah akun {{provider}} diverifikasi aktif, buka menu *Settings → Access Keys / API Keys*.
-3️⃣ Pasang URL Webhook otomatis KasirAkun berikut di dashboard {{provider}}:
+2️⃣ Setelah akun {{provider}} diverifikasi aktif, buka menu *Integration / Credentials*.
+3️⃣ Pasang URL Webhook (HTTP Notification) KasirAkun berikut di dashboard {{provider}}:
 {{webhook_url}}
 
-4️⃣ Jika ingin kami bantu pasang API Key ke aplikasi KasirAkun, cukup salin *Merchant Code / Server Key / Client Key* saja (boleh tempel sendiri di menu Pengaturan Pembayaran atau kirim di sini agar kami bantu konfigurasi).
+4️⃣ Jika ingin kami bantu pasang kredensial DOKU ke aplikasi KasirAkun, cukup salin *Client-Id & Secret Key* saja (boleh tempel sendiri di menu Pengaturan Pembayaran atau kirim di sini agar kami bantu konfigurasi).
 
 🔒 *Pengingat Keamanan:* Jangan pernah bagikan Password Login, PIN, atau Kode OTP Anda kepada siapa pun.`,
   },
@@ -92,10 +92,10 @@ Mohon JANGAN PERNAH mengirimkan foto KTP, PIN ATM, Password m-Banking, Password 
     updatedByAdminId: 'system-seed',
     updatedAt: '2026-01-01T00:00:00.000Z',
     bodyTemplate: `Kabar baik, {{nama_pemilik}}! 🎉
-Integrasi pembayaran non-tunai *{{provider}}* untuk *{{nama_umkm}}* kini SUDAH AKTIF dan terhubung otomatis ke KasirAkun UMKM.
+Integrasi pembayaran non-tunai *QRIS Dinamis ({{provider}})* untuk *{{nama_umkm}}* kini SUDAH AKTIF dan terhubung otomatis ke KasirAkun UMKM.
 
-✅ QRIS Dinamis, E-Wallet, & Virtual Account siap dipakai di layar Kasir & Layar Pelanggan.
-✅ Setiap pembayaran sukses otomatis terverifikasi lunas dan langsung masuk jurnal akuntansi (tanpa catat manual).
+✅ QRIS Dinamis siap dipakai di layar Kasir & Layar Pelanggan (bisa di-scan GoPay, OVO, DANA, ShopeePay, dan semua m-Banking).
+✅ Setiap pembayaran sukses otomatis tervalidasi lunas oleh webhook DOKU dan langsung masuk jurnal akuntansi (tanpa catat manual).
 ✅ Dana penjualan akan cair otomatis ke rekening *{{nama_bank}} a.n. {{nama_rekening}}* sesuai jadwal settlement {{provider}}.
 
 Silakan coba tes transaksi pertama di aplikasi. Jika butuh bantuan tambahan, tinggal balas pesan ini ya!`,
@@ -122,17 +122,21 @@ Silakan coba transaksi kasir, cek laporan keuangan otomatis, hingga QRIS Dinamis
 
 export function getProviderRegisterLink(provider: PaymentGatewayProvider): string {
   switch (provider) {
+    case 'DOKU':
+      return 'https://dashboard.doku.com/bo/register';
     case 'MIDTRANS':
       return 'https://dashboard.midtrans.com/register';
     case 'MANUAL_ONLY':
       return 'https://kasirakun.id/panduan-transfer-manual';
     default:
-      return 'https://dashboard.midtrans.com/register';
+      return 'https://dashboard.doku.com/bo/register';
   }
 }
 
 export function getProviderDisplayName(provider: PaymentGatewayProvider): string {
   switch (provider) {
+    case 'DOKU':
+      return 'DOKU (QRIS Dinamis)';
     case 'MIDTRANS':
       return 'Midtrans';
     case 'MANUAL_ONLY':

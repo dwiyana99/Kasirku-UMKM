@@ -49,7 +49,7 @@ import type {
 } from '../types/domain';
 
 interface ClientPaymentConfig extends TenantPaymentConfig {
-  webhookUrls?: Record<'MIDTRANS', string>;
+  webhookUrls?: Partial<Record<'DOKU' | 'MIDTRANS', string>>;
 }
 
 const PROVIDER_CARDS: Array<{
@@ -60,11 +60,11 @@ const PROVIDER_CARDS: Array<{
   bestFor: string;
 }> = [
   {
-    code: 'MIDTRANS',
-    title: 'Midtrans',
-    badge: 'Resmi & Populer',
-    desc: 'QRIS Dinamis, Direct GoPay App-to-App, ShopeePay, dan VA BCA/Mandiri/BRI/BNI/Permata.',
-    bestFor: 'Restoran, Kedai Makan, Retail, Kost & Jasa UMKM',
+    code: 'DOKU',
+    title: 'DOKU (QRIS Dinamis)',
+    badge: 'Resmi & Validasi Instan',
+    desc: 'Pembayaran non-tunai khusus QRIS Dinamis cepat via DOKU Jokul (bisa di-scan GoPay, OVO, DANA, ShopeePay & semua m-Banking) dengan validasi otomatis webhook.',
+    bestFor: 'Semua UMKM (Warung, Retail, Restoran, Klinik & Jasa)',
   },
   {
     code: 'MANUAL_ONLY',
@@ -85,23 +85,23 @@ const PROVIDER_CARDS: Array<{
 const TUTORIAL_STEPS = [
   {
     step: 1,
-    title: 'Daftar Akun Merchant Midtrans',
-    desc: 'Daftar di dashboard resmi Midtrans memakai KTP/NIB & rekening pencairan milik Anda. Dana penjualan langsung cair ke rekening Anda, bukan ke KasirAkun.',
+    title: 'Daftar Akun Merchant DOKU & KYB',
+    desc: 'Daftar di dashboard.doku.com memakai KTP/NIB & rekening pencairan toko Anda, lalu aktifkan metode pembayaran QRIS di DOKU Back Office.',
   },
   {
     step: 2,
-    title: 'Salin Server Key & Client Key',
-    desc: 'Setelah akun aktif, buka menu Settings → Access Keys di dashboard Midtrans, lalu salin Server Key dan Client Key.',
+    title: 'Salin Client-Id & Secret Key',
+    desc: 'Buka menu Integration → Credentials di DOKU Back Office, lalu salin Client-Id (BRN-...) dan Secret Key (SK-...) sesuai mode Sandbox/Production.',
   },
   {
     step: 3,
-    title: 'Tempel URL Webhook Otomatis',
-    desc: 'Salin URL Webhook di bawah ini lalu tempel ke menu Settings → Configuration → Payment Notification URL di dashboard Midtrans agar QRIS/VA otomatis lunas.',
+    title: 'Tempel URL Notification Webhook',
+    desc: 'Salin URL Webhook DOKU di bawah ini lalu tempel ke Settings → Notification URL di DOKU Back Office agar setiap scan QRIS langsung lunas otomatis.',
   },
   {
     step: 4,
     title: 'Klik Tes Koneksi & Mulai Jualan',
-    desc: 'Simpan kunci (otomatis terenkripsi AES-256-GCM), klik "Tes Koneksi", lalu buka Layar Pelanggan di tablet/HP kasir. QRIS Dinamis langsung siap dipakai!',
+    desc: 'Simpan kredensial (terenkripsi AES-256-GCM), klik "Tes Koneksi", lalu buka Layar Pelanggan di meja kasir. QRIS Dinamis langsung siap dipakai!',
   },
 ];
 
@@ -159,7 +159,7 @@ export const PaymentSettingsPage: React.FC = () => {
   // Assistance Request Modal state
   const [assistModalOpen, setAssistModalOpen] = useState(false);
   const [assistRequests, setAssistRequests] = useState<PaymentSetupAssistanceRequest[]>([]);
-  const [assistProvider, setAssistProvider] = useState<'MIDTRANS' | 'MANUAL_ONLY'>('MIDTRANS');
+  const [assistProvider, setAssistProvider] = useState<'DOKU' | 'MANUAL_ONLY'>('DOKU');
   const [assistHasAccount, setAssistHasAccount] = useState(false);
   const [assistBankName, setAssistBankName] = useState('BCA');
   const [assistAccountHolder, setAssistAccountHolder] = useState(session.fullName || '');
@@ -255,7 +255,11 @@ export const PaymentSettingsPage: React.FC = () => {
           qrisMdrPercent,
           vaFlatFee,
           ewalletFeePercent,
-          enabledChannels,
+          enabledChannels: {
+            ...DEFAULT_ENABLED_CHANNELS,
+            qris_dynamic: enabledChannels.qris_dynamic,
+            manual_transfer: enabledChannels.manual_transfer,
+          },
           manualBankAccounts: manualBanks,
         }),
       });
@@ -316,7 +320,7 @@ export const PaymentSettingsPage: React.FC = () => {
     }
   };
 
-  const handleCopyWebhook = async (key: 'MIDTRANS', url: string) => {
+  const handleCopyWebhook = async (key: 'DOKU', url: string) => {
     try {
       await navigator.clipboard.writeText(url);
       setCopiedWebhook(key);
@@ -427,18 +431,12 @@ export const PaymentSettingsPage: React.FC = () => {
     }
   };
 
-  // Live preview of Rp100.000 transaction under current Fee Bearer setting
+  // Live preview of Rp100.000 QRIS Dinamis transaction under current Fee Bearer setting
   const qrisSample = computePaymentBreakdown({
     baseAmount: 100000,
     paymentCategory: 'QRIS_DYNAMIC',
     feeBearer,
     qrisMdrPercent,
-  });
-  const vaSample = computePaymentBreakdown({
-    baseAmount: 100000,
-    paymentCategory: 'VIRTUAL_ACCOUNT',
-    feeBearer,
-    vaFlatFee,
   });
 
   if (loading) {
@@ -467,10 +465,10 @@ export const PaymentSettingsPage: React.FC = () => {
     );
   }
 
-  const activeWebhookProvider = 'MIDTRANS' as const;
+  const activeWebhookProvider = 'DOKU' as const;
   const activeWebhookUrl =
-    config?.webhookUrls?.MIDTRANS ||
-    `${window.location.origin}/api/webhooks/payment/midtrans/${tenant.id}`;
+    config?.webhookUrls?.DOKU ||
+    `${window.location.origin}/api/webhooks/payment/doku/${tenant.id}`;
 
   return (
     <div className="space-y-6 pb-10">
@@ -479,7 +477,7 @@ export const PaymentSettingsPage: React.FC = () => {
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-xl sm:text-2xl font-bold text-slate-900">
-              Pembayaran Non-Tunai, QRIS Dinamis &amp; Rekening
+              Pembayaran Non-Tunai · QRIS Dinamis (DOKU)
             </h1>
             <span className="px-2.5 py-0.5 rounded-lg text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
               {config?.setupStatus === 'ACTIVE'
@@ -492,8 +490,8 @@ export const PaymentSettingsPage: React.FC = () => {
             </span>
           </div>
           <p className="text-sm text-slate-600">
-            Hubungkan akun <strong>Midtrans</strong> milik toko Anda sendiri agar QRIS Dinamis,
-            GoPay, ShopeePay, dan Virtual Account otomatis lunas &amp; cair langsung ke rekening Anda.
+            Hubungkan akun <strong>DOKU</strong> milik toko Anda sendiri agar kasir hanya memakai{' '}
+            <strong>QRIS Dinamis</strong> yang langsung tervalidasi otomatis &amp; cair ke rekening usaha.
           </p>
         </div>
 
@@ -530,8 +528,8 @@ export const PaymentSettingsPage: React.FC = () => {
             <div className="text-sm text-amber-900">
               <p className="font-bold">Paket LITE hanya mengaktifkan pembayaran Tunai di Kasir</p>
               <p className="text-amber-800 mt-0.5">
-                Anda tetap dapat menyiapkan pengaturan di sini. Untuk membuka pembayaran QRIS Dinamis,
-                E-Wallet &amp; Virtual Account di Kasir, tambahkan <strong>Add-On Pembayaran Non-Tunai (+Rp25.000/bln)</strong> atau upgrade ke Paket BASIC.
+                Anda tetap dapat menyiapkan pengaturan di sini. Untuk membuka pembayaran <strong>QRIS Dinamis (DOKU)</strong>{' '}
+                di Kasir, tambahkan <strong>Add-On Pembayaran Non-Tunai (+Rp25.000/bln)</strong> atau upgrade ke Paket BASIC.
               </p>
             </div>
           </div>
@@ -698,7 +696,20 @@ export const PaymentSettingsPage: React.FC = () => {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Server Key Midtrans
+                    Client-Id DOKU
+                  </label>
+                  <input
+                    type="text"
+                    value={merchantCode}
+                    onChange={(e) => setMerchantCode(e.target.value)}
+                    placeholder="Contoh: BRN-0210-1234567890"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Secret Key DOKU
                     {config?.maskedServerKey && (
                       <span className="ml-2 font-mono font-normal text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">
                         Tersimpan: {config.maskedServerKey}
@@ -712,31 +723,20 @@ export const PaymentSettingsPage: React.FC = () => {
                     placeholder={
                       config?.hasServerKey
                         ? 'Biarkan kosong jika tidak ingin mengganti kunci yang tersimpan'
-                        : 'SB-Mid-server-xxxx atau Mid-server-xxxx'
+                        : 'SK-xxxxxxxxxxxxxxxxxxxxxxxx'
                     }
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
                   />
                 </div>
+              </div>
 
-                {provider === 'MIDTRANS' && (
-                  <div className="sm:col-span-2">
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Client Key Midtrans
-                      {config?.maskedClientKey && (
-                        <span className="ml-2 font-mono font-normal text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">
-                          Tersimpan: {config.maskedClientKey}
-                        </span>
-                      )}
-                    </label>
-                    <input
-                      type="password"
-                      value={clientKeyInput}
-                      onChange={(e) => setClientKeyInput(e.target.value)}
-                      placeholder="SB-Mid-client-xxxx atau Mid-client-xxxx"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
-                    />
-                  </div>
-                )}
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 text-xs text-slate-700 space-y-1">
+                <p className="font-bold text-slate-900">Syarat Wajib Integrasi DOKU QRIS Dinamis:</p>
+                <ul className="list-disc pl-4 space-y-0.5 text-slate-600">
+                  <li>Akun Merchant aktif di <span className="font-mono">dashboard.doku.com</span> (verifikasi KTP/NIB &amp; rekening pencairan).</li>
+                  <li>Channel <strong>QRIS</strong> sudah disetujui/aktif di DOKU Back Office.</li>
+                  <li>Pasang <strong>Client-Id</strong>, <strong>Secret Key</strong>, dan <strong>Notification URL</strong> di samping.</li>
+                </ul>
               </div>
             </div>
 
@@ -744,13 +744,12 @@ export const PaymentSettingsPage: React.FC = () => {
             <div className="lg:col-span-5 bg-slate-900 text-white rounded-2xl p-5 sm:p-6 flex flex-col justify-between space-y-4">
               <div className="space-y-3">
                 <span className="inline-block px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 text-xs font-bold">
-                  Wajib Dipasang di Dashboard {getProviderDisplayName(provider)}
+                  Wajib Dipasang di DOKU Back Office
                 </span>
-                <h3 className="text-base font-bold">URL Webhook Pelunasan Otomatis</h3>
+                <h3 className="text-base font-bold">URL Webhook Validasi Otomatis</h3>
                 <p className="text-xs text-slate-300 leading-relaxed">
-                  Salin tautan di bawah ini lalu tempel di kolom <strong>Payment Notification / Callback URL</strong>{' '}
-                  dashboard {getProviderDisplayName(provider)}. Setiap kali pelanggan selesai scan QRIS/VA,
-                  kasir &amp; dapur langsung otomatis lunas!
+                  Salin tautan di bawah ini lalu tempel di kolom <strong>HTTP Notification / Callback URL</strong>{' '}
+                  DOKU Back Office. Setiap kali pelanggan selesai scan QRIS, kasir &amp; dapur langsung otomatis lunas!
                 </p>
                 <div className="bg-slate-950 border border-slate-700 rounded-xl p-3 font-mono text-xs text-emerald-300 break-all">
                   {activeWebhookUrl}
@@ -870,8 +869,7 @@ export const PaymentSettingsPage: React.FC = () => {
               </div>
               <p className="text-xs text-slate-600">
                 Toko menerima utuh 100% harga jual. Contoh belanja Rp100.000: pembeli bayar{' '}
-                <strong>{formatIDR(qrisSample.totalPayable)}</strong> (QRIS) atau{' '}
-                <strong>{formatIDR(vaSample.totalPayable)}</strong> (VA).
+                <strong>{formatIDR(qrisSample.totalPayable)}</strong> via QRIS Dinamis.
               </p>
             </button>
 
@@ -890,16 +888,16 @@ export const PaymentSettingsPage: React.FC = () => {
                 {feeBearer === 'MERCHANT' && <CheckCircle2 className="w-4 h-4 text-emerald-600" />}
               </div>
               <p className="text-xs text-slate-600">
-                Pembeli bayar pas Rp100.000. Potongan MDR otomatis dibukukan sebagai Beban Admin PG
+                Pembeli bayar pas Rp100.000. Potongan MDR QRIS otomatis dibukukan sebagai Beban Admin PG
                 (Akun <code className="font-mono">6105</code>).
               </p>
             </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
-                Tarif MDR QRIS (Desimal, 0.0070 = 0,7%)
+                Tarif MDR QRIS Dinamis DOKU (Desimal, 0.0070 = 0,7%)
               </label>
               <input
                 type="text"
@@ -908,67 +906,34 @@ export const PaymentSettingsPage: React.FC = () => {
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono"
               />
             </div>
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
-                Biaya Flat Virtual Account (Rp)
-              </label>
-              <input
-                type="text"
-                value={vaFlatFee}
-                onChange={(e) => setVaFlatFee(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
-                Tarif E-Wallet Direct (0.0200 = 2%)
-              </label>
-              <input
-                type="text"
-                value={ewalletFeePercent}
-                onChange={(e) => setEwalletFeePercent(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-mono"
-              />
-            </div>
-          </div>
 
-          {/* Enabled Channels Toggle Grid */}
-          <div className="pt-2 border-t border-slate-100">
-            <p className="text-xs font-bold text-slate-700 mb-2.5">
-              Metode Pembayaran Aktif di Kasir &amp; Self-Order:
-            </p>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
-              {(
-                [
-                  ['qris_dynamic', 'QRIS Dinamis'],
-                  ['ewallet_gopay', 'GoPay Direct'],
-                  ['ewallet_shopeepay', 'ShopeePay Direct'],
-                  ['ewallet_dana', 'DANA Direct'],
-                  ['ewallet_ovo', 'OVO Push-to-Pay'],
-                  ['va_bca', 'VA BCA'],
-                  ['va_mandiri', 'VA Mandiri'],
-                  ['va_bri', 'VA BRI'],
-                  ['va_bni', 'VA BNI'],
-                  ['va_bsi', 'VA BSI'],
-                  ['va_permata', 'VA Permata'],
-                  ['manual_transfer', 'Transfer Manual Kode Unik'],
-                ] as Array<[keyof EnabledPaymentChannels, string]>
-              ).map(([key, label]) => (
-                <label
-                  key={key}
-                  className="flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 cursor-pointer text-xs font-medium text-slate-700"
-                >
-                  <input
-                    type="checkbox"
-                    checked={Boolean(enabledChannels[key])}
-                    onChange={(e) =>
-                      setEnabledChannels((prev) => ({ ...prev, [key]: e.target.checked }))
-                    }
-                    className="rounded text-emerald-600 focus:ring-emerald-500"
-                  />
-                  <span>{label}</span>
-                </label>
-              ))}
+            <div className="flex flex-col justify-end">
+              <p className="text-xs font-bold text-slate-700 mb-1.5">
+                Metode Non-Tunai Aktif (Kasir &amp; Self-Order):
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {(
+                  [
+                    ['qris_dynamic', 'QRIS Dinamis (DOKU)'],
+                    ['manual_transfer', 'Transfer Manual (Cadangan)'],
+                  ] as Array<[keyof EnabledPaymentChannels, string]>
+                ).map(([key, label]) => (
+                  <label
+                    key={key}
+                    className="flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 cursor-pointer text-xs font-medium text-slate-700"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={Boolean(enabledChannels[key])}
+                      onChange={(e) =>
+                        setEnabledChannels((prev) => ({ ...prev, [key]: e.target.checked }))
+                      }
+                      className="rounded text-emerald-600 focus:ring-emerald-500"
+                    />
+                    <span>{label}</span>
+                  </label>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -1006,7 +971,7 @@ export const PaymentSettingsPage: React.FC = () => {
               Rekonsiliasi Pencairan Dana Settlement (H+1 / H+2)
             </h2>
             <p className="text-xs text-slate-600 mt-0.5">
-              Saat dana QRIS/VA dari Midtrans masuk ke rekening bank Anda, catat di sini
+              Saat dana QRIS Dinamis dari DOKU masuk ke rekening bank Anda, catat di sini
               agar saldo otomatis pindah dari <strong>Piutang PG (1103)</strong> ke{' '}
               <strong>Bank Utama (1102)</strong>.
             </p>
@@ -1158,7 +1123,7 @@ export const PaymentSettingsPage: React.FC = () => {
                   Minta Tolong Master Admin Bantu Setting
                 </h3>
                 <p className="text-xs text-slate-600 mt-0.5">
-                  Bingung daftar Midtrans atau pasang API Key? Tim kami siap pandu sampai QRIS aktif!
+                  Bingung daftar DOKU atau pasang Client-Id &amp; Secret Key? Tim kami siap pandu sampai QRIS Dinamis aktif!
                 </p>
               </div>
               <button
@@ -1182,7 +1147,7 @@ export const PaymentSettingsPage: React.FC = () => {
                 </p>
                 <p>
                   <strong>JANGAN PERNAH</strong> membagikan foto KTP, PIN ATM, Password m-Banking,
-                  Password login Midtrans, ataupun <strong>Kode OTP</strong> kepada
+                  Password login DOKU, ataupun <strong>Kode OTP</strong> kepada
                   siapa pun termasuk Master Admin. Tim kami hanya membantu panduan langkah demi
                   langkah &amp; pemasangan API Key.
                 </p>
@@ -1199,12 +1164,12 @@ export const PaymentSettingsPage: React.FC = () => {
                     value={assistProvider}
                     onChange={(e) =>
                       setAssistProvider(
-                        e.target.value as 'MIDTRANS' | 'MANUAL_ONLY'
+                        e.target.value as 'DOKU' | 'MANUAL_ONLY'
                       )
                     }
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
                   >
-                    <option value="MIDTRANS">Midtrans (QRIS + GoPay + VA)</option>
+                    <option value="DOKU">DOKU (QRIS Dinamis Otomatis)</option>
                     <option value="MANUAL_ONLY">Transfer Manual Kode Unik</option>
                   </select>
                 </div>

@@ -174,10 +174,10 @@ export const CustomerDisplayPage: React.FC<CustomerDisplayPageProps> = ({ branch
             </h2>
             <p className="text-slate-400 text-base sm:text-lg">
               Layar ini akan otomatis menampilkan kode <strong className="text-white">QRIS Dinamis</strong>{' '}
-              atau <strong className="text-white">Virtual Account</strong> saat kasir memproses pembayaran non-tunai Anda.
+              (tervalidasi otomatis via DOKU) saat kasir memproses pembayaran non-tunai Anda.
             </p>
             <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
-              {['QRIS', 'GoPay', 'OVO', 'DANA', 'ShopeePay', 'BCA / Mandiri / BRI / BNI'].map((b) => (
+              {['QRIS Dinamis', 'GoPay', 'OVO', 'DANA', 'ShopeePay', 'Semua m-Banking'].map((b) => (
                 <span
                   key={b}
                   className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs font-semibold text-slate-300"
@@ -315,7 +315,7 @@ export const CustomerDisplayPage: React.FC<CustomerDisplayPageProps> = ({ branch
                 <>
                   <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 font-bold text-sm">
                     <QrCode className="w-4 h-4" />
-                    Scan QRIS Dinamis (Nominal Otomatis Terisi)
+                    Scan QRIS Dinamis · Validasi Otomatis DOKU
                   </div>
                   <div className="p-5 bg-white border-4 border-slate-900 rounded-3xl shadow-inner">
                     {txn.qrImageUrl ? (

@@ -402,7 +402,7 @@ export function Tier1SimpleFinancialReport(_props: Tier1SimpleFinancialReportPro
                 </span>
               </div>
               <div className="py-2.5 flex justify-between">
-                <span className="text-stone-600">Non-Tunai (QRIS / Transfer / E-Wallet)</span>
+                <span className="text-stone-600">Non-Tunai (QRIS Dinamis)</span>
                 <span className="font-mono font-semibold tabular-nums text-stone-900">
                   {formatRupiah(report.nonCashSales)}
                 </span>

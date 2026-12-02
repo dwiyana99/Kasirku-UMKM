@@ -269,7 +269,7 @@ export function TransactionHistoryPage() {
             </p>
             <p className="text-xs text-stone-500 mt-1">
               {hasNonCash
-                ? 'QRIS, e-wallet, VA & transfer bank'
+                ? 'QRIS Dinamis (Validasi Otomatis DOKU)'
                 : 'Riwayat pembayaran non-tunai'}
             </p>
           </div>

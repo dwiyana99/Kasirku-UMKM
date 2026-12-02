@@ -514,7 +514,7 @@ export function EnvSecretsPanel() {
               </h3>
               <p className="text-xs text-stone-500 mt-0.5">
                 Tempel daftar <code>KEY=VALUE</code> (misalnya <code>GOOGLE_CLIENT_ID=...</code>,{' '}
-                <code>MIDTRANS_SERVER_KEY=...</code>, <code>FONNTE_TOKEN=...</code>) untuk langsung
+                <code>DOKU_CLIENT_ID=...</code>, <code>DOKU_SECRET_KEY=...</code>, <code>FONNTE_TOKEN=...</code>) untuk langsung
                 menyamakan Gemini AI Studio dengan Vercel &amp; Neon PostgreSQL dalam 1 klik.
               </p>
             </div>
@@ -531,7 +531,7 @@ export function EnvSecretsPanel() {
             value={bulkEnvText}
             onChange={(e) => setBulkEnvText(e.target.value)}
             data-testid="textarea-bulk-env"
-            placeholder={'MIDTRANS_SERVER_KEY="SB-Mid-server-..."\nMIDTRANS_CLIENT_KEY="SB-Mid-client-..."\nFONNTE_TOKEN="..."\nGOOGLE_CLIENT_ID="...apps.googleusercontent.com"\nGOOGLE_CLIENT_SECRET="GOCSPX-..."'}
+            placeholder={'DOKU_CLIENT_ID="BRN-0210-..."\nDOKU_SECRET_KEY="SK-..."\nDOKU_ENVIRONMENT="SANDBOX"\nFONNTE_TOKEN="..."\nGOOGLE_CLIENT_ID="...apps.googleusercontent.com"\nGOOGLE_CLIENT_SECRET="GOCSPX-..."'}
             className="w-full px-3 py-2.5 text-xs font-mono bg-stone-50 border border-stone-200 rounded-lg focus:bg-white focus:border-emerald-600"
           />
           <div className="flex justify-end">

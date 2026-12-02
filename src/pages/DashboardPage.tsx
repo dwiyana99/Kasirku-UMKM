@@ -30,6 +30,7 @@ import { D3RevenueTrendChart } from '../components/dashboard/D3RevenueTrendChart
 import { LowStockAlertWidget } from '../components/inventory/LowStockAlertWidget';
 import { StockForecastingPanel } from '../components/inventory/StockForecastingPanel';
 import { DailyClosingModal } from '../components/pos/DailyClosingModal';
+import { resolveCashierShiftModeEnabled } from '../lib/pos/shift-reconciliation';
 import { OwnerWaReminderModal } from '../components/whatsapp/OwnerWaReminderModal';
 import { useApp } from '../context/AppContext';
 import { generateThreeTierFinancialReport } from '../lib/accounting/journal-engine';
@@ -367,7 +368,11 @@ export function DashboardPage() {
           className="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium text-stone-700 bg-white hover:bg-stone-100 border border-stone-200 rounded-lg transition-colors whitespace-nowrap"
         >
           <ClipboardCheck className="w-4 h-4 text-emerald-700" strokeWidth={1.75} />
-          <span>Tutup Kasir</span>
+          <span>
+            {resolveCashierShiftModeEnabled(activeWorkspace.tenant)
+              ? 'Tutup Kasir'
+              : 'Rekap Hari Ini'}
+          </span>
         </button>
         <button
           type="button"

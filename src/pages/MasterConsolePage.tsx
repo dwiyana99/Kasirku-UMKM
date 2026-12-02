@@ -278,7 +278,7 @@ export function MasterConsolePage() {
     PAYMENT_ASSIST: {
       title: 'Pembayaran Non-Tunai User (Terpisah Per Akun)',
       subtitle:
-        'Atur langsung Midtrans, Duitku, Tripay, atau Transfer per akun usaha tanpa perlu menunggu request. Kunci API & webhook terenkripsi dan 100% terisolasi.',
+        'Atur langsung DOKU (QRIS Dinamis) atau Transfer Manual per akun usaha tanpa perlu menunggu request. Kunci API & webhook terenkripsi dan 100% terisolasi.',
     },
     WA_FONNTE: {
       title: 'WA Fonnte Master & Izin Numpang User',

@@ -131,7 +131,7 @@ const PLAN_SHORT_COPY: Record<string, { forWho: string; bullets: string[] }> = {
     forWho: 'Toko harian dengan QRIS & tim kecil',
     bullets: [
       'Semua fitur LITE + hingga 3 akun pegawai',
-      'QRIS, e-wallet, VA & transfer bank otomatis',
+      'QRIS Dinamis otomatis (DOKU) & Layar Pelanggan kasir',
       'Cetak struk thermal 58mm/80mm',
       'Simulasi harga jual agar untung tetap terjaga',
     ],

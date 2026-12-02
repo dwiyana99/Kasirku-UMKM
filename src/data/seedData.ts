@@ -20,7 +20,11 @@ import {
   createExpenseJournalEntry,
 } from '../lib/accounting/journal-engine.ts';
 import { processOrderCheckout } from '../lib/pos/checkout-service.ts';
-import { buildHierarchicalTaxonomyFromPresets } from '../lib/catalog/taxonomy-presets.ts';
+import {
+  buildHierarchicalTaxonomyFromPresets,
+  upgradeWorkspaceRetailPresetsIfNeeded,
+  VERTICAL_TAXONOMY_PRESETS,
+} from '../lib/catalog/taxonomy-presets.ts';
 import {
   createDemoAgroWorkspace,
   createDemoBarbershopWorkspace,
@@ -711,12 +715,22 @@ export function createInitialWorkspaces(): TenantWorkspaceData[] {
   });
   warungSale1.order.createdAt = daysAgoIso(0);
 
-  const warungCategories = [
+  const baseWarungCategories = [
     { id: 'cat-w-pokok', tenantId: tWarungId, name: 'Bahan Pokok', sortOrder: 1 },
     { id: 'cat-w-instan', tenantId: tWarungId, name: 'Mie & Makanan Instan', sortOrder: 2 },
     { id: 'cat-w-minuman', tenantId: tWarungId, name: 'Minuman Kemasan', sortOrder: 3 },
     { id: 'cat-w-kertas', tenantId: tWarungId, name: 'Kertas & ATK', sortOrder: 4 },
   ];
+  const existingWarungCatNames = new Set(baseWarungCategories.map((c) => c.name.toLowerCase()));
+  const extraWarungCategories = VERTICAL_TAXONOMY_PRESETS.WARUNG_SEMBAKO.commonCategories
+    .filter((name) => !existingWarungCatNames.has(name.toLowerCase()))
+    .map((name, idx) => ({
+      id: `cat-w-preset-${idx + 5}`,
+      tenantId: tWarungId,
+      name,
+      sortOrder: baseWarungCategories.length + idx + 1,
+    }));
+  const warungCategories = [...baseWarungCategories, ...extraWarungCategories];
 
   const warungWorkspace: TenantWorkspaceData = {
     tenant: warungTenant,
@@ -1146,7 +1160,7 @@ export function createInitialWorkspaces(): TenantWorkspaceData[] {
     barberDemo.workspace,
     retailDemo.workspace,
     ...createNewVerticalDemoWorkspaces(),
-  ];
+  ].map(upgradeWorkspaceRetailPresetsIfNeeded);
 }
 
 export function createInitialCustomers(): ManagedCustomerAccount[] {

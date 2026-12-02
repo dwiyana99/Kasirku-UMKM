@@ -62,14 +62,14 @@ export const HYBRID_PLANS: HybridPlanDefinition[] = [
       'Cocok untuk Warung Sembako, Kost & Kontrakan, Freelance, dan Peternakan/Pertanian',
       'Transaksi harian atau pengelolaan kamar/operasional sesuai jenis UMKM',
       'Sudah termasuk Catat Biaya Operasional (listrik, air, Wi-Fi, gaji) & Laporan Laba Rugi / Kas Sederhana',
-      'Bisa tambah Add-On Non-Tunai (+25rb), Cetak Struk (+15rb), atau PO (+25rb) kapan saja',
+      'Bisa tambah Add-On QRIS Dinamis (+25rb), Cetak Struk (+15rb), atau PO (+25rb) kapan saja',
     ],
     zeroAiTokenNote: '0 Biaya Token AI · Solusi paling hemat dengan laporan untung-rugi & biaya operasional siap pakai',
   },
   {
     code: 'BASIC',
     name: 'Paket BASIC',
-    tagline: 'Lebih hemat Rp9rb-Rp29rb dibanding beli eceran: Non-Tunai otomatis, cetak struk, biaya operasional & 3 staf.',
+    tagline: 'Lebih hemat Rp9rb-Rp29rb dibanding beli eceran: QRIS Dinamis otomatis, cetak struk, biaya operasional & 3 staf.',
     monthlyPrice: '95000.0000',
     annualMonthlyEquivalent: '80750.0000',
     maxBranches: 1,
@@ -78,12 +78,12 @@ export const HYBRID_PLANS: HybridPlanDefinition[] = [
     includedLegacyModules: ['POS_BASIC'],
     highlights: [
       '1 Lokasi Usaha & Maksimal 3 Akun Staf/Kasir (lebih hemat dibanding LITE + 3 Add-On eceran Rp104rb)',
-      'Sudah termasuk Pembayaran Non-Tunai otomatis (QRIS, GoPay, ShopeePay, DANA, OVO, VA) & Layar Pelanggan',
+      'Sudah termasuk Add-On Pembayaran Non-Tunai (hanya QRIS Dinamis validasi otomatis DOKU) & Layar Pelanggan',
       'Sudah termasuk Cetak Struk Thermal 58/80mm + Simulasi Harga Jual & Untung',
       'Sudah termasuk Biaya Operasional (listrik, Wi-Fi, gaji) & Laporan Laba Rugi / Arus Kas Sederhana',
       'Kulakan Cepat & Shift Kasir Harian (Akuntansi Pro & PO Supplier tersedia sebagai Add-On / paket di atasnya)',
     ],
-    zeroAiTokenNote: '0 Biaya Token AI · Paket Bundling lebih murah dibanding tambah Add-On Non-Tunai + Struk + Simulasi eceran',
+    zeroAiTokenNote: '0 Biaya Token AI · Paket Bundling lebih murah dibanding tambah Add-On QRIS Dinamis + Struk + Simulasi eceran',
   },
   {
     code: 'PRO',
@@ -145,10 +145,10 @@ export const HYBRID_PLANS: HybridPlanDefinition[] = [
 export const ADDON_DEFINITIONS: AddOnDefinition[] = [
   {
     code: 'ADDON_NON_CASH_PAYMENT',
-    name: 'Pembayaran Non-Tunai (QRIS Dinamis, E-Wallet, VA & Layar Pelanggan)',
-    shortLabel: 'Bayar Non-Tunai',
+    name: 'Pembayaran Non-Tunai (Hanya QRIS Dinamis & Layar Pelanggan)',
+    shortLabel: 'QRIS Dinamis',
     description:
-      'Terima QRIS Dinamis, GoPay, ShopeePay, DANA, OVO, Virtual Account & Transfer Bank via Midtrans + Layar Pelanggan kasir otomatis.',
+      'Terima pembayaran non-tunai cepat hanya dengan QRIS Dinamis tervalidasi otomatis via DOKU (bisa di-scan semua e-wallet & m-banking) + Layar Pelanggan kasir.',
     monthlyPrice: '25000.0000',
     includedInPlans: ['BASIC', 'PRO', 'EXPERT'],
   },
@@ -166,7 +166,7 @@ export const ADDON_DEFINITIONS: AddOnDefinition[] = [
     name: 'Simulasi Harga Jual & Ubah Harga Massal',
     shortLabel: 'Simulasi Harga',
     description:
-      'Hitung harga jual ideal dengan memperhitungkan modal (HPP), biaya operasional, potongan QRIS/e-wallet, pajak, titik impas (BEP), plus ubah harga jual massal per kategori.',
+      'Hitung harga jual ideal dengan memperhitungkan modal (HPP), biaya operasional, potongan MDR QRIS Dinamis, pajak, titik impas (BEP), plus ubah harga jual massal per kategori.',
     monthlyPrice: '15000.0000',
     includedInPlans: ['BASIC', 'PRO', 'EXPERT'],
   },
@@ -202,7 +202,7 @@ export const ADDON_DEFINITIONS: AddOnDefinition[] = [
     name: 'Khusus F&B: QR Meja Self-Order, KDS & Open/Split Bill',
     shortLabel: 'QR Meja & KDS',
     description:
-      'Modul khusus Restoran & Kedai Makan: QR Meja Self-Order (Direct App GoPay/ShopeePay/DANA/OVO), Layar Dapur (KDS), Open/Split Bill, serta Pindah/Gabung Meja.',
+      'Modul khusus Restoran & Kedai Makan: QR Meja Self-Order (bayar instan via QRIS Dinamis DOKU), Layar Dapur (KDS), Open/Split Bill, serta Pindah/Gabung Meja.',
     monthlyPrice: '45000.0000',
     unlocksLegacyModule: 'QR_TABLE_KITCHEN',
     includedInPlans: [],
@@ -367,7 +367,7 @@ export function calculateHybridPricing(params: {
   let smartUpsellRecommendation: string | null = null;
   if (params.planCode === 'LITE' && planPlusNonAi.gt(BASIC_UPSELL_THRESHOLD)) {
     smartUpsellRecommendation =
-      'Lebih hemat pilih Paket BASIC Rp95.000/bln! Sudah langsung termasuk Pembayaran Non-Tunai, Cetak Struk Thermal, Simulasi Harga & 3 Akun Staf.';
+      'Lebih hemat pilih Paket BASIC Rp95.000/bln! Sudah langsung termasuk Pembayaran Non-Tunai (QRIS Dinamis DOKU), Cetak Struk Thermal, Simulasi Harga & 3 Akun Staf.';
   } else if (params.planCode === 'BASIC' && planPlusNonAi.gt(PRO_UPSELL_THRESHOLD)) {
     smartUpsellRecommendation =
       'Lebih hemat pilih Paket PRO Rp175.000/bln! Sudah mencakup PO Supplier, Inventori Pro, Promo/Harga Grosir/CRM, Pengawasan Shift Kasir & 10 Staf.';

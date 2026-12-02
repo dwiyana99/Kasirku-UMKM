@@ -1,0 +1,180 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { createInitialWorkspaces } from '../../data/seedData.ts';
+import {
+  findVerifiedIndonesianBarcode,
+  inferTaxonomyHintFromOpenFoodFacts,
+  isSameBarcodeNumber,
+  lookupBarcodeForAutofill,
+  mapBarcodeHintToWorkspaceTaxonomy,
+  normalizeQuantityLabel,
+  saveLearnedBarcodeMapping,
+} from './barcode-catalog-lookup.ts';
+import { upgradeWorkspaceRetailPresetsIfNeeded } from './taxonomy-presets.ts';
+
+function getWarungWorkspace() {
+  const raw = createInitialWorkspaces().find((w) => w.tenant.vertical === 'WARUNG_SEMBAKO');
+  assert.ok(raw, 'Warung Sembako seed workspace must exist');
+  return upgradeWorkspaceRetailPresetsIfNeeded(raw);
+}
+
+describe('Deterministic Factory Barcode Lookup & Taxonomy Mapper', () => {
+  it('normalizes UPC-12 and EAN-13 leading-zero variants accurately', () => {
+    assert.equal(isSameBarcodeNumber('089686010947', '0089686010947'), true);
+    assert.equal(isSameBarcodeNumber('8996001600146', '8996001600146'), true);
+    assert.equal(isSameBarcodeNumber('8996001600146', '8996001600269'), false);
+  });
+
+  it('normalizes raw package quantities into KasirAkun standard Indonesian units', () => {
+    assert.deepEqual(normalizeQuantityLabel('350ml'), { sizeLabel: '350 ml', unitKind: 'ml' });
+    assert.deepEqual(normalizeQuantityLabel('1.5 L'), { sizeLabel: '1.5 liter', unitKind: 'liter' });
+    assert.deepEqual(normalizeQuantityLabel('85 g'), { sizeLabel: '85 gram', unitKind: 'gram' });
+    assert.deepEqual(normalizeQuantityLabel('5 kg'), { sizeLabel: '5 kg', unitKind: 'kg' });
+  });
+
+  it('resolves verified Indonesian EAN-13 Teh Pucuk Harum directly to Warung Sembako cascading taxonomy', async () => {
+    const ws = getWarungWorkspace();
+    const res = await lookupBarcodeForAutofill({
+      barcode: '8996001600146',
+      workspace: ws,
+    });
+
+    assert.equal(res.found, true);
+    assert.equal(res.source, 'VERIFIED_ID_REGISTRY');
+    assert.equal(res.categoryName, 'Minuman Kemasan');
+    assert.ok(res.categoryId, 'Matched workspace categoryId must be populated');
+    assert.equal(res.productType, 'Teh & Minuman Siap Minum');
+    assert.equal(res.brand, 'Teh Pucuk Harum');
+    assert.equal(res.sizeLabel, '350 ml');
+    assert.equal(res.unit, 'botol');
+    assert.equal(res.name, 'Teh Pucuk Harum Jasmine 350 ml');
+  });
+
+  it('detects existing store duplicate barcode in Tier 0 before catalog autofill', async () => {
+    const ws = getWarungWorkspace();
+    // 089686010947 is Indomie Goreng Original in Warung Sembako seed
+    const duplicate = await lookupBarcodeForAutofill({
+      barcode: '0089686010947',
+      workspace: ws,
+    });
+    assert.equal(duplicate.found, true);
+    assert.equal(duplicate.source, 'STORE_EXISTING');
+    assert.equal(duplicate.existingStoreProduct?.id, 'prod-w-mie');
+
+    // Excluding self falls through to verified registry
+    const selfExcluded = await lookupBarcodeForAutofill({
+      barcode: '0089686010947',
+      workspace: ws,
+      excludeProductId: 'prod-w-mie',
+    });
+    assert.equal(selfExcluded.found, true);
+    assert.equal(selfExcluded.source, 'VERIFIED_ID_REGISTRY');
+    assert.equal(selfExcluded.brand, 'Indomie');
+    assert.equal(selfExcluded.productType, 'Mie Instan');
+  });
+
+  it('maps live Open Food Facts payloads into structured Indonesian taxonomy without AI tokens', () => {
+    const ws = getWarungWorkspace();
+    const offWaterHint = inferTaxonomyHintFromOpenFoodFacts('8996001600269', {
+      code: '8996001600269',
+      productName: 'Air Mineral',
+      brands: 'Le Minerale',
+      quantity: '600 ml',
+      categoriesTags: ['en:beverages', 'en:waters', 'en:mineral-waters'],
+    });
+    const mappedWater = mapBarcodeHintToWorkspaceTaxonomy(offWaterHint, ws);
+    assert.equal(mappedWater.categoryName, 'Minuman Kemasan');
+    assert.equal(mappedWater.productType, 'Air Mineral');
+    assert.equal(mappedWater.brand, 'Le Minerale');
+    assert.equal(mappedWater.sizeLabel, '600 ml');
+    assert.equal(mappedWater.unit, 'botol');
+
+    const offOilHint = inferTaxonomyHintFromOpenFoodFacts('8992761000001', {
+      code: '8992761000001',
+      productName: 'Bimoli Minyak Goreng Klasik',
+      brands: 'Bimoli',
+      quantity: '2 L',
+      categoriesTags: ['en:fats', 'en:vegetable-oils', 'en:cooking-oils'],
+    });
+    const mappedOil = mapBarcodeHintToWorkspaceTaxonomy(offOilHint, ws);
+    assert.equal(mappedOil.categoryName, 'Bahan Pokok');
+    assert.equal(mappedOil.productType, 'Minyak Goreng');
+    assert.equal(mappedOil.brand, 'Bimoli');
+    assert.equal(mappedOil.sizeLabel, '2 liter');
+    assert.equal(mappedOil.unit, 'pouch');
+
+    const offRiceHint = inferTaxonomyHintFromOpenFoodFacts('8992761999999', {
+      code: '8992761999999',
+      productName: 'Beras Pandan Wangi',
+      brands: 'Topi Koki',
+      quantity: '5 kg',
+      categoriesTags: ['en:rices'],
+    });
+    assert.equal(offRiceHint.isTaxExempt, true);
+    assert.equal(offRiceHint.productType, 'Beras');
+  });
+
+  it('handles unknown/non-existent barcodes gracefully with found=false', async () => {
+    const ws = getWarungWorkspace();
+    const res = await lookupBarcodeForAutofill({
+      barcode: '8999999999991',
+      workspace: ws,
+    });
+    assert.equal(res.found, false);
+    assert.equal(res.source, 'NONE');
+  });
+
+  it('recalls learned store barcodes from localStorage cache instantaneously', async () => {
+    const store = new Map<string, string>();
+    const prevWindow = (globalThis as Record<string, unknown>).window;
+    (globalThis as Record<string, unknown>).window = {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          store.set(k, v);
+        },
+      },
+    };
+
+    try {
+      const ws = getWarungWorkspace();
+      saveLearnedBarcodeMapping({
+        barcode: '8998888777766',
+        name: 'Kecap Bango Manis 275 ml',
+        categoryName: 'Bumbu & Masakan',
+        productType: 'Kecap & Saus Sambal',
+        brand: 'Kecap Bango',
+        sizeLabel: '275 ml',
+        unit: 'botol',
+        isTaxExempt: false,
+      });
+
+      const resolved = await lookupBarcodeForAutofill({
+        barcode: '8998888777766',
+        workspace: ws,
+      });
+      assert.equal(resolved.found, true);
+      assert.equal(resolved.source, 'LEARNED_STORE_CACHE');
+      assert.equal(resolved.categoryName, 'Bumbu & Masakan');
+      assert.equal(resolved.productType, 'Kecap & Saus Sambal');
+      assert.equal(resolved.brand, 'Kecap Bango');
+      assert.equal(resolved.sizeLabel, '275 ml');
+      assert.equal(resolved.unit, 'botol');
+      assert.equal(resolved.name, 'Kecap Bango Manis 275 ml');
+    } finally {
+      if (prevWindow === undefined) {
+        delete (globalThis as Record<string, unknown>).window;
+      } else {
+        (globalThis as Record<string, unknown>).window = prevWindow;
+      }
+    }
+  });
+
+  it('resolves Bear Brand 8992696404441 when not conflicting with store inventory', () => {
+    const entry = findVerifiedIndonesianBarcode('8992696404441');
+    assert.ok(entry);
+    assert.equal(entry.brand, 'Bear Brand');
+    assert.equal(entry.sizeLabel, '189 ml');
+    assert.equal(entry.unit, 'kaleng');
+  });
+});

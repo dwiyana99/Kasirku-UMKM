@@ -1,7 +1,7 @@
 /**
  * Gateway Credential Resolution Helper
  * Resolves decrypted per-tenant credentials first, and gracefully falls back
- * to Vercel/server platform environment variables (`MIDTRANS_*`, `DUITKU_*`, `TRIPAY_*`)
+ * to Vercel/server platform environment variables (`DOKU_*`, `MIDTRANS_*`, etc.)
  * when a tenant uses the platform default gateway or runs on ephemeral serverless containers.
  */
 
@@ -44,7 +44,23 @@ export function resolveEffectiveGatewayCredentials(
   let merchantCode = tenantMerchantCode;
   let environment = config.environment;
 
-  if (provider === 'MIDTRANS') {
+  if (provider === 'DOKU') {
+    const envClientId = (env.DOKU_CLIENT_ID || '').trim();
+    const envSecretKey = (env.DOKU_SECRET_KEY || '').trim();
+    const envMode = (env.DOKU_ENVIRONMENT || '').trim().toUpperCase();
+    if (!merchantCode && !clientKey && envClientId) {
+      merchantCode = envClientId;
+      clientKey = envClientId;
+    } else if (!merchantCode && clientKey) {
+      merchantCode = clientKey;
+    }
+    if (!serverKey && envSecretKey) {
+      serverKey = envSecretKey;
+      if (envMode === 'PRODUCTION' || envMode === 'SANDBOX') {
+        environment = envMode;
+      }
+    }
+  } else if (provider === 'MIDTRANS') {
     const envServer = (env.MIDTRANS_SERVER_KEY || '').trim();
     const envClient = (env.MIDTRANS_CLIENT_KEY || '').trim();
     if (!serverKey && envServer) {
@@ -102,6 +118,7 @@ export function hasRequiredGatewayCredentials(
   creds: DecryptedGatewayCredentials,
 ): boolean {
   if (provider === 'SIMULATOR' || provider === 'MANUAL_ONLY') return true;
+  if (provider === 'DOKU') return Boolean((creds.merchantCode || creds.clientKey) && creds.serverKey);
   if (provider === 'MIDTRANS') return Boolean(creds.serverKey);
   if (provider === 'DUITKU') return Boolean(creds.merchantCode && creds.serverKey);
   if (provider === 'TRIPAY') {

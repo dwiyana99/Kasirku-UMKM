@@ -158,9 +158,30 @@ export function SettingsPage() {
     [taxonomy, prodCategoryId, settingsSelectedTypeObj]
   );
   const settingsSizeItems = useMemo(
-    () => getSizesForSelection(taxonomy, prodCategoryId || null, settingsSelectedTypeObj?.id ?? null),
-    [taxonomy, prodCategoryId, settingsSelectedTypeObj]
+    () =>
+      getSizesForSelection(
+        taxonomy,
+        prodCategoryId || null,
+        settingsSelectedTypeObj?.id ?? null,
+        prodBrand || null
+      ),
+    [taxonomy, prodCategoryId, settingsSelectedTypeObj, prodBrand]
   );
+  const settingsUnitItems = useMemo(
+    () =>
+      getUnitsForSelection(
+        taxonomy,
+        prodCategoryId || null,
+        settingsSelectedTypeObj?.id ?? null,
+        prodBrand || null
+      ),
+    [taxonomy, prodCategoryId, settingsSelectedTypeObj, prodBrand]
+  );
+  const settingsUnitOptions = useMemo(() => {
+    const base = settingsUnitItems.map((u) => u.name);
+    if (prodUnit && !base.includes(prodUnit)) base.unshift(prodUnit);
+    return base.length > 0 ? base : ['pcs'];
+  }, [settingsUnitItems, prodUnit]);
   const settingsSuggestedName = useMemo(
     () => buildSuggestedProductName({ productType: prodType, brand: prodBrand, sizeLabel: prodSize }),
     [prodType, prodBrand, prodSize]
@@ -504,7 +525,7 @@ export function SettingsPage() {
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="text-sm font-bold text-stone-900">
-                      Pembayaran Non-Tunai (QRIS, E-Wallet &amp; Transfer)
+                      Pembayaran Non-Tunai (QRIS Dinamis · DOKU)
                     </h3>
                     <span
                       className={`text-xs font-semibold ${
@@ -515,8 +536,8 @@ export function SettingsPage() {
                     </span>
                   </div>
                   <p className="text-xs text-stone-600 max-w-[65ch] leading-relaxed">
-                    Atur rekening pencairan usaha, penyedia QRIS dinamis, biaya layanan, dan
-                    tampilan Layar Pelanggan di meja kasir.
+                    Atur kredensial DOKU (Client-Id &amp; Secret Key), URL webhook validasi otomatis,
+                    potongan MDR QRIS Dinamis, dan Layar Pelanggan di meja kasir.
                   </p>
                 </div>
               </div>
@@ -835,6 +856,10 @@ export function SettingsPage() {
                                 setProdType('');
                                 setProdBrand('');
                                 setProdSize('');
+                                const nextUnits = getUnitsForSelection(taxonomy, nextCat || null, null);
+                                if (nextUnits.length > 0) {
+                                  setProdUnit(nextUnits[0].name);
+                                }
                               }}
                               className="w-full px-2 py-1.5 text-xs bg-white border border-stone-200 rounded-md"
                             >
@@ -863,17 +888,28 @@ export function SettingsPage() {
                                 const nextSizes = getSizesForSelection(
                                   taxonomy,
                                   prodCategoryId || null,
-                                  matched?.id ?? null
+                                  matched?.id ?? null,
+                                  null
                                 );
-                                if (matched && nextSizes.length > 0 && nextSizes[0].productTypeId === matched.id && !prodSize) {
+                                if (!nextType) {
+                                  setProdSize('');
+                                } else if (
+                                  matched &&
+                                  nextSizes.length > 0 &&
+                                  (!prodSize ||
+                                    !nextSizes.some(
+                                      (s) => s.label.trim().toLowerCase() === prodSize.trim().toLowerCase()
+                                    ))
+                                ) {
                                   setProdSize(nextSizes[0].label);
                                 }
                                 const nextUnits = getUnitsForSelection(
                                   taxonomy,
                                   prodCategoryId || null,
-                                  matched?.id ?? null
+                                  matched?.id ?? null,
+                                  null
                                 );
-                                if (matched && nextUnits.length > 0 && nextUnits[0].productTypeId === matched.id) {
+                                if (matched && nextUnits.length > 0) {
                                   setProdUnit(nextUnits[0].name);
                                 }
                               }}
@@ -894,7 +930,38 @@ export function SettingsPage() {
                             <select
                               id="p-brand"
                               value={prodBrand}
-                              onChange={(e) => setProdBrand(e.target.value)}
+                              onChange={(e) => {
+                                const nextBrand = e.target.value;
+                                setProdBrand(nextBrand);
+                                const nextSizes = getSizesForSelection(
+                                  taxonomy,
+                                  prodCategoryId || null,
+                                  settingsSelectedTypeObj?.id ?? null,
+                                  nextBrand || null
+                                );
+                                if (
+                                  nextSizes.length > 0 &&
+                                  !nextSizes.some(
+                                    (s) => s.label.trim().toLowerCase() === prodSize.trim().toLowerCase()
+                                  )
+                                ) {
+                                  setProdSize(nextSizes[0].label);
+                                }
+                                const nextUnits = getUnitsForSelection(
+                                  taxonomy,
+                                  prodCategoryId || null,
+                                  settingsSelectedTypeObj?.id ?? null,
+                                  nextBrand || null
+                                );
+                                if (
+                                  nextUnits.length > 0 &&
+                                  !nextUnits.some(
+                                    (u) => u.name.trim().toLowerCase() === prodUnit.trim().toLowerCase()
+                                  )
+                                ) {
+                                  setProdUnit(nextUnits[0].name);
+                                }
+                              }}
                               className="w-full px-2 py-1.5 text-xs bg-white border border-stone-200 rounded-md"
                             >
                               <option value="">-- Pilih Merek --</option>
@@ -919,6 +986,23 @@ export function SettingsPage() {
                               {settingsSizeItems.map((s) => (
                                 <option key={s.id} value={s.label}>
                                   {s.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="col-span-2">
+                            <label htmlFor="p-unit" className="block text-[11px] font-medium text-stone-600 mb-1">
+                              Satuan Jual / Stok
+                            </label>
+                            <select
+                              id="p-unit"
+                              value={prodUnit}
+                              onChange={(e) => setProdUnit(e.target.value)}
+                              className="w-full px-2 py-1.5 text-xs bg-white border border-stone-200 rounded-md"
+                            >
+                              {settingsUnitOptions.map((u) => (
+                                <option key={u} value={u}>
+                                  {u}
                                 </option>
                               ))}
                             </select>

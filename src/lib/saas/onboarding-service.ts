@@ -7,7 +7,11 @@
 import Decimal from 'decimal.js';
 import { DEFAULT_CHART_OF_ACCOUNTS, DEFAULT_FEATURE_MODULES } from '../../../prisma/seed.ts';
 import { buildJournalEntry } from '../accounting/journal-engine.ts';
-import { buildHierarchicalTaxonomyFromPresets } from '../catalog/taxonomy-presets.ts';
+import {
+  buildHierarchicalTaxonomyFromPresets,
+  RETAIL_PRESET_AUTO_HYDRATE_VERTICALS,
+  VERTICAL_TAXONOMY_PRESETS,
+} from '../catalog/taxonomy-presets.ts';
 import { getVerticalMeta } from '../verticals/vertical-registry.ts';
 import type {
   Account,
@@ -196,6 +200,18 @@ export function provisionOnboardedCustomer(
     )
   );
   const verticalMeta = getVerticalMeta(input.vertical);
+  if (RETAIL_PRESET_AUTO_HYDRATE_VERTICALS.has(input.vertical)) {
+    const presetCats = VERTICAL_TAXONOMY_PRESETS[input.vertical]?.commonCategories ?? [];
+    for (const presetCatName of presetCats) {
+      if (
+        !uniqueCategoryNames.some(
+          (existing) => existing.trim().toLowerCase() === presetCatName.trim().toLowerCase()
+        )
+      ) {
+        uniqueCategoryNames.push(presetCatName);
+      }
+    }
+  }
   if (uniqueCategoryNames.length === 0) {
     uniqueCategoryNames.push(verticalMeta.defaultCategoryName);
   }

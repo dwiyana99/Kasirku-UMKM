@@ -64,6 +64,10 @@ import {
   isSearchFirstPosVertical,
 } from '../lib/pos/pos-stock-utils';
 import {
+  computeLiveShiftReconciliation,
+  resolveCashierShiftModeEnabled,
+} from '../lib/pos/shift-reconciliation';
+import {
   buildQuickCashSuggestions,
   calculateCashChange,
   matchProductByBarcode,
@@ -118,13 +122,13 @@ export function PosPage() {
     markReceiptPrinted,
     hasAddOn,
     openCashierShift,
-    closeActiveCashierShift,
     holdOpenBill,
     settleOpenBill,
     splitOpenBill,
     moveOrMergeTable,
     voidOrderWithAudit,
     addCrmCustomer,
+    updateTenantProfile,
     regionalTaxRegistry,
   } = useApp();
 
@@ -165,10 +169,20 @@ export function PosPage() {
     tenant.vertical === 'BAKERY_CATERING';
   const isSearchFirst = isSearchFirstPosVertical(tenant.vertical);
   const supportsBarcodeScanner = verticalSupportsBarcodeScanner(tenant.vertical);
-  const showShiftToolbar = !isSingleOwnerLite || Boolean(openShift) || (isFnb && canUseRestoAdvanced);
+  const shiftModeEnabled = resolveCashierShiftModeEnabled(tenant);
+  const showShiftToolbar = shiftModeEnabled || Boolean(openShift) || (isFnb && canUseRestoAdvanced);
+  const liveShiftRecon = useMemo(
+    () =>
+      computeLiveShiftReconciliation({
+        tenantName: tenant.name,
+        shift: openShift,
+        orders: activeWorkspace.orders,
+        expenses: activeWorkspace.expenses,
+      }),
+    [tenant.name, openShift, activeWorkspace.orders, activeWorkspace.expenses]
+  );
 
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('ALL');
-  const [quickBrowseTab, setQuickBrowseTab] = useState<string>('TOP');
   const [searchQuery, setSearchQuery] = useState('');
   const [cart, setCart] = useState<LocalCartItem[]>([]);
   const [cartQtyDrafts, setCartQtyDrafts] = useState<Record<string, string>>({});
@@ -219,6 +233,8 @@ export function PosPage() {
   const [lastScannedProductId, setLastScannedProductId] = useState<string | null>(null);
   const [receiptOrder, setReceiptOrder] = useState<Order | null>(null);
   const [imgErrors, setImgErrors] = useState<Record<string, boolean>>({});
+  const [isCheckoutBtnVisible, setIsCheckoutBtnVisible] = useState(false);
+  const checkoutBtnRef = useRef<HTMLButtonElement | null>(null);
   const scanToastTimerRef = useRef<number | null>(null);
   // Zero-token Non-Cash Automatic Verification & Multi-Provider Gateway Session State
   const [paymentSession, setPaymentSession] = useState<AutoPaymentSession | null>(null);
@@ -229,8 +245,7 @@ export function PosPage() {
   const [paymentVerifyError, setPaymentVerifyError] = useState<string | null>(null);
   // Shift & Open Bill Modals
   const [shiftModalOpen, setShiftModalOpen] = useState(false);
-  const [openingCashInput, setOpeningCashInput] = useState('500000');
-  const [closingCashInput, setClosingCashInput] = useState('');
+  const [openingCashInput, setOpeningCashInput] = useState('200000');
   const [openBillsModalOpen, setOpenBillsModalOpen] = useState(false);
   const [moveBillOrder, setMoveBillOrder] = useState<Order | null>(null);
   const [moveTargetTableId, setMoveTargetTableId] = useState('');
@@ -261,6 +276,22 @@ export function PosPage() {
     };
   }, []);
 
+  useEffect(() => {
+    const target = checkoutBtnRef.current;
+    if (cart.length === 0 || !target || typeof IntersectionObserver === 'undefined') {
+      setIsCheckoutBtnVisible(false);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        setIsCheckoutBtnVisible(Boolean(entry?.isIntersecting));
+      },
+      { threshold: 0.25 }
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [cart.length]);
+
   // Enforce LITE / offline cash-only capability dynamically
   useEffect(() => {
     if ((!canUseNonCash || !isOnline) && paymentMethod !== 'CASH') {
@@ -280,7 +311,6 @@ export function PosPage() {
     setCartQtyDrafts({});
     setDraftQtys({});
     setSelectedCategoryId('ALL');
-    setQuickBrowseTab('TOP');
     setSearchQuery('');
     setSelectedTableId(tables[0]?.id ?? '');
     setDiscountAmount('0');
@@ -314,34 +344,6 @@ export function PosPage() {
         selectedCategoryId,
       }),
     [tenant.vertical, sellableProducts, searchQuery, selectedCategoryId]
-  );
-
-  // Quick-Tap Bestsellers / Category Browse for Search-First POS (Warung/Kedai)
-  const quickTapProducts = useMemo(() => {
-    const freq = new Map<string, number>();
-    for (const ord of activeWorkspace.orders) {
-      if (ord.paymentStatus === 'VOID') continue;
-      for (const line of ord.items) {
-        freq.set(line.productId, (freq.get(line.productId) ?? 0) + Number(line.qty || 1));
-      }
-    }
-    const sorted = [...sellableProducts].sort((a, b) => {
-      const diff = (freq.get(b.id) ?? 0) - (freq.get(a.id) ?? 0);
-      if (diff !== 0) return diff;
-      return a.name.localeCompare(b.name);
-    });
-    if (quickBrowseTab === 'TOP') return sorted.slice(0, 12);
-    if (quickBrowseTab === 'ALL') return sorted;
-    return sorted.filter((p) => p.categoryId === quickBrowseTab);
-  }, [activeWorkspace.orders, sellableProducts, quickBrowseTab]);
-
-  const browsableCategories = useMemo(
-    () =>
-      categories.filter((c) => {
-        if (c.name.toLowerCase().includes('bahan baku')) return false;
-        return sellableProducts.some((p) => p.categoryId === c.id);
-      }),
-    [categories, sellableProducts]
   );
 
   const cartEntries = useMemo(
@@ -1034,9 +1036,9 @@ export function PosPage() {
       title="Kasir POS"
       subtitle={
         isWarung
-          ? 'Mode Warung Sembako · Ketuk cepat barang terlaris, scan barcode, atau cari nama barang'
+          ? 'Mode Warung Sembako · Scan barcode atau cari nama barang'
           : isRetail
-          ? 'Mode Toko Retail · Barcode SKU, harga grosir reseller & pilih cepat barang'
+          ? 'Mode Toko Retail · Scan barcode SKU, cari barang & harga grosir reseller'
           : isBarbershop
           ? 'Mode Barbershop & Salon · Pilih layanan, kapster/komisi & produk'
           : isFnb
@@ -1044,15 +1046,75 @@ export function PosPage() {
           : 'Mode Invoice Jasa Profesional'
       }
       primaryAction={
-        <button
-          type="button"
-          data-testid="pos-daily-closing-btn"
-          onClick={() => setClosingModalOpen(true)}
-          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium text-stone-700 bg-white hover:bg-stone-100 border border-stone-200 rounded-lg transition-colors whitespace-nowrap"
-        >
-          <ClipboardCheck className="w-4 h-4 text-emerald-700" strokeWidth={1.75} />
-          <span>Tutup Kasir</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={shiftModeEnabled}
+            data-testid="pos-shift-mode-toggle"
+            title="Aktifkan atau nonaktifkan fitur Shift Kasir (Buka/Tutup Kasir) di POS"
+            onClick={() => {
+              if (shiftModeEnabled && openShift) {
+                showTimedToast(
+                  'Tutup shift kasir aktif terlebih dahulu sebelum menonaktifkan fitur Shift Kasir.',
+                  4000
+                );
+                return;
+              }
+              const nextEnabled = !shiftModeEnabled;
+              updateTenantProfile({
+                settings: {
+                  ...tenant.settings,
+                  enableCashierShiftMode: nextEnabled,
+                },
+              });
+              showTimedToast(
+                nextEnabled
+                  ? 'Fitur Shift Kasir (Buka/Tutup Kasir) diaktifkan. Anda dapat mencatat modal laci saat mulai bertugas.'
+                  : 'Fitur Shift Kasir dinonaktifkan. POS langsung masuk mode transaksi penjualan tanpa prompt buka/tutup.',
+                4000
+              );
+            }}
+            className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-stone-700 bg-white hover:bg-stone-50 border border-stone-200 rounded-lg transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+          >
+            <span
+              aria-hidden="true"
+              className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
+                shiftModeEnabled ? 'bg-emerald-600' : 'bg-stone-300'
+              }`}
+            >
+              <span
+                className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${
+                  shiftModeEnabled ? 'translate-x-3.5' : 'translate-x-0.5'
+                }`}
+              />
+            </span>
+            <span>Shift Kasir: {shiftModeEnabled ? 'Aktif' : 'Nonaktif'}</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="pos-daily-closing-btn"
+            onClick={() => setClosingModalOpen(true)}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium rounded-lg transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 ${
+              openShift
+                ? 'text-white bg-emerald-600 hover:bg-emerald-700 font-semibold'
+                : 'text-stone-700 bg-white hover:bg-stone-100 border border-stone-200'
+            }`}
+          >
+            <ClipboardCheck
+              className={`w-4 h-4 ${openShift ? 'text-white' : 'text-emerald-700'}`}
+              strokeWidth={1.75}
+            />
+            <span>
+              {openShift
+                ? 'Tutup Kasir & Cek Selisih'
+                : shiftModeEnabled
+                ? 'Rekap & Tutup Hari Ini'
+                : 'Rekap Hari Ini'}
+            </span>
+          </button>
+        </div>
       }
     >
       <div className="space-y-4">
@@ -1069,27 +1131,66 @@ export function PosPage() {
           </div>
         )}
 
-        {/* Cashier Shift Status Bar + Open Bills Trigger (Hidden on single-owner LITE unless shift is active) */}
+        {/* Unified Cashier Shift Sync Bar (Hidden when owner disables shift mode or on non-counter verticals) */}
         {showShiftToolbar && (
           <div
             data-testid="pos-shift-toolbar"
             className="bg-white border border-stone-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs"
           >
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-stone-800">
-                <Clock className="w-3.5 h-3.5 text-emerald-700" strokeWidth={1.75} />
-                {openShift ? (
-                  <span>
-                    Shift Aktif ({openShift.cashierName}) · Kas Ekspektasi:{' '}
-                    <span className="font-mono tabular-nums text-emerald-700">
-                      {formatRupiah(openShift.expectedCash)}
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+              {openShift ? (
+                <>
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-stone-900">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500" aria-hidden="true" />
+                    <span>
+                      Shift Aktif ({openShift.cashierName} · {liveShiftRecon.openedAtLabel ?? '-'})
                     </span>
                   </span>
-                ) : (
-                  <span className="text-stone-600">Shift kasir belum dibuka (opsional untuk rekap per shift)</span>
-                )}
-              </span>
+                  <span className="text-stone-600">
+                    Modal:{' '}
+                    <strong className="font-mono tabular-nums text-stone-900">
+                      {formatRupiah(liveShiftRecon.openingCash)}
+                    </strong>
+                  </span>
+                  <span className="text-stone-600">
+                    Tunai:{' '}
+                    <strong className="font-mono tabular-nums text-stone-900">
+                      {formatRupiah(liveShiftRecon.cashSales)}
+                    </strong>
+                  </span>
+                  {(canUseNonCash || new Decimal(liveShiftRecon.qrisSales).gt(0)) && (
+                    <span className="text-stone-600">
+                      QRIS DOKU:{' '}
+                      <strong className="font-mono tabular-nums text-stone-900">
+                        {formatRupiah(liveShiftRecon.qrisSales)}
+                      </strong>
+                    </span>
+                  )}
+                  <span className="text-stone-700">
+                    Di Laci:{' '}
+                    <strong
+                      data-testid="pos-shift-expected-cash"
+                      className="font-mono tabular-nums text-emerald-700"
+                    >
+                      {formatRupiah(liveShiftRecon.expectedCashInDrawer)}
+                    </strong>
+                  </span>
+                </>
+              ) : shiftModeEnabled ? (
+                <span className="inline-flex items-center gap-1.5 text-stone-600">
+                  <Clock className="w-3.5 h-3.5 text-emerald-700 shrink-0" strokeWidth={1.75} />
+                  <span>
+                    Laci kasir belum dibuka. Anda tetap bisa langsung transaksi, atau catat modal awal agar selisih kas otomatis dihitung.
+                  </span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 font-medium text-stone-700">
+                  <UtensilsCrossed className="w-3.5 h-3.5 text-emerald-700 shrink-0" strokeWidth={1.75} />
+                  <span>Manajemen meja &amp; tagihan terbuka</span>
+                </span>
+              )}
             </div>
+
             <div className="flex flex-wrap items-center gap-2">
               {isFnb && canUseRestoAdvanced && (
                 <button
@@ -1102,25 +1203,37 @@ export function PosPage() {
                   <span>Open Bill &amp; Split ({openBills.length})</span>
                 </button>
               )}
-              <button
-                type="button"
-                data-testid="pos-shift-action-btn"
-                onClick={() => {
-                  if (openShift) {
-                    setClosingCashInput(
-                      new Decimal(openShift.expectedCash).toDecimalPlaces(0).toString()
-                    );
-                  }
-                  setShiftModalOpen(true);
-                }}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap ${
-                  openShift
-                    ? 'text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200'
-                    : 'text-stone-800 bg-stone-100 hover:bg-stone-200 border border-stone-200'
-                }`}
-              >
-                {openShift ? 'Tutup Shift & Rekonsiliasi Kas' : 'Buka Shift Kasir'}
-              </button>
+              {!openShift && shiftModeEnabled && (
+                <>
+                  <button
+                    type="button"
+                    data-testid="pos-shift-action-btn"
+                    onClick={() => setShiftModalOpen(true)}
+                    className="px-3 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap text-white bg-emerald-600 hover:bg-emerald-700 transition-colors"
+                  >
+                    Buka Kasir
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="pos-hide-shift-btn"
+                    onClick={() => {
+                      updateTenantProfile({
+                        settings: {
+                          ...tenant.settings,
+                          enableCashierShiftMode: false,
+                        },
+                      });
+                      showTimedToast(
+                        'Mode Buka/Tutup Shift disembunyikan. Anda tetap bisa melihat Rekap Hari Ini atau mengaktifkannya lagi di Pengaturan.',
+                        4500
+                      );
+                    }}
+                    className="px-2.5 py-1.5 text-xs font-medium text-stone-600 hover:text-stone-900 hover:bg-stone-100 rounded-lg whitespace-nowrap"
+                  >
+                    Tanpa Shift
+                  </button>
+                </>
+              )}
             </div>
           </div>
         )}
@@ -1416,51 +1529,8 @@ export function PosPage() {
                 </div>
               )}
 
-              {/* Category Filter Tabs (Shown for ALL verticals, including Warung Sembako quick browse!) */}
-              {isSearchFirst ? (
-                !searchQuery.trim() && (
-                  <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-                    <button
-                      type="button"
-                      data-testid="pos-quick-tab-TOP"
-                      onClick={() => setQuickBrowseTab('TOP')}
-                      className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-                        quickBrowseTab === 'TOP'
-                          ? 'bg-stone-900 text-white'
-                          : 'bg-stone-100 text-stone-600 hover:text-stone-900'
-                      }`}
-                    >
-                      Paling Laris
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="pos-quick-tab-ALL"
-                      onClick={() => setQuickBrowseTab('ALL')}
-                      className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-                        quickBrowseTab === 'ALL'
-                          ? 'bg-stone-900 text-white'
-                          : 'bg-stone-100 text-stone-600 hover:text-stone-900'
-                      }`}
-                    >
-                      Semua ({sellableProducts.length})
-                    </button>
-                    {browsableCategories.map((cat) => (
-                      <button
-                        key={cat.id}
-                        type="button"
-                        onClick={() => setQuickBrowseTab(cat.id)}
-                        className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-                          quickBrowseTab === cat.id
-                            ? 'bg-stone-900 text-white'
-                            : 'bg-stone-100 text-stone-600 hover:text-stone-900'
-                        }`}
-                      >
-                        {cat.name}
-                      </button>
-                    ))}
-                  </div>
-                )
-              ) : (
+              {/* Category Filter Tabs (Shown for grid-based F&B / Services verticals; retail/warung stays clean) */}
+              {!isSearchFirst && (
                 <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
                   <button
                     type="button"
@@ -1493,123 +1563,39 @@ export function PosPage() {
               )}
             </div>
 
-            {/* Catalog View: Search-First + Quick-Tap Cards for Warung & Kedai vs Visual Grid for Restoran/Retail */}
+            {/* Catalog View: Clean Search/Scan-Ready State (Zero Suggestions) vs Visual Grid for Restoran/Services */}
             {isSearchFirst ? (
               <div className="bg-white border border-stone-200 rounded-xl overflow-hidden">
                 {!searchQuery.trim() ? (
                   <div
-                    data-testid="pos-quick-catalog-panel"
-                    className="p-4 sm:p-5 space-y-4"
+                    data-testid="pos-clean-ready-panel"
+                    className="py-12 px-6 text-center space-y-3"
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-stone-100">
-                      <div>
-                        <p className="text-sm font-semibold text-stone-900">
-                          {quickBrowseTab === 'TOP'
-                            ? 'Barang Paling Sering Dibeli'
-                            : quickBrowseTab === 'ALL'
-                            ? `Semua Barang (${quickTapProducts.length})`
-                            : browsableCategories.find((c) => c.id === quickBrowseTab)?.name ??
-                              'Daftar Barang'}
-                        </p>
-                        <p className="text-xs text-stone-500">
-                          Ketuk 1x langsung masuk keranjang. Ketuk lagi untuk tambah jumlah.
-                        </p>
-                      </div>
+                    <div className="w-11 h-11 mx-auto rounded-xl bg-stone-100 border border-stone-200 flex items-center justify-center text-stone-600">
+                      <ScanBarcode className="w-5 h-5" strokeWidth={1.75} />
                     </div>
-
-                    {quickTapProducts.length === 0 ? (
-                      <div className="py-10 text-center space-y-2">
-                        <p className="text-sm font-semibold text-stone-800">
-                          Belum ada barang siap jual di katalog
-                        </p>
-                        <p className="text-xs text-stone-500">
-                          Tambahkan barang pertama Anda di menu Katalog Barang agar bisa langsung dijual di kasir.
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => navigate('/catalog/products')}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg"
-                        >
-                          Tambah Barang Pertama
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
-                        {quickTapProducts.map((prod) => {
-                          const live = computeLivePosStock({
-                            product: prod,
-                            allProducts: products,
-                            productRecipes,
-                            cart: cartEntries,
-                            draftQty: 1,
-                          });
-                          const outOfStock = live.tracksStock && live.exceedsStock;
-                          const inCartQty = cart.find((c) => c.product.id === prod.id)?.qty ?? 0;
-                          return (
-                            <button
-                              key={prod.id}
-                              type="button"
-                              disabled={outOfStock}
-                              data-testid={`pos-quick-tap-${prod.id}`}
-                              onClick={() => {
-                                const res = addToCart(prod, 1);
-                                if (res.ok) setLastScannedProductId(prod.id);
-                              }}
-                              className={`relative p-3 rounded-xl border text-left transition-colors flex flex-col justify-between gap-2 min-h-[112px] ${
-                                outOfStock
-                                  ? 'border-stone-200 bg-stone-50 opacity-60 cursor-not-allowed'
-                                  : inCartQty > 0
-                                  ? 'border-emerald-500 bg-emerald-50/50 hover:bg-emerald-50'
-                                  : 'border-stone-200 bg-white hover:border-emerald-400 hover:bg-stone-50/60'
-                              }`}
-                            >
-                              {inCartQty > 0 && (
-                                <span className="absolute top-2 right-2 min-w-[22px] h-5 px-1.5 rounded-full bg-emerald-600 text-white text-[11px] font-mono font-bold tabular-nums inline-flex items-center justify-center">
-                                  {inCartQty}
-                                </span>
-                              )}
-                              <div className="pr-5">
-                                <p className="text-xs sm:text-[13px] font-semibold text-stone-900 line-clamp-2 leading-snug">
-                                  {prod.name}
-                                </p>
-                                <p
-                                  className={`text-[11px] font-mono tabular-nums mt-1 ${
-                                    outOfStock || live.isLow ? 'text-rose-600 font-medium' : 'text-stone-500'
-                                  }`}
-                                >
-                                  {live.tracksStock
-                                    ? outOfStock
-                                      ? 'Stok habis'
-                                      : `Sisa ${live.availableAfterCart.toFixed(0)} ${live.unitLabel}`
-                                    : prod.unit}
-                                </p>
-                              </div>
-                              <div className="pt-1 border-t border-stone-100">
-                                <p className="text-xs sm:text-sm font-bold font-mono tabular-nums text-emerald-700">
-                                  {formatRupiah(prod.sellingPrice)}
-                                  <span className="text-[10px] font-normal text-stone-400">
-                                    /{prod.unit}
-                                  </span>
-                                </p>
-                                {(() => {
-                                  const firstTier = priceTiers
-                                    .filter((t) => t.productId === prod.id)
-                                    .sort((a, b) => Number(a.minQty) - Number(b.minQty))[0];
-                                  if (!firstTier) return null;
-                                  return (
-                                    <p
-                                      data-testid={`pos-card-wholesale-${prod.id}`}
-                                      className="text-[10px] font-mono tabular-nums text-emerald-700"
-                                    >
-                                      Grosir &ge;{Number(firstTier.minQty)}: {formatRupiah(firstTier.tierPrice)}
-                                    </p>
-                                  );
-                                })()}
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
+                    <div className="space-y-1 max-w-md mx-auto">
+                      <p className="text-sm font-semibold text-stone-900">
+                        {sellableProducts.length === 0
+                          ? 'Belum ada barang siap jual di katalog'
+                          : 'Kasir Siap Melayani Transaksi'}
+                      </p>
+                      <p className="text-xs text-stone-500 leading-relaxed">
+                        {sellableProducts.length === 0
+                          ? 'Tambahkan barang pertama Anda di menu Katalog Barang agar bisa langsung dijual di kasir.'
+                          : supportsBarcodeScanner
+                          ? 'Tembak barcode menggunakan Scanner USB/BT, tekan Scan Kamera, atau ketik nama barang / kode SKU di kolom pencarian di atas.'
+                          : 'Ketik nama menu atau kode SKU di kolom pencarian di atas untuk menambahkan ke keranjang.'}
+                      </p>
+                    </div>
+                    {sellableProducts.length === 0 && (
+                      <button
+                        type="button"
+                        onClick={() => navigate('/catalog/products')}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg"
+                      >
+                        Tambah Barang Pertama
+                      </button>
                     )}
                   </div>
                 ) : filteredProducts.length === 0 ? (
@@ -2701,7 +2687,7 @@ export function PosPage() {
                       </a>
                     )}
                   </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                  <div className="grid grid-cols-2 gap-2">
                     {PAYMENT_CHANNELS.map((ch) => {
                       const active = paymentMethod === ch.id;
                       const disabledByOffline = !isOnline && ch.id !== 'CASH';
@@ -2832,6 +2818,7 @@ export function PosPage() {
 
               <div className="flex flex-col gap-2">
                 <button
+                  ref={checkoutBtnRef}
                   type="button"
                   data-testid="pos-checkout-btn"
                   disabled={
@@ -2872,12 +2859,14 @@ export function PosPage() {
           </div>
         </div>
 
-        {/* Spacer on mobile when sticky checkout bar is visible so cart content stays unobstructed */}
-        {cart.length > 0 && <div className="h-20 lg:hidden" aria-hidden="true" />}
+        {/* Spacer on mobile when sticky jump bar is visible so content stays unobstructed */}
+        {cart.length > 0 && !isCheckoutBtnVisible && (
+          <div className="h-20 lg:hidden" aria-hidden="true" />
+        )}
       </div>
 
-      {/* Sticky Mobile Checkout Bar (positioned cleanly above Mobile Bottom Navigation) */}
-      {cart.length > 0 && (
+      {/* Sticky Mobile Cart Jump Bar (auto-hides once the single Bayar Tunai button in cart is in view) */}
+      {cart.length > 0 && !isCheckoutBtnVisible && (
         <div
           data-testid="pos-mobile-checkout-bar"
           className="lg:hidden fixed bottom-16 inset-x-0 z-30 bg-white border-t border-stone-200 px-4 py-2.5 flex items-center justify-between gap-3 shadow-sm"
@@ -2890,113 +2879,98 @@ export function PosPage() {
               {formatRupiah(totals.grandTotal)}
             </p>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                const el = document.getElementById('pos-cart-panel');
-                el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-              }}
-              className="px-3 py-2 text-xs font-semibold text-stone-700 bg-stone-100 hover:bg-stone-200 rounded-lg whitespace-nowrap"
-            >
-              Keranjang
-            </button>
-            <button
-              type="button"
-              data-testid="pos-mobile-pay-btn"
-              onClick={() => void handleCheckout()}
-              className="px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap"
-            >
-              Bayar Sekarang
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const el = document.getElementById('pos-cart-panel');
+              el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }}
+            className="px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap shrink-0"
+          >
+            Lihat Keranjang
+          </button>
         </div>
       )}
 
-      {/* Shift Open / Close Reconciliation Modal */}
+      {/* Simplified 1-Step Buka Kasir Modal (Closing & Variance handled in unified DailyClosingModal) */}
       <ModalShell
         open={shiftModalOpen}
         onClose={() => setShiftModalOpen(false)}
         headerId="pos-shift-modal-title"
-        title={openShift ? 'Tutup Shift Kasir & Rekonsiliasi Kas' : 'Buka Shift Kasir Baru'}
-        subtitle={
-          openShift
-            ? 'Jika uang fisik berbeda dengan kas ekspektasi sistem, selisih otomatis dijurnal ke Beban Selisih Kas (6109) & dicatat di Audit Log.'
-            : 'Catat modal awal kas laci sebelum melayani transaksi tunai.'
-        }
+        testId="pos-open-shift-modal"
+        title="Buka Kasir (Catat Modal Laci)"
+        subtitle="Masukkan uang tunai awal di laci sebelum melayani transaksi. Penjualan Tunai & QRIS DOKU akan tersinkron otomatis."
       >
         <div className="p-6 space-y-4">
-          {openShift ? (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const res = closeActiveCashierShift(new Decimal(closingCashInput || '0').toFixed(4));
-                setShiftModalOpen(false);
-                setScanToast(
-                  `Shift ditutup. Selisih kas: ${formatRupiah(res.variance)} (tercatat pada jurnal & audit log).`
-                );
-                window.setTimeout(() => setScanToast(null), 4000);
-              }}
-              className="space-y-4"
-            >
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1.5">
-                <div className="flex justify-between">
-                  <span className="text-slate-600">Modal Awal Laci</span>
-                  <span className="font-mono font-semibold">{formatRupiah(openShift.openingCash)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-600">Kas Ekspektasi Sistem</span>
-                  <span className="font-mono font-bold text-slate-900">{formatRupiah(openShift.expectedCash)}</span>
-                </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              openCashierShift(new Decimal(openingCashInput || '0').toFixed(4));
+              setShiftModalOpen(false);
+              showTimedToast('Kasir dibuka. Semua transaksi Tunai & QRIS kini disinkronkan ke shift ini.', 3500);
+            }}
+            className="space-y-4"
+          >
+            <div>
+              <p className="text-xs font-medium text-slate-600 mb-2">Pilih Cepat Modal Awal Laci</p>
+              <div className="grid grid-cols-4 gap-2">
+                {[
+                  { label: 'Rp0', value: '0' },
+                  { label: 'Rp100rb', value: '100000' },
+                  { label: 'Rp200rb', value: '200000' },
+                  { label: 'Rp500rb', value: '500000' },
+                ].map((preset) => (
+                  <button
+                    key={preset.value}
+                    type="button"
+                    onClick={() => setOpeningCashInput(preset.value)}
+                    className={`py-2 px-2 text-xs font-semibold rounded-lg border transition-colors ${
+                      openingCashInput === preset.value
+                        ? 'bg-emerald-50 border-emerald-400 text-emerald-800'
+                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Uang Tunai Fisik di Laci Sekarang (Rp)
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  required
-                  value={closingCashInput}
-                  onChange={(e) => setClosingCashInput(e.target.value)}
-                  className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
-                />
-              </div>
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
-                <button type="button" onClick={() => setShiftModalOpen(false)} className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 rounded-lg">Batal</button>
-                <button type="submit" className="px-4 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg">Tutup Shift &amp; Posting Selisih</button>
-              </div>
-            </form>
-          ) : (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                openCashierShift(new Decimal(openingCashInput || '0').toFixed(4));
-                setShiftModalOpen(false);
-                setScanToast('Shift kasir baru berhasil dibuka.');
-                window.setTimeout(() => setScanToast(null), 3000);
-              }}
-              className="space-y-4"
-            >
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Modal Awal Kas Laci (Rp)
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  required
-                  value={openingCashInput}
-                  onChange={(e) => setOpeningCashInput(e.target.value)}
-                  className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
-                />
-              </div>
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
-                <button type="button" onClick={() => setShiftModalOpen(false)} className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 rounded-lg">Batal</button>
-                <button type="submit" className="px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg">Buka Shift Sekarang</button>
-              </div>
-            </form>
-          )}
+            </div>
+            <div>
+              <label
+                htmlFor="pos-opening-cash-input"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                Modal Awal Kas Laci (Rp)
+              </label>
+              <input
+                id="pos-opening-cash-input"
+                data-testid="pos-opening-cash-input"
+                type="number"
+                min={0}
+                step={1000}
+                required
+                value={openingCashInput}
+                onChange={(e) => setOpeningCashInput(e.target.value)}
+                className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setShiftModalOpen(false)}
+                className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                data-testid="pos-confirm-open-shift-btn"
+                className="px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg"
+              >
+                Buka Kasir Sekarang
+              </button>
+            </div>
+          </form>
         </div>
       </ModalShell>
 
@@ -3152,14 +3126,14 @@ export function PosPage() {
           }
         }}
         headerId="pos-auto-payment-title"
-        title={`Verifikasi Otomatis · ${getPaymentChannelMeta(paymentMethod).label}`}
-        subtitle="Sistem memverifikasi pembayaran non-tunai secara otomatis melalui penyedia pembayaran resmi."
+        title="Pembayaran QRIS Dinamis · Validasi Otomatis DOKU"
+        subtitle="Pelanggan cukup scan QRIS Dinamis di bawah ini atau di Layar Pelanggan — status otomatis lunas via DOKU."
       >
         <div data-testid="pos-auto-payment-modal" className="p-6 space-y-5">
           {paymentSessionLoading ? (
             <div className="py-10 flex flex-col items-center justify-center gap-2 text-xs text-slate-500">
               <Loader2 className="w-6 h-6 animate-spin text-emerald-600" />
-              <span>Membuat kode pembayaran &amp; challenge verifikasi...</span>
+              <span>Membuat kode QRIS Dinamis DOKU...</span>
             </div>
           ) : gatewayTxn || paymentSession ? (
             <>
@@ -3167,8 +3141,8 @@ export function PosPage() {
                 <div className="flex flex-wrap items-center justify-center gap-2">
                   <p className="text-xs font-semibold text-slate-600">
                     {gatewayTxn
-                      ? `${gatewayTxn.provider} · ${gatewayTxn.channelCode}`
-                      : paymentSession?.bankOrProviderLabel}
+                      ? `${gatewayTxn.provider === 'DOKU' ? 'DOKU QRIS Dinamis' : gatewayTxn.provider} · QRIS`
+                      : 'QRIS Dinamis · Otomatis'}
                   </p>
                   <a
                     href={`/customer-display/${encodeURIComponent(displayBranchId)}`}
@@ -3189,53 +3163,58 @@ export function PosPage() {
 
                 {gatewayTxn && Number(gatewayTxn.customerAdminFee) > 0 && (
                   <p className="text-[11px] text-amber-700 font-medium">
-                    Termasuk biaya admin layanan {formatRupiah(gatewayTxn.customerAdminFee)} (Akun Titipan 2109)
+                    Termasuk biaya MDR QRIS {formatRupiah(gatewayTxn.customerAdminFee)} (Akun Titipan 2109)
                   </p>
                 )}
 
-                {paymentMethod === 'QRIS_DYNAMIC' || paymentMethod.startsWith('EWALLET_') ? (
-                  <>
-                    <div className="p-3 bg-white border-2 border-slate-900 rounded-2xl">
-                      <QRCodeSVG
-                        value={gatewayTxn?.qrString || paymentSession?.paymentCode || 'QRIS'}
-                        size={190}
-                      />
-                    </div>
-                    <div className="flex flex-wrap items-center justify-center gap-1.5">
-                      {['GoPay', 'OVO', 'DANA', 'ShopeePay', 'BCA Mobile', 'Livin', 'BRImo'].map(
-                        (w) => (
-                          <span
-                            key={w}
-                            className="px-2 py-0.5 rounded bg-white border border-slate-200 text-[10px] font-bold text-slate-600"
-                          >
-                            {w}
-                          </span>
-                        )
-                      )}
-                    </div>
-                  </>
-                ) : (
-                  <div className="w-full bg-white border border-slate-200 rounded-xl p-4 space-y-1">
-                    <p className="text-[11px] uppercase tracking-wider text-slate-500">
-                      {paymentMethod === 'VIRTUAL_ACCOUNT'
-                        ? 'Nomor Virtual Account'
-                        : 'Rekening & Kode Unik Transfer'}
-                    </p>
-                    <p className="text-base sm:text-lg font-bold font-mono text-slate-900 break-all">
-                      {gatewayTxn?.vaNumber || paymentSession?.paymentCode}
-                    </p>
-                    {gatewayTxn?.uniqueCode ? (
-                      <p className="text-[11px] text-emerald-700 font-semibold">
-                        Kode Unik: +{gatewayTxn.uniqueCode}
-                      </p>
-                    ) : null}
-                  </div>
+                <div className="p-3 bg-white border-2 border-slate-900 rounded-2xl">
+                  {gatewayTxn?.qrImageUrl ? (
+                    <img
+                      src={gatewayTxn.qrImageUrl}
+                      alt="QRIS Dinamis DOKU"
+                      className="w-[190px] h-[190px] object-contain"
+                    />
+                  ) : (
+                    <QRCodeSVG
+                      value={gatewayTxn?.qrString || paymentSession?.paymentCode || 'QRIS'}
+                      size={190}
+                    />
+                  )}
+                </div>
+
+                {gatewayTxn?.deeplinkUrl && (
+                  <a
+                    href={gatewayTxn.deeplinkUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+                  >
+                    <span>Buka Halaman QRIS DOKU</span>
+                    <ExternalLink className="w-3 h-3 text-emerald-400" />
+                  </a>
                 )}
+
+                <div className="flex flex-wrap items-center justify-center gap-1.5">
+                  {['GoPay', 'OVO', 'DANA', 'ShopeePay', 'BCA Mobile', 'Livin', 'BRImo'].map(
+                    (w) => (
+                      <span
+                        key={w}
+                        className="px-2 py-0.5 rounded bg-white border border-slate-200 text-[10px] font-bold text-slate-600"
+                      >
+                        {w}
+                      </span>
+                    )
+                  )}
+                </div>
 
                 <div className="w-full text-[11px] font-mono text-slate-500 flex items-center justify-between pt-2 border-t border-slate-200">
                   <span>Ref: {gatewayTxn?.gatewayRefId || paymentSession?.gatewayRefId}</span>
                   <span className="text-emerald-700 font-semibold">
-                    {gatewayTxn ? 'Tersinkron Live' : `Sig: ${paymentSession?.signature.slice(0, 8)}`}
+                    {gatewayTxn
+                      ? gatewayTxn.provider === 'DOKU'
+                        ? 'DOKU Live QRIS'
+                        : 'Tersinkron Live'
+                      : `Sig: ${paymentSession?.signature.slice(0, 8)}`}
                   </span>
                 </div>
               </div>
@@ -3262,6 +3241,42 @@ export function PosPage() {
                 >
                   Batal
                 </button>
+                {gatewayTxn?.provider === 'DOKU' && (
+                  <button
+                    type="button"
+                    data-testid="pos-check-doku-status-btn"
+                    disabled={paymentVerifying}
+                    onClick={async () => {
+                      setPaymentVerifyError(null);
+                      setPaymentVerifying(true);
+                      try {
+                        const res = await fetch(
+                          `/api/payments/${encodeURIComponent(gatewayTxn.id)}/check-status`,
+                          { method: 'POST', headers: { 'Content-Type': 'application/json' } }
+                        );
+                        const json = (await res.json()) as {
+                          verified?: boolean;
+                          status?: string;
+                          error?: string;
+                        };
+                        if (json.status === 'PAID' || json.verified) {
+                          finalizeOrderCheckout(gatewayTxn.gatewayRefId || gatewayTxn.id);
+                          return;
+                        }
+                        setPaymentVerifyError(
+                          'Pembayaran QRIS di DOKU masih berstatus MENUNGGU. Pelanggan dapat scan ulang QRIS atau tunggu notifikasi otomatis DOKU.'
+                        );
+                      } catch {
+                        setPaymentVerifyError('Gagal memeriksa status pembayaran ke DOKU.');
+                      } finally {
+                        setPaymentVerifying(false);
+                      }
+                    }}
+                    className="px-4 py-2.5 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg"
+                  >
+                    Cek Status DOKU
+                  </button>
+                )}
                 <button
                   type="button"
                   data-testid="pos-verify-auto-btn"

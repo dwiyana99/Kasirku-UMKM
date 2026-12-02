@@ -40,7 +40,7 @@ interface InfraStatusPayload {
     hasDatabaseUrl: boolean;
     hasBetterAuthSecret: boolean;
     hasNeonObjectStorage: boolean;
-    hasMidtrans: boolean;
+    hasDoku: boolean;
     hasFonnteToken: boolean;
   };
 }
@@ -403,7 +403,7 @@ export function InfraMigrationPanel() {
               <span className="font-mono">DATABASE_URL</span> (Neon),{' '}
               <span className="font-mono">BETTER_AUTH_SECRET</span> (Better Auth),{' '}
               <span className="font-mono">AWS_ENDPOINT_URL_S3</span> (Neon Object Storage),{' '}
-              <span className="font-mono">MIDTRANS_SERVER_KEY</span>, dan{' '}
+              <span className="font-mono">DOKU_CLIENT_ID + DOKU_SECRET_KEY</span> (QRIS Dinamis), dan{' '}
               <span className="font-mono">FONNTE_TOKEN</span>.
             </p>
           </div>
@@ -475,15 +475,15 @@ export function InfraMigrationPanel() {
           </div>
           <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
             <div>
-              <p className="font-semibold text-slate-900">Midtrans Master</p>
-              <p className="text-[11px] text-slate-500 font-mono">MIDTRANS_SERVER_KEY</p>
+              <p className="font-semibold text-slate-900">DOKU Master (QRIS)</p>
+              <p className="text-[11px] text-slate-500 font-mono">DOKU_CLIENT_ID + SECRET</p>
             </div>
             <span
               className={`text-[11px] font-semibold ${
-                statusData?.serverEnvReady?.hasMidtrans ? 'text-emerald-700' : 'text-amber-700'
+                statusData?.serverEnvReady?.hasDoku ? 'text-emerald-700' : 'text-amber-700'
               }`}
             >
-              {statusData?.serverEnvReady?.hasMidtrans ? 'Aktif' : 'Belum Diisi'}
+              {statusData?.serverEnvReady?.hasDoku ? 'Aktif' : 'Belum Diisi'}
             </span>
           </div>
           <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">

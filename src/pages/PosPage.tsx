@@ -817,6 +817,7 @@ export function PosPage() {
       window.setTimeout(() => {
         void fetch(`/api/payments/customer-display/${encodeURIComponent(displayBranchId)}/reset`, {
           method: 'POST',
+          headers: session.token ? { Authorization: `Bearer ${session.token}` } : undefined,
         }).catch(() => {});
       }, 6000);
     }
@@ -895,7 +896,10 @@ export function PosPage() {
         }),
         fetch('/api/payments/create-session', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(session.token ? { Authorization: `Bearer ${session.token}` } : {}),
+          },
           body: JSON.stringify({
             paymentMethod,
             amount: totals.grandTotal.toFixed(4),
@@ -961,7 +965,10 @@ export function PosPage() {
       if (!paymentSession) return;
       const res = await fetch('/api/payments/verify-auto', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(session.token ? { Authorization: `Bearer ${session.token}` } : {}),
+        },
         body: JSON.stringify({
           sessionId: paymentSession.sessionId,
           paymentMethod: paymentSession.paymentMethod,
@@ -3246,6 +3253,7 @@ export function PosPage() {
                     setGatewayTxn(null);
                     void fetch(`/api/payments/customer-display/${encodeURIComponent(displayBranchId)}/reset`, {
                       method: 'POST',
+                      headers: session.token ? { Authorization: `Bearer ${session.token}` } : undefined,
                     }).catch(() => {});
                   }}
                   className="px-4 py-2.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
@@ -3263,7 +3271,13 @@ export function PosPage() {
                       try {
                         const res = await fetch(
                           `/api/payments/${encodeURIComponent(gatewayTxn.id)}/check-status`,
-                          { method: 'POST', headers: { 'Content-Type': 'application/json' } }
+                          {
+                            method: 'POST',
+                            headers: {
+                              'Content-Type': 'application/json',
+                              ...(session.token ? { Authorization: `Bearer ${session.token}` } : {}),
+                            },
+                          }
                         );
                         const json = (await res.json()) as {
                           verified?: boolean;

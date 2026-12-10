@@ -1543,8 +1543,48 @@ model IdempotencyRecord {
   @@map("idempotency_records")
 }
 
+// ==============================================================================
+// MASTER PRODUCT CATALOG HUB (50,000-Product Indexed Registry — Option A Neon PG)
+// ==============================================================================
 
+model MasterCatalogProduct {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  barcode       String   @unique @db.VarChar(40)
+  skuRef        String?  @map("sku_ref") @db.VarChar(60)
+  name          String   @db.VarChar(200)
+  normalizedName String  @map("normalized_name") @db.VarChar(220)
+  categoryName  String   @map("category_name") @db.VarChar(120)
+  productType   String   @default("") @map("product_type") @db.VarChar(120)
+  brand         String   @default("") @db.VarChar(120)
+  sizeLabel     String   @default("") @map("size_label") @db.VarChar(80)
+  unit          String   @default("pcs") @db.VarChar(30)
+  verticalScope String   @default("RETAIL_UMKM") @map("vertical_scope") @db.VarChar(40)
+  itemType      String   @default("RETAIL_GOODS") @map("item_type") @db.VarChar(30)
+  isTaxExempt   Boolean  @default(false) @map("is_tax_exempt")
+  source        String   @default("CURATED_ID") @db.VarChar(40)
+  isAdminEdited Boolean  @default(false) @map("is_admin_edited")
+  metadataJson  Json     @default("{}") @map("metadata_json") @db.JsonB
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
 
+  @@index([categoryName], map: "idx_master_catalog_category")
+  @@index([brand], map: "idx_master_catalog_brand")
+  @@index([normalizedName], map: "idx_master_catalog_norm_name")
+  @@index([verticalScope, categoryName], map: "idx_master_catalog_scope_cat")
+  @@index([updatedAt(sort: Desc)], map: "idx_master_catalog_updated")
+  @@map("master_catalog_products")
+}
 
+model MasterCatalogSyncState {
+  id                  String    @id @db.VarChar(60)
+  lastSyncAt          DateTime? @map("last_sync_at") @db.Timestamptz()
+  lastSyncSource      String    @default("CURATED_ID") @map("last_sync_source") @db.VarChar(60)
+  lastRemotePage      Int       @default(0) @map("last_remote_page")
+  totalSeededCount    Int       @default(0) @map("total_seeded_count")
+  totalRemoteAdded    Int       @default(0) @map("total_remote_added")
+  lastStatus          String    @default("READY") @map("last_status") @db.VarChar(40)
+  lastMessage         String    @default("") @map("last_message") @db.Text
+  updatedAt           DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
 
-
+  @@map("master_catalog_sync_state")
+}

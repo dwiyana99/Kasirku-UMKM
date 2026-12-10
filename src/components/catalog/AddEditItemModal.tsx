@@ -45,7 +45,10 @@ import { WholesalePricingSection } from './WholesalePricingSection';
 import { evaluateWholesalePrice } from '../../lib/catalog/wholesale-pricing-engine';
 import {
   lookupBarcodeForAutofill,
+  mapMasterCatalogHitToAutofill,
   saveLearnedBarcodeMapping,
+  searchMasterCatalogRemote,
+  type MasterCatalogSearchHit,
 } from '../../lib/catalog/barcode-catalog-lookup';
 import type {
   ItemType,
@@ -138,14 +141,70 @@ export function AddEditItemModal({
   const [barcodeLookupMessage, setBarcodeLookupMessage] = useState<string | null>(null);
   const [duplicateProduct, setDuplicateProduct] = useState<Product | null>(null);
   const lookupAbortRef = useRef<AbortController | null>(null);
+  const [masterSearchQuery, setMasterSearchQuery] = useState('');
+  const [masterSearchHits, setMasterSearchHits] = useState<MasterCatalogSearchHit[]>([]);
+  const [masterSearchBusy, setMasterSearchBusy] = useState(false);
+  const [masterSearchEmpty, setMasterSearchEmpty] = useState(false);
   const [unit, setUnit] = useState('pcs');
+
+  const runMasterCatalogNameSearch = async (rawQ: string) => {
+    const clean = rawQ.trim();
+    if (!clean) {
+      setMasterSearchHits([]);
+      setMasterSearchEmpty(false);
+      return;
+    }
+    setMasterSearchBusy(true);
+    setMasterSearchEmpty(false);
+    try {
+      const hits = await searchMasterCatalogRemote({
+        query: clean,
+        authToken: session.token,
+        limit: 8,
+      });
+      setMasterSearchHits(hits);
+      setMasterSearchEmpty(hits.length === 0);
+    } finally {
+      setMasterSearchBusy(false);
+    }
+  };
+
+  const applyMasterCatalogHitToForm = (hit: MasterCatalogSearchHit) => {
+    if (hit.itemType === 'RAW_MATERIAL' && verticalCaps.supportsRawMaterialsAndBom) {
+      setItemType('RETAIL_GOODS');
+    }
+    const mapped = mapMasterCatalogHitToAutofill(hit, activeWorkspace);
+    if (mapped.categoryId) setCategoryId(mapped.categoryId);
+    if (mapped.productType) setProductType(mapped.productType);
+    if (mapped.brand) setBrand(mapped.brand);
+    if (mapped.sizeLabel) setSizeLabel(mapped.sizeLabel);
+    if (mapped.unit) setUnit(mapped.unit);
+    setIsNameAutoSynced(false);
+    setName(mapped.name || hit.name);
+    if (typeof mapped.isTaxExempt === 'boolean') {
+      setIsTaxExempt(mapped.isTaxExempt);
+    }
+    if (/^\d{6,14}$/.test(hit.barcode)) {
+      setHasBarcode(true);
+      setBarcodeQr(hit.barcode);
+    } else {
+      setHasBarcode(false);
+      setBarcodeQr('');
+    }
+    setMasterSearchHits([]);
+    setMasterSearchEmpty(false);
+    setBarcodeLookupStatus('FOUND');
+    setBarcodeLookupMessage(
+      `Terisi otomatis dari Database Katalog Pusat (${hit.name}). Silakan isi Harga Beli, Harga Jual, & Stok.`
+    );
+  };
 
   const runBarcodeAutofill = async (rawCode: string) => {
     const clean = rawCode.trim();
-    if (clean.length < 6) {
+    if (clean.length < 4) {
       setDuplicateProduct(null);
       setBarcodeLookupStatus('NOT_FOUND');
-      setBarcodeLookupMessage('Masukkan minimal 6 digit angka barcode untuk cek otomatis.');
+      setBarcodeLookupMessage('Masukkan minimal 4 karakter/angka barcode untuk cek otomatis.');
       return;
     }
 
@@ -155,13 +214,14 @@ export function AddEditItemModal({
     lookupAbortRef.current = controller;
 
     setBarcodeLookupStatus('LOADING');
-    setBarcodeLookupMessage('Mencari data produk dari katalog barcode...');
+    setBarcodeLookupMessage('Mencari data produk di Database Katalog Pusat...');
     setDuplicateProduct(null);
 
     const resolved = await lookupBarcodeForAutofill({
       barcode: clean,
       workspace: activeWorkspace,
       excludeProductId: editingProduct?.id ?? null,
+      authToken: session.token,
       signal: controller.signal,
     });
 
@@ -191,7 +251,9 @@ export function AddEditItemModal({
       }
 
       const sourceLabel =
-        resolved.source === 'VERIFIED_ID_REGISTRY'
+        resolved.source === 'MASTER_CATALOG_DB'
+          ? 'Database Katalog Pusat'
+          : resolved.source === 'VERIFIED_ID_REGISTRY'
           ? 'Katalog FMCG Indonesia'
           : resolved.source === 'LEARNED_STORE_CACHE'
           ? 'Riwayat Barcode Toko'
@@ -210,7 +272,7 @@ export function AddEditItemModal({
 
     setBarcodeLookupStatus('NOT_FOUND');
     setBarcodeLookupMessage(
-      `Barcode ${clean} belum ada di katalog publik. Silakan pilih Kategori/Jenis dan isi nama barang secara manual.`
+      `Barcode ${clean} belum ada di Database Pusat. Silakan isi nama barang secara manual atau simpan tanpa barcode.`
     );
   };
 
@@ -260,6 +322,9 @@ export function AddEditItemModal({
     setBarcodeLookupStatus('IDLE');
     setBarcodeLookupMessage(null);
     setDuplicateProduct(null);
+    setMasterSearchQuery('');
+    setMasterSearchHits([]);
+    setMasterSearchEmpty(false);
 
     if (editingProduct) {
       setItemType(editingProduct.itemType);
@@ -1026,6 +1091,66 @@ export function AddEditItemModal({
                 {barcodeLookupMessage}
               </div>
             )}
+
+            {/* DB-First Master Catalog Name Search */}
+            <div className="pt-2 border-t border-stone-200/80 space-y-2">
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                <input
+                  type="text"
+                  data-testid="modal-master-catalog-search-input"
+                  aria-label="Cari nama barang di Database Katalog Pusat"
+                  value={masterSearchQuery}
+                  onChange={(e) => setMasterSearchQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void runMasterCatalogNameSearch(masterSearchQuery);
+                    }
+                  }}
+                  placeholder="Atau cari nama barang / bahan baku / bumbu di Katalog Pusat..."
+                  className="flex-1 min-w-[200px] px-3 py-1.5 text-xs bg-white border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600"
+                />
+                <button
+                  type="button"
+                  data-testid="modal-master-catalog-search-btn"
+                  disabled={masterSearchBusy || !masterSearchQuery.trim()}
+                  onClick={() => void runMasterCatalogNameSearch(masterSearchQuery)}
+                  className="px-3 py-1.5 text-[11px] font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 border border-emerald-200 rounded-lg shrink-0"
+                >
+                  {masterSearchBusy ? 'Mencari...' : 'Cari di Database'}
+                </button>
+              </div>
+              {masterSearchHits.length > 0 && (
+                <div
+                  data-testid="modal-master-catalog-search-results"
+                  className="max-h-40 overflow-y-auto bg-white border border-stone-200 rounded-lg divide-y divide-stone-100"
+                >
+                  {masterSearchHits.map((hit) => (
+                    <button
+                      key={hit.id}
+                      type="button"
+                      onClick={() => applyMasterCatalogHitToForm(hit)}
+                      className="w-full px-3 py-2 text-left hover:bg-emerald-50 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-semibold text-stone-900 truncate">{hit.name}</p>
+                        <p className="text-[11px] text-stone-500 truncate">
+                          {hit.categoryName} · {hit.unit} · {hit.barcode}
+                        </p>
+                      </div>
+                      <span className="text-[11px] font-semibold text-emerald-700 shrink-0">
+                        Pakai Data Ini
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              {masterSearchEmpty && (
+                <p className="text-[11px] text-stone-500 px-1">
+                  Produk belum ditemukan di Database Pusat. Silakan lengkapi formulir di bawah secara manual.
+                </p>
+              )}
+            </div>
           </div>
         )}
 

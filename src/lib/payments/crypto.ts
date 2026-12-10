@@ -5,14 +5,14 @@
  */
 
 import crypto from 'node:crypto';
+import { getRuntimeAes256KeyBuffer } from '../security/runtime-secret.ts';
 
 const ALGORITHM = 'aes-256-gcm';
 const IV_LENGTH = 12; // 96-bit recommended IV for GCM
 
-const DEFAULT_DEV_KEY = crypto
-  .createHash('sha256')
-  .update('kasirakun-umkm-default-dev-aes256-key-replace-in-production', 'utf8')
-  .digest();
+function getRuntimeLocalVaultKey(): Buffer {
+  return getRuntimeAes256KeyBuffer('local-aes256-vault');
+}
 
 function deriveEncryptionKey(): Buffer {
   const explicitSecret =
@@ -37,7 +37,7 @@ function deriveEncryptionKey(): Buffer {
       .digest();
   }
 
-  return DEFAULT_DEV_KEY;
+  return getRuntimeLocalVaultKey();
 }
 
 function decryptWithKey(payload: string, key: Buffer): string {
@@ -96,7 +96,7 @@ function deriveLocalVaultKey(): Buffer {
     }
     return crypto.createHash('sha256').update(explicitSecret, 'utf8').digest();
   }
-  return DEFAULT_DEV_KEY;
+  return getRuntimeLocalVaultKey();
 }
 
 export function encryptLocalVaultSecret(plaintext: string): string {
@@ -178,8 +178,9 @@ export function decryptNeonVaultSecret(
   if (!neonKey || !dynamicKey.equals(neonKey)) {
     candidateKeys.push({ key: dynamicKey, isPrimary: !neonKey });
   }
-  if (!candidateKeys.some((c) => c.key.equals(DEFAULT_DEV_KEY))) {
-    candidateKeys.push({ key: DEFAULT_DEV_KEY, isPrimary: false });
+  const localFallbackKey = getRuntimeLocalVaultKey();
+  if (!candidateKeys.some((c) => c.key.equals(localFallbackKey))) {
+    candidateKeys.push({ key: localFallbackKey, isPrimary: false });
   }
 
   let lastErr: unknown = null;
@@ -208,11 +209,12 @@ export function decryptSecretWithFallback(payload: string | null | undefined): {
     return { plaintext: '', usedFallbackKey: false };
   }
   const primaryKey = deriveEncryptionKey();
+  const localFallbackKey = getRuntimeLocalVaultKey();
   try {
     return { plaintext: decryptWithKey(payload, primaryKey), usedFallbackKey: false };
   } catch (err) {
-    if (!primaryKey.equals(DEFAULT_DEV_KEY)) {
-      return { plaintext: decryptWithKey(payload, DEFAULT_DEV_KEY), usedFallbackKey: true };
+    if (!primaryKey.equals(localFallbackKey)) {
+      return { plaintext: decryptWithKey(payload, localFallbackKey), usedFallbackKey: true };
     }
     throw err;
   }

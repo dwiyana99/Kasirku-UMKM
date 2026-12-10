@@ -276,7 +276,7 @@ export function BarcodeScannerModal({
       if (!containerEl) return;
 
       // Clear residual DOM nodes left by previous camera instances
-      containerEl.innerHTML = '';
+      containerEl.replaceChildren();
 
       try {
         const mod = await import('html5-qrcode');

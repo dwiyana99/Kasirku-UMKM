@@ -68,8 +68,10 @@ import { mountLandingPageRoutes } from './src/server/landing-routes.ts';
 import { mountUploadRoutes } from './src/server/upload-routes.ts';
 import { mountMasterAccountsRoutes } from './src/server/master-accounts-routes.ts';
 import { mountBarcodeLookupRoutes } from './src/server/barcode-lookup-routes.ts';
+import { mountMasterCatalogRoutes } from './src/server/master-catalog-routes.ts';
 import { mountPasskeyRoutes } from './src/server/passkey-routes.ts';
 import { createSubdomainRewriteMiddleware } from './src/middleware.ts';
+import { getRuntimeSecretHex } from './src/lib/security/runtime-secret.ts';
 import {
   decryptLocalVaultSecret,
   encryptLocalVaultSecret,
@@ -150,7 +152,7 @@ function getQrisWebhookSecret(): string {
       .update('kasirakun:qris-webhook:v1', 'utf8')
       .digest('hex');
   }
-  return 'kasirakun-qris-hmac-dev-secret-2026';
+  return getRuntimeSecretHex('qris-webhook-hmac');
 }
 
 const ALL_VERTICAL_ENUM = [
@@ -421,7 +423,6 @@ const customFieldSchema = z.object({
 
 const MASTER_LOGIN_EMAIL = process.env.MASTER_ADMIN_EMAIL || 'master@kasirakun.id';
 const MASTER_LOGIN_PASSWORD = process.env.MASTER_ADMIN_PASSWORD || 'Master2026!';
-const MASTER_SESSION_SECRET = process.env.MASTER_SESSION_SECRET || 'kasirakun-master-hmac-2026';
 
 const MODULE_PRICES: Record<string, string> = {
   POS_BASIC: '0',
@@ -551,6 +552,61 @@ export async function createExpressApp(
   options: CreateExpressAppOptions = {},
 ): Promise<express.Express> {
   const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()');
+    next();
+  });
+
+  const authRateWindows = new Map<string, number[]>();
+  const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
+  const RATE_LIMIT_MAX_ATTEMPTS = 40;
+  const RATE_LIMITED_AUTH_PATHS = new Set([
+    '/api/auth/master-login',
+    '/api/auth/login',
+    '/api/auth/forgot-password',
+    '/api/auth/reset-password-confirm',
+    '/api/auth/recover-account',
+    '/api/auth/demo-register',
+  ]);
+  app.use((req, res, next) => {
+    const reqPath = req.path;
+    if (req.method !== 'POST' || !RATE_LIMITED_AUTH_PATHS.has(reqPath)) {
+      return next();
+    }
+    const clientIp =
+      String(req.headers['x-forwarded-for'] || req.ip || req.socket.remoteAddress || 'unknown')
+        .split(',')[0]
+        .trim();
+    const bucketKey = `${clientIp}::${reqPath}`;
+    const now = Date.now();
+    const recent = (authRateWindows.get(bucketKey) ?? []).filter(
+      (ts) => now - ts < RATE_LIMIT_WINDOW_MS
+    );
+    if (recent.length >= RATE_LIMIT_MAX_ATTEMPTS) {
+      const oldest = recent[0] ?? now;
+      const retryAfterSec = Math.max(1, Math.ceil((RATE_LIMIT_WINDOW_MS - (now - oldest)) / 1000));
+      res.setHeader('Retry-After', String(retryAfterSec));
+      return res.status(429).json({
+        error: 'Terlalu banyak percobaan autentikasi. Silakan tunggu beberapa menit sebelum mencoba lagi.',
+        retryAfterSec,
+      });
+    }
+    recent.push(now);
+    authRateWindows.set(bucketKey, recent);
+    if (authRateWindows.size > 2000) {
+      for (const [k, arr] of authRateWindows.entries()) {
+        if (!arr.some((ts) => now - ts < RATE_LIMIT_WINDOW_MS)) {
+          authRateWindows.delete(k);
+        }
+      }
+    }
+    return next();
+  });
 
   // Seed Master Admin accounts directory with hashed credentials if empty
   if (tenantDb.listMasterAccounts().length === 0) {
@@ -843,7 +899,7 @@ export async function createExpressApp(
       var payload = ${safePayloadJson};
       if (window.opener && !window.opener.closed) {
         try {
-          window.opener.postMessage(payload, '*');
+          window.opener.postMessage(payload, window.location.origin);
         } catch (e) {}
         setTimeout(function () { window.close(); }, 250);
       } else {
@@ -2465,8 +2521,24 @@ export async function createExpressApp(
     });
   });
 
+  function sanitizeSubscriptionInvoiceForSession(
+    invoice: StoredSubscriptionInvoice,
+    session: SignedSessionPayload | null
+  ): Omit<StoredSubscriptionInvoice, 'customerEmail'> & { customerEmail?: string } {
+    if (
+      session &&
+      (session.role === 'MASTER_ADMIN' ||
+        session.email.toLowerCase() === invoice.customerEmail.toLowerCase())
+    ) {
+      return invoice;
+    }
+    const { customerEmail: _omitted, ...safeInvoice } = invoice;
+    return safeInvoice;
+  }
+
   // 0b-2. Poll Real DOKU Order Status for Subscription Invoice
   app.post('/api/subscriptions/:invoiceId/check-status', async (req, res) => {
+    const reqSession = extractSessionFromRequest(req);
     await syncPlatformEnvVaultBestEffort('subscription-check-status');
     const invoice = findSubscriptionInvoice(String(req.params.invoiceId || ''));
     if (!invoice) {
@@ -2477,7 +2549,7 @@ export async function createExpressApp(
         verified: true,
         status: 'VERIFIED_PAID',
         gatewayProvider: invoice.gatewayProvider ?? 'SIMULATOR',
-        invoice,
+        invoice: sanitizeSubscriptionInvoiceForSession(invoice, reqSession),
       });
     }
 
@@ -2504,7 +2576,7 @@ export async function createExpressApp(
               status: 'VERIFIED_PAID',
               gatewayProvider: 'DOKU',
               idempotentReplay: settled.idempotentReplay,
-              invoice: settled.invoice,
+              invoice: sanitizeSubscriptionInvoiceForSession(settled.invoice, reqSession),
             });
           }
           return res.status(200).json({
@@ -2512,7 +2584,7 @@ export async function createExpressApp(
             status: invoice.paymentStatus,
             dokuStatus: statusCheck.status,
             gatewayProvider: 'DOKU',
-            invoice,
+            invoice: sanitizeSubscriptionInvoiceForSession(invoice, reqSession),
           });
         } catch {
           // Non-fatal: keep PENDING_PAYMENT if DOKU status API is momentarily unreachable
@@ -2524,7 +2596,7 @@ export async function createExpressApp(
       verified: false,
       status: invoice.paymentStatus,
       gatewayProvider: invoice.gatewayProvider ?? 'SIMULATOR',
-      invoice,
+      invoice: sanitizeSubscriptionInvoiceForSession(invoice, reqSession),
     });
   });
 
@@ -2560,8 +2632,12 @@ export async function createExpressApp(
     });
   });
 
-  // 0d. Zero-Token Multi-Payment Auto-Verification (QRIS, GoPay, DANA, OVO, ShopeePay, VA, Bank Transfer)
+  // 0d. Multi-Payment Auto-Verification Session (Authenticated POS Cashier / Owner Only)
   app.post('/api/payments/create-session', (req, res) => {
+    const session = extractSessionFromRequest(req);
+    if (!session) {
+      return res.status(401).json({ error: 'Autentikasi diperlukan untuk membuat sesi pembayaran.' });
+    }
     const schema = z.object({
       paymentMethod: z.enum(ALL_PAYMENT_METHODS_ENUM),
       amount: z.string().regex(/^\d+(\.\d+)?$/),
@@ -2578,6 +2654,10 @@ export async function createExpressApp(
   });
 
   app.post('/api/payments/verify-auto', (req, res) => {
+    const session = extractSessionFromRequest(req);
+    if (!session) {
+      return res.status(401).json({ error: 'Autentikasi diperlukan untuk verifikasi pembayaran.' });
+    }
     const schema = z.object({
       sessionId: z.string().min(4),
       paymentMethod: z.enum(ALL_PAYMENT_METHODS_ENUM),
@@ -2662,13 +2742,21 @@ export async function createExpressApp(
     });
   });
 
-  // 1. Generate Dynamic QRIS Payload & Register Pending Ticket
+  // 1. Generate Dynamic QRIS Payload & Register Pending Ticket (Authenticated Tenant Access)
   app.post('/api/qris/generate', (req, res) => {
+    const session = extractSessionFromRequest(req);
+    if (!session) {
+      return res.status(401).json({ error: 'Autentikasi diperlukan untuk membuat QRIS.' });
+    }
     const parsed = generateQrisSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ error: 'Payload QRIS tidak valid.', details: parsed.error.flatten() });
     }
     const data = parsed.data;
+    const rec = tenantDb.findWorkspaceByTenantId(data.tenantId);
+    if (!rec || !assertTenantAccess(session, data.tenantId, rec.scope)) {
+      return res.status(403).json({ error: 'Akses ditolak untuk membuat QRIS pada usaha ini.' });
+    }
     const gatewayRefId = `QRIS-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
     const grandTotalDec = new Decimal(data.grandTotal);
     const mdrFee = grandTotalDec.times(new Decimal(data.mdrRate)).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
@@ -3094,7 +3182,7 @@ export async function createExpressApp(
 
     return res.status(200).json({
       request: updatedReq,
-      customer: newCustomer,
+      customer: sanitizeCustomerForApi(newCustomer),
       workspace: clonedWorkspace,
     });
   });
@@ -3324,7 +3412,7 @@ export async function createExpressApp(
         role: 'CUSTOMER',
         accountScope: 'DEMO',
         token,
-        customer: updatedTrial,
+        customer: sanitizeCustomerForApi(updatedTrial),
         workspaces: [primaryConfigured],
       });
     }
@@ -3354,7 +3442,7 @@ export async function createExpressApp(
       role: 'CUSTOMER',
       accountScope: 'DEMO',
       token,
-      customer: configuredCustomer,
+      customer: sanitizeCustomerForApi(configuredCustomer),
       workspaces: configuredWorkspaces,
     });
   });
@@ -3392,7 +3480,7 @@ export async function createExpressApp(
       role: 'CUSTOMER',
       accountScope: 'DEMO',
       token,
-      customer,
+      customer: sanitizeCustomerForApi(customer),
       workspaces: [rec.workspace],
       expiresAt: hit.demoExpiresAt,
     });
@@ -4952,6 +5040,11 @@ export async function createExpressApp(
 
   // Mount Deterministic Factory Barcode Metadata Proxy (`GET /api/barcode/lookup/:barcode`)
   mountBarcodeLookupRoutes(app);
+
+  // Mount Master Catalog Database Index (50k-capacity PostgreSQL + Local O(1) Fallback)
+  mountMasterCatalogRoutes(app, {
+    extractSessionFromRequest,
+  });
 
   // Mount Add-On Landing Page Usaha (+Rp25k/bln) APIs & Subdomain-Ready Middleware
   mountLandingPageRoutes(app, {

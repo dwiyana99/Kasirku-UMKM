@@ -22,6 +22,7 @@ import {
 
 export type BarcodeLookupSource =
   | 'STORE_EXISTING'
+  | 'MASTER_CATALOG_DB'
   | 'VERIFIED_ID_REGISTRY'
   | 'LEARNED_STORE_CACHE'
   | 'OPEN_FOOD_FACTS'
@@ -738,18 +739,88 @@ export function mapBarcodeHintToWorkspaceTaxonomy(
   };
 }
 
+export interface MasterCatalogSearchHit {
+  id: string;
+  barcode: string;
+  skuRef?: string;
+  name: string;
+  categoryName: string;
+  productType: string;
+  brand: string;
+  sizeLabel: string;
+  unit: string;
+  verticalScope: string;
+  itemType: 'RETAIL_GOODS' | 'RAW_MATERIAL';
+  isTaxExempt: boolean;
+}
+
+export async function searchMasterCatalogRemote(params: {
+  query: string;
+  authToken?: string | null;
+  limit?: number;
+  signal?: AbortSignal;
+}): Promise<MasterCatalogSearchHit[]> {
+  if (typeof fetch !== 'function') return [];
+  const q = params.query.trim();
+  if (!q) return [];
+  try {
+    const qs = new URLSearchParams({
+      q,
+      limit: String(params.limit ?? 12),
+    });
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (params.authToken) {
+      headers.Authorization = `Bearer ${params.authToken}`;
+    }
+    const resp = await fetch(`/api/catalog/master/search?${qs.toString()}`, {
+      method: 'GET',
+      headers,
+      signal: params.signal,
+    });
+    if (!resp.ok) return [];
+    const json = (await resp.json()) as { items?: MasterCatalogSearchHit[] };
+    return Array.isArray(json.items) ? json.items : [];
+  } catch {
+    return [];
+  }
+}
+
+export function mapMasterCatalogHitToAutofill(
+  hit: MasterCatalogSearchHit,
+  workspace: TenantWorkspaceData
+): ResolvedBarcodeAutofill {
+  return mapBarcodeHintToWorkspaceTaxonomy(
+    {
+      barcode: hit.barcode,
+      name: hit.name,
+      categoryName: hit.categoryName,
+      productType: hit.productType || '',
+      brand: hit.brand || '',
+      sizeLabel: hit.sizeLabel || '',
+      unit: hit.unit || 'pcs',
+      isTaxExempt: Boolean(hit.isTaxExempt),
+      source: 'MASTER_CATALOG_DB',
+    },
+    workspace
+  );
+}
+
 /**
- * Full 2-tier lookup entry point used by AddEditItemModal and QuickAddBarcodeProductModal.
- * Zero AI tokens; deterministic offline registry + learned cache + live Open Food Facts proxy.
+ * Full DB-first lookup entry point used by AddEditItemModal and QuickAddBarcodeProductModal.
+ * Tier 0: Store duplicate check
+ * Tier 1: Indexed Master Catalog Database (50,000-product scale)
+ * Tier 1.5: Verified built-in ID registry & learned store cache
+ * Tier 2: Live Open Food Facts proxy
  */
 export async function lookupBarcodeForAutofill(params: {
   barcode: string;
   workspace: TenantWorkspaceData;
   excludeProductId?: string | null;
+  authToken?: string | null;
   signal?: AbortSignal;
 }): Promise<ResolvedBarcodeAutofill> {
   const clean = normalizeBarcodeCode(params.barcode);
-  if (clean.length < 6) {
+  if (clean.length < 4) {
     return { found: false, barcode: clean, source: 'NONE' };
   }
 
@@ -774,13 +845,47 @@ export async function lookupBarcodeForAutofill(params: {
     };
   }
 
-  // Tier 1A: Verified built-in Indonesian FMCG registry (0ms)
+  // Tier 1: Master Catalog Database Lookup (when authToken provided or browser fetch available)
+  if (
+    typeof fetch === 'function' &&
+    (params.authToken || typeof window !== 'undefined') &&
+    /^[a-zA-Z0-9._-]{4,40}$/.test(clean)
+  ) {
+    try {
+      const headers: Record<string, string> = { Accept: 'application/json' };
+      if (params.authToken) {
+        headers.Authorization = `Bearer ${params.authToken}`;
+      }
+      const dbResp = await fetch(`/api/catalog/master/lookup/${encodeURIComponent(clean)}`, {
+        method: 'GET',
+        headers,
+        signal: params.signal,
+      });
+      if (dbResp.ok) {
+        const dbData = (await dbResp.json()) as {
+          found?: boolean;
+          product?: MasterCatalogSearchHit;
+        };
+        if (dbData.found && dbData.product) {
+          return mapMasterCatalogHitToAutofill(dbData.product, params.workspace);
+        }
+      }
+    } catch {
+      // Fall through cleanly to local built-in & Open Food Facts lookup
+    }
+  }
+
+  if (clean.length < 6) {
+    return { found: false, barcode: clean, source: 'NONE' };
+  }
+
+  // Tier 1.5A: Verified built-in Indonesian FMCG registry (0ms)
   const verifiedHint = findVerifiedIndonesianBarcode(clean);
   if (verifiedHint) {
     return mapBarcodeHintToWorkspaceTaxonomy(verifiedHint, params.workspace);
   }
 
-  // Tier 1B: Learned store/device cache (0ms)
+  // Tier 1.5B: Learned store/device cache (0ms)
   const learnedHint = getLearnedBarcodeHint(clean);
   if (learnedHint) {
     return mapBarcodeHintToWorkspaceTaxonomy(learnedHint, params.workspace);

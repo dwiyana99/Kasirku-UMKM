@@ -13,6 +13,7 @@ import {
   Menu,
   MessageCircle,
   MessageSquareText,
+  Package,
   Play,
   Settings2,
   ShieldCheck,
@@ -29,6 +30,7 @@ import { ContractTemplatesPanel } from '../components/master/ContractTemplatesPa
 import { DemoControlPanel } from '../components/master/DemoControlPanel';
 import { EnvSecretsPanel } from '../components/master/EnvSecretsPanel';
 import { InfraMigrationPanel } from '../components/master/InfraMigrationPanel';
+import { MasterCatalogPanel } from '../components/master/MasterCatalogPanel';
 import { MasterLandingPagesPanel } from '../components/master/MasterLandingPagesPanel';
 import { RegionalTaxPanel } from '../components/master/RegionalTaxPanel';
 import { WaFonnteGatewayPanel } from '../components/master/WaFonnteGatewayPanel';
@@ -98,6 +100,7 @@ export function MasterConsolePage() {
   const [masterTab, setMasterTab] = useState<
     | 'CUSTOMERS'
     | 'ACCOUNTS'
+    | 'MASTER_CATALOG'
     | 'LANDING_PAGES'
     | 'DEMO_CONTROL'
     | 'REGIONAL_TAX'
@@ -255,6 +258,11 @@ export function MasterConsolePage() {
       subtitle:
         'Kelola seluruh akun login Master Admin, Akun Usaha Asli, Akun Demo, akses Google OAuth, dan sinkronisasi Neon PostgreSQL.',
     },
+    MASTER_CATALOG: {
+      title: 'Katalog Produk Pusat (Skala 50.000 Produk)',
+      subtitle:
+        'Database master barcode & bahan baku usaha Indonesia di Neon PostgreSQL, siap 1-klik update untuk mempermudah input stok seluruh user.',
+    },
     LANDING_PAGES: {
       title: 'Landing Page UMKM & Bantuan Kustomisasi Gratis',
       subtitle:
@@ -406,6 +414,23 @@ export function MasterConsolePage() {
           <p className="px-3 text-[11px] font-semibold uppercase tracking-wider text-stone-400 mb-2">
             Layanan UMKM
           </p>
+          <button
+            type="button"
+            data-testid="master-tab-master-catalog"
+            onClick={() => {
+              setMasterTab('MASTER_CATALOG');
+              setMobileMenuOpen(false);
+            }}
+            className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors ${
+              masterTab === 'MASTER_CATALOG'
+                ? 'bg-emerald-50 text-emerald-900 border border-emerald-200/80'
+                : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900 border border-transparent'
+            }`}
+          >
+            <Package className="w-4 h-4 shrink-0 text-emerald-700" strokeWidth={1.75} />
+            <span className="truncate">Katalog Produk Pusat</span>
+          </button>
+
           <button
             type="button"
             data-testid="master-tab-landing-pages"
@@ -686,6 +711,8 @@ export function MasterConsolePage() {
               onStartSimulationFlow={() => navigate('/onboarding?mode=simulation')}
               onAccountsMutated={refreshMasterBootstrap}
             />
+          ) : masterTab === 'MASTER_CATALOG' ? (
+            <MasterCatalogPanel authToken={session.token} />
           ) : masterTab === 'LANDING_PAGES' ? (
             <MasterLandingPagesPanel onPendingCountChange={setPendingLandingAssistCount} />
           ) : masterTab === 'DEMO_CONTROL' ? (

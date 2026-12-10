@@ -1,0 +1,214 @@
+import { describe, it, beforeEach, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import express from 'express';
+import {
+  MasterCatalogStore,
+  getMasterCatalogStore,
+  normalizeMasterBarcodeKey,
+} from './master-catalog-db.ts';
+import { MASTER_CATALOG_SCALE_TARGET } from './master-catalog-seed.ts';
+import {
+  lookupBarcodeForAutofill,
+  mapMasterCatalogHitToAutofill,
+} from './barcode-catalog-lookup.ts';
+import { createInitialWorkspaces } from '../../data/seedData.ts';
+import { mountMasterCatalogRoutes } from '../../server/master-catalog-routes.ts';
+import { signSessionToken, verifySessionToken } from '../db/tenant-db.ts';
+
+describe('MasterCatalogStore (50,000-Scale Indexed Master Catalog)', () => {
+  let tmpDir: string;
+  let prevDataRoot: string | undefined;
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kasirakun-master-cat-'));
+    prevDataRoot = process.env.KASIRAKUN_DATA_ROOT;
+    process.env.KASIRAKUN_DATA_ROOT = tmpDir;
+  });
+
+  afterEach(() => {
+    if (prevDataRoot === undefined) {
+      delete process.env.KASIRAKUN_DATA_ROOT;
+    } else {
+      process.env.KASIRAKUN_DATA_ROOT = prevDataRoot;
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('auto-seeds Indonesian UMKM catalog across retail, sembako, bumbu, and bahan baku with O(1) barcode lookup', async () => {
+    const store = new MasterCatalogStore(tmpDir);
+    const stats = await store.getStats();
+
+    assert.equal(stats.scaleTarget, MASTER_CATALOG_SCALE_TARGET);
+    assert.equal(stats.scaleTarget, 50_000);
+    assert.ok(stats.totalItems >= 35, `Expected at least 35 curated SKUs, got ${stats.totalItems}`);
+
+    // Exact EAN-13 lookup
+    const indomie = await store.lookupByBarcode('8996001600146');
+    assert.ok(indomie, 'Expected curated EAN 8996001600146 to exist');
+
+    // Leading-zero EAN variant resolves identically via normalized index
+    const zeroPrefixed = await store.lookupByBarcode('08996001600146');
+    assert.ok(zeroPrefixed);
+    assert.equal(zeroPrefixed.id, indomie.id);
+    assert.equal(normalizeMasterBarcodeKey('008996001600146'), normalizeMasterBarcodeKey('8996001600146'));
+
+    // Multi-token search across bumbu & bahan baku
+    const bumbuHits = await store.search({ query: 'saori tiram', limit: 10 });
+    assert.ok(bumbuHits.items.length >= 1, 'Expected Saori search hit');
+
+    const bahanHits = await store.search({ query: 'kopi arabika', limit: 10 });
+    assert.ok(bahanHits.items.length >= 1, 'Expected raw coffee beans hit');
+  });
+
+  it('runs 1-click idempotent sync while preserving admin-edited products', async () => {
+    const store = new MasterCatalogStore(tmpDir);
+
+    const created = await store.upsertItem({
+      barcode: '8999999123457',
+      name: 'Minyak Goreng Curah Spesial 1L',
+      categoryName: 'Bahan Pokok',
+      brand: 'Berkah Pangan',
+      sizeLabel: '1 Liter',
+      unit: 'liter',
+      verticalScope: 'BUMBU_POKOK',
+      isTaxExempt: true,
+      isAdminEdited: true,
+    });
+    assert.equal(created.action, 'INSERTED');
+
+    // Edit an existing curated SKU & mark isAdminEdited = true
+    const saoriSearch = await store.search({ query: 'saori', limit: 5 });
+    const target = saoriSearch.items[0];
+    assert.ok(target);
+    await store.upsertItem({
+      id: target.id,
+      barcode: target.barcode,
+      name: 'Saori Saus Tiram Custom Admin Edition',
+      categoryName: target.categoryName,
+      brand: target.brand,
+      sizeLabel: target.sizeLabel,
+      unit: target.unit,
+      isAdminEdited: true,
+    });
+
+    const syncRes = await store.syncFromCenter({ fetchOpenFoodFacts: false });
+    assert.equal(syncRes.ok, true);
+    assert.ok(syncRes.skippedAdminEdited >= 1, 'Admin-edited item must not be overwritten by 1-click sync');
+
+    const afterSync = await store.lookupByBarcode(target.barcode);
+    assert.equal(afterSync?.name, 'Saori Saus Tiram Custom Admin Edition');
+  });
+
+  it('imports bulk CSV items, filters invalid entries, and updates stats cleanly', async () => {
+    const store = new MasterCatalogStore(tmpDir);
+    const before = (await store.getStats()).totalItems;
+
+    const bulk = await store.bulkImportItems([
+      {
+        barcode: '8991234567893',
+        name: 'Kerupuk Udang Sidoarjo 250g',
+        categoryName: 'Makanan Ringan',
+        brand: 'Sidoarjo Jaya',
+        sizeLabel: '250g',
+        unit: 'pcs',
+      },
+      {
+        barcode: '12', // invalid short barcode
+        name: 'Invalid Too Short',
+        categoryName: 'Umum',
+      },
+      {
+        barcode: 'REF-REMPAH-009',
+        name: 'Kapulaga Putih Bubuk 100g',
+        categoryName: 'Bumbu & Masakan',
+        brand: 'Rempah Nusantara',
+        sizeLabel: '100g',
+        unit: 'pcs',
+        verticalScope: 'BUMBU_POKOK',
+        itemType: 'RAW_MATERIAL',
+        isTaxExempt: true,
+      },
+    ]);
+
+    assert.equal(bulk.inserted, 2);
+    assert.equal(bulk.skipped, 1);
+    assert.equal(bulk.totalAfter, before + 2);
+
+    const rempah = await store.lookupByBarcode('REF-REMPAH-009');
+    assert.ok(rempah);
+    assert.equal(rempah.itemType, 'RAW_MATERIAL');
+    assert.equal(rempah.isTaxExempt, true);
+  });
+
+  it('resolves DB-first lookup via API before falling back to manual entry for unknown barcodes', async () => {
+    const store = getMasterCatalogStore(tmpDir);
+    await store.upsertItem({
+      barcode: '8994444555661',
+      name: 'Kecap Manis Nusantara Botol 275ml',
+      categoryName: 'Bumbu & Masakan',
+      productType: 'Kecap Manis',
+      brand: 'Nusantara Rasa',
+      sizeLabel: '275ml',
+      unit: 'botol',
+      verticalScope: 'BUMBU_POKOK',
+    });
+
+    const app = express();
+    app.use(express.json());
+    mountMasterCatalogRoutes(app, {
+      extractSessionFromRequest: (req) => {
+        const auth = String(req.headers.authorization || '');
+        if (!auth.startsWith('Bearer ')) return null;
+        return verifySessionToken(auth.slice(7).trim());
+      },
+    });
+
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    assert.ok(addr && typeof addr === 'object');
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+    const token = signSessionToken({
+      role: 'CUSTOMER',
+      accountScope: 'DEMO',
+      ownerAccountId: 'cust-test',
+      email: 'owner@test.id',
+      allowedTenantIds: ['t-test'],
+      issuedAt: Date.now(),
+    });
+
+    try {
+      const hitRes = await fetch(`${baseUrl}/api/catalog/master/lookup/8994444555661`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      assert.equal(hitRes.status, 200);
+      const hitJson = (await hitRes.json()) as {
+        found: boolean;
+        product?: Parameters<typeof mapMasterCatalogHitToAutofill>[0];
+      };
+      assert.equal(hitJson.found, true);
+      assert.equal(hitJson.product?.name, 'Kecap Manis Nusantara Botol 275ml');
+
+      const sampleWorkspace = createInitialWorkspaces()[0];
+      const mapped = mapMasterCatalogHitToAutofill(hitJson.product!, sampleWorkspace);
+      assert.equal(mapped.found, true);
+      assert.equal(mapped.source, 'MASTER_CATALOG_DB');
+      assert.equal(mapped.name, 'Kecap Manis Nusantara Botol 275ml');
+
+      // Unknown unbarcoded/new code falls back cleanly to manual entry without fabricating fake barcodes
+      const unknown = await lookupBarcodeForAutofill({
+        barcode: '8990000999881',
+        workspace: sampleWorkspace,
+      });
+      assert.equal(unknown.found, false);
+      assert.equal(unknown.source, 'NONE');
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});

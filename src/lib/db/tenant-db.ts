@@ -21,6 +21,7 @@ import type {
 } from '../../types/domain.ts';
 import type { MasterAdminAccountRecord } from '../auth/account-management.ts';
 import type { UserPasskeyRecord } from '../auth/passkey-service.ts';
+import { getRuntimeSecretHex } from '../security/runtime-secret.ts';
 
 export function resolveDefaultDataRoot(env: NodeJS.ProcessEnv = process.env): string {
   const custom = (env.KASIRAKUN_DATA_ROOT || '').trim();
@@ -62,7 +63,7 @@ function getSessionSecret(): string {
       .update('kasirakun:db-session:v1', 'utf8')
       .digest('hex');
   }
-  return 'kasirakun-privacy-isolation-secret-2026';
+  return getRuntimeSecretHex('db-session-hmac');
 }
 
 export function resolveAccountScope(

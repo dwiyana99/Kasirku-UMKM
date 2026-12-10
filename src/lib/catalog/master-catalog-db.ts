@@ -1,0 +1,1075 @@
+/**
+ * KasirAkun UMKM — 50,000-Scale Indexed Master Product Catalog Engine (Option A: Neon PostgreSQL + Local Index Fallback)
+ *
+ * Design Goals:
+ * - Supports up to 50,000 master SKUs with sub-5ms O(1) barcode lookup and indexed search.
+ * - Uses Neon PostgreSQL `master_catalog_products` + B-Tree & trigram indexes when `DATABASE_URL` is configured.
+ * - Transparently maintains an indexed local JSON persistence file (`_master_catalog.json`) when running
+ *   without external PostgreSQL so preview/offline environments work identically.
+ * - 1-Click Master Admin sync is idempotent and preserves `isAdminEdited = true` records.
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { Prisma } from '@prisma/client';
+import { resolveDefaultDataRoot } from '../db/tenant-db.ts';
+import { getPrismaClient, isDatabaseConfigured } from '../prisma.ts';
+import { normalizeBarcodeCode } from '../pos/barcode-scanner-engine.ts';
+import { inferTaxonomyHintFromOpenFoodFacts } from './barcode-catalog-lookup.ts';
+import {
+  MASTER_CATALOG_SCALE_TARGET,
+  buildCuratedExpandedCatalogSeeds,
+  type MasterCatalogItemSeed,
+  type MasterCatalogSource,
+  type MasterCatalogVerticalScope,
+} from './master-catalog-seed.ts';
+
+export interface MasterCatalogRecord {
+  id: string;
+  barcode: string;
+  skuRef: string;
+  name: string;
+  normalizedName: string;
+  categoryName: string;
+  productType: string;
+  brand: string;
+  sizeLabel: string;
+  unit: string;
+  verticalScope: MasterCatalogVerticalScope;
+  itemType: 'RETAIL_GOODS' | 'RAW_MATERIAL';
+  isTaxExempt: boolean;
+  source: MasterCatalogSource;
+  isAdminEdited: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MasterCatalogSyncStatus {
+  id: string;
+  lastSyncAt: string | null;
+  lastSyncSource: string;
+  lastRemotePage: number;
+  totalSeededCount: number;
+  totalRemoteAdded: number;
+  lastStatus: string;
+  lastMessage: string;
+  updatedAt: string;
+}
+
+export interface MasterCatalogStats {
+  scaleTarget: number;
+  totalItems: number;
+  utilizationPct: number;
+  storageEngine: 'NEON_POSTGRES_INDEXED' | 'LOCAL_INDEXED_FALLBACK';
+  postgresConnected: boolean;
+  pgTrgmEnabled: boolean;
+  estimatedStorageMb: number;
+  byCategory: Array<{ categoryName: string; count: number }>;
+  bySource: Record<string, number>;
+  syncState: MasterCatalogSyncStatus;
+}
+
+interface LocalMasterCatalogSnapshot {
+  version: number;
+  syncState: MasterCatalogSyncStatus;
+  items: MasterCatalogRecord[];
+}
+
+export function normalizeMasterSearchText(raw: string): string {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function normalizeMasterBarcodeKey(rawBarcode: string): string {
+  const clean = normalizeBarcodeCode(rawBarcode);
+  if (!clean) return '';
+  if (/^\d{6,}$/.test(clean)) {
+    return clean.replace(/^0+/, '') || '0';
+  }
+  return clean.toUpperCase();
+}
+
+function resolveCatalogDataDir(dataRootOverride?: string): string {
+  const base = dataRootOverride ? path.resolve(dataRootOverride) : resolveDefaultDataRoot();
+  return base;
+}
+
+function resolveCatalogFilePath(dataRootOverride?: string): string {
+  return path.join(resolveCatalogDataDir(dataRootOverride), '_master_catalog.json');
+}
+
+function createDefaultSyncStatus(): MasterCatalogSyncStatus {
+  return {
+    id: 'master-catalog-default',
+    lastSyncAt: null,
+    lastSyncSource: 'CURATED_ID',
+    lastRemotePage: 0,
+    totalSeededCount: 0,
+    totalRemoteAdded: 0,
+    lastStatus: 'READY',
+    lastMessage: 'Siap sinkronisasi katalog produk pusat.',
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function seedToRecord(
+  seed: MasterCatalogItemSeed,
+  source: MasterCatalogSource = 'CURATED_ID',
+): MasterCatalogRecord {
+  const cleanBarcode = normalizeBarcodeCode(seed.barcode);
+  const now = new Date().toISOString();
+  return {
+    id: crypto.randomUUID(),
+    barcode: cleanBarcode,
+    skuRef: (seed.skuRef || '').trim(),
+    name: seed.name.trim(),
+    normalizedName: normalizeMasterSearchText(
+      `${seed.name} ${seed.brand} ${seed.categoryName} ${seed.productType} ${seed.sizeLabel}`,
+    ),
+    categoryName: seed.categoryName.trim() || 'Umum',
+    productType: seed.productType.trim(),
+    brand: seed.brand.trim(),
+    sizeLabel: seed.sizeLabel.trim(),
+    unit: seed.unit.trim() || 'pcs',
+    verticalScope: seed.verticalScope || 'RETAIL_SEMBAKO',
+    itemType: seed.itemType === 'RAW_MATERIAL' ? 'RAW_MATERIAL' : 'RETAIL_GOODS',
+    isTaxExempt: Boolean(seed.isTaxExempt),
+    source,
+    isAdminEdited: false,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+const ensuredPgCatalogUrls = new Map<string, Promise<{ ready: boolean; pgTrgmEnabled: boolean }>>();
+
+export async function ensureMasterCatalogPostgresTables(): Promise<{
+  ready: boolean;
+  pgTrgmEnabled: boolean;
+}> {
+  if (!isDatabaseConfigured()) {
+    return { ready: false, pgTrgmEnabled: false };
+  }
+  const prisma = getPrismaClient();
+  if (!prisma) {
+    return { ready: false, pgTrgmEnabled: false };
+  }
+  const dbKey = (process.env.DATABASE_URL || '').trim();
+  const cached = ensuredPgCatalogUrls.get(dbKey);
+  if (cached) return cached;
+
+  const initTask = (async () => {
+    try {
+      let pgTrgmEnabled = false;
+      try {
+        await prisma.$executeRawUnsafe(`CREATE EXTENSION IF NOT EXISTS pg_trgm;`);
+        pgTrgmEnabled = true;
+      } catch {
+        pgTrgmEnabled = false;
+      }
+
+      await prisma.$executeRawUnsafe(`
+        CREATE TABLE IF NOT EXISTS master_catalog_products (
+          id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          barcode VARCHAR(40) NOT NULL UNIQUE,
+          sku_ref VARCHAR(60) DEFAULT '',
+          name VARCHAR(200) NOT NULL,
+          normalized_name VARCHAR(220) NOT NULL,
+          category_name VARCHAR(120) NOT NULL,
+          product_type VARCHAR(120) NOT NULL DEFAULT '',
+          brand VARCHAR(120) NOT NULL DEFAULT '',
+          size_label VARCHAR(80) NOT NULL DEFAULT '',
+          unit VARCHAR(30) NOT NULL DEFAULT 'pcs',
+          vertical_scope VARCHAR(40) NOT NULL DEFAULT 'RETAIL_SEMBAKO',
+          item_type VARCHAR(30) NOT NULL DEFAULT 'RETAIL_GOODS',
+          is_tax_exempt BOOLEAN NOT NULL DEFAULT FALSE,
+          source VARCHAR(40) NOT NULL DEFAULT 'CURATED_ID',
+          is_admin_edited BOOLEAN NOT NULL DEFAULT FALSE,
+          metadata_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+      `);
+      await prisma.$executeRawUnsafe(
+        `CREATE INDEX IF NOT EXISTS idx_master_catalog_category ON master_catalog_products (category_name);`,
+      );
+      await prisma.$executeRawUnsafe(
+        `CREATE INDEX IF NOT EXISTS idx_master_catalog_brand ON master_catalog_products (brand);`,
+      );
+      await prisma.$executeRawUnsafe(
+        `CREATE INDEX IF NOT EXISTS idx_master_catalog_norm_name ON master_catalog_products (normalized_name text_pattern_ops);`,
+      );
+      await prisma.$executeRawUnsafe(
+        `CREATE INDEX IF NOT EXISTS idx_master_catalog_scope_cat ON master_catalog_products (vertical_scope, category_name);`,
+      );
+      await prisma.$executeRawUnsafe(
+        `CREATE INDEX IF NOT EXISTS idx_master_catalog_updated ON master_catalog_products (updated_at DESC);`,
+      );
+      if (pgTrgmEnabled) {
+        try {
+          await prisma.$executeRawUnsafe(
+            `CREATE INDEX IF NOT EXISTS idx_master_catalog_trgm_name ON master_catalog_products USING GIN (normalized_name gin_trgm_ops);`,
+          );
+        } catch {
+          // Optional trigram index; B-Tree prefix index stays active
+        }
+      }
+
+      await prisma.$executeRawUnsafe(`
+        CREATE TABLE IF NOT EXISTS master_catalog_sync_state (
+          id VARCHAR(60) PRIMARY KEY,
+          last_sync_at TIMESTAMPTZ,
+          last_sync_source VARCHAR(60) NOT NULL DEFAULT 'CURATED_ID',
+          last_remote_page INTEGER NOT NULL DEFAULT 0,
+          total_seeded_count INTEGER NOT NULL DEFAULT 0,
+          total_remote_added INTEGER NOT NULL DEFAULT 0,
+          last_status VARCHAR(40) NOT NULL DEFAULT 'READY',
+          last_message TEXT NOT NULL DEFAULT '',
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+      `);
+
+      return { ready: true, pgTrgmEnabled };
+    } catch {
+      ensuredPgCatalogUrls.delete(dbKey);
+      return { ready: false, pgTrgmEnabled: false };
+    }
+  })();
+
+  ensuredPgCatalogUrls.set(dbKey, initTask);
+  return initTask;
+}
+
+interface PgMasterRow {
+  id: string;
+  barcode: string;
+  sku_ref: string | null;
+  name: string;
+  normalized_name: string;
+  category_name: string;
+  product_type: string;
+  brand: string;
+  size_label: string;
+  unit: string;
+  vertical_scope: string;
+  item_type: string;
+  is_tax_exempt: boolean;
+  source: string;
+  is_admin_edited: boolean;
+  created_at: Date | string;
+  updated_at: Date | string;
+}
+
+function pgRowToRecord(row: PgMasterRow): MasterCatalogRecord {
+  const scope = (
+    [
+      'RETAIL_SEMBAKO',
+      'FNB_BAHAN_BAKU',
+      'BUMBU_POKOK',
+      'LAUNDRY_HOME',
+      'PET_CARE',
+      'BANGUNAN_UMUM',
+    ].includes(row.vertical_scope)
+      ? row.vertical_scope
+      : 'RETAIL_SEMBAKO'
+  ) as MasterCatalogVerticalScope;
+  const source = (
+    ['CURATED_ID', 'OPEN_FOOD_FACTS', 'CSV_IMPORT', 'MASTER_MANUAL'].includes(row.source)
+      ? row.source
+      : 'CURATED_ID'
+  ) as MasterCatalogSource;
+
+  return {
+    id: String(row.id),
+    barcode: String(row.barcode),
+    skuRef: String(row.sku_ref || ''),
+    name: String(row.name),
+    normalizedName: String(row.normalized_name),
+    categoryName: String(row.category_name),
+    productType: String(row.product_type || ''),
+    brand: String(row.brand || ''),
+    sizeLabel: String(row.size_label || ''),
+    unit: String(row.unit || 'pcs'),
+    verticalScope: scope,
+    itemType: row.item_type === 'RAW_MATERIAL' ? 'RAW_MATERIAL' : 'RETAIL_GOODS',
+    isTaxExempt: Boolean(row.is_tax_exempt),
+    source,
+    isAdminEdited: Boolean(row.is_admin_edited),
+    createdAt:
+      row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
+    updatedAt:
+      row.updated_at instanceof Date ? row.updated_at.toISOString() : String(row.updated_at),
+  };
+}
+
+/**
+ * In-memory O(1) index cache backed by atomic disk file (`_master_catalog.json`),
+ * synchronized transparently when Neon PostgreSQL is available.
+ */
+export class MasterCatalogStore {
+  private readonly dataRoot?: string;
+  private loaded = false;
+  private items: MasterCatalogRecord[] = [];
+  private barcodeIndex = new Map<string, MasterCatalogRecord>();
+  private exactBarcodeIndex = new Map<string, MasterCatalogRecord>();
+  private idIndex = new Map<string, MasterCatalogRecord>();
+  private syncState: MasterCatalogSyncStatus = createDefaultSyncStatus();
+
+  constructor(dataRoot?: string) {
+    this.dataRoot = dataRoot;
+  }
+
+  private ensureLoaded(): void {
+    if (this.loaded) return;
+    const filePath = resolveCatalogFilePath(this.dataRoot);
+    let parsed: LocalMasterCatalogSnapshot | null = null;
+    try {
+      if (fs.existsSync(filePath)) {
+        const raw = fs.readFileSync(filePath, 'utf8');
+        if (raw.trim()) {
+          parsed = JSON.parse(raw) as LocalMasterCatalogSnapshot;
+        }
+      }
+    } catch {
+      parsed = null;
+    }
+
+    if (parsed && Array.isArray(parsed.items) && parsed.items.length > 0) {
+      this.items = parsed.items;
+      this.syncState = {
+        ...createDefaultSyncStatus(),
+        ...(parsed.syncState || {}),
+      };
+    } else {
+      const seeds = buildCuratedExpandedCatalogSeeds();
+      this.items = seeds.map((s) => seedToRecord(s, 'CURATED_ID'));
+      const now = new Date().toISOString();
+      this.syncState = {
+        ...createDefaultSyncStatus(),
+        lastSyncAt: now,
+        totalSeededCount: this.items.length,
+        lastMessage: `Terpasang otomatis ${this.items.length} produk dasar Indonesia (siap scale 50.000 SKU).`,
+        updatedAt: now,
+      };
+      this.persistLocal();
+    }
+    this.rebuildIndexes();
+    this.loaded = true;
+  }
+
+  private rebuildIndexes(): void {
+    this.barcodeIndex.clear();
+    this.exactBarcodeIndex.clear();
+    this.idIndex.clear();
+    for (const item of this.items) {
+      this.idIndex.set(item.id, item);
+      const exactKey = normalizeBarcodeCode(item.barcode).toUpperCase();
+      if (exactKey) {
+        this.exactBarcodeIndex.set(exactKey, item);
+      }
+      const normKey = normalizeMasterBarcodeKey(item.barcode);
+      if (normKey) {
+        this.barcodeIndex.set(normKey, item);
+      }
+    }
+  }
+
+  private persistLocal(): void {
+    const filePath = resolveCatalogFilePath(this.dataRoot);
+    const dir = path.dirname(filePath);
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}`;
+      const payload: LocalMasterCatalogSnapshot = {
+        version: 1,
+        syncState: this.syncState,
+        items: this.items,
+      };
+      fs.writeFileSync(tmp, JSON.stringify(payload), 'utf8');
+      fs.renameSync(tmp, filePath);
+    } catch {
+      // Non-fatal on read-only environments
+    }
+  }
+
+  private upsertIntoLocalMemory(
+    record: MasterCatalogRecord,
+    opts?: { preserveAdminEdited?: boolean },
+  ): 'INSERTED' | 'UPDATED' | 'SKIPPED_ADMIN_EDITED' {
+    this.ensureLoaded();
+    const normKey = normalizeMasterBarcodeKey(record.barcode);
+    const existing =
+      this.exactBarcodeIndex.get(normalizeBarcodeCode(record.barcode).toUpperCase()) ??
+      (normKey ? this.barcodeIndex.get(normKey) : undefined) ??
+      this.idIndex.get(record.id);
+
+    if (existing) {
+      if (opts?.preserveAdminEdited && existing.isAdminEdited) {
+        return 'SKIPPED_ADMIN_EDITED';
+      }
+      const updated: MasterCatalogRecord = {
+        ...existing,
+        ...record,
+        id: existing.id,
+        createdAt: existing.createdAt,
+        updatedAt: new Date().toISOString(),
+      };
+      this.items = this.items.map((x) => (x.id === existing.id ? updated : x));
+      this.rebuildIndexes();
+      return 'UPDATED';
+    }
+
+    if (this.items.length >= MASTER_CATALOG_SCALE_TARGET) {
+      throw new Error(
+        `Kapasitas maksimal katalog pusat (${MASTER_CATALOG_SCALE_TARGET.toLocaleString('id-ID')} produk) telah tercapai.`,
+      );
+    }
+
+    this.items.unshift(record);
+    this.rebuildIndexes();
+    return 'INSERTED';
+  }
+
+  async lookupByBarcode(rawBarcode: string): Promise<MasterCatalogRecord | null> {
+    this.ensureLoaded();
+    const clean = normalizeBarcodeCode(rawBarcode);
+    if (!clean || clean.length < 4) return null;
+
+    // 1. Try Neon PostgreSQL indexed lookup first when configured
+    const pgStatus = await ensureMasterCatalogPostgresTables();
+    if (pgStatus.ready) {
+      const prisma = getPrismaClient();
+      if (prisma) {
+        try {
+          const stripped = clean.replace(/^0+/, '') || clean;
+          const zeroPadded13 = /^\d{6,12}$/.test(clean) ? clean.padStart(13, '0') : clean;
+          const rows = await prisma.$queryRaw<PgMasterRow[]>(
+            Prisma.sql`
+              SELECT id::text, barcode, sku_ref, name, normalized_name, category_name,
+                     product_type, brand, size_label, unit, vertical_scope, item_type,
+                     is_tax_exempt, source, is_admin_edited, created_at, updated_at
+              FROM master_catalog_products
+              WHERE barcode IN (${clean}, ${stripped}, ${zeroPadded13})
+              LIMIT 1
+            `,
+          );
+          if (rows[0]) {
+            return pgRowToRecord(rows[0]);
+          }
+        } catch {
+          // Fall through to in-memory index
+        }
+      }
+    }
+
+    // 2. O(1) In-memory Map index
+    const exact = this.exactBarcodeIndex.get(clean.toUpperCase());
+    if (exact) return exact;
+    const norm = normalizeMasterBarcodeKey(clean);
+    return (norm ? this.barcodeIndex.get(norm) : undefined) ?? null;
+  }
+
+  async search(params: {
+    query?: string;
+    category?: string;
+    verticalScope?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<{
+    items: MasterCatalogRecord[];
+    total: number;
+    storageEngine: 'NEON_POSTGRES_INDEXED' | 'LOCAL_INDEXED_FALLBACK';
+  }> {
+    this.ensureLoaded();
+    const qNorm = normalizeMasterSearchText(params.query || '');
+    const catFilter = (params.category || '').trim();
+    const scopeFilter = (params.verticalScope || '').trim();
+    const limit = Math.min(100, Math.max(1, Number(params.limit || 25)));
+    const offset = Math.max(0, Number(params.offset || 0));
+
+    const pgStatus = await ensureMasterCatalogPostgresTables();
+    if (pgStatus.ready) {
+      const prisma = getPrismaClient();
+      if (prisma) {
+        try {
+          const conditions: Prisma.Sql[] = [];
+          if (catFilter && catFilter !== 'ALL') {
+            conditions.push(Prisma.sql`category_name = ${catFilter}`);
+          }
+          if (scopeFilter && scopeFilter !== 'ALL') {
+            conditions.push(Prisma.sql`vertical_scope = ${scopeFilter}`);
+          }
+          if (qNorm) {
+            const likePattern = `%${qNorm}%`;
+            const rawQ = `%${(params.query || '').trim()}%`;
+            conditions.push(
+              Prisma.sql`(normalized_name LIKE ${likePattern} OR barcode LIKE ${rawQ})`,
+            );
+          }
+
+          const whereSql =
+            conditions.length > 0
+              ? Prisma.sql`WHERE ${Prisma.join(conditions, ' AND ')}`
+              : Prisma.empty;
+
+          const countRows = await prisma.$queryRaw<Array<{ total: bigint | number }>>(
+            Prisma.sql`SELECT COUNT(*)::bigint AS total FROM master_catalog_products ${whereSql}`,
+          );
+          const totalPg = Number(countRows[0]?.total || 0);
+          if (totalPg > 0 || !this.items.length) {
+            const rows = await prisma.$queryRaw<PgMasterRow[]>(
+              Prisma.sql`
+                SELECT id::text, barcode, sku_ref, name, normalized_name, category_name,
+                       product_type, brand, size_label, unit, vertical_scope, item_type,
+                       is_tax_exempt, source, is_admin_edited, created_at, updated_at
+                FROM master_catalog_products
+                ${whereSql}
+                ORDER BY updated_at DESC, name ASC
+                LIMIT ${limit} OFFSET ${offset}
+              `,
+            );
+            return {
+              items: rows.map(pgRowToRecord),
+              total: totalPg,
+              storageEngine: 'NEON_POSTGRES_INDEXED',
+            };
+          }
+        } catch {
+          // Fallback to local indexed search below
+        }
+      }
+    }
+
+    const tokens = qNorm ? qNorm.split(' ').filter(Boolean) : [];
+    const rawNeedle = (params.query || '').trim().toLowerCase();
+
+    const filtered = this.items.filter((item) => {
+      if (catFilter && catFilter !== 'ALL' && item.categoryName !== catFilter) return false;
+      if (scopeFilter && scopeFilter !== 'ALL' && item.verticalScope !== scopeFilter) return false;
+      if (tokens.length === 0 && !rawNeedle) return true;
+      if (rawNeedle && item.barcode.toLowerCase().includes(rawNeedle)) return true;
+      if (rawNeedle && item.skuRef.toLowerCase().includes(rawNeedle)) return true;
+      return tokens.every((tok) => item.normalizedName.includes(tok));
+    });
+
+    return {
+      items: filtered.slice(offset, offset + limit),
+      total: filtered.length,
+      storageEngine: 'LOCAL_INDEXED_FALLBACK',
+    };
+  }
+
+  async getStats(): Promise<MasterCatalogStats> {
+    this.ensureLoaded();
+    const pgStatus = await ensureMasterCatalogPostgresTables();
+
+    if (pgStatus.ready) {
+      const prisma = getPrismaClient();
+      if (prisma) {
+        try {
+          const [countRows, catRows, sourceRows, syncRows] = await Promise.all([
+            prisma.$queryRaw<Array<{ total: bigint | number }>>(
+              Prisma.sql`SELECT COUNT(*)::bigint AS total FROM master_catalog_products`,
+            ),
+            prisma.$queryRaw<Array<{ category_name: string; cnt: bigint | number }>>(
+              Prisma.sql`
+                SELECT category_name, COUNT(*)::bigint AS cnt
+                FROM master_catalog_products
+                GROUP BY category_name
+                ORDER BY cnt DESC, category_name ASC
+              `,
+            ),
+            prisma.$queryRaw<Array<{ source: string; cnt: bigint | number }>>(
+              Prisma.sql`SELECT source, COUNT(*)::bigint AS cnt FROM master_catalog_products GROUP BY source`,
+            ),
+            prisma.$queryRaw<
+              Array<{
+                id: string;
+                last_sync_at: Date | string | null;
+                last_sync_source: string;
+                last_remote_page: number;
+                total_seeded_count: number;
+                total_remote_added: number;
+                last_status: string;
+                last_message: string;
+                updated_at: Date | string;
+              }>
+            >(Prisma.sql`SELECT * FROM master_catalog_sync_state WHERE id = 'master-catalog-default' LIMIT 1`),
+          ]);
+
+          const pgTotal = Number(countRows[0]?.total || 0);
+          if (pgTotal > 0) {
+            const bySource: Record<string, number> = {};
+            for (const s of sourceRows) {
+              bySource[s.source] = Number(s.cnt);
+            }
+            const syncRow = syncRows[0];
+            return {
+              scaleTarget: MASTER_CATALOG_SCALE_TARGET,
+              totalItems: pgTotal,
+              utilizationPct: Number(((pgTotal / MASTER_CATALOG_SCALE_TARGET) * 100).toFixed(2)),
+              storageEngine: 'NEON_POSTGRES_INDEXED',
+              postgresConnected: true,
+              pgTrgmEnabled: pgStatus.pgTrgmEnabled,
+              estimatedStorageMb: Number(((pgTotal * 860) / (1024 * 1024)).toFixed(2)),
+              byCategory: catRows.map((c) => ({
+                categoryName: c.category_name,
+                count: Number(c.cnt),
+              })),
+              bySource,
+              syncState: syncRow
+                ? {
+                    id: syncRow.id,
+                    lastSyncAt:
+                      syncRow.last_sync_at instanceof Date
+                        ? syncRow.last_sync_at.toISOString()
+                        : syncRow.last_sync_at
+                        ? String(syncRow.last_sync_at)
+                        : null,
+                    lastSyncSource: syncRow.last_sync_source,
+                    lastRemotePage: Number(syncRow.last_remote_page) || 0,
+                    totalSeededCount: Number(syncRow.total_seeded_count) || 0,
+                    totalRemoteAdded: Number(syncRow.total_remote_added) || 0,
+                    lastStatus: syncRow.last_status,
+                    lastMessage: syncRow.last_message,
+                    updatedAt:
+                      syncRow.updated_at instanceof Date
+                        ? syncRow.updated_at.toISOString()
+                        : String(syncRow.updated_at),
+                  }
+                : this.syncState,
+            };
+          }
+        } catch {
+          // Fall back to local stats below
+        }
+      }
+    }
+
+    const catCounts = new Map<string, number>();
+    const bySource: Record<string, number> = {};
+    for (const item of this.items) {
+      catCounts.set(item.categoryName, (catCounts.get(item.categoryName) ?? 0) + 1);
+      bySource[item.source] = (bySource[item.source] ?? 0) + 1;
+    }
+
+    return {
+      scaleTarget: MASTER_CATALOG_SCALE_TARGET,
+      totalItems: this.items.length,
+      utilizationPct: Number(((this.items.length / MASTER_CATALOG_SCALE_TARGET) * 100).toFixed(2)),
+      storageEngine: pgStatus.ready ? 'NEON_POSTGRES_INDEXED' : 'LOCAL_INDEXED_FALLBACK',
+      postgresConnected: pgStatus.ready,
+      pgTrgmEnabled: pgStatus.pgTrgmEnabled,
+      estimatedStorageMb: Number(((this.items.length * 860) / (1024 * 1024)).toFixed(2)),
+      byCategory: Array.from(catCounts.entries())
+        .map(([categoryName, count]) => ({ categoryName, count }))
+        .sort((a, b) => b.count - a.count || a.categoryName.localeCompare(b.categoryName)),
+      bySource,
+      syncState: this.syncState,
+    };
+  }
+
+  private async persistRecordToPostgres(
+    record: MasterCatalogRecord,
+    opts?: { preserveAdminEdited?: boolean },
+  ): Promise<void> {
+    const pgStatus = await ensureMasterCatalogPostgresTables();
+    if (!pgStatus.ready) return;
+    const prisma = getPrismaClient();
+    if (!prisma) return;
+
+    try {
+      const updateWhereClause = opts?.preserveAdminEdited
+        ? Prisma.sql`WHERE master_catalog_products.is_admin_edited = FALSE`
+        : Prisma.empty;
+      await prisma.$executeRaw(
+        Prisma.sql`
+          INSERT INTO master_catalog_products (
+            id, barcode, sku_ref, name, normalized_name, category_name, product_type,
+            brand, size_label, unit, vertical_scope, item_type, is_tax_exempt,
+            source, is_admin_edited, created_at, updated_at
+          )
+          VALUES (
+            ${record.id}::uuid, ${record.barcode}, ${record.skuRef}, ${record.name},
+            ${record.normalizedName}, ${record.categoryName}, ${record.productType},
+            ${record.brand}, ${record.sizeLabel}, ${record.unit}, ${record.verticalScope},
+            ${record.itemType}, ${record.isTaxExempt}, ${record.source}, ${record.isAdminEdited},
+            NOW(), NOW()
+          )
+          ON CONFLICT (barcode) DO UPDATE SET
+            sku_ref = EXCLUDED.sku_ref,
+            name = EXCLUDED.name,
+            normalized_name = EXCLUDED.normalized_name,
+            category_name = EXCLUDED.category_name,
+            product_type = EXCLUDED.product_type,
+            brand = EXCLUDED.brand,
+            size_label = EXCLUDED.size_label,
+            unit = EXCLUDED.unit,
+            vertical_scope = EXCLUDED.vertical_scope,
+            item_type = EXCLUDED.item_type,
+            is_tax_exempt = EXCLUDED.is_tax_exempt,
+            source = EXCLUDED.source,
+            is_admin_edited = EXCLUDED.is_admin_edited,
+            updated_at = NOW()
+          ${updateWhereClause}
+        `,
+      );
+    } catch {
+      // Non-fatal in preview/offline mode
+    }
+  }
+
+  async upsertItem(input: {
+    id?: string;
+    barcode: string;
+    skuRef?: string;
+    name: string;
+    categoryName: string;
+    productType?: string;
+    brand?: string;
+    sizeLabel?: string;
+    unit?: string;
+    verticalScope?: MasterCatalogVerticalScope;
+    itemType?: 'RETAIL_GOODS' | 'RAW_MATERIAL';
+    isTaxExempt?: boolean;
+    source?: MasterCatalogSource;
+    isAdminEdited?: boolean;
+  }): Promise<{ action: 'INSERTED' | 'UPDATED'; item: MasterCatalogRecord }> {
+    this.ensureLoaded();
+    const cleanBarcode = normalizeBarcodeCode(input.barcode);
+    if (!cleanBarcode || cleanBarcode.length < 4) {
+      throw new Error('Kode barcode atau SKU referensi minimal 4 karakter.');
+    }
+    const cleanName = input.name.trim();
+    if (!cleanName) {
+      throw new Error('Nama produk master wajib diisi.');
+    }
+
+    const existing = input.id ? this.idIndex.get(input.id) : await this.lookupByBarcode(cleanBarcode);
+    const now = new Date().toISOString();
+
+    const record: MasterCatalogRecord = {
+      id: existing?.id || crypto.randomUUID(),
+      barcode: cleanBarcode,
+      skuRef: (input.skuRef ?? existing?.skuRef ?? '').trim(),
+      name: cleanName,
+      normalizedName: normalizeMasterSearchText(
+        `${cleanName} ${input.brand ?? ''} ${input.categoryName} ${input.productType ?? ''} ${input.sizeLabel ?? ''}`,
+      ),
+      categoryName: input.categoryName.trim() || 'Umum',
+      productType: (input.productType ?? '').trim(),
+      brand: (input.brand ?? '').trim(),
+      sizeLabel: (input.sizeLabel ?? '').trim(),
+      unit: (input.unit || 'pcs').trim(),
+      verticalScope: input.verticalScope ?? existing?.verticalScope ?? 'RETAIL_SEMBAKO',
+      itemType: input.itemType ?? existing?.itemType ?? 'RETAIL_GOODS',
+      isTaxExempt: Boolean(input.isTaxExempt),
+      source: input.source ?? existing?.source ?? 'MASTER_MANUAL',
+      isAdminEdited: input.isAdminEdited ?? true,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+    };
+
+    const action = this.upsertIntoLocalMemory(record);
+    this.persistLocal();
+    await this.persistRecordToPostgres(record);
+
+    return {
+      action: action === 'UPDATED' ? 'UPDATED' : 'INSERTED',
+      item: record,
+    };
+  }
+
+  async deleteItem(id: string): Promise<boolean> {
+    this.ensureLoaded();
+    const exists = this.idIndex.has(id);
+    if (exists) {
+      this.items = this.items.filter((x) => x.id !== id);
+      this.rebuildIndexes();
+      this.persistLocal();
+    }
+    const pgStatus = await ensureMasterCatalogPostgresTables();
+    if (pgStatus.ready) {
+      const prisma = getPrismaClient();
+      if (prisma) {
+        try {
+          await prisma.$executeRaw(
+            Prisma.sql`DELETE FROM master_catalog_products WHERE id = ${id}::uuid`,
+          );
+          return true;
+        } catch {
+          // keep local result
+        }
+      }
+    }
+    return exists;
+  }
+
+  async bulkImportItems(
+    rows: Array<{
+      barcode: string;
+      skuRef?: string;
+      name: string;
+      categoryName: string;
+      productType?: string;
+      brand?: string;
+      sizeLabel?: string;
+      unit?: string;
+      verticalScope?: MasterCatalogVerticalScope;
+      itemType?: 'RETAIL_GOODS' | 'RAW_MATERIAL';
+      isTaxExempt?: boolean;
+    }>,
+    source: MasterCatalogSource = 'CSV_IMPORT',
+  ): Promise<{ inserted: number; updated: number; skipped: number; totalAfter: number }> {
+    this.ensureLoaded();
+    let inserted = 0;
+    let updated = 0;
+    let skipped = 0;
+
+    for (const row of rows) {
+      const cleanBarcode = normalizeBarcodeCode(row.barcode || '');
+      const cleanName = (row.name || '').trim();
+      if (cleanBarcode.length < 4 || !cleanName) {
+        skipped += 1;
+        continue;
+      }
+      if (
+        this.items.length >= MASTER_CATALOG_SCALE_TARGET &&
+        !this.barcodeIndex.has(normalizeMasterBarcodeKey(cleanBarcode))
+      ) {
+        skipped += 1;
+        continue;
+      }
+      const record = seedToRecord(
+        {
+          barcode: cleanBarcode,
+          skuRef: row.skuRef || '',
+          name: cleanName,
+          categoryName: row.categoryName || 'Umum',
+          productType: row.productType || '',
+          brand: row.brand || '',
+          sizeLabel: row.sizeLabel || '',
+          unit: row.unit || 'pcs',
+          verticalScope: row.verticalScope || 'RETAIL_SEMBAKO',
+          itemType: row.itemType || 'RETAIL_GOODS',
+          isTaxExempt: Boolean(row.isTaxExempt),
+        },
+        source,
+      );
+      const outcome = this.upsertIntoLocalMemory(record, { preserveAdminEdited: true });
+      if (outcome === 'INSERTED') inserted += 1;
+      else if (outcome === 'UPDATED') updated += 1;
+      else skipped += 1;
+
+      await this.persistRecordToPostgres(record, { preserveAdminEdited: true });
+    }
+
+    this.persistLocal();
+    return {
+      inserted,
+      updated,
+      skipped,
+      totalAfter: this.items.length,
+    };
+  }
+
+  /**
+   * 1-Click Master Catalog Sync:
+   * - Idempotently updates all curated Indonesian UMKM products (preserving `isAdminEdited`).
+   * - Optionally fetches next Indonesia product batch from Open Food Facts (`world.openfoodfacts.org`),
+   *   strictly allowlisted + validated numeric EAN-8..14 only + graceful offline fallback.
+   */
+  async syncFromCenter(opts?: {
+    fetchOpenFoodFacts?: boolean;
+    maxRemotePages?: number;
+  }): Promise<{
+    ok: boolean;
+    curatedInserted: number;
+    curatedUpdated: number;
+    remoteInserted: number;
+    skippedAdminEdited: number;
+    totalItems: number;
+    storageEngine: 'NEON_POSTGRES_INDEXED' | 'LOCAL_INDEXED_FALLBACK';
+    message: string;
+    syncState: MasterCatalogSyncStatus;
+  }> {
+    this.ensureLoaded();
+    const seeds = buildCuratedExpandedCatalogSeeds();
+    let curatedInserted = 0;
+    let curatedUpdated = 0;
+    let skippedAdminEdited = 0;
+
+    for (const s of seeds) {
+      const rec = seedToRecord(s, 'CURATED_ID');
+      const outcome = this.upsertIntoLocalMemory(rec, { preserveAdminEdited: true });
+      if (outcome === 'INSERTED') curatedInserted += 1;
+      else if (outcome === 'UPDATED') curatedUpdated += 1;
+      else skippedAdminEdited += 1;
+      await this.persistRecordToPostgres(rec, { preserveAdminEdited: true });
+    }
+
+    let remoteInserted = 0;
+    let remoteAttempted = false;
+    let nextRemotePage = this.syncState.lastRemotePage || 0;
+
+    if (opts?.fetchOpenFoodFacts !== false && typeof fetch === 'function') {
+      const pagesToPull = Math.min(3, Math.max(1, Number(opts?.maxRemotePages ?? 1)));
+      for (let step = 0; step < pagesToPull; step++) {
+        nextRemotePage = (nextRemotePage % 50) + 1;
+        remoteAttempted = true;
+        try {
+          const url = `https://world.openfoodfacts.org/cgi/search.pl?action=process&tagtype_0=countries&tag_contains_0=contains&tag_0=indonesia&fields=code,product_name,product_name_id,brands,quantity,categories_tags&json=1&page_size=50&page=${nextRemotePage}`;
+          const resp = await fetch(url, {
+            method: 'GET',
+            headers: {
+              Accept: 'application/json',
+              'User-Agent': 'KasirAkunUMKM/1.0 (https://kasirakun.id)',
+            },
+            signal: AbortSignal.timeout(4500),
+          });
+          if (!resp.ok) break;
+
+          const data = (await resp.json()) as {
+            products?: Array<{
+              code?: string;
+              product_name?: string;
+              product_name_id?: string;
+              brands?: string;
+              quantity?: string;
+              categories_tags?: string[];
+            }>;
+          };
+          const list = Array.isArray(data?.products) ? data.products : [];
+          for (const p of list) {
+            const rawCode = normalizeBarcodeCode(String(p.code || ''));
+            const rawName = String(p.product_name_id || p.product_name || '').trim();
+            if (!/^\d{8,14}$/.test(rawCode) || rawName.length < 3) continue;
+
+            const hint = inferTaxonomyHintFromOpenFoodFacts(rawCode, {
+              code: rawCode,
+              productName: rawName,
+              brands: String(p.brands || ''),
+              quantity: String(p.quantity || ''),
+              categoriesTags: Array.isArray(p.categories_tags)
+                ? p.categories_tags.slice(0, 10).map(String)
+                : [],
+            });
+            const rec = seedToRecord(
+              {
+                barcode: hint.barcode,
+                skuRef: `OFF-${hint.barcode.slice(-6)}`,
+                name: hint.name.slice(0, 195),
+                categoryName: hint.categoryName,
+                productType: hint.productType,
+                brand: hint.brand,
+                sizeLabel: hint.sizeLabel,
+                unit: hint.unit,
+                verticalScope:
+                  hint.categoryName === 'Bumbu & Masakan' || hint.categoryName === 'Bahan Pokok'
+                    ? 'BUMBU_POKOK'
+                    : hint.categoryName === 'Kebersihan Rumah & Laundry'
+                    ? 'LAUNDRY_HOME'
+                    : 'RETAIL_SEMBAKO',
+                isTaxExempt: hint.isTaxExempt,
+              },
+              'OPEN_FOOD_FACTS',
+            );
+            const outcome = this.upsertIntoLocalMemory(rec, { preserveAdminEdited: true });
+            if (outcome === 'INSERTED') remoteInserted += 1;
+            else if (outcome === 'SKIPPED_ADMIN_EDITED') skippedAdminEdited += 1;
+            await this.persistRecordToPostgres(rec, { preserveAdminEdited: true });
+          }
+        } catch {
+          // Graceful offline fallback: curated catalog sync still succeeds cleanly
+          break;
+        }
+      }
+    }
+
+    const now = new Date().toISOString();
+    const pgStatus = await ensureMasterCatalogPostgresTables();
+    const storageEngine: 'NEON_POSTGRES_INDEXED' | 'LOCAL_INDEXED_FALLBACK' = pgStatus.ready
+      ? 'NEON_POSTGRES_INDEXED'
+      : 'LOCAL_INDEXED_FALLBACK';
+
+    const message =
+      remoteInserted > 0
+        ? `Update katalog pusat berhasil: +${curatedInserted} kurasi baru, +${remoteInserted} produk Indonesia terbaru, total ${this.items.length.toLocaleString('id-ID')} produk terindeks.`
+        : remoteAttempted
+        ? `Sinkronisasi katalog pusat selesai (${curatedInserted} baru, ${curatedUpdated} diperbarui, total ${this.items.length.toLocaleString('id-ID')} produk). Koneksi Open Food Facts sedang dilewati/offline.`
+        : `Sinkronisasi katalog dasar selesai (${curatedInserted} baru, ${curatedUpdated} diperbarui, total ${this.items.length.toLocaleString('id-ID')} produk).`;
+
+    this.syncState = {
+      id: 'master-catalog-default',
+      lastSyncAt: now,
+      lastSyncSource: remoteInserted > 0 ? 'CURATED_ID+OPEN_FOOD_FACTS' : 'CURATED_ID',
+      lastRemotePage: nextRemotePage,
+      totalSeededCount: seeds.length,
+      totalRemoteAdded: this.syncState.totalRemoteAdded + remoteInserted,
+      lastStatus: 'SYNCED',
+      lastMessage: message,
+      updatedAt: now,
+    };
+    this.persistLocal();
+
+    if (pgStatus.ready) {
+      const prisma = getPrismaClient();
+      if (prisma) {
+        try {
+          await prisma.$executeRaw(
+            Prisma.sql`
+              INSERT INTO master_catalog_sync_state (
+                id, last_sync_at, last_sync_source, last_remote_page,
+                total_seeded_count, total_remote_added, last_status, last_message, updated_at
+              )
+              VALUES (
+                'master-catalog-default', NOW(), ${this.syncState.lastSyncSource},
+                ${this.syncState.lastRemotePage}, ${this.syncState.totalSeededCount},
+                ${this.syncState.totalRemoteAdded}, 'SYNCED', ${message}, NOW()
+              )
+              ON CONFLICT (id) DO UPDATE SET
+                last_sync_at = NOW(),
+                last_sync_source = EXCLUDED.last_sync_source,
+                last_remote_page = EXCLUDED.last_remote_page,
+                total_seeded_count = EXCLUDED.total_seeded_count,
+                total_remote_added = EXCLUDED.total_remote_added,
+                last_status = EXCLUDED.last_status,
+                last_message = EXCLUDED.last_message,
+                updated_at = NOW()
+            `,
+          );
+        } catch {
+          // non-fatal
+        }
+      }
+    }
+
+    return {
+      ok: true,
+      curatedInserted,
+      curatedUpdated,
+      remoteInserted,
+      skippedAdminEdited,
+      totalItems: this.items.length,
+      storageEngine,
+      message,
+      syncState: this.syncState,
+    };
+  }
+}
+
+const storesByDataRoot = new Map<string, MasterCatalogStore>();
+
+export function getMasterCatalogStore(dataRootOverride?: string): MasterCatalogStore {
+  const key = path.resolve(dataRootOverride || resolveDefaultDataRoot());
+  let store = storesByDataRoot.get(key);
+  if (!store) {
+    store = new MasterCatalogStore(key);
+    storesByDataRoot.set(key, store);
+  }
+  return store;
+}

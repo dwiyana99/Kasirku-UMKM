@@ -15,7 +15,10 @@ import {
 } from '../../lib/catalog/taxonomy-presets';
 import {
   lookupBarcodeForAutofill,
+  mapMasterCatalogHitToAutofill,
   saveLearnedBarcodeMapping,
+  searchMasterCatalogRemote,
+  type MasterCatalogSearchHit,
 } from '../../lib/catalog/barcode-catalog-lookup';
 import { evaluateWholesalePrice } from '../../lib/catalog/wholesale-pricing-engine';
 import { UnifiedPricingSection } from '../catalog/UnifiedPricingSection';
@@ -35,7 +38,7 @@ export function QuickAddBarcodeProductModal({
   onClose,
   onCreated,
 }: QuickAddBarcodeProductModalProps) {
-  const { activeWorkspace, addProduct, replaceProductPriceTiers } = useApp();
+  const { activeWorkspace, session, addProduct, replaceProductPriceTiers } = useApp();
   const { tenant, categories } = activeWorkspace;
   const isWarung = tenant.vertical === 'WARUNG_SEMBAKO';
   const nameInputRef = useRef<HTMLInputElement | null>(null);
@@ -64,11 +67,55 @@ export function QuickAddBarcodeProductModal({
   const [lookupStatus, setLookupStatus] = useState<'IDLE' | 'LOADING' | 'FOUND' | 'NOT_FOUND'>('IDLE');
   const [lookupMessage, setLookupMessage] = useState<string | null>(null);
   const lookupAbortRef = useRef<AbortController | null>(null);
+  const [masterSearchQuery, setMasterSearchQuery] = useState('');
+  const [masterSearchHits, setMasterSearchHits] = useState<MasterCatalogSearchHit[]>([]);
+  const [masterSearching, setMasterSearching] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const runMasterCatalogSearch = async (rawQ: string) => {
+    const clean = rawQ.trim();
+    if (!clean) {
+      setMasterSearchHits([]);
+      return;
+    }
+    setMasterSearching(true);
+    try {
+      const hits = await searchMasterCatalogRemote({
+        query: clean,
+        authToken: session.token,
+        limit: 6,
+      });
+      setMasterSearchHits(hits);
+    } finally {
+      setMasterSearching(false);
+    }
+  };
+
+  const applyMasterCatalogHit = (hit: MasterCatalogSearchHit) => {
+    const mapped = mapMasterCatalogHitToAutofill(hit, activeWorkspace);
+    if (mapped.categoryId) setCategoryId(mapped.categoryId);
+    if (mapped.productType) setProductType(mapped.productType);
+    if (mapped.brand) setBrand(mapped.brand);
+    if (mapped.sizeLabel) setSizeLabel(mapped.sizeLabel);
+    if (mapped.unit) setUnit(mapped.unit);
+    setIsNameAutoSynced(false);
+    setName(mapped.name || hit.name);
+    if (typeof mapped.isTaxExempt === 'boolean') setIsTaxExempt(mapped.isTaxExempt);
+    if (/^\d{6,14}$/.test(hit.barcode)) {
+      setHasBarcode(true);
+      setBarcode(hit.barcode);
+    } else if (!initialBarcode.trim()) {
+      setHasBarcode(false);
+      setBarcode('');
+    }
+    setMasterSearchHits([]);
+    setLookupStatus('FOUND');
+    setLookupMessage('Terisi dari Database Katalog Pusat. Tinggal isi Harga Beli & Harga Jual.');
+  };
 
   const runQuickBarcodeLookup = async (rawCode: string) => {
     const clean = rawCode.trim();
-    if (clean.length < 6) {
+    if (clean.length < 4) {
       setLookupStatus('NOT_FOUND');
       setLookupMessage(null);
       return;
@@ -79,11 +126,12 @@ export function QuickAddBarcodeProductModal({
     lookupAbortRef.current = controller;
 
     setLookupStatus('LOADING');
-    setLookupMessage('Mencari data produk dari katalog barcode...');
+    setLookupMessage('Mencari data produk di Database Katalog Pusat...');
 
     const resolved = await lookupBarcodeForAutofill({
       barcode: clean,
       workspace: activeWorkspace,
+      authToken: session.token,
       signal: controller.signal,
     });
 
@@ -103,7 +151,11 @@ export function QuickAddBarcodeProductModal({
         setIsTaxExempt(resolved.isTaxExempt);
       }
       setLookupStatus('FOUND');
-      setLookupMessage('Data produk ditemukan otomatis. Tinggal isi Harga Beli & Harga Jual.');
+      setLookupMessage(
+        resolved.source === 'MASTER_CATALOG_DB'
+          ? 'Ditemukan di Database Katalog Pusat. Tinggal isi Harga Beli & Harga Jual.'
+          : 'Data produk ditemukan otomatis. Tinggal isi Harga Beli & Harga Jual.'
+      );
       window.setTimeout(() => {
         const costEl = document.getElementById('quick-add-cost') as HTMLInputElement | null;
         costEl?.focus({ preventScroll: true });
@@ -112,7 +164,7 @@ export function QuickAddBarcodeProductModal({
     }
 
     setLookupStatus('NOT_FOUND');
-    setLookupMessage('Barcode belum ada di katalog publik. Silakan isi manual di bawah.');
+    setLookupMessage('Barang belum ada di database pusat. Silakan isi manual di bawah.');
   };
 
   useEffect(() => {
@@ -139,8 +191,10 @@ export function QuickAddBarcodeProductModal({
     setWholesaleUnitPrice('');
     setLookupStatus('IDLE');
     setLookupMessage(null);
+    setMasterSearchQuery('');
+    setMasterSearchHits([]);
     setError(null);
-    if (cleanInit.length >= 6) {
+    if (cleanInit.length >= 4) {
       void runQuickBarcodeLookup(cleanInit);
     } else {
       window.setTimeout(() => {
@@ -521,6 +575,54 @@ export function QuickAddBarcodeProductModal({
             Barang disimpan <strong>tanpa kode barcode</strong> (cocok untuk produk curah, eceran, sayur, atau jajanan warung). Cari nanti lewat nama barang di kasir.
           </div>
         )}
+
+        {/* Inline Master Catalog Search (DB-First before Manual) */}
+        <div className="p-2.5 bg-white border border-stone-200 rounded-lg space-y-2">
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              data-testid="quick-add-master-search-input"
+              aria-label="Cari produk di Katalog Pusat"
+              value={masterSearchQuery}
+              onChange={(e) => setMasterSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void runMasterCatalogSearch(masterSearchQuery);
+                }
+              }}
+              placeholder="Atau cari di Katalog Pusat (mis. beras, saori, kopi, indomie)..."
+              className="flex-1 px-2.5 py-1.5 text-xs bg-stone-50 border border-stone-200 rounded-md focus:outline-none focus:bg-white focus:border-emerald-600"
+            />
+            <button
+              type="button"
+              data-testid="quick-add-master-search-btn"
+              disabled={masterSearching || !masterSearchQuery.trim()}
+              onClick={() => void runMasterCatalogSearch(masterSearchQuery)}
+              className="px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 border border-emerald-200 rounded-md shrink-0"
+            >
+              {masterSearching ? 'Mencari...' : 'Cari Katalog'}
+            </button>
+          </div>
+          {masterSearchHits.length > 0 && (
+            <div className="max-h-36 overflow-y-auto divide-y divide-stone-100 border border-stone-200 rounded-md">
+              {masterSearchHits.map((hit) => (
+                <button
+                  key={hit.id}
+                  type="button"
+                  onClick={() => applyMasterCatalogHit(hit)}
+                  className="w-full px-2.5 py-2 text-left hover:bg-emerald-50 flex items-center justify-between gap-2 text-[11px]"
+                >
+                  <span className="min-w-0 truncate">
+                    <strong className="text-stone-900">{hit.name}</strong>{' '}
+                    <span className="text-stone-500">· {hit.categoryName}</span>
+                  </span>
+                  <span className="text-emerald-700 font-semibold shrink-0">Pilih</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
 
         {/* Cascading Taxonomy Quick Picker -> Auto-fills Nama Barang */}
         <div className="p-3 bg-stone-50 border border-stone-200 rounded-xl space-y-2.5">

@@ -924,8 +924,21 @@ export function mountPaymentAndWaRoutes(app: express.Express, deps: PaymentRoute
   });
 
   app.post('/api/payments/customer-display/:branchId/reset', (req, res) => {
+    const session = extractSessionFromRequest(req);
+    if (!session) {
+      return res.status(401).json({ error: 'Autentikasi diperlukan untuk mereset layar pelanggan.' });
+    }
     const branchId = String(req.params.branchId || '');
     const prev = customerDisplayByBranch.get(branchId);
+    const allWs = tenantDb.listAllWorkspaces();
+    const matchedWs =
+      (prev?.tenantId ? tenantDb.findWorkspaceByTenantId(prev.tenantId)?.workspace : undefined) ||
+      allWs.find((w) => w.tenant.id === branchId || w.branches?.some((b) => b.id === branchId));
+    const targetTenantId = prev?.tenantId ?? matchedWs?.tenant.id ?? branchId;
+    const rec = tenantDb.findWorkspaceByTenantId(targetTenantId);
+    if (!assertTenantAccess(session, targetTenantId, rec?.scope)) {
+      return res.status(403).json({ error: 'Akses ditolak: Anda tidak berwenang mereset layar cabang ini.' });
+    }
     if (prev) {
       customerDisplayByBranch.set(branchId, {
         ...prev,
@@ -1079,16 +1092,51 @@ export function mountPaymentAndWaRoutes(app: express.Express, deps: PaymentRoute
     });
   });
 
+  function sanitizePublicPaymentStatus(txn: PaymentTransaction) {
+    return {
+      id: txn.id,
+      tenantId: txn.tenantId,
+      branchId: txn.branchId,
+      orderId: txn.orderId,
+      orderNumber: txn.orderNumber,
+      provider: txn.provider,
+      checkoutMode: txn.checkoutMode,
+      paymentCategory: txn.paymentCategory,
+      channelCode: txn.channelCode,
+      baseAmount: txn.baseAmount,
+      customerAdminFee: txn.customerAdminFee,
+      totalPayable: txn.totalPayable,
+      qrString: txn.qrString,
+      qrImageUrl: txn.qrImageUrl,
+      vaNumber: txn.vaNumber,
+      deeplinkUrl: txn.deeplinkUrl,
+      status: txn.status,
+      expiresAt: txn.expiresAt,
+      paidAt: txn.paidAt,
+      createdAt: txn.createdAt,
+    };
+  }
+
   app.post('/api/payments/:id/check-status', async (req, res) => {
     const txn = paymentTransactions.find((t) => t.id === req.params.id);
     if (!txn) {
       return res.status(404).json({ error: 'Transaksi tidak ditemukan.' });
     }
+    const session = extractSessionFromRequest(req);
+    const rec = tenantDb.findWorkspaceByTenantId(txn.tenantId);
+    const hasTenantAuth = Boolean(
+      session && rec && assertTenantAccess(session, txn.tenantId, rec.scope)
+    );
+
+    if (txn.checkoutMode === 'COUNTER_SCREEN' && !hasTenantAuth) {
+      return res.status(403).json({
+        error: 'Autentikasi kasir atau pemilik usaha diperlukan untuk memeriksa status transaksi kasir.',
+      });
+    }
+
     // Manual bank transfer approval by authenticated tenant owner/cashier
     if (req.body?.action === 'APPROVE_MANUAL' && txn.paymentCategory === 'MANUAL_TRANSFER') {
-      const session = extractSessionFromRequest(req);
-      const rec = tenantDb.findWorkspaceByTenantId(txn.tenantId);
-      if (!session || !rec || !assertTenantAccess(session, txn.tenantId, rec.scope)) {
+      if (!hasTenantAuth || !session) {
         return res.status(403).json({ error: 'Hanya kasir/pemilik usaha yang dapat menyetujui transfer manual.' });
       }
       const settled = await applyPaidPaymentSettlement(txn, {
@@ -1123,8 +1171,10 @@ export function mountPaymentAndWaRoutes(app: express.Express, deps: PaymentRoute
               verified: true,
               status: 'PAID',
               idempotentReplay: settled.idempotentReplay,
-              transaction: settled.transaction,
-              journalEntryId: settled.journalEntryId,
+              transaction: hasTenantAuth
+                ? settled.transaction
+                : sanitizePublicPaymentStatus(settled.transaction),
+              journalEntryId: hasTenantAuth ? settled.journalEntryId : undefined,
             });
           }
           if (statusCheck.ok && (statusCheck.status === 'EXPIRED' || statusCheck.status === 'FAILED')) {
@@ -1140,7 +1190,7 @@ export function mountPaymentAndWaRoutes(app: express.Express, deps: PaymentRoute
 
     return res.status(200).json({
       status: txn.status,
-      transaction: txn,
+      transaction: hasTenantAuth ? txn : sanitizePublicPaymentStatus(txn),
     });
   });
 
@@ -1163,9 +1213,17 @@ export function mountPaymentAndWaRoutes(app: express.Express, deps: PaymentRoute
     if (!txn) {
       return res.status(404).json({ error: 'Transaksi tidak ditemukan.' });
     }
+    const session = extractSessionFromRequest(req);
+    const rec = tenantDb.findWorkspaceByTenantId(txn.tenantId);
+    const hasTenantAuth = Boolean(
+      session && rec && assertTenantAccess(session, txn.tenantId, rec.scope)
+    );
+    if (txn.checkoutMode === 'COUNTER_SCREEN' && !hasTenantAuth) {
+      return res.status(403).json({ error: 'Autentikasi diperlukan untuk melihat detail transaksi kasir.' });
+    }
     const ticket = txn.orderId ? liveTickets.get(txn.orderId) : undefined;
     return res.status(200).json({
-      transaction: txn,
+      transaction: hasTenantAuth ? txn : sanitizePublicPaymentStatus(txn),
       kitchenStatus: ticket?.kitchenStatus ?? (txn.status === 'PAID' ? 'PENDING' : null),
     });
   });

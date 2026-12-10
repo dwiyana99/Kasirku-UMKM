@@ -45,6 +45,7 @@ export function QuickAddBarcodeProductModal({
     [activeWorkspace]
   );
 
+  const [hasBarcode, setHasBarcode] = useState(Boolean(initialBarcode.trim()));
   const [barcode, setBarcode] = useState(initialBarcode);
   const [name, setName] = useState('');
   const [isNameAutoSynced, setIsNameAutoSynced] = useState(true);
@@ -120,6 +121,7 @@ export function QuickAddBarcodeProductModal({
       return;
     }
     const cleanInit = initialBarcode.trim();
+    setHasBarcode(cleanInit.length > 0);
     setBarcode(cleanInit);
     setName('');
     setIsNameAutoSynced(true);
@@ -339,7 +341,11 @@ export function QuickAddBarcodeProductModal({
 
     const costDec = new Decimal(costPrice || '0');
     const stockDec = Decimal.max(1, new Decimal(stockQty || '1'));
-    const cleanBarcode = barcode.trim() || `899${Date.now().toString().slice(-9)}`;
+    const cleanBarcode = hasBarcode ? barcode.trim() : '';
+    if (hasBarcode && !cleanBarcode) {
+      setError('Masukkan atau pindai kode barcode terlebih dahulu, atau pilih mode "Tanpa Barcode".');
+      return;
+    }
 
     const hasQtyWholesale =
       enableWholesale && Number(wholesaleMinQty) >= 2 && Number(wholesaleUnitPrice) > 0;
@@ -387,7 +393,7 @@ export function QuickAddBarcodeProductModal({
       ]);
     }
 
-    if (barcode.trim().length >= 8) {
+    if (hasBarcode && cleanBarcode.length >= 8) {
       const catName = categories.find((c) => c.id === created.categoryId)?.name ?? '';
       saveLearnedBarcodeMapping({
         barcode: created.barcodeQr,
@@ -410,7 +416,7 @@ export function QuickAddBarcodeProductModal({
       open={open}
       onClose={onClose}
       headerId="quick-add-barcode-modal-header"
-      title="Tambah Barang Baru dari Barcode"
+      title={hasBarcode ? 'Tambah Barang Baru dari Barcode' : 'Tambah Barang Baru (Tanpa Barcode)'}
       subtitle="Simpan langsung ke katalog dan otomatis masuk ke keranjang belanja."
       maxWidthClass="max-w-lg"
       testId="quick-add-barcode-modal"
@@ -422,57 +428,99 @@ export function QuickAddBarcodeProductModal({
           </div>
         )}
 
-        {/* Pre-filled Barcode Strip + Lookup Status */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2 px-3 py-2 bg-stone-50 border border-stone-200 rounded-lg">
-            <div className="flex items-center gap-2 min-w-0">
-              <ScanBarcode className="w-4 h-4 text-emerald-700 shrink-0" strokeWidth={1.75} />
-              <span className="text-xs text-stone-500">Barcode:</span>
-            </div>
-            <input
-              type="text"
-              aria-label="Kode Barcode"
-              data-testid="quick-add-barcode-input"
-              value={barcode}
-              onChange={(e) => setBarcode(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  void runQuickBarcodeLookup(barcode);
-                }
-              }}
-              className="flex-1 text-right text-xs font-mono font-semibold text-stone-900 bg-transparent focus:outline-none"
-            />
-            <button
-              type="button"
-              data-testid="quick-add-lookup-btn"
-              disabled={lookupStatus === 'LOADING' || barcode.trim().length < 6}
-              onClick={() => void runQuickBarcodeLookup(barcode)}
-              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-stone-700 bg-white hover:bg-stone-100 disabled:opacity-50 border border-stone-200 rounded-md shrink-0"
-            >
-              {lookupStatus === 'LOADING' ? (
-                <Loader2 className="w-3 h-3 animate-spin text-emerald-700" strokeWidth={1.75} />
-              ) : (
-                <Search className="w-3 h-3 text-emerald-700" strokeWidth={1.75} />
-              )}
-              <span>Cek</span>
-            </button>
-          </div>
-
-          {lookupStatus === 'FOUND' && lookupMessage && (
-            <div
-              data-testid="quick-add-autofill-found"
-              className="flex items-start gap-2 px-3 py-2 rounded-lg border border-emerald-200 bg-emerald-50 text-[11px] text-emerald-900"
-            >
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" strokeWidth={1.75} />
-              <span>{lookupMessage}</span>
-            </div>
-          )}
-
-          {lookupStatus === 'NOT_FOUND' && lookupMessage && (
-            <p className="text-[11px] text-stone-500 px-1">{lookupMessage}</p>
-          )}
+        {/* Mode Pakai Barcode vs Tanpa Barcode */}
+        <div className="grid grid-cols-2 gap-1.5 p-1 bg-stone-100 border border-stone-200 rounded-lg">
+          <button
+            type="button"
+            data-testid="quick-add-mode-with-barcode"
+            onClick={() => setHasBarcode(true)}
+            className={`py-1.5 px-3 text-xs font-semibold rounded-md transition-colors ${
+              hasBarcode
+                ? 'bg-white text-emerald-800 shadow-xs'
+                : 'text-stone-600 hover:text-stone-900'
+            }`}
+          >
+            Pakai Barcode Kemasan
+          </button>
+          <button
+            type="button"
+            data-testid="quick-add-mode-without-barcode"
+            onClick={() => {
+              setHasBarcode(false);
+              setLookupStatus('IDLE');
+              setLookupMessage(null);
+            }}
+            className={`py-1.5 px-3 text-xs font-semibold rounded-md transition-colors ${
+              !hasBarcode
+                ? 'bg-white text-emerald-800 shadow-xs'
+                : 'text-stone-600 hover:text-stone-900'
+            }`}
+          >
+            Tanpa Barcode (Curah/Jajanan)
+          </button>
         </div>
+
+        {/* Pre-filled Barcode Strip + Lookup Status */}
+        {hasBarcode ? (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2 px-3 py-2 bg-stone-50 border border-stone-200 rounded-lg">
+              <div className="flex items-center gap-2 min-w-0">
+                <ScanBarcode className="w-4 h-4 text-emerald-700 shrink-0" strokeWidth={1.75} />
+                <span className="text-xs text-stone-500">Barcode:</span>
+              </div>
+              <input
+                type="text"
+                aria-label="Kode Barcode"
+                data-testid="quick-add-barcode-input"
+                value={barcode}
+                onChange={(e) => setBarcode(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void runQuickBarcodeLookup(barcode);
+                  }
+                }}
+                placeholder="Scan atau ketik kode barcode..."
+                className="flex-1 text-right text-xs font-mono font-semibold text-stone-900 bg-transparent focus:outline-none"
+              />
+              <button
+                type="button"
+                data-testid="quick-add-lookup-btn"
+                disabled={lookupStatus === 'LOADING' || barcode.trim().length < 6}
+                onClick={() => void runQuickBarcodeLookup(barcode)}
+                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-stone-700 bg-white hover:bg-stone-100 disabled:opacity-50 border border-stone-200 rounded-md shrink-0"
+              >
+                {lookupStatus === 'LOADING' ? (
+                  <Loader2 className="w-3 h-3 animate-spin text-emerald-700" strokeWidth={1.75} />
+                ) : (
+                  <Search className="w-3 h-3 text-emerald-700" strokeWidth={1.75} />
+                )}
+                <span>Cek</span>
+              </button>
+            </div>
+
+            {lookupStatus === 'FOUND' && lookupMessage && (
+              <div
+                data-testid="quick-add-autofill-found"
+                className="flex items-start gap-2 px-3 py-2 rounded-lg border border-emerald-200 bg-emerald-50 text-[11px] text-emerald-900"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" strokeWidth={1.75} />
+                <span>{lookupMessage}</span>
+              </div>
+            )}
+
+            {lookupStatus === 'NOT_FOUND' && lookupMessage && (
+              <p className="text-[11px] text-stone-500 px-1">{lookupMessage}</p>
+            )}
+          </div>
+        ) : (
+          <div
+            data-testid="quick-add-no-barcode-info"
+            className="px-3 py-2.5 rounded-lg border border-stone-200 bg-stone-50 text-[11px] text-stone-600"
+          >
+            Barang disimpan <strong>tanpa kode barcode</strong> (cocok untuk produk curah, eceran, sayur, atau jajanan warung). Cari nanti lewat nama barang di kasir.
+          </div>
+        )}
 
         {/* Cascading Taxonomy Quick Picker -> Auto-fills Nama Barang */}
         <div className="p-3 bg-stone-50 border border-stone-200 rounded-xl space-y-2.5">

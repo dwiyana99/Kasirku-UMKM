@@ -9,6 +9,8 @@ import {
   Car,
   Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Coffee,
   Droplets,
   ExternalLink,
@@ -42,8 +44,10 @@ import { formatRupiah } from '../lib/pos/checkout-service';
 import {
   ADDON_DEFINITIONS,
   HYBRID_PLANS,
+  WA_FONNTE_QUOTA_TIERS,
   calculateHybridPricing,
   deriveLegacyModulesFromHybrid,
+  resolveWaFonnteMonthlyPrice,
 } from '../lib/saas/hybrid-pricing';
 import {
   NON_CASH_PAYMENT_CHANNELS,
@@ -67,6 +71,7 @@ import {
   lookupRegionalTaxRecommendations,
   type RegionalTaxModuleSuggestion,
 } from '../lib/tax/regional-tax-lookup';
+import { useSwipeGesture } from '../lib/ui/useSwipeGesture';
 import type {
   AddOnModuleCode,
   BillingCycle,
@@ -76,6 +81,7 @@ import type {
   SubscriptionInvoice,
   SubscriptionPlanCode,
   TaxEntityType,
+  WaFonnteQuotaTier,
 } from '../types/domain';
 
 type StepNumber = 1 | 2 | 3 | 4;
@@ -156,6 +162,7 @@ function parseInitialOnboardingQuery(): {
   vertical: BusinessVertical;
   planCode: SubscriptionPlanCode;
   addOns: AddOnModuleCode[];
+  waTier: WaFonnteQuotaTier;
   fromDemo: boolean;
   isSimulationMode: boolean;
 } {
@@ -164,6 +171,7 @@ function parseInitialOnboardingQuery(): {
       vertical: 'WARUNG_SEMBAKO',
       planCode: 'PRO',
       addOns: [],
+      waTier: '1000',
       fromDemo: false,
       isSimulationMode: false,
     };
@@ -183,9 +191,10 @@ function parseInitialOnboardingQuery(): {
     .map((s) => s.trim())
     .filter((s) => VALID_ADDON_CODES.has(s)) as AddOnModuleCode[];
 
+  const waTier: WaFonnteQuotaTier = params.get('waTier') === '10000' ? '10000' : '1000';
   const fromDemo = params.get('from') === 'demo';
   const isSimulationMode = (params.get('mode') || '').toLowerCase() === 'simulation';
-  return { vertical, planCode, addOns: rawAddons, fromDemo, isSimulationMode };
+  return { vertical, planCode, addOns: rawAddons, waTier, fromDemo, isSimulationMode };
 }
 
 export function OnboardingPage() {
@@ -201,15 +210,33 @@ export function OnboardingPage() {
   const [verticalGroupFilter, setVerticalGroupFilter] = useState<'ALL' | VerticalCategoryGroup>(
     'ALL'
   );
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1280
+  );
+  const [umkmSlideIndex, setUmkmSlideIndex] = useState(0);
 
   // Step 1: Real Hybrid Package (LITE / BASIC / PRO / EXPERT) & Modular Add-Ons
   const [vertical, setVertical] = useState<BusinessVertical>(initialQuery.vertical);
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('MONTHLY');
   const [planCode, setPlanCode] = useState<SubscriptionPlanCode>(initialQuery.planCode);
   const [selectedAddOns, setSelectedAddOns] = useState<AddOnModuleCode[]>(initialQuery.addOns);
+  const [waFonnteQuotaTier, setWaFonnteQuotaTier] = useState<WaFonnteQuotaTier>(
+    initialQuery.waTier
+  );
+  const [planSlideIndex, setPlanSlideIndex] = useState<number>(() => {
+    const idx = HYBRID_PLANS.findIndex((p) => p.code === initialQuery.planCode);
+    return idx >= 0 ? Math.floor(idx / 2) : 0;
+  });
   const [extraBranchQty, setExtraBranchQty] = useState<number>(1);
   const [extraStaffQty, setExtraStaffQty] = useState<number>(1);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('QRIS_DYNAMIC');
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   // Step 2: Payment Checkout & Auto-Verification (DOKU QRIS Dinamis + Simulator fallback)
   const [checkoutLoading, setCheckoutLoading] = useState(false);
@@ -361,6 +388,54 @@ export function OnboardingPage() {
     [verticalGroupFilter]
   );
 
+  const umkmCardsPerSlide = viewportWidth >= 640 ? 4 : 1;
+  const planCardsPerSlide = viewportWidth >= 640 ? 2 : 1;
+
+  const verticalSlides = useMemo(() => {
+    const pages: typeof VERTICAL_OPTIONS[] = [];
+    for (let i = 0; i < filteredVerticalOptions.length; i += umkmCardsPerSlide) {
+      pages.push(filteredVerticalOptions.slice(i, i + umkmCardsPerSlide));
+    }
+    return pages;
+  }, [filteredVerticalOptions, umkmCardsPerSlide]);
+
+  const planSlides = useMemo(() => {
+    const pages: typeof HYBRID_PLANS[] = [];
+    for (let i = 0; i < HYBRID_PLANS.length; i += planCardsPerSlide) {
+      pages.push(HYBRID_PLANS.slice(i, i + planCardsPerSlide));
+    }
+    return pages;
+  }, [planCardsPerSlide]);
+
+  const safeUmkmSlideIndex = Math.min(
+    Math.max(0, umkmSlideIndex),
+    Math.max(0, verticalSlides.length - 1)
+  );
+  const safePlanSlideIndex = Math.min(
+    Math.max(0, planSlideIndex),
+    Math.max(0, planSlides.length - 1)
+  );
+
+  const umkmSwipe = useSwipeGesture({
+    currentIndex: safeUmkmSlideIndex,
+    itemCount: verticalSlides.length,
+    onStep: (dir) =>
+      setUmkmSlideIndex((prev) =>
+        Math.min(Math.max(0, verticalSlides.length - 1), Math.max(0, prev + dir))
+      ),
+    ignoreInteractiveElements: false,
+  });
+
+  const planSwipe = useSwipeGesture({
+    currentIndex: safePlanSlideIndex,
+    itemCount: planSlides.length,
+    onStep: (dir) =>
+      setPlanSlideIndex((prev) =>
+        Math.min(Math.max(0, planSlides.length - 1), Math.max(0, prev + dir))
+      ),
+    ignoreInteractiveElements: false,
+  });
+
   // Step 4: Store Operational Settings, QR Tables, Custom Fields & Receipt Settings
   const [tableCount, setTableCount] = useState('6');
   const [thermalPaperWidth, setThermalPaperWidth] = useState<'58mm' | '80mm'>('80mm');
@@ -390,8 +465,9 @@ export function OnboardingPage() {
         billingCycle,
         extraBranchQty,
         extraStaffQty,
+        waFonnteQuotaTier,
       }),
-    [planCode, selectedAddOns, billingCycle, extraBranchQty, extraStaffQty]
+    [planCode, selectedAddOns, billingCycle, extraBranchQty, extraStaffQty, waFonnteQuotaTier]
   );
 
   const selectedLegacyModules = useMemo(
@@ -409,6 +485,14 @@ export function OnboardingPage() {
     setVertical(v);
   };
 
+  const handleSelectPlanCard = (code: SubscriptionPlanCode) => {
+    setPlanCode(code);
+    const idx = HYBRID_PLANS.findIndex((p) => p.code === code);
+    if (idx >= 0) {
+      setPlanSlideIndex(Math.floor(idx / planCardsPerSlide));
+    }
+  };
+
   const handleProceedToPayment = async () => {
     setPaymentError('');
     if (isSimulationMode) {
@@ -424,6 +508,11 @@ export function OnboardingPage() {
         billingCycle,
         planCode,
         selectedAddOns,
+        waFonnteQuotaTier:
+          pricing.includedAddOns.includes('ADDON_WA_FONNTE') ||
+          pricing.billableAddOns.includes('ADDON_WA_FONNTE')
+            ? waFonnteQuotaTier
+            : undefined,
         selectedModules: selectedLegacyModules,
         subtotalAmount: '0.0000',
         dppNilaiLain: '0.0000',
@@ -454,6 +543,7 @@ export function OnboardingPage() {
           selectedAddOns,
           extraBranchQty,
           extraStaffQty,
+          waFonnteQuotaTier,
           selectedModules: selectedLegacyModules,
           paymentMethod,
         }),
@@ -722,6 +812,11 @@ export function OnboardingPage() {
         customFields,
         regionalTax,
         businessWhatsappNumber: phone.trim() || undefined,
+        waFonnteQuotaTier:
+          pricing.includedAddOns.includes('ADDON_WA_FONNTE') ||
+          pricing.billableAddOns.includes('ADDON_WA_FONNTE')
+            ? waFonnteQuotaTier
+            : undefined,
       });
       navigate(isSimulationMode ? '/dashboard' : postOnboardingRoute);
     } catch (err) {
@@ -739,28 +834,36 @@ export function OnboardingPage() {
   ];
 
   return (
-    <div className="min-h-screen bg-[#FAFAF9] text-stone-900 pb-16">
+    <div className="min-h-screen bg-[#FAFAF9] text-stone-900 pb-16 overflow-x-clip">
       {/* Top Bar */}
-      <header className="sticky top-0 z-30 bg-white border-b border-stone-200 px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+      <header className="sticky top-0 z-30 bg-white border-b border-stone-200 px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-4">
         <button
           type="button"
           onClick={() => navigate('/')}
-          className="inline-flex items-center gap-2 text-xs sm:text-sm font-medium text-stone-600 hover:text-stone-900"
+          className="inline-flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm font-medium text-stone-600 hover:text-stone-900 whitespace-nowrap shrink-0"
         >
           <ArrowLeft className="w-4 h-4" />
           <span>Beranda</span>
         </button>
-        <span className="text-sm sm:text-base font-bold tracking-tight text-stone-900">
-          {isSimulationMode
-            ? 'Simulasi Usaha Dari Awal (Rp 0 · Data Bersih)'
-            : 'Pembelian Paket & Daftar Akun Usaha Asli'}
+        <span className="text-xs sm:text-base font-bold tracking-tight text-stone-900 truncate text-center">
+          {isSimulationMode ? (
+            <>
+              <span className="sm:hidden">Simulasi Usaha Baru</span>
+              <span className="hidden sm:inline">Simulasi Usaha Dari Awal (Rp 0 · Data Bersih)</span>
+            </>
+          ) : (
+            <>
+              <span className="sm:hidden">Daftar Usaha Asli</span>
+              <span className="hidden sm:inline">Pembelian Paket &amp; Daftar Akun Usaha Asli</span>
+            </>
+          )}
         </span>
         <button
           type="button"
           onClick={() => navigate('/login')}
-          className="text-xs sm:text-sm font-medium text-stone-600 hover:text-emerald-700 whitespace-nowrap"
+          className="text-xs sm:text-sm font-medium text-stone-600 hover:text-emerald-700 whitespace-nowrap shrink-0"
         >
-          Sudah Punya Akun? Login
+          <span className="hidden sm:inline">Sudah Punya Akun? </span>Login
         </button>
       </header>
 
@@ -822,8 +925,8 @@ export function OnboardingPage() {
 
         {/* STEP 1: PACKAGE, VERTICAL & MODULAR ADD-ON SELECTION */}
         {step === 1 && (
-          <div className="grid lg:grid-cols-12 gap-6 items-start">
-            <section className="lg:col-span-8 space-y-6">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <section className="lg:col-span-8 min-w-0 space-y-6">
               {/* Simulation Clean-Slate Banner */}
               {isSimulationMode && (
                 <div
@@ -833,12 +936,12 @@ export function OnboardingPage() {
                   <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" strokeWidth={1.75} />
                   <div>
                     <p className="font-bold text-white">
-                      Mode Simulasi Penuh Dari Awal (100% Data Kosong, Tanpa Biaya)
+                      Simulasi Usaha Baru Dari Awal (Tanpa Biaya)
                     </p>
                     <p className="text-stone-300 mt-0.5 leading-relaxed">
-                      Anda akan menjalani seluruh alur seperti pemilik usaha baru pertama kali:
-                      pilih jenis usaha &amp; paket, konfirmasi simulasi Rp 0, buat akun login (email,
-                      username, atau Google), lalu langsung masuk ke ruang kerja kosong tanpa data dummy.
+                      Anda akan menjalani alur pendaftaran lengkap dari nol: pilih jenis usaha &amp;
+                      paket, konfirmasi simulasi Rp 0, buat akun login, lalu masuk ke ruang kerja
+                      bersih tanpa data contoh bawaan.
                     </p>
                   </div>
                 </div>
@@ -863,7 +966,7 @@ export function OnboardingPage() {
                 </div>
               )}
 
-              {/* Vertical Selector (All 22 UMKM Verticals) */}
+              {/* Vertical Selector (All 22 UMKM Verticals) — Swipeable Horizontal Card Slider */}
               <div className="bg-white border border-stone-200 rounded-2xl p-6 space-y-4">
                 <div>
                   <h1 className="text-xl font-bold text-stone-900">
@@ -873,8 +976,8 @@ export function OnboardingPage() {
                   </h1>
                   <p className="text-xs sm:text-sm text-stone-500 mt-1">
                     {isSimulationMode
-                      ? 'Pilih 1 dari 22 jenis usaha UMKM beserta paket (LITE / BASIC / PRO / EXPERT) untuk mencoba sistem dari nol tanpa data dummy.'
-                      : 'Pilih 1 dari 22 jenis usaha UMKM, pastikan paket berlangganan (LITE / BASIC / PRO / EXPERT) dan fitur tambahan sesuai kebutuhan, lalu lanjutkan ke pembayaran.'}
+                      ? 'Pilih bidang usaha dan paket yang ingin disimulasikan dari awal tanpa data contoh.'
+                      : 'Pilih bidang usaha, sesuaikan paket berlangganan dan fitur tambahan, lalu lanjutkan ke pembayaran.'}
                   </p>
                 </div>
 
@@ -883,7 +986,10 @@ export function OnboardingPage() {
                     <button
                       key={grp.id}
                       type="button"
-                      onClick={() => setVerticalGroupFilter(grp.id)}
+                      onClick={() => {
+                        setVerticalGroupFilter(grp.id);
+                        setUmkmSlideIndex(0);
+                      }}
                       className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
                         verticalGroupFilter === grp.id
                           ? 'bg-slate-900 text-white border-slate-900'
@@ -895,46 +1001,145 @@ export function OnboardingPage() {
                   ))}
                 </div>
 
-                <div className="grid sm:grid-cols-2 gap-3 max-h-[420px] overflow-y-auto pr-1">
-                  {filteredVerticalOptions.map((v) => {
-                    const Icon = v.icon;
-                    const active = vertical === v.id;
-                    return (
+                <div
+                  data-testid="onb-vertical-slider"
+                  className="rounded-xl border border-slate-200 bg-slate-50/70 overflow-hidden"
+                >
+                  <div className="px-3.5 py-2 bg-white border-b border-slate-200 flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-slate-600">
+                      Geser kartu ke samping atau pakai panah untuk memilih bidang usaha
+                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-[11px] font-mono text-slate-500 tabular-nums">
+                        {safeUmkmSlideIndex + 1} / {verticalSlides.length}
+                      </span>
                       <button
-                        key={v.id}
                         type="button"
-                        data-testid={`onb-vertical-${v.id}`}
-                        onClick={() => handleSelectVertical(v.id)}
-                        className={`text-left p-4 rounded-xl border transition-colors ${
-                          active
-                            ? 'border-emerald-600 bg-emerald-50/60'
-                            : 'border-slate-200 hover:border-slate-300 bg-white'
-                        }`}
+                        aria-label="Slide bidang usaha sebelumnya"
+                        data-testid="onb-umkm-prev-btn"
+                        disabled={safeUmkmSlideIndex <= 0}
+                        onClick={() => setUmkmSlideIndex((p) => Math.max(0, p - 1))}
+                        className="w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
                       >
-                        <div className="flex items-center gap-2.5">
-                          <Icon
-                            className={`w-4 h-4 shrink-0 ${
-                              active ? 'text-emerald-700' : 'text-slate-500'
+                        <ChevronLeft className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Slide bidang usaha berikutnya"
+                        data-testid="onb-umkm-next-btn"
+                        disabled={safeUmkmSlideIndex >= verticalSlides.length - 1}
+                        onClick={() =>
+                          setUmkmSlideIndex((p) => Math.min(verticalSlides.length - 1, p + 1))
+                        }
+                        className="w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
+                      >
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div
+                    {...umkmSwipe.bind}
+                    className={`overflow-hidden touch-pan-y select-none ${
+                      umkmSwipe.isDragging ? 'cursor-grabbing' : 'cursor-grab'
+                    }`}
+                  >
+                    <div
+                      className={`flex will-change-transform ${
+                        umkmSwipe.isDragging
+                          ? 'transition-none'
+                          : 'transition-transform duration-300 ease-out'
+                      }`}
+                      style={{
+                        transform: `translate3d(calc(-${safeUmkmSlideIndex * 100}% + ${umkmSwipe.dragOffsetPx}px), 0, 0)`,
+                      }}
+                    >
+                      {verticalSlides.map((slideCards, sIdx) => (
+                        <div
+                          key={sIdx}
+                          className="w-full shrink-0 p-3 grid grid-cols-1 sm:grid-cols-2 gap-3"
+                        >
+                          {slideCards.map((v) => {
+                            const Icon = v.icon;
+                            const active = vertical === v.id;
+                            return (
+                              <button
+                                key={v.id}
+                                type="button"
+                                data-testid={`onb-vertical-${v.id}`}
+                                onClick={() => {
+                                  if (umkmSwipe.shouldSuppressClick()) return;
+                                  handleSelectVertical(v.id);
+                                }}
+                                className={`text-left p-3.5 rounded-xl border transition-colors ${
+                                  active
+                                    ? 'border-emerald-600 bg-emerald-50/70 ring-1 ring-emerald-500/20'
+                                    : 'border-slate-200 hover:border-slate-300 bg-white'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <Icon
+                                      className={`w-4 h-4 shrink-0 ${
+                                        active ? 'text-emerald-700' : 'text-slate-500'
+                                      }`}
+                                    />
+                                    <span className="text-sm font-semibold text-slate-900 truncate">
+                                      {v.label}
+                                    </span>
+                                  </div>
+                                  {active && (
+                                    <Check className="w-4 h-4 text-emerald-700 shrink-0" />
+                                  )}
+                                </div>
+                                <p className="text-xs text-slate-500 mt-1.5 leading-relaxed line-clamp-2">
+                                  {v.desc}
+                                </p>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {verticalSlides.length > 1 && (
+                    <div className="px-3.5 py-2 bg-white border-t border-slate-200 flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-slate-500">
+                        Usaha dipilih:{' '}
+                        <strong className="text-slate-900">
+                          {VERTICAL_OPTIONS.find((item) => item.id === vertical)?.label}
+                        </strong>
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {verticalSlides.map((_, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            aria-label={`Slide usaha ${idx + 1}`}
+                            onClick={() => setUmkmSlideIndex(idx)}
+                            className={`h-2 rounded-full transition-all ${
+                              idx === safeUmkmSlideIndex
+                                ? 'w-5 bg-emerald-600'
+                                : 'w-2 bg-slate-300 hover:bg-slate-400'
                             }`}
                           />
-                          <span className="text-sm font-semibold text-slate-900">{v.label}</span>
-                        </div>
-                        <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">{v.desc}</p>
-                      </button>
-                    );
-                  })}
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 
-              {/* Core Hybrid Plans Selector (Real Pricing — Zero Rp0!) */}
+              {/* Core Hybrid Plans Selector — Swipeable Horizontal Card Slider */}
               <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <h2 className="text-base font-bold text-slate-900">
-                      Pilih Paket Inti &amp; Penjelasan Fitur Lengkap
+                      Pilih Paket Langganan
                     </h2>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Seluruh paket inti 100% bebas biaya token AI.
+                      Pilih paket yang paling pas dengan skala usaha Anda. Bisa diubah kapan saja.
                     </p>
                   </div>
                   <div className="inline-flex p-1 bg-slate-100 rounded-lg self-start">
@@ -963,70 +1168,157 @@ export function OnboardingPage() {
                   </div>
                 </div>
 
-                <div className="space-y-3">
-                  {HYBRID_PLANS.map((plan) => {
-                    const active = planCode === plan.code;
-                    const priceShown =
-                      billingCycle === 'ANNUAL' ? plan.annualMonthlyEquivalent : plan.monthlyPrice;
-                    return (
+                <div
+                  data-testid="onb-plan-slider"
+                  className="rounded-xl border border-slate-200 bg-slate-50/70 overflow-hidden"
+                >
+                  <div className="px-3.5 py-2 bg-white border-b border-slate-200 flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-slate-600">
+                      Geser kartu ke samping untuk membandingkan &amp; memilih paket
+                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-[11px] font-mono text-slate-500 tabular-nums">
+                        {safePlanSlideIndex + 1} / {planSlides.length}
+                      </span>
                       <button
-                        key={plan.code}
                         type="button"
-                        data-testid={`onb-plan-${plan.code}`}
-                        onClick={() => setPlanCode(plan.code)}
-                        className={`w-full text-left p-5 rounded-xl border transition-all space-y-3 ${
-                          active
-                            ? 'border-emerald-600 bg-emerald-50/50 ring-1 ring-emerald-600/20'
-                            : 'border-slate-200 bg-white hover:border-slate-300'
-                        }`}
+                        aria-label="Slide paket sebelumnya"
+                        data-testid="onb-plan-prev-btn"
+                        disabled={safePlanSlideIndex <= 0}
+                        onClick={() => setPlanSlideIndex((p) => Math.max(0, p - 1))}
+                        className="w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
                       >
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                          <div className="flex items-center gap-2.5">
-                            <span
-                              className={`w-5 h-5 rounded-full flex items-center justify-center border shrink-0 ${
-                                active
-                                  ? 'bg-emerald-600 border-emerald-600 text-white'
-                                  : 'border-slate-300 bg-white'
-                              }`}
-                            >
-                              {active && <Check className="w-3 h-3" />}
-                            </span>
-                            <div>
-                              <div className="flex items-center gap-2">
-                                <span className="text-sm font-bold text-slate-900">
-                                  {plan.name}
-                                </span>
-                                {plan.badge && (
-                                  <span className="text-[11px] font-semibold text-emerald-700">
-                                    · {plan.badge}
-                                  </span>
-                                )}
-                              </div>
-                              <p className="text-xs text-slate-600">{plan.tagline}</p>
-                            </div>
-                          </div>
-                          <div className="sm:text-right pl-7 sm:pl-0">
-                            <span className="text-lg font-bold font-mono tabular-nums text-slate-900">
-                              {formatRupiah(priceShown)}
-                            </span>
-                            <span className="text-xs text-slate-500">/bln</span>
-                          </div>
-                        </div>
-
-                        <ul className="pl-7 grid sm:grid-cols-2 gap-1.5 pt-2 border-t border-slate-200/70">
-                          {plan.highlights.map((h) => (
-                            <li
-                              key={h}
-                              className="flex items-start gap-1.5 text-[11px] text-slate-700 leading-snug"
-                            >
-                              <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
-                              <span>{h}</span>
-                            </li>
-                          ))}
-                        </ul>
+                        <ChevronLeft className="w-4 h-4" />
                       </button>
-                    );
-                  })}
+                      <button
+                        type="button"
+                        aria-label="Slide paket berikutnya"
+                        data-testid="onb-plan-next-btn"
+                        disabled={safePlanSlideIndex >= planSlides.length - 1}
+                        onClick={() =>
+                          setPlanSlideIndex((p) => Math.min(planSlides.length - 1, p + 1))
+                        }
+                        className="w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
+                      >
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div
+                    {...planSwipe.bind}
+                    className={`overflow-hidden touch-pan-y select-none ${
+                      planSwipe.isDragging ? 'cursor-grabbing' : 'cursor-grab'
+                    }`}
+                  >
+                    <div
+                      className={`flex will-change-transform ${
+                        planSwipe.isDragging
+                          ? 'transition-none'
+                          : 'transition-transform duration-300 ease-out'
+                      }`}
+                      style={{
+                        transform: `translate3d(calc(-${safePlanSlideIndex * 100}% + ${planSwipe.dragOffsetPx}px), 0, 0)`,
+                      }}
+                    >
+                      {planSlides.map((slidePlans, pIdx) => (
+                        <div
+                          key={pIdx}
+                          className="w-full shrink-0 p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3.5"
+                        >
+                          {slidePlans.map((plan) => {
+                            const active = planCode === plan.code;
+                            const priceShown =
+                              billingCycle === 'ANNUAL'
+                                ? plan.annualMonthlyEquivalent
+                                : plan.monthlyPrice;
+                            return (
+                              <button
+                                key={plan.code}
+                                type="button"
+                                data-testid={`onb-plan-${plan.code}`}
+                                onClick={() => {
+                                  if (planSwipe.shouldSuppressClick()) return;
+                                  handleSelectPlanCard(plan.code);
+                                }}
+                                className={`w-full text-left p-4 rounded-xl border transition-all flex flex-col justify-between space-y-3 ${
+                                  active
+                                    ? 'border-emerald-600 bg-emerald-50/70 ring-1 ring-emerald-600/20'
+                                    : 'border-slate-200 bg-white hover:border-slate-300'
+                                }`}
+                              >
+                                <div className="space-y-2">
+                                  <div className="flex items-start justify-between gap-2">
+                                    <div className="flex items-center gap-2">
+                                      <span
+                                        className={`w-4 h-4 rounded-full flex items-center justify-center border shrink-0 ${
+                                          active
+                                            ? 'bg-emerald-600 border-emerald-600 text-white'
+                                            : 'border-slate-300 bg-white'
+                                        }`}
+                                      >
+                                        {active && <Check className="w-2.5 h-2.5" />}
+                                      </span>
+                                      <span className="text-sm font-bold text-slate-900">
+                                        {plan.name}
+                                      </span>
+                                    </div>
+                                    {plan.badge && (
+                                      <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
+                                        {plan.badge}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div>
+                                    <span className="text-lg font-bold font-mono tabular-nums text-slate-900">
+                                      {formatRupiah(priceShown)}
+                                    </span>
+                                    <span className="text-xs text-slate-500">/bln</span>
+                                  </div>
+                                  <p className="text-xs text-slate-600 leading-snug">{plan.tagline}</p>
+                                </div>
+
+                                <ul className="space-y-1.5 pt-2.5 border-t border-slate-200/70">
+                                  {plan.highlights.map((h) => (
+                                    <li
+                                      key={h}
+                                      className="flex items-start gap-1.5 text-[11px] text-slate-700 leading-snug"
+                                    >
+                                      <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                                      <span>{h}</span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {planSlides.length > 1 && (
+                    <div className="px-3.5 py-2 bg-white border-t border-slate-200 flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-slate-500">
+                        Paket dipilih: <strong className="text-slate-900">{planCode}</strong>
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {planSlides.map((_, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            aria-label={`Slide paket ${idx + 1}`}
+                            onClick={() => setPlanSlideIndex(idx)}
+                            className={`h-2 rounded-full transition-all ${
+                              idx === safePlanSlideIndex
+                                ? 'w-5 bg-emerald-600'
+                                : 'w-2 bg-slate-300 hover:bg-slate-400'
+                            }`}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -1034,11 +1326,10 @@ export function OnboardingPage() {
               <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
                 <div>
                   <h2 className="text-base font-bold text-slate-900">
-                    Tambah Add-On Modular (Opsional)
+                    Tambah Fitur Tambahan (Opsional)
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Pilih modul tambahan di luar Paket {planCode} (misal: QR Meja &amp; KDS khusus
-                    Resto/Kedai, Ekstra Cabang, +Staf, atau Asisten AI terpisah).
+                    Pilih modul tambahan di luar Paket {planCode} sesuai kebutuhan operasional toko Anda.
                   </p>
                 </div>
 
@@ -1046,6 +1337,10 @@ export function OnboardingPage() {
                   {ADDON_DEFINITIONS.map((addon) => {
                     const included = pricing.includedAddOns.includes(addon.code);
                     const checked = included || selectedAddOns.includes(addon.code);
+                    const effectivePrice =
+                      addon.code === 'ADDON_WA_FONNTE'
+                        ? resolveWaFonnteMonthlyPrice(waFonnteQuotaTier)
+                        : addon.monthlyPrice;
                     return (
                       <div
                         key={addon.code}
@@ -1088,7 +1383,7 @@ export function OnboardingPage() {
                               >
                                 {included
                                   ? 'Termasuk'
-                                  : `+${formatRupiah(addon.monthlyPrice)}/bln`}
+                                  : `+${formatRupiah(effectivePrice)}/bln`}
                               </span>
                             </div>
                             <p
@@ -1100,6 +1395,44 @@ export function OnboardingPage() {
                             </p>
                           </div>
                         </label>
+
+                        {addon.code === 'ADDON_WA_FONNTE' && checked && !included && (
+                          <div className="mt-3 pt-2.5 border-t border-slate-200 space-y-1.5">
+                            <p className="text-[11px] font-medium text-slate-600">
+                              Pilih Kuota Pesan/Bulan
+                            </p>
+                            <div className="grid grid-cols-2 gap-1.5">
+                              {(['1000', '10000'] as WaFonnteQuotaTier[]).map((tier) => {
+                                const tierMeta = WA_FONNTE_QUOTA_TIERS[tier];
+                                const activeTier = waFonnteQuotaTier === tier;
+                                return (
+                                  <button
+                                    key={tier}
+                                    type="button"
+                                    data-testid={`onb-wa-tier-${tier}`}
+                                    onClick={() => setWaFonnteQuotaTier(tier)}
+                                    className={`px-2.5 py-1.5 rounded-lg border text-left text-[11px] transition-colors ${
+                                      activeTier
+                                        ? 'bg-emerald-700 text-white border-emerald-700'
+                                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                                    }`}
+                                  >
+                                    <span className="font-semibold block">
+                                      {tier === '1000' ? '1.000 pesan' : '10.000 pesan'}
+                                    </span>
+                                    <span
+                                      className={`font-mono text-[10px] ${
+                                        activeTier ? 'text-emerald-100' : 'text-slate-500'
+                                      }`}
+                                    >
+                                      {formatRupiah(tierMeta.monthlyPrice)}/bln
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
 
                         {addon.code === 'ADDON_EXTRA_BRANCH' && checked && !included && (
                           <div className="mt-3 pt-2.5 border-t border-slate-200 flex items-center justify-between text-xs">
@@ -1160,7 +1493,7 @@ export function OnboardingPage() {
             {/* Right Sticky Invoice Preview */}
             <aside
               data-testid="onb-pricing-summary"
-              className="lg:col-span-4 bg-white border border-slate-200 rounded-2xl p-6 space-y-5 lg:sticky lg:top-24"
+              className="lg:col-span-4 min-w-0 bg-white border border-slate-200 rounded-2xl p-6 space-y-5 lg:sticky lg:top-24"
             >
               <div>
                 <h2 className="text-base font-bold text-slate-900">Ringkasan Tagihan Paket</h2>
@@ -1176,17 +1509,17 @@ export function OnboardingPage() {
                   <button
                     type="button"
                     onClick={() =>
-                      setPlanCode(
+                      handleSelectPlanCard(
                         planCode === 'LITE' ? 'BASIC' : planCode === 'BASIC' ? 'PRO' : 'EXPERT'
                       )
                     }
                     className="font-semibold underline text-amber-900"
                   >
                     {planCode === 'LITE'
-                      ? 'Pindah ke Paket BASIC (Rp95.000/bln) →'
+                      ? 'Pindah ke Paket BASIC (Rp99.000/bln) →'
                       : planCode === 'BASIC'
-                      ? 'Pindah ke Paket PRO (Rp175.000/bln) →'
-                      : 'Pindah ke Paket EXPERT (Rp279.000/bln) →'}
+                      ? 'Pindah ke Paket PRO (Rp169.000/bln) →'
+                      : 'Pindah ke Paket EXPERT (Rp269.000/bln) →'}
                   </button>
                 </div>
               )}
@@ -1288,9 +1621,8 @@ export function OnboardingPage() {
                 </div>
                 {!isSimulationMode && gatewayMode === 'SIMULATOR' && (
                   <p className="text-[11px] text-slate-500 leading-relaxed">
-                    Kredensial <span className="font-mono">DOKU_CLIENT_ID</span> &amp;{' '}
-                    <span className="font-mono">DOKU_SECRET_KEY</span> Master belum diisi, sehingga
-                    pembelian paket memakai mode simulasi webhook otomatis.
+                    Pembayaran QRIS saat ini berjalan dalam mode simulasi karena integrasi DOKU
+                    Master belum diaktifkan.
                   </p>
                 )}
               </div>
@@ -1354,7 +1686,7 @@ export function OnboardingPage() {
                   <CheckCircle2 className="w-6 h-6 text-emerald-700 shrink-0 mt-0.5" />
                   <div>
                     <h2 className="text-base font-bold text-emerald-950">
-                      Pembayaran Berhasil Diverifikasi (HMAC-SHA256)
+                      Pembayaran Berhasil Diverifikasi
                     </h2>
                     <p className="text-xs text-emerald-900/80 mt-1">
                       Paket {invoice.selectedModules.length} modul telah aktif. Silakan lanjutkan
@@ -1429,8 +1761,8 @@ export function OnboardingPage() {
                     {isSimulationMode
                       ? 'Mode simulasi Rp 0 aktif. Klik konfirmasi untuk langsung melanjutkan pembuatan akun usaha.'
                       : gatewayMode === 'DOKU'
-                      ? 'Scan QRIS DOKU di atas (GoPay, OVO, DANA, ShopeePay, atau Mobile Banking). Sistem mengecek status lunas otomatis setiap 4 detik via webhook/API DOKU.'
-                      : 'Kredensial DOKU Master belum dikonfigurasi. Klik tombol di bawah untuk memverifikasi callback webhook bertanda tangan HMAC-SHA256 secara otomatis.'}
+                      ? 'Scan QRIS DOKU di atas (GoPay, OVO, DANA, ShopeePay, atau Mobile Banking). Sistem mengecek status lunas otomatis setiap 4 detik.'
+                      : 'Integrasi DOKU Master belum aktif. Klik tombol di bawah untuk mengonfirmasi pembayaran simulasi secara otomatis.'}
                   </p>
                 </div>
 
@@ -1499,8 +1831,8 @@ export function OnboardingPage() {
                 </h1>
                 <p className="text-xs sm:text-sm text-stone-500 mt-1">
                   {isSimulationMode
-                    ? 'Ruang kerja simulasi dimulai 100% kosong tanpa data dummy dan dapat dipakai login via Email, Username, maupun Google.'
-                    : 'Akun ini otomatis terdaftar di Konsol Master dan terhubung dengan 29 akun CoA SAK EMKM.'}
+                    ? 'Ruang kerja simulasi dimulai kosong tanpa data contoh dan dapat dipakai login via Email, Username, maupun Google.'
+                    : 'Akun ini otomatis terdaftar dan langsung siap mencatat pembukuan rapi SAK EMKM.'}
                 </p>
               </div>
               {!isSimulationMode && (
@@ -2055,9 +2387,9 @@ export function OnboardingPage() {
 
               <section className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
                 <h2 className="text-sm font-bold text-slate-900">
-                  Custom Field Tambahan (Tanpa Ubah Database)
+                  Kolom Catatan Tambahan Usaha
                 </h2>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap sm:flex-nowrap gap-2">
                   <select
                     aria-label="Target Entitas Custom Field"
                     value={newCfEntity}
@@ -2075,12 +2407,12 @@ export function OnboardingPage() {
                     value={newCfLabel}
                     onChange={(e) => setNewCfLabel(e.target.value)}
                     placeholder="Contoh: Level Gula / No BPOM"
-                    className="flex-1 px-3 py-2 text-xs border border-slate-200 rounded-lg"
+                    className="flex-1 min-w-0 px-3 py-2 text-xs border border-slate-200 rounded-lg"
                   />
                   <button
                     type="button"
                     onClick={handleAddCustomField}
-                    className="px-3 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg"
+                    className="px-3 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg shrink-0"
                   >
                     Tambah
                   </button>

@@ -1,24 +1,30 @@
 /**
- * Master Admin Panel — WhatsApp Fonnte Gateway & Tenant Shared Relay Policy
+ * Master Admin Panel — WhatsApp Fonnte Gateway, Tenant Monthly Quotas & Web Logs
  * Allows Master Admin to:
- * 1. Store/rotate a global Master Fonnte Device Token (AES-256-GCM encrypted server-side, never returned in plaintext)
- * 2. Enable/disable Tenant Shared Relay ("Numpang WA Fonnte Master") for tenants with ADDON_WA_FONNTE
- * 3. Configure per-tenant daily relay quota and sender attribution footer
- * 4. Inspect today's relay volume per tenant
+ * 1. Store/rotate global Master Fonnte Device Token (encrypted server-side)
+ * 2. Enable/disable Tenant Shared Relay & configure sender footer
+ * 3. Review & approve/reject tenant quota increase requests and set custom monthly limits
+ * 4. Inspect & download global Web WA Fonnte message logs (.log / .json)
  */
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  Download,
+  FileText,
   KeyRound,
   MessageCircle,
   RefreshCw,
   Save,
   ShieldCheck,
   Trash2,
+  XCircle,
 } from 'lucide-react';
-import type { MasterFonnteGatewayPublicConfig } from '../../types/domain';
+import type {
+  MasterFonnteGatewayPublicConfig,
+  WaFonnteMessageLogEntry,
+} from '../../types/domain';
 
 interface WaFonnteGatewayPanelProps {
   authToken?: string;
@@ -36,6 +42,16 @@ export const WaFonnteGatewayPanel: React.FC<WaFonnteGatewayPanelProps> = ({ auth
   const [senderFooter, setSenderFooter] = useState('via KasirAkun UMKM');
   const [newToken, setNewToken] = useState('');
 
+  // Custom monthly quota override per tenant
+  const [overrideTenantId, setOverrideTenantId] = useState('');
+  const [overrideLimit, setOverrideLimit] = useState('5000');
+  const [quotaBusyId, setQuotaBusyId] = useState<string | null>(null);
+
+  // Global web message logs
+  const [webLogs, setWebLogs] = useState<WaFonnteMessageLogEntry[]>([]);
+  const [logsLoading, setLogsLoading] = useState(false);
+  const [downloadingFormat, setDownloadingFormat] = useState<'log' | 'json' | null>(null);
+
   const headers = useMemo(
     () => ({
       'Content-Type': 'application/json',
@@ -43,6 +59,27 @@ export const WaFonnteGatewayPanel: React.FC<WaFonnteGatewayPanelProps> = ({ auth
     }),
     [authToken]
   );
+
+  const loadGlobalLogs = useCallback(async () => {
+    if (!authToken) return;
+    setLogsLoading(true);
+    try {
+      const res = await fetch('/api/whatsapp/fonnte/logs', {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        logs?: WaFonnteMessageLogEntry[];
+      };
+      if (res.ok && Array.isArray(data.logs)) {
+        setWebLogs(data.logs);
+      }
+    } catch {
+      // Ignore transient log read errors
+    } finally {
+      setLogsLoading(false);
+    }
+  }, [authToken]);
 
   const loadConfig = useCallback(async () => {
     setLoading(true);
@@ -70,7 +107,8 @@ export const WaFonnteGatewayPanel: React.FC<WaFonnteGatewayPanelProps> = ({ auth
 
   useEffect(() => {
     void loadConfig();
-  }, [loadConfig]);
+    void loadGlobalLogs();
+  }, [loadConfig, loadGlobalLogs]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -127,12 +165,12 @@ export const WaFonnteGatewayPanel: React.FC<WaFonnteGatewayPanelProps> = ({ auth
         error?: string;
       };
       if (!res.ok || !data.config) {
-        throw new Error(data.error || 'Gagal menghapus token vault Master.');
+        throw new Error(data.error || 'Gagal menghapus token server Master.');
       }
       setConfig(data.config);
       setFeedback({
         type: 'success',
-        text: 'Token Fonnte di brankas server dihapus. Sistem memakai ENV FONNTE_TOKEN jika tersedia.',
+        text: 'Token Fonnte di server dihapus. Sistem memakai ENV FONNTE_TOKEN jika tersedia.',
       });
     } catch (err) {
       setFeedback({
@@ -141,6 +179,93 @@ export const WaFonnteGatewayPanel: React.FC<WaFonnteGatewayPanelProps> = ({ auth
       });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleQuotaAction = async (params: {
+    tenantId: string;
+    monthlyLimit: number;
+    requestId?: string;
+    action: 'APPROVE' | 'REJECT' | 'SET_LIMIT';
+    adminNote?: string;
+  }) => {
+    setQuotaBusyId(params.requestId ?? params.tenantId);
+    setFeedback(null);
+    try {
+      const res = await fetch('/api/master/fonnte-quota', {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify(params),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        config?: MasterFonnteGatewayPublicConfig;
+        error?: string;
+      };
+      if (!res.ok || !data.config) {
+        throw new Error(data.error || 'Gagal memperbarui kuota bulanan usaha.');
+      }
+      setConfig(data.config);
+      setFeedback({
+        type: 'success',
+        text:
+          params.action === 'REJECT'
+            ? `Permintaan tambah limit usaha ${params.tenantId} ditolak.`
+            : `Kuota WA Fonnte usaha ${params.tenantId} diperbarui ke ${params.monthlyLimit.toLocaleString('id-ID')} pesan/bulan.`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal memperbarui kuota.',
+      });
+    } finally {
+      setQuotaBusyId(null);
+    }
+  };
+
+  const handleSetManualLimit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const target = overrideTenantId.trim();
+    const parsedLimit = Number.parseInt(overrideLimit, 10);
+    if (!target || !Number.isFinite(parsedLimit) || parsedLimit < 100) {
+      setFeedback({
+        type: 'error',
+        text: 'Isi ID Tenant dan jumlah kuota bulanan minimal 100 pesan.',
+      });
+      return;
+    }
+    await handleQuotaAction({
+      tenantId: target,
+      monthlyLimit: parsedLimit,
+      action: 'SET_LIMIT',
+    });
+    setOverrideTenantId('');
+  };
+
+  const handleDownloadGlobalLog = async (format: 'log' | 'json') => {
+    if (!authToken) return;
+    setDownloadingFormat(format);
+    try {
+      const res = await fetch(`/api/whatsapp/fonnte/logs/download?format=${format}`, {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (!res.ok) {
+        setFeedback({ type: 'error', text: 'Gagal mengunduh file log WA Fonnte.' });
+        return;
+      }
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `wa-fonnte-web-all.${format}`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch {
+      setFeedback({ type: 'error', text: 'Koneksi gagal saat mengunduh log WA Fonnte.' });
+    } finally {
+      setDownloadingFormat(null);
     }
   };
 
@@ -177,6 +302,8 @@ export const WaFonnteGatewayPanel: React.FC<WaFonnteGatewayPanelProps> = ({ auth
   }
 
   const usageEntries = Object.entries(config.todayUsageByTenant ?? {});
+  const monthlyUsageEntries = Object.entries(config.monthlyUsageByTenant ?? {});
+  const quotaRequests = config.quotaRequests ?? [];
 
   return (
     <div data-testid="master-fonnte-gateway-panel" className="space-y-6">
@@ -210,7 +337,7 @@ export const WaFonnteGatewayPanel: React.FC<WaFonnteGatewayPanelProps> = ({ auth
             }`}
           >
             {config.masterTokenConfigured
-              ? `Terpasang (${config.masterTokenSource === 'VAULT' ? 'Brankas Server' : 'ENV Server'})`
+              ? `Terpasang (${config.masterTokenSource === 'VAULT' ? 'Server Terenkripsi' : 'ENV Server'})`
               : 'Belum Diisi (Mode Sandbox)'}
           </p>
           <p className="text-xs font-mono text-stone-500 mt-1">
@@ -229,7 +356,8 @@ export const WaFonnteGatewayPanel: React.FC<WaFonnteGatewayPanelProps> = ({ auth
             {config.allowTenantMasterRelay ? 'Diizinkan untuk Add-On WA' : 'Dinonaktifkan'}
           </p>
           <p className="text-xs text-stone-500 mt-1 font-mono tabular-nums">
-            Batas kuota: {config.dailyQuotaPerTenant} pesan / usaha / hari
+            Batas harian relay: {config.dailyQuotaPerTenant} pesan/hari · Permintaan baru:{' '}
+            {config.pendingQuotaRequestsCount ?? 0}
           </p>
         </div>
 
@@ -239,7 +367,7 @@ export const WaFonnteGatewayPanel: React.FC<WaFonnteGatewayPanelProps> = ({ auth
             {config.totalRelayedToday ?? 0}
           </p>
           <p className="text-xs text-stone-500 mt-1">
-            Dari {usageEntries.length} usaha aktif memakai relay Master
+            Dari {usageEntries.length} usaha memakai relay · {monthlyUsageEntries.length} usaha aktif bulan ini
           </p>
         </div>
       </div>
@@ -259,9 +387,7 @@ export const WaFonnteGatewayPanel: React.FC<WaFonnteGatewayPanelProps> = ({ auth
                 Pengaturan WA Fonnte Master &amp; Izin Numpang User
               </h2>
               <p className="text-xs text-stone-600 mt-0.5 max-w-[65ch] leading-relaxed">
-                Tenant yang berlangganan Add-On WA Fonnte (Rp66.000/bulan) dapat memilih untuk
-                menumpang nomor WA Fonnte Master Anda atau memakai akun Fonnte langganan sendiri.
-                Token disimpan terenkripsi AES-256-GCM di sisi server dan tidak pernah dikirim ke browser.
+                Usaha yang berlangganan Add-On WA Otomatis (Rp35.000/bln untuk 1.000 pesan atau Rp70.000/bln untuk 10.000 pesan) dapat menumpang perangkat WA Fonnte Master atau memakai token Fonnte sendiri.
               </p>
             </div>
           </div>
@@ -278,7 +404,7 @@ export const WaFonnteGatewayPanel: React.FC<WaFonnteGatewayPanelProps> = ({ auth
               Izinkan User Numpang WA Fonnte Master Admin
             </p>
             <p className="text-xs text-stone-600 max-w-[60ch]">
-              Jika aktif, tenant dengan Add-On WA Fonnte dapat langsung mengirim struk dan tagihan
+              Jika aktif, usaha dengan Add-On WA Otomatis dapat langsung mengirim struk dan tagihan
               lewat perangkat WA Fonnte Master tanpa perlu daftar Fonnte sendiri.
             </p>
           </div>
@@ -315,7 +441,7 @@ export const WaFonnteGatewayPanel: React.FC<WaFonnteGatewayPanelProps> = ({ auth
               className="w-full px-3 py-2 text-sm font-mono tabular-nums text-stone-900 bg-white border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:border-emerald-600"
             />
             <p className="text-[11px] text-stone-500 mt-1">
-              Mencegah satu tenant menghabiskan kuota atau memicu batas rate WhatsApp Master.
+              Mencegah satu usaha menghabiskan kuota atau memicu batas rate WhatsApp Master.
             </p>
           </div>
 
@@ -360,7 +486,7 @@ export const WaFonnteGatewayPanel: React.FC<WaFonnteGatewayPanelProps> = ({ auth
                 className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-700 hover:text-rose-800"
               >
                 <Trash2 className="w-3 h-3" strokeWidth={1.75} />
-                <span>Hapus Token Brankas</span>
+                <span>Hapus Token Tersimpan</span>
               </button>
             )}
           </div>
@@ -380,7 +506,6 @@ export const WaFonnteGatewayPanel: React.FC<WaFonnteGatewayPanelProps> = ({ auth
           />
           <p className="text-[11px] text-stone-500">
             Token ini dapat juga diisi melalui variabel environment <span className="font-mono">FONNTE_TOKEN</span>.
-            Menyimpan di sini akan mengenkripsi token dengan AES-256-GCM di server.
           </p>
         </div>
 
@@ -397,31 +522,261 @@ export const WaFonnteGatewayPanel: React.FC<WaFonnteGatewayPanelProps> = ({ auth
         </div>
       </form>
 
-      {/* Today's Tenant Relay Usage */}
+      {/* Tenant Monthly Quota Requests & Custom Override */}
+      <section
+        data-testid="master-fonnte-quota-requests"
+        className="bg-white border border-stone-200 rounded-xl p-6 space-y-5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 pb-3">
+          <div>
+            <h3 className="text-sm font-bold text-stone-900">
+              Permintaan Tambah Limit &amp; Kuota Bulanan Usaha
+            </h3>
+            <p className="text-xs text-stone-500">
+              Setujui permintaan tambah limit dari pengguna atau atur limit bulanan khusus untuk usaha tertentu.
+            </p>
+          </div>
+          <span className="text-xs font-mono font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-lg">
+            {config.pendingQuotaRequestsCount ?? 0} menunggu
+          </span>
+        </div>
+
+        {quotaRequests.length === 0 ? (
+          <p className="text-xs text-stone-500">
+            Belum ada permintaan penambahan limit pesan dari pengguna.
+          </p>
+        ) : (
+          <div className="divide-y divide-stone-100 border border-stone-200 rounded-xl overflow-hidden">
+            {quotaRequests.map((reqItem) => {
+              const isBusy = quotaBusyId === reqItem.id;
+              return (
+                <div
+                  key={reqItem.id}
+                  className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white text-xs"
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-stone-900">{reqItem.tenantName}</span>
+                      <span className="font-mono text-[11px] text-stone-500">{reqItem.tenantId}</span>
+                      <span
+                        className={`px-2 py-0.5 rounded border text-[10px] font-semibold ${
+                          reqItem.status === 'PENDING'
+                            ? 'bg-amber-50 text-amber-800 border-amber-200'
+                            : reqItem.status === 'APPROVED'
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                            : 'bg-rose-50 text-rose-800 border-rose-200'
+                        }`}
+                      >
+                        {reqItem.status}
+                      </span>
+                    </div>
+                    <p className="text-stone-700 font-mono tabular-nums">
+                      Limit saat ini: {reqItem.currentLimit.toLocaleString('id-ID')} → Minta:{' '}
+                      <strong>{reqItem.requestedLimit.toLocaleString('id-ID')} pesan/bulan</strong>
+                    </p>
+                    <p className="text-stone-600">Alasan: {reqItem.reason}</p>
+                  </div>
+
+                  {reqItem.status === 'PENDING' && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        data-testid={`approve-quota-${reqItem.id}`}
+                        onClick={() =>
+                          void handleQuotaAction({
+                            tenantId: reqItem.tenantId,
+                            monthlyLimit: reqItem.requestedLimit,
+                            requestId: reqItem.id,
+                            action: 'APPROVE',
+                          })
+                        }
+                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg disabled:opacity-50"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Setujui</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() =>
+                          void handleQuotaAction({
+                            tenantId: reqItem.tenantId,
+                            monthlyLimit: reqItem.currentLimit,
+                            requestId: reqItem.id,
+                            action: 'REJECT',
+                          })
+                        }
+                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg disabled:opacity-50"
+                      >
+                        <XCircle className="w-3.5 h-3.5" />
+                        <span>Tolak</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Manual Per-Tenant Limit Override */}
+        <form
+          onSubmit={(e) => void handleSetManualLimit(e)}
+          className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end pt-2 border-t border-stone-200"
+        >
+          <div className="sm:col-span-5">
+            <label htmlFor="override-tenant-id" className="block text-[11px] font-semibold text-stone-700 mb-1">
+              ID Usaha (Tenant ID)
+            </label>
+            <input
+              id="override-tenant-id"
+              data-testid="master-override-tenant-input"
+              type="text"
+              value={overrideTenantId}
+              onChange={(e) => setOverrideTenantId(e.target.value)}
+              placeholder="Contoh: tenant-warung-01"
+              className="w-full px-3 py-2 text-xs font-mono bg-white border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+            />
+          </div>
+          <div className="sm:col-span-4">
+            <label htmlFor="override-monthly-limit" className="block text-[11px] font-semibold text-stone-700 mb-1">
+              Limit Pesan Bulanan Baru
+            </label>
+            <input
+              id="override-monthly-limit"
+              data-testid="master-override-limit-input"
+              type="number"
+              min={100}
+              max={500000}
+              value={overrideLimit}
+              onChange={(e) => setOverrideLimit(e.target.value)}
+              className="w-full px-3 py-2 text-xs font-mono bg-white border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+            />
+          </div>
+          <div className="sm:col-span-3">
+            <button
+              type="submit"
+              disabled={quotaBusyId !== null}
+              data-testid="master-override-limit-btn"
+              className="w-full py-2 px-3 text-xs font-semibold text-white bg-stone-900 hover:bg-stone-800 rounded-lg disabled:opacity-50"
+            >
+              Terapkan Limit
+            </button>
+          </div>
+        </form>
+      </section>
+
+      {/* Today's & Monthly Tenant Usage */}
       <section className="bg-white border border-stone-200 rounded-xl overflow-hidden">
         <div className="px-5 py-3.5 border-b border-stone-200 flex items-center justify-between">
           <h3 className="text-sm font-bold text-stone-900">
-            Pemakaian Numpang WA Fonnte Master Hari Ini
+            Pemakaian Numpang WA Fonnte Master Hari Ini &amp; Bulan Ini
           </h3>
           <span className="text-xs font-mono tabular-nums text-stone-500">
-            {usageEntries.length} tenant
+            {monthlyUsageEntries.length} usaha aktif bulan ini
           </span>
         </div>
-        {usageEntries.length === 0 ? (
+        {usageEntries.length === 0 && monthlyUsageEntries.length === 0 ? (
           <div className="p-6 text-center text-xs text-stone-500">
-            Belum ada pesan relay yang dikirim oleh tenant hari ini.
+            Belum ada pesan yang dikirim melalui WA Fonnte Gateway.
           </div>
         ) : (
           <div className="divide-y divide-stone-100">
-            {usageEntries.map(([tId, count]) => (
-              <div
-                key={tId}
-                className="px-5 py-3 flex items-center justify-between gap-4 text-xs"
-              >
-                <span className="font-mono text-stone-800">{tId}</span>
-                <span className="font-mono font-semibold tabular-nums text-emerald-700">
-                  {count} / {config.dailyQuotaPerTenant} pesan
-                </span>
+            {Array.from(new Set([...usageEntries.map(([id]) => id), ...monthlyUsageEntries.map(([id]) => id)])).map(
+              (tId) => {
+                const todayCnt = config.todayUsageByTenant?.[tId] ?? 0;
+                const monthCnt = config.monthlyUsageByTenant?.[tId] ?? 0;
+                const monthCap = config.tenantMonthlyQuotas?.[tId]?.monthlyLimit ?? 1000;
+                return (
+                  <div
+                    key={tId}
+                    className="px-5 py-3 flex flex-wrap items-center justify-between gap-4 text-xs"
+                  >
+                    <span className="font-mono text-stone-800">{tId}</span>
+                    <span className="font-mono font-semibold tabular-nums text-emerald-700">
+                      Hari ini: {todayCnt}/{config.dailyQuotaPerTenant} · Bulan ini: {monthCnt}/
+                      {monthCap.toLocaleString('id-ID')} pesan
+                    </span>
+                  </div>
+                );
+              }
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* Global Web Message Logs & File Download */}
+      <section
+        data-testid="master-fonnte-web-logs"
+        className="bg-white border border-stone-200 rounded-xl overflow-hidden"
+      >
+        <div className="px-5 py-3.5 border-b border-stone-200 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <FileText className="w-4 h-4 text-emerald-700" strokeWidth={1.75} />
+            <div>
+              <h3 className="text-sm font-bold text-stone-900">
+                File Log Pesan Web WA Fonnte (Semua Usaha)
+              </h3>
+              <p className="text-[11px] text-stone-500">
+                Tersimpan permanen di server untuk audit pengiriman dan kuota pesan web.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void loadGlobalLogs()}
+              disabled={logsLoading}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-stone-700 bg-stone-100 hover:bg-stone-200 rounded-lg"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${logsLoading ? 'animate-spin' : ''}`} />
+              <span>Segarkan</span>
+            </button>
+            <button
+              type="button"
+              data-testid="master-download-wa-log-btn"
+              disabled={downloadingFormat !== null}
+              onClick={() => void handleDownloadGlobalLog('log')}
+              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Unduh .log</span>
+            </button>
+            <button
+              type="button"
+              data-testid="master-download-wa-json-btn"
+              disabled={downloadingFormat !== null}
+              onClick={() => void handleDownloadGlobalLog('json')}
+              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-stone-700 bg-white hover:bg-stone-50 border border-stone-300 rounded-lg"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Unduh .json</span>
+            </button>
+          </div>
+        </div>
+        {webLogs.length === 0 ? (
+          <div className="p-6 text-center text-xs text-stone-500">
+            Belum ada catatan pengiriman pesan web WA Fonnte.
+          </div>
+        ) : (
+          <div className="max-h-72 overflow-y-auto divide-y divide-stone-100">
+            {webLogs.slice(0, 40).map((entry) => (
+              <div key={entry.id} className="px-5 py-3 text-xs space-y-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-stone-900">{entry.tenantName}</span>
+                    <span className="font-mono text-stone-500">→ {entry.targetPhone}</span>
+                    <span className="px-2 py-0.5 rounded bg-stone-100 text-[10px] font-semibold text-stone-700">
+                      {entry.dispatchMode}
+                    </span>
+                  </div>
+                  <span className="font-mono text-[11px] text-stone-500 tabular-nums">
+                    {entry.monthlyUsedAfter}/{entry.monthlyLimitSnapshot} ·{' '}
+                    {new Date(entry.createdAt).toLocaleString('id-ID')}
+                  </span>
+                </div>
+                <p className="text-[11px] text-stone-600 line-clamp-1">{entry.detail}</p>
               </div>
             ))}
           </div>
@@ -430,3 +785,4 @@ export const WaFonnteGatewayPanel: React.FC<WaFonnteGatewayPanelProps> = ({ auth
     </div>
   );
 };
+

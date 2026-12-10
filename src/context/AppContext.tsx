@@ -443,7 +443,11 @@ interface AppContextValue {
   activeBranchId: string; // 'ALL' for consolidated or specific Branch['id']
   setActiveBranchId: (branchId: string) => void;
   hasAddOn: (code: AddOnModuleCode) => boolean;
-  switchHybridPlan: (planCode: SubscriptionPlanCode, addOns?: AddOnModuleCode[]) => void;
+  switchHybridPlan: (
+    planCode: SubscriptionPlanCode,
+    addOns?: AddOnModuleCode[],
+    opts?: { waFonnteQuotaTier?: '1000' | '10000' }
+  ) => void;
   activateAddOn: (code: AddOnModuleCode) => void;
   deactivateAddOn: (code: AddOnModuleCode) => void;
   // Demo Control & Appointments
@@ -487,6 +491,7 @@ interface AppContextValue {
     options?: {
       selectedPlan?: SubscriptionPlanCode;
       selectedAddOns?: AddOnModuleCode[];
+      waFonnteQuotaTier?: '1000' | '10000';
       registrantEmail?: string;
     }
   ) => Promise<{ ok: boolean; error?: string; requiresRegistration?: boolean }>;
@@ -2432,11 +2437,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }));
       void fetch(`/api/kitchen/tickets/${orderId}/status`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(session.token ? { Authorization: `Bearer ${session.token}` } : {}),
+        },
         body: JSON.stringify({ kitchenStatus: status }),
       }).catch(() => {});
     },
-    [updateWorkspaceById]
+    [session.token, updateWorkspaceById]
   );
 
   const recordOperationalExpense: AppContextValue['recordOperationalExpense'] = useCallback(
@@ -2548,11 +2556,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }));
       void fetch('/api/custom-fields', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(session.token ? { Authorization: `Bearer ${session.token}` } : {}),
+        },
         body: JSON.stringify({ ...field, tenantId: ws.tenant.id }),
       }).catch(() => {});
     },
-    [activeWorkspace, updateWorkspaceById]
+    [activeWorkspace, session.token, updateWorkspaceById]
   );
 
   const removeCustomField = useCallback(
@@ -2562,8 +2573,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ...prev,
         customFields: prev.customFields.filter((f) => f.id !== fieldId),
       }));
+      void fetch(`/api/custom-fields/${encodeURIComponent(fieldId)}?tenantId=${encodeURIComponent(ws.tenant.id)}`, {
+        method: 'DELETE',
+        headers: session.token ? { Authorization: `Bearer ${session.token}` } : {},
+      }).catch(() => {});
     },
-    [activeWorkspace, updateWorkspaceById]
+    [activeWorkspace, session.token, updateWorkspaceById]
   );
 
   const updateOperationalExpense: AppContextValue['updateOperationalExpense'] = useCallback(
@@ -4135,10 +4150,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const switchHybridPlan = useCallback(
-    (planCode: SubscriptionPlanCode, customAddOns?: AddOnModuleCode[]) => {
+    (
+      planCode: SubscriptionPlanCode,
+      customAddOns?: AddOnModuleCode[],
+      opts?: { waFonnteQuotaTier?: '1000' | '10000' }
+    ) => {
       updateWorkspaceById(activeWorkspace.tenant.id, (prev) => {
         const nextAddOns = customAddOns ?? (prev.tenant.activeAddOns ?? []);
         const nextLegacy = deriveLegacyModulesFromHybrid(planCode, nextAddOns);
+        const nextTier =
+          opts?.waFonnteQuotaTier ?? prev.tenant.settings?.waFonnteQuotaTier ?? '1000';
+        const nextMonthlyLimit =
+          nextTier === '10000' ? 10000 : prev.tenant.settings?.waFonnteMonthlyLimit ?? 1000;
         return enforceWorkspacePlanEntitlements({
           ...prev,
           tenant: {
@@ -4146,6 +4169,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             subscriptionPlan: planCode,
             activeAddOns: nextAddOns,
             activeModules: nextLegacy,
+            settings: {
+              ...prev.tenant.settings,
+              waFonnteQuotaTier: nextTier,
+              waFonnteMonthlyLimit: opts?.waFonnteQuotaTier
+                ? opts.waFonnteQuotaTier === '10000'
+                  ? 10000
+                  : 1000
+                : nextMonthlyLimit,
+            },
           },
         });
       });
@@ -4332,6 +4364,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             vertical,
             selectedPlan: options?.selectedPlan,
             selectedAddOns: options?.selectedAddOns,
+            waFonnteQuotaTier: options?.waFonnteQuotaTier,
             registrantEmail: options?.registrantEmail,
           }),
         });

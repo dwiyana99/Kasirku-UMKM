@@ -626,9 +626,9 @@ export function AppShell({
                 className="px-2 py-1 rounded-md text-[11px] font-semibold bg-emerald-900 text-white border border-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-400"
               >
                 <option value="LITE">LITE (49rb)</option>
-                <option value="BASIC">BASIC (95rb)</option>
-                <option value="PRO">PRO (175rb)</option>
-                <option value="EXPERT">EXPERT (279rb)</option>
+                <option value="BASIC">BASIC (99rb)</option>
+                <option value="PRO">PRO (169rb)</option>
+                <option value="EXPERT">EXPERT (269rb)</option>
               </select>
               <button
                 type="button"
@@ -658,10 +658,10 @@ export function AppShell({
                   planCode === 'LITE'
                     ? '49rb'
                     : planCode === 'BASIC'
-                      ? '95rb'
+                      ? '99rb'
                       : planCode === 'PRO'
-                        ? '175rb'
-                        : '279rb';
+                        ? '169rb'
+                        : '269rb';
                 return (
                   <button
                     key={planCode}

@@ -63,7 +63,10 @@ export function CatalogInventoryPage({
   );
   const supportsShelfLabels =
     activeWorkspace.tenant.vertical === 'WARUNG_SEMBAKO' ||
-    activeWorkspace.tenant.vertical === 'TOKO_RETAIL';
+    activeWorkspace.tenant.vertical === 'TOKO_RETAIL' ||
+    activeWorkspace.tenant.vertical === 'TOKO_FASHION' ||
+    activeWorkspace.tenant.vertical === 'TOKO_BANGUNAN' ||
+    activeWorkspace.tenant.vertical === 'PET_SHOP';
 
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -261,61 +264,34 @@ export function CatalogInventoryPage({
     switch (activeSection) {
       case 'CATEGORIES':
         return {
-          title: 'Kategori, Merek & Satuan',
-          subtitle: 'Atur master kategori, jenis barang, merek, ukuran kemasan, dan satuan produk agar katalog tetap rapi.',
+          title: 'Kategori, Jenis, Merek & Ukuran',
+          subtitle: 'Atur pengelompokan barang agar pencarian dan input produk lebih cepat.',
         };
       case 'STOCK_RAW':
         return {
-          title: 'Bahan Mentah Dapur',
-          subtitle: 'Kelola daftar bahan baku, stok gudang dapur, dan harga beli rata-rata untuk bahan Resep BOM.',
+          title: 'Bahan Baku & Stok Dapur',
+          subtitle: 'Catat stok bahan mentah dan modal beli rata-rata untuk dipakai pada resep.',
         };
       case 'BOM_RECIPES':
         return {
-          title: 'Resep BOM & HPP Otomatis',
-          subtitle: 'Susun takaran bahan mentah per porsi menu agar HPP dan pemotongan stok dapur terhitung otomatis setiap penjualan.',
+          title: 'Resep & Takaran Bahan',
+          subtitle: 'Atur takaran bahan per porsi agar modal dan pemotongan stok terhitung otomatis.',
         };
       case 'RESTOCK_FAST':
         return {
           title: verticalCaps.supportsRawMaterialsAndBom
-            ? 'Belanja Bahan Cepat (Tunai)'
-            : 'Kulakan Cepat (Tunai)',
-          subtitle:
-            'Catat belanja barang langsung dari pasar/agen grosir, unggah foto nota, update modal rata-rata & catat otomatis di pembukuan.',
+            ? 'Belanja Bahan Cepat'
+            : 'Kulakan Barang Cepat',
+          subtitle: 'Catat belanja langsung dari pasar atau agen, otomatis memperbarui stok dan pembukuan.',
         };
       case 'PRODUCTS':
-      default: {
-        const v = activeWorkspace.tenant.vertical;
-        let title = 'Daftar Barang & Harga Jual';
-        if (v === 'BARBERSHOP' || v === 'BARBERSHOP_SALON') {
-          title = 'Daftar Layanan Cukur & Produk Barber';
-        } else if (v === 'SALON_KECANTIKAN') {
-          title = 'Daftar Treatment Salon & Produk Kecantikan';
-        } else if (v === 'SPA_WELLNESS') {
-          title = 'Daftar Paket SPA, Refleksi & Produk';
-        } else if (v === 'LAUNDRY') {
-          title = 'Daftar Tarif Laundry Kiloan & Satuan';
-        } else if (v === 'CUCI_KENDARAAN') {
-          title = 'Daftar Paket Cuci Motor, Mobil & Detailing';
-        } else if (v === 'TOKO_FASHION') {
-          title = 'Katalog Fashion, Ukuran & Warna';
-        } else if (v === 'TOKO_BANGUNAN') {
-          title = 'Katalog Material Bangunan (Eceran & Grosir)';
-        } else if (v === 'MANUFAKTUR_KECIL') {
-          title = 'Produk Jadi & Bahan Baku Produksi';
-        } else if (v === 'PET_SHOP') {
-          title = 'Produk Pet Shop & Paket Grooming';
-        } else if (v === 'FREELANCE' || v === 'BIMBEL_KURSUS_GYM') {
-          title = 'Daftar Paket & Layanan Jasa';
-        } else if (verticalCaps.supportsRawMaterialsAndBom) {
-          title = 'Menu & Produk Jual';
-        }
+      default:
         return {
-          title,
+          title: verticalCaps.catalogTitle,
           subtitle: verticalCaps.catalogSubtitle,
         };
-      }
     }
-  }, [activeSection, activeWorkspace.tenant.vertical, verticalCaps]);
+  }, [activeSection, verticalCaps]);
 
   return (
     <AppShell
@@ -365,11 +341,11 @@ export function CatalogInventoryPage({
             >
               <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
               <span>
-                {verticalCaps.vertical === 'WARUNG_SEMBAKO' || verticalCaps.vertical === 'TOKO_RETAIL'
+                {verticalCaps.defaultSellableItemType === 'RETAIL_GOODS'
                   ? 'Tambah Barang'
-                  : verticalCaps.vertical === 'FREELANCE'
-                  ? 'Tambah Jasa'
-                  : 'Tambah Item'}
+                  : verticalCaps.defaultSellableItemType === 'MENU_ITEM'
+                  ? 'Tambah Menu'
+                  : 'Tambah Layanan'}
               </span>
             </button>
           </div>
@@ -406,11 +382,9 @@ export function CatalogInventoryPage({
                 className="bg-white border border-stone-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3"
               >
                 <div className="min-w-0">
-                  <p className="text-xs font-semibold text-stone-900">
-                    Import &amp; Export Massal (Excel / CSV)
-                  </p>
+                  <p className="text-xs font-semibold text-stone-900">Import &amp; Export Excel (CSV)</p>
                   <p className="text-[11px] text-stone-500">
-                    Punya puluhan atau ratusan barang? Unduh template, isi di Excel, lalu unggah sekaligus.
+                    Unggah atau unduh daftar barang sekaligus dari file Excel.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -531,8 +505,8 @@ export function CatalogInventoryPage({
           open={pricingSimOpen}
           onClose={() => setPricingSimOpen(false)}
           headerId="pricing-simulator-modal-title"
-          title="Simulasi Harga Jual & Cek Untung Bersih"
-          subtitle="Hitung harga jual aman dari modal beli (HPP), biaya operasional, potongan QRIS, dan pajak."
+          title="Simulasi Harga Jual & Untung Bersih"
+          subtitle="Hitung harga jual aman berdasarkan modal, biaya usaha, dan potongan QRIS."
           maxWidthClass="max-w-2xl"
         >
           <div className="p-6 space-y-4">
@@ -567,8 +541,8 @@ export function CatalogInventoryPage({
           onClose={() => setBulkModalOpen(false)}
           headerId="bulk-reprice-modal-header"
           testId="bulk-reprice-modal"
-          title="Sesuaikan Harga Jual Massal"
-          subtitle="Ubah harga jual sekaligus per kategori berdasarkan persentase dari HPP atau selisih Rupiah."
+          title="Ubah Harga Jual Massal"
+          subtitle="Sesuaikan harga banyak barang sekaligus berdasarkan persen modal atau nominal Rupiah."
           maxWidthClass="max-w-3xl"
           footer={
             <div className="flex items-center justify-between gap-3">
@@ -621,7 +595,7 @@ export function CatalogInventoryPage({
                   onChange={(e) => setBulkMode(e.target.value as BulkRepriceMode)}
                   className="w-full px-2.5 py-2 text-xs bg-white border border-stone-200 rounded-lg"
                 >
-                  <option value="MARKUP_FROM_HPP">Naikkan % dari HPP</option>
+                  <option value="MARKUP_FROM_HPP">Naikkan % dari Modal</option>
                   <option value="PCT_CURRENT_PRICE">Ubah % dari Harga Kini</option>
                   <option value="ADD_FIXED_RP">Tambah / Kurang Rp</option>
                 </select>
@@ -662,7 +636,7 @@ export function CatalogInventoryPage({
                 <thead className="bg-stone-50 border-b border-stone-200 text-stone-600 sticky top-0">
                   <tr>
                     <th className="py-2 px-3">Produk</th>
-                    <th className="py-2 px-3 text-right">HPP</th>
+                    <th className="py-2 px-3 text-right">Modal</th>
                     <th className="py-2 px-3 text-right">Harga Lama</th>
                     <th className="py-2 px-3 text-right">Harga Baru</th>
                     <th className="py-2 px-3 text-right">Margin</th>

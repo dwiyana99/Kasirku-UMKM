@@ -475,8 +475,8 @@ export function StockForecastingPanel({
             </h2>
           </div>
           <p className="text-xs text-slate-500">
-            Perhitungan statistik kecepatan penjualan historis (100% mesin lokal tanpa token AI) ·
-            Lead Time {leadTimeDays} hari · Target Stok {targetCoverDays} hari.
+            Dihitung otomatis dari rata-rata penjualan harian usaha Anda · Waktu kirim {leadTimeDays}{' '}
+            hari · Target stok aman {targetCoverDays} hari.
           </p>
         </div>
 

@@ -34,9 +34,9 @@ export function getVerticalCapabilities(vertical: BusinessVertical): VerticalCap
       return {
         vertical,
         catalogNavLabel: 'Barang, Stok & Kulakan',
-        catalogTitle: 'Katalog Barang Sembako & Stok Kulakan',
+        catalogTitle: 'Daftar Barang Warung Sembako',
         catalogSubtitle:
-          'Fokus jual-beli barang ritel, pantau sisa stok, kulakan supplier otomatis jurnal persediaan, dan stock opname',
+          'Atur barang dagangan, harga eceran & grosir, sisa stok, dan catatan kulakan.',
         supportsRawMaterialsAndBom: false,
         supportsQrTablesAndKitchen: false,
         supportsStockProcurement: true,
@@ -44,17 +44,16 @@ export function getVerticalCapabilities(vertical: BusinessVertical): VerticalCap
         supportsAgroManagement: false,
         defaultSellableItemType: 'RETAIL_GOODS',
         allowedSellableItemTypes: ['RETAIL_GOODS'],
-        sellableTabLabel: 'Katalog Barang & Harga Jual',
-        stockTabLabel: 'Kulakan / Restock & Stok Opname',
+        sellableTabLabel: 'Daftar Barang & Harga',
+        stockTabLabel: 'Kulakan & Stok Opname',
         categoryTabLabel: 'Kategori Barang',
       };
     case 'FREELANCE':
       return {
         vertical,
         catalogNavLabel: 'Layanan & Paket Jasa',
-        catalogTitle: 'Katalog Layanan, Paket Jasa & Tarif',
-        catalogSubtitle:
-          'Kelola layanan profesional, paket proyek, tarif jasa, serta atribut kontrak kustom',
+        catalogTitle: 'Daftar Layanan & Paket Jasa',
+        catalogSubtitle: 'Atur jenis layanan, paket proyek, dan tarif jasa Anda.',
         supportsRawMaterialsAndBom: false,
         supportsQrTablesAndKitchen: false,
         supportsStockProcurement: false,
@@ -62,17 +61,16 @@ export function getVerticalCapabilities(vertical: BusinessVertical): VerticalCap
         supportsAgroManagement: false,
         defaultSellableItemType: 'SERVICE_FREELANCE',
         allowedSellableItemTypes: ['SERVICE_FREELANCE', 'RETAIL_GOODS'],
-        sellableTabLabel: 'Daftar Layanan & Tarif Jasa',
-        stockTabLabel: 'Stok Produk Pendukung',
+        sellableTabLabel: 'Daftar Layanan & Tarif',
+        stockTabLabel: 'Produk Pendukung',
         categoryTabLabel: 'Kategori Layanan',
       };
     case 'KOST_KONTRAKAN':
       return {
         vertical,
         catalogNavLabel: 'Layanan & Fasilitas Kost',
-        catalogTitle: 'Katalog Fasilitas Tambahan & Utilitas Kost',
-        catalogSubtitle:
-          'Kelola tarif layanan tambahan kost (laundry, parkir, token listrik) melengkapi manajemen kamar & tagihan sewa',
+        catalogTitle: 'Fasilitas & Biaya Tambahan Kost',
+        catalogSubtitle: 'Atur tarif layanan tambahan seperti laundry, parkir, atau utilitas kamar.',
         supportsRawMaterialsAndBom: false,
         supportsQrTablesAndKitchen: false,
         supportsStockProcurement: false,
@@ -87,10 +85,9 @@ export function getVerticalCapabilities(vertical: BusinessVertical): VerticalCap
     case 'PETERNAKAN_PERTANIAN':
       return {
         vertical,
-        catalogNavLabel: 'Gudang Pakan, Bibit & Hasil Panen',
-        catalogTitle: 'Katalog Sarana Produksi Agro (Pakan/Bibit/Pupuk) & Hasil Panen',
-        catalogSubtitle:
-          'Kelola stok pakan, bibit, pupuk, obat ternak serta produk hasil panen otomatis dengan HPP per Kg/Ekor',
+        catalogNavLabel: 'Pakan, Bibit & Hasil Panen',
+        catalogTitle: 'Stok Pakan, Bibit & Hasil Panen',
+        catalogSubtitle: 'Catat stok pakan, bibit, pupuk, obat ternak, serta hasil panen siap jual.',
         supportsRawMaterialsAndBom: false,
         supportsQrTablesAndKitchen: false,
         supportsStockProcurement: true,
@@ -98,17 +95,17 @@ export function getVerticalCapabilities(vertical: BusinessVertical): VerticalCap
         supportsAgroManagement: true,
         defaultSellableItemType: 'RETAIL_GOODS',
         allowedSellableItemTypes: ['RETAIL_GOODS', 'RAW_MATERIAL'],
-        sellableTabLabel: 'Produk Hasil Panen & Jual',
-        stockTabLabel: 'Stok Pakan, Bibit, Pupuk & Obat',
+        sellableTabLabel: 'Hasil Panen & Produk Jual',
+        stockTabLabel: 'Stok Pakan, Bibit & Pupuk',
         categoryTabLabel: 'Kategori Agro',
       };
     case 'TOKO_RETAIL':
       return {
         vertical,
-        catalogNavLabel: 'Produk SKU, Varian & Stok',
-        catalogTitle: 'Katalog Produk Retail, SKU Varian & Stok Multi-Cabang',
+        catalogNavLabel: 'Barang, Merek & Stok',
+        catalogTitle: 'Katalog Barang Retail & Minimarket',
         catalogSubtitle:
-          'Kelola SKU, barcode, harga grosir bertingkat, kulakan supplier, transfer stok antar cabang & stock opname',
+          'Kelola barang harian, merek, ukuran kemasan, barcode, harga grosir, dan stok rak.',
         supportsRawMaterialsAndBom: false,
         supportsQrTablesAndKitchen: false,
         supportsStockProcurement: true,
@@ -116,17 +113,16 @@ export function getVerticalCapabilities(vertical: BusinessVertical): VerticalCap
         supportsAgroManagement: false,
         defaultSellableItemType: 'RETAIL_GOODS',
         allowedSellableItemTypes: ['RETAIL_GOODS'],
-        sellableTabLabel: 'Katalog Produk & Varian SKU',
-        stockTabLabel: 'Restock Supplier & Stok Opname',
-        categoryTabLabel: 'Kategori Produk Retail',
+        sellableTabLabel: 'Daftar Barang & Harga',
+        stockTabLabel: 'Kulakan & Stok Opname',
+        categoryTabLabel: 'Kategori Barang',
       };
     case 'TOKO_FASHION':
       return {
         vertical,
-        catalogNavLabel: 'Artikel Fashion, Ukuran & Stok',
-        catalogTitle: 'Katalog Baju Distro, Sepatu & Varian Ukuran/Warna',
-        catalogSubtitle:
-          'Khusus penjualan fashion jadi (ukuran S–XXL & sepatu 38–44), barcode artikel, diskon musiman & stok siap jual',
+        catalogNavLabel: 'Pakaian, Sepatu & Stok',
+        catalogTitle: 'Katalog Fashion, Ukuran & Warna',
+        catalogSubtitle: 'Atur stok pakaian, sepatu, hijab, dan aksesoris berdasarkan ukuran dan warna.',
         supportsRawMaterialsAndBom: false,
         supportsQrTablesAndKitchen: false,
         supportsStockProcurement: true,
@@ -134,17 +130,17 @@ export function getVerticalCapabilities(vertical: BusinessVertical): VerticalCap
         supportsAgroManagement: false,
         defaultSellableItemType: 'RETAIL_GOODS',
         allowedSellableItemTypes: ['RETAIL_GOODS'],
-        sellableTabLabel: 'Daftar Artikel & Ukuran',
-        stockTabLabel: 'Restock Supplier & Stock Opname',
-        categoryTabLabel: 'Kategori Fashion & Ukuran',
+        sellableTabLabel: 'Daftar Produk & Ukuran',
+        stockTabLabel: 'Restock & Stok Opname',
+        categoryTabLabel: 'Kategori Fashion',
       };
     case 'TOKO_BANGUNAN':
       return {
         vertical,
-        catalogNavLabel: 'Material Bangunan & Stok Gudang',
-        catalogTitle: 'Katalog Material Bangunan (Eceran & Grosir Proyek)',
+        catalogNavLabel: 'Material & Stok Gudang',
+        catalogTitle: 'Katalog Material Bangunan',
         catalogSubtitle:
-          'Kelola semen, pasir, besi, keramik & cat dengan satuan sak/kubik/batang/dus, harga proyek & stok gudang',
+          'Atur semen, pasir, besi, keramik, dan cat dengan harga eceran maupun grosir proyek.',
         supportsRawMaterialsAndBom: false,
         supportsQrTablesAndKitchen: false,
         supportsStockProcurement: true,
@@ -152,17 +148,16 @@ export function getVerticalCapabilities(vertical: BusinessVertical): VerticalCap
         supportsAgroManagement: false,
         defaultSellableItemType: 'RETAIL_GOODS',
         allowedSellableItemTypes: ['RETAIL_GOODS'],
-        sellableTabLabel: 'Daftar Material & Harga Grosir',
-        stockTabLabel: 'Restock Distributor & Opname',
-        categoryTabLabel: 'Kategori Material & Satuan',
+        sellableTabLabel: 'Daftar Material & Harga',
+        stockTabLabel: 'Restock & Stok Gudang',
+        categoryTabLabel: 'Kategori Material',
       };
     case 'MANUFAKTUR_KECIL':
       return {
         vertical,
         catalogNavLabel: 'Bahan Baku, Resep & Produk Jadi',
-        catalogTitle: 'Alur Produksi: Bahan Baku (Kain/Kayu) → Resep/BOM → Barang Jadi',
-        catalogSubtitle:
-          'Kelola stok kain/benang/kayu mentah, formula kebutuhan bahan per produk, dan katalog barang jadi hasil produksi',
+        catalogTitle: 'Bahan Baku, Takaran & Produk Jadi',
+        catalogSubtitle: 'Catat stok bahan mentah, takaran bahan per produk, dan daftar barang jadi.',
         supportsRawMaterialsAndBom: true,
         supportsQrTablesAndKitchen: false,
         supportsStockProcurement: true,
@@ -170,17 +165,16 @@ export function getVerticalCapabilities(vertical: BusinessVertical): VerticalCap
         supportsAgroManagement: false,
         defaultSellableItemType: 'RETAIL_GOODS',
         allowedSellableItemTypes: ['RETAIL_GOODS', 'RAW_MATERIAL'],
-        sellableTabLabel: '3. Produk Jadi Siap Jual',
-        stockTabLabel: '1. Bahan Baku (Kain/Kayu/Aksesoris)',
-        categoryTabLabel: 'Kategori Produk & Bahan',
+        sellableTabLabel: 'Produk Jadi Siap Jual',
+        stockTabLabel: 'Bahan Baku Produksi',
+        categoryTabLabel: 'Kategori Produk',
       };
     case 'BAKERY_CATERING':
       return {
         vertical,
         catalogNavLabel: 'Menu Kue, Bahan & Resep',
-        catalogTitle: 'Katalog Kue, Paket Catering, Hampers & Resep Bahan Baku',
-        catalogSubtitle:
-          'Kelola bahan kue/masakan, resep BOM otomatis hitung HPP per box/loyang, dan produk ready stock maupun Pre-Order',
+        catalogTitle: 'Katalog Kue, Catering & Hampers',
+        catalogSubtitle: 'Atur menu siap jual, paket pre-order, bahan dapur, dan takaran resep.',
         supportsRawMaterialsAndBom: true,
         supportsQrTablesAndKitchen: false,
         supportsStockProcurement: true,
@@ -188,17 +182,16 @@ export function getVerticalCapabilities(vertical: BusinessVertical): VerticalCap
         supportsAgroManagement: false,
         defaultSellableItemType: 'MENU_ITEM',
         allowedSellableItemTypes: ['MENU_ITEM', 'RETAIL_GOODS'],
-        sellableTabLabel: '3. Katalog Kue, Box & Hampers',
-        stockTabLabel: '1. Bahan Baku Dapur & Kemasan',
-        categoryTabLabel: 'Kategori Bakery & Catering',
+        sellableTabLabel: 'Kue, Nasi Kotak & Hampers',
+        stockTabLabel: 'Bahan Dapur & Kemasan',
+        categoryTabLabel: 'Kategori Bakery',
       };
     case 'BARBERSHOP':
       return {
         vertical,
-        catalogNavLabel: 'Layanan Cukur & Produk Pomade',
-        catalogTitle: 'Katalog Jasa Barbershop Pria & Produk Haircare',
-        catalogSubtitle:
-          'Kelola paket potong rambut pria, fade, shave, komisi kapster, serta stok pomade, clay & hair tonic',
+        catalogNavLabel: 'Layanan Cukur & Produk',
+        catalogTitle: 'Daftar Layanan Barbershop & Produk',
+        catalogSubtitle: 'Atur tarif potong rambut, perawatan pria, dan stok pomade atau haircare.',
         supportsRawMaterialsAndBom: false,
         supportsQrTablesAndKitchen: false,
         supportsStockProcurement: true,
@@ -206,17 +199,16 @@ export function getVerticalCapabilities(vertical: BusinessVertical): VerticalCap
         supportsAgroManagement: false,
         defaultSellableItemType: 'SERVICE_FREELANCE',
         allowedSellableItemTypes: ['SERVICE_FREELANCE', 'RETAIL_GOODS'],
-        sellableTabLabel: 'Jasa Barbershop & Pomade',
+        sellableTabLabel: 'Layanan & Produk Barber',
         stockTabLabel: 'Stok Pomade & Perlengkapan',
-        categoryTabLabel: 'Kategori Layanan Pria',
+        categoryTabLabel: 'Kategori Layanan',
       };
     case 'SALON_KECANTIKAN':
       return {
         vertical,
-        catalogNavLabel: 'Treatment Salon & Produk Kecantikan',
-        catalogTitle: 'Katalog Treatment Salon Wanita (Rebounding, Nail Art, Mani-Pedi)',
-        catalogSubtitle:
-          'Kelola daftar treatment rambut, kuku & wajah beserta durasi, komisi stylist, serta stok serum & produk kecantikan',
+        catalogNavLabel: 'Perawatan Salon & Produk',
+        catalogTitle: 'Daftar Perawatan Salon & Produk',
+        catalogSubtitle: 'Atur tarif perawatan rambut, kuku, wajah, serta stok produk salon.',
         supportsRawMaterialsAndBom: false,
         supportsQrTablesAndKitchen: false,
         supportsStockProcurement: true,
@@ -224,17 +216,16 @@ export function getVerticalCapabilities(vertical: BusinessVertical): VerticalCap
         supportsAgroManagement: false,
         defaultSellableItemType: 'SERVICE_FREELANCE',
         allowedSellableItemTypes: ['SERVICE_FREELANCE', 'RETAIL_GOODS'],
-        sellableTabLabel: 'Treatment Salon & Produk',
-        stockTabLabel: 'Stok Obat Salon, Kuteks & Serum',
-        categoryTabLabel: 'Kategori Treatment Salon',
+        sellableTabLabel: 'Perawatan & Produk Salon',
+        stockTabLabel: 'Stok Obat & Produk Salon',
+        categoryTabLabel: 'Kategori Perawatan',
       };
     case 'SPA_WELLNESS':
       return {
         vertical,
-        catalogNavLabel: 'Paket SPA & Produk Wellness',
-        catalogTitle: 'Katalog Paket SPA, Massage, Lulur & Produk Aromaterapi',
-        catalogSubtitle:
-          'Kelola durasi treatment SPA/refleksi, komisi terapis, serta persediaan essential oil, lulur & produk wellness',
+        catalogNavLabel: 'Paket SPA & Produk',
+        catalogTitle: 'Daftar Paket SPA & Aromaterapi',
+        catalogSubtitle: 'Atur paket pijat, refleksi, lulur, serta stok minyak dan produk perawatan.',
         supportsRawMaterialsAndBom: false,
         supportsQrTablesAndKitchen: false,
         supportsStockProcurement: true,
@@ -242,17 +233,16 @@ export function getVerticalCapabilities(vertical: BusinessVertical): VerticalCap
         supportsAgroManagement: false,
         defaultSellableItemType: 'SERVICE_FREELANCE',
         allowedSellableItemTypes: ['SERVICE_FREELANCE', 'RETAIL_GOODS'],
-        sellableTabLabel: 'Paket SPA & Aromaterapi',
-        stockTabLabel: 'Stok Oil, Scrub & Bahan SPA',
-        categoryTabLabel: 'Kategori Paket SPA',
+        sellableTabLabel: 'Paket SPA & Produk',
+        stockTabLabel: 'Stok Minyak & Lulur',
+        categoryTabLabel: 'Kategori SPA',
       };
     case 'LAUNDRY':
       return {
         vertical,
-        catalogNavLabel: 'Daftar Tarif Laundry & Bahan',
-        catalogTitle: 'Katalog Layanan Laundry Kiloan/Satuan & Stok Deterjen',
-        catalogSubtitle:
-          'Kelola tarif per kg, satuan jas/bedcover, layanan express, serta persediaan deterjen, parfum & plastik packing',
+        catalogNavLabel: 'Tarif Laundry & Bahan',
+        catalogTitle: 'Daftar Tarif Laundry & Bahan',
+        catalogSubtitle: 'Atur tarif kiloan, satuan, express, serta stok deterjen, parfum, dan plastik.',
         supportsRawMaterialsAndBom: false,
         supportsQrTablesAndKitchen: false,
         supportsStockProcurement: true,
@@ -260,17 +250,16 @@ export function getVerticalCapabilities(vertical: BusinessVertical): VerticalCap
         supportsAgroManagement: false,
         defaultSellableItemType: 'SERVICE_FREELANCE',
         allowedSellableItemTypes: ['SERVICE_FREELANCE', 'RETAIL_GOODS'],
-        sellableTabLabel: 'Daftar Layanan Laundry',
-        stockTabLabel: 'Stok Deterjen, Parfum & Plastik',
-        categoryTabLabel: 'Kategori Layanan Laundry',
+        sellableTabLabel: 'Tarif Layanan Laundry',
+        stockTabLabel: 'Stok Deterjen & Parfum',
+        categoryTabLabel: 'Kategori Laundry',
       };
     case 'CUCI_KENDARAAN':
       return {
         vertical,
         catalogNavLabel: 'Paket Cuci & Produk',
-        catalogTitle: 'Katalog Paket Cuci Motor/Mobil, Wax & Kantin',
-        catalogSubtitle:
-          'Kelola tarif cuci motor, mobil kecil, SUV, poles body, serta stok sampo salju, semir ban & minuman ruang tunggu',
+        catalogTitle: 'Daftar Paket Cuci Motor & Mobil',
+        catalogSubtitle: 'Atur tarif cuci, poles, serta stok sampo salju, semir ban, dan minuman.',
         supportsRawMaterialsAndBom: false,
         supportsQrTablesAndKitchen: false,
         supportsStockProcurement: true,
@@ -278,17 +267,16 @@ export function getVerticalCapabilities(vertical: BusinessVertical): VerticalCap
         supportsAgroManagement: false,
         defaultSellableItemType: 'SERVICE_FREELANCE',
         allowedSellableItemTypes: ['SERVICE_FREELANCE', 'RETAIL_GOODS'],
-        sellableTabLabel: 'Paket Cuci & Minuman/Parfum',
-        stockTabLabel: 'Stok Sampo Salju & Semir',
-        categoryTabLabel: 'Kategori Paket Cuci',
+        sellableTabLabel: 'Paket Cuci & Produk',
+        stockTabLabel: 'Stok Sampo & Semir',
+        categoryTabLabel: 'Kategori Cuci',
       };
     case 'PET_SHOP':
       return {
         vertical,
-        catalogNavLabel: 'Pakan Hewan, Grooming & Pet Hotel',
-        catalogTitle: 'Katalog Pakan Hewan, Aksesoris, Paket Grooming & Penitipan',
-        catalogSubtitle:
-          'Kelola stok makanan kucing/anjing, pasir, vitamin, serta tarif layanan grooming dan penitipan per malam',
+        catalogNavLabel: 'Pakan, Grooming & Penitipan',
+        catalogTitle: 'Katalog Pet Shop & Grooming',
+        catalogSubtitle: 'Atur pakan hewan, pasir, vitamin, layanan grooming, dan tarif penitipan.',
         supportsRawMaterialsAndBom: false,
         supportsQrTablesAndKitchen: false,
         supportsStockProcurement: true,
@@ -296,17 +284,16 @@ export function getVerticalCapabilities(vertical: BusinessVertical): VerticalCap
         supportsAgroManagement: false,
         defaultSellableItemType: 'RETAIL_GOODS',
         allowedSellableItemTypes: ['RETAIL_GOODS', 'SERVICE_FREELANCE'],
-        sellableTabLabel: 'Produk Pet Shop & Jasa Grooming',
-        stockTabLabel: 'Restock Pakan & Perlengkapan',
+        sellableTabLabel: 'Produk & Layanan Hewan',
+        stockTabLabel: 'Stok Pakan & Perlengkapan',
         categoryTabLabel: 'Kategori Pet Shop',
       };
     case 'SEWA_LAPANGAN':
       return {
         vertical,
-        catalogNavLabel: 'Kantin & Sewa Alat Olahraga',
-        catalogTitle: 'Katalog Minuman Kantin, Shuttlecock & Sewa Raket/Bola',
-        catalogSubtitle:
-          'Kelola stok minuman dingin, shuttlecock, dan tarif sewa raket/padel pendukung booking lapangan',
+        catalogNavLabel: 'Kantin & Sewa Alat',
+        catalogTitle: 'Katalog Kantin & Sewa Alat',
+        catalogSubtitle: 'Atur stok minuman dingin, shuttlecock, bola, dan tarif sewa raket.',
         supportsRawMaterialsAndBom: false,
         supportsQrTablesAndKitchen: false,
         supportsStockProcurement: true,
@@ -314,17 +301,16 @@ export function getVerticalCapabilities(vertical: BusinessVertical): VerticalCap
         supportsAgroManagement: false,
         defaultSellableItemType: 'RETAIL_GOODS',
         allowedSellableItemTypes: ['RETAIL_GOODS', 'SERVICE_FREELANCE'],
-        sellableTabLabel: 'Minuman, Shuttlecock & Sewa Alat',
-        stockTabLabel: 'Stok Kantin & Perlengkapan',
-        categoryTabLabel: 'Kategori Kantin & Alat',
+        sellableTabLabel: 'Minuman & Sewa Alat',
+        stockTabLabel: 'Stok Kantin & Alat',
+        categoryTabLabel: 'Kategori Kantin',
       };
     case 'BIMBEL_KURSUS_GYM':
       return {
         vertical,
-        catalogNavLabel: 'Program Kelas & Paket Membership',
-        catalogTitle: 'Katalog Program Bimbel, Kursus, Daycare & Paket Gym',
-        catalogSubtitle:
-          'Kelola paket iuran bulanan SPP, membership gym, biaya pendaftaran & modul buku siswa',
+        catalogNavLabel: 'Program Kelas & Member',
+        catalogTitle: 'Daftar Program Kelas & Member',
+        catalogSubtitle: 'Atur biaya iuran bulanan, paket gym, pendaftaran, dan modul belajar.',
         supportsRawMaterialsAndBom: false,
         supportsQrTablesAndKitchen: false,
         supportsStockProcurement: false,
@@ -332,7 +318,7 @@ export function getVerticalCapabilities(vertical: BusinessVertical): VerticalCap
         supportsAgroManagement: false,
         defaultSellableItemType: 'SERVICE_FREELANCE',
         allowedSellableItemTypes: ['SERVICE_FREELANCE', 'RETAIL_GOODS'],
-        sellableTabLabel: 'Daftar Program & Membership',
+        sellableTabLabel: 'Program & Paket Member',
         stockTabLabel: 'Modul & Perlengkapan',
         categoryTabLabel: 'Kategori Program',
       };
@@ -342,9 +328,8 @@ export function getVerticalCapabilities(vertical: BusinessVertical): VerticalCap
       return {
         vertical,
         catalogNavLabel: 'Layanan Tambahan',
-        catalogTitle: 'Katalog Layanan Tambahan & Fasilitas',
-        catalogSubtitle:
-          'Kelola biaya layanan tambahan opsional untuk melengkapi operasional utama sewa Anda',
+        catalogTitle: 'Daftar Layanan Tambahan',
+        catalogSubtitle: 'Atur biaya layanan tambahan opsional untuk pelanggan sewa Anda.',
         supportsRawMaterialsAndBom: false,
         supportsQrTablesAndKitchen: false,
         supportsStockProcurement: false,
@@ -353,16 +338,15 @@ export function getVerticalCapabilities(vertical: BusinessVertical): VerticalCap
         defaultSellableItemType: 'SERVICE_FREELANCE',
         allowedSellableItemTypes: ['SERVICE_FREELANCE'],
         sellableTabLabel: 'Layanan Tambahan',
-        stockTabLabel: 'Perlengkapan Operasional',
+        stockTabLabel: 'Perlengkapan',
         categoryTabLabel: 'Kategori Layanan',
       };
     case 'BARBERSHOP_SALON':
       return {
         vertical,
-        catalogNavLabel: 'Layanan Salon & Produk Retail',
-        catalogTitle: 'Katalog Layanan Potong/Perawatan & Produk Haircare Retail',
-        catalogSubtitle:
-          'Kelola daftar jasa potong/styling/creambath (dengan komisi kapster) serta stok pomade, serum & produk haircare',
+        catalogNavLabel: 'Layanan & Produk Haircare',
+        catalogTitle: 'Daftar Layanan Potong & Produk',
+        catalogSubtitle: 'Atur tarif potong rambut, perawatan, serta stok pomade dan serum.',
         supportsRawMaterialsAndBom: false,
         supportsQrTablesAndKitchen: false,
         supportsStockProcurement: true,
@@ -370,9 +354,9 @@ export function getVerticalCapabilities(vertical: BusinessVertical): VerticalCap
         supportsAgroManagement: false,
         defaultSellableItemType: 'SERVICE_FREELANCE',
         allowedSellableItemTypes: ['SERVICE_FREELANCE', 'RETAIL_GOODS'],
-        sellableTabLabel: 'Daftar Jasa Salon & Produk Haircare',
-        stockTabLabel: 'Stok Pomade, Serum & Bahan Salon',
-        categoryTabLabel: 'Kategori Layanan & Produk',
+        sellableTabLabel: 'Layanan & Produk',
+        stockTabLabel: 'Stok Pomade & Bahan',
+        categoryTabLabel: 'Kategori Layanan',
       };
     case 'KEDAI_MAKAN':
     case 'RESTORAN':
@@ -380,9 +364,8 @@ export function getVerticalCapabilities(vertical: BusinessVertical): VerticalCap
       return {
         vertical,
         catalogNavLabel: 'Menu, Bahan & Resep',
-        catalogTitle: 'Alur Terpadu: Bahan Mentah → Resep BOM → Menu Jual',
-        catalogSubtitle:
-          'Kelola stok bahan baku, formulasikan resep BOM otomatis hitung HPP, lalu pilih resep saat membuat menu jual',
+        catalogTitle: 'Daftar Menu, Bahan & Resep',
+        catalogSubtitle: 'Atur menu jual, stok bahan dapur, dan takaran resep agar modal per porsi selalu akurat.',
         supportsRawMaterialsAndBom: true,
         supportsQrTablesAndKitchen: true,
         supportsStockProcurement: true,
@@ -390,8 +373,8 @@ export function getVerticalCapabilities(vertical: BusinessVertical): VerticalCap
         supportsAgroManagement: false,
         defaultSellableItemType: 'MENU_ITEM',
         allowedSellableItemTypes: ['MENU_ITEM', 'RETAIL_GOODS'],
-        sellableTabLabel: '3. Menu & Produk Jual',
-        stockTabLabel: '1. Bahan Mentah & Belanja Stok',
+        sellableTabLabel: 'Menu & Produk Jual',
+        stockTabLabel: 'Bahan Dapur & Belanja',
         categoryTabLabel: 'Kategori Menu',
       };
   }

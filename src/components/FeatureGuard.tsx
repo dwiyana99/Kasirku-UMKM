@@ -82,8 +82,8 @@ export function FeatureGuard({
         <div className="space-y-1.5 min-w-0">
           <p className="text-xs font-medium text-slate-500">
             {addOnDef.isSeparateAi
-              ? 'Add-On AI Terpisah · 0 Token AI di Paket Inti'
-              : `Add-On Modular · Paket Aktif: ${currentPlan}`}
+              ? 'Fitur Tambahan Opsional'
+              : `Fitur Tambahan · Paket Aktif: ${currentPlan}`}
           </p>
           <h2 className="text-lg font-bold text-slate-900 leading-snug">
             {title ?? addOnDef.name}

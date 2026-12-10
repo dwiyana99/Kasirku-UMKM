@@ -142,6 +142,39 @@ export interface ReceiptDesignConfig {
 }
 
 export type WhatsappChannelPreference = 'WA_ME_DIRECT' | 'FONNTE_MASTER' | 'FONNTE_OWN';
+export type WaFonnteQuotaTier = '1000' | '10000';
+
+export interface WaFonnteMessageLogEntry {
+  id: string;
+  tenantId: string;
+  tenantName: string;
+  targetPhone: string;
+  gatewayMode: 'FONNTE_MASTER' | 'FONNTE_OWN';
+  dispatchMode: 'LIVE_FONNTE' | 'SANDBOX_SIMULATED' | 'QUOTA_BLOCKED' | 'FAILED';
+  documentType?: string;
+  documentRef?: string | null;
+  providerMessageId?: string | null;
+  messagePreview: string;
+  detail: string;
+  monthlyUsedAfter: number;
+  monthlyLimitSnapshot: number;
+  createdAt: string;
+}
+
+export interface WaFonnteQuotaRequest {
+  id: string;
+  tenantId: string;
+  tenantName: string;
+  ownerEmail: string;
+  currentLimit: number;
+  requestedLimit: number;
+  reason: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  adminNote?: string;
+  createdAt: string;
+  reviewedAt?: string;
+  reviewedBy?: string;
+}
 
 export interface MasterFonnteGatewayPublicConfig {
   masterTokenConfigured: boolean;
@@ -153,6 +186,18 @@ export interface MasterFonnteGatewayPublicConfig {
   updatedAt: string;
   todayUsageByTenant?: Record<string, number>;
   totalRelayedToday?: number;
+  monthlyUsageByTenant?: Record<string, number>;
+  tenantMonthlyQuotas?: Record<
+    string,
+    {
+      tier: WaFonnteQuotaTier | 'CUSTOM';
+      monthlyLimit: number;
+      updatedAt: string;
+      updatedBy?: string;
+    }
+  >;
+  quotaRequests?: WaFonnteQuotaRequest[];
+  pendingQuotaRequestsCount?: number;
 }
 
 export interface TenantFonntePublicConfig {
@@ -167,6 +212,12 @@ export interface TenantFonntePublicConfig {
   masterDailyQuota: number;
   masterUsedToday: number;
   masterSenderFooter: string;
+  quotaTier?: WaFonnteQuotaTier | 'CUSTOM';
+  monthlyQuota?: number;
+  monthlyUsed?: number;
+  lowQuotaWarning?: boolean;
+  quotaExhausted?: boolean;
+  pendingQuotaRequest?: WaFonnteQuotaRequest | null;
 }
 
 export interface Tenant {
@@ -201,6 +252,8 @@ export interface Tenant {
     fonnteAutoSendReceipt?: boolean;
     businessWhatsappNumber?: string; // User's own WhatsApp number for free wa.me direct sending (Lite+)
     whatsappChannelMode?: WhatsappChannelPreference; // User-selected channel: wa.me (free) vs Fonnte Master relay vs Own Fonnte (requires ADDON_WA_FONNTE)
+    waFonnteQuotaTier?: WaFonnteQuotaTier; // '1000' (Rp35rb/bln) or '10000' (Rp70rb/bln)
+    waFonnteMonthlyLimit?: number; // Active monthly WA Fonnte quota (1000, 10000, or custom Master Admin override)
     regionalTax?: TenantRegionalTaxSettings;
     manualMonthlyTurnoverAdjustments?: Record<string, string>; // Optional off-app monthly omzet adjustments keyed by YYYY-MM
     enableCashierShiftMode?: boolean; // Optional override: true = tampilkan Buka/Tutup Shift Kasir di POS, false = sembunyikan (hitung manual)
@@ -1091,6 +1144,7 @@ export interface SubscriptionInvoice {
   selectedModules: FeatureModule['code'][];
   planCode?: SubscriptionPlanCode;
   selectedAddOns?: AddOnModuleCode[];
+  waFonnteQuotaTier?: WaFonnteQuotaTier;
   subtotalAmount: string; // NUMERIC(19,4)
   dppNilaiLain: string; // PMK 131/2024 11/12
   ppnAmount: string; // 12% x DPP Nilai Lain = 11% effective

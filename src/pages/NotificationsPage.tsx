@@ -1,9 +1,10 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
   Bell,
   CheckCircle2,
+  MessageCircle,
   Package,
   Truck,
 } from 'lucide-react';
@@ -15,10 +16,46 @@ import { formatRupiah } from '../lib/pos/checkout-service';
 
 /**
  * Dedicated Notifications Center accessible directly from Left Sidebar & Top Bell.
- * Shows clear, readable low-stock alerts and due reminders strictly matched to active add-ons.
+ * Shows clear, readable low-stock alerts, due reminders, and WA Fonnte monthly quota warnings.
  */
 export function NotificationsPage() {
-  const { activeWorkspace, navigate } = useApp();
+  const { activeWorkspace, navigate, hasAddOn, session } = useApp();
+  const hasWaFonnte = hasAddOn('ADDON_WA_FONNTE');
+  const [waQuotaAlert, setWaQuotaAlert] = useState<{
+    monthlyUsed: number;
+    monthlyQuota: number;
+    lowQuotaWarning: boolean;
+    quotaExhausted: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!hasWaFonnte || !session.token) {
+      setWaQuotaAlert(null);
+      return;
+    }
+    let cancelled = false;
+    fetch(`/api/tenant/fonnte-config?tenantId=${encodeURIComponent(activeWorkspace.tenant.id)}`, {
+      headers: { Authorization: `Bearer ${session.token}` },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { config?: { monthlyUsed?: number; monthlyQuota?: number; lowQuotaWarning?: boolean; quotaExhausted?: boolean } } | null) => {
+        if (cancelled || !data?.config) return;
+        if (data.config.lowQuotaWarning || data.config.quotaExhausted) {
+          setWaQuotaAlert({
+            monthlyUsed: data.config.monthlyUsed ?? 0,
+            monthlyQuota: data.config.monthlyQuota ?? 1000,
+            lowQuotaWarning: Boolean(data.config.lowQuotaWarning),
+            quotaExhausted: Boolean(data.config.quotaExhausted),
+          });
+        } else {
+          setWaQuotaAlert(null);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeWorkspace.tenant.id, hasWaFonnte, session.token]);
 
   const stockEvaluation = useMemo(
     () => evaluateStockAlerts(activeWorkspace.products),
@@ -30,12 +67,13 @@ export function NotificationsPage() {
     [activeWorkspace]
   );
 
-  const totalNotifCount = stockEvaluation.counts.total + dueReminders.length;
+  const totalNotifCount =
+    stockEvaluation.counts.total + dueReminders.length + (waQuotaAlert ? 1 : 0);
 
   return (
     <AppShell
       title="Notifikasi Usaha"
-      subtitle="Pantau peringatan stok barang menipis dan pengingat jatuh tempo secara jelas di satu halaman."
+      subtitle="Pantau peringatan stok barang menipis, kuota WA Fonnte, dan pengingat jatuh tempo."
     >
       <div className="space-y-5" data-testid="notifications-page">
         {/* Clean Summary Header */}
@@ -58,6 +96,7 @@ export function NotificationsPage() {
               </h2>
               <p className="text-xs text-stone-500">
                 {stockEvaluation.counts.total} peringatan stok · {dueReminders.length} pengingat jatuh tempo
+                {waQuotaAlert ? ' · 1 peringatan kuota WA Fonnte' : ''}
               </p>
             </div>
           </div>
@@ -73,6 +112,50 @@ export function NotificationsPage() {
             </button>
           )}
         </section>
+
+        {/* WA Fonnte Quota Alert */}
+        {waQuotaAlert && (
+          <section
+            data-testid="notifications-wa-quota-card"
+            className={`rounded-xl border p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+              waQuotaAlert.quotaExhausted
+                ? 'bg-rose-50/80 border-rose-200'
+                : 'bg-amber-50/80 border-amber-200'
+            }`}
+          >
+            <div className="flex items-start gap-3">
+              <MessageCircle
+                className={`w-5 h-5 shrink-0 mt-0.5 ${
+                  waQuotaAlert.quotaExhausted ? 'text-rose-700' : 'text-amber-700'
+                }`}
+                strokeWidth={1.75}
+              />
+              <div className="space-y-0.5">
+                <p className="text-sm font-bold text-stone-900">
+                  {waQuotaAlert.quotaExhausted
+                    ? 'Kuota WA Fonnte Bulan Ini Sudah Habis'
+                    : 'Kuota WA Fonnte Bulan Ini Mendekati Batas'}
+                </p>
+                <p className="text-xs text-stone-700">
+                  Pemakaian saat ini{' '}
+                  <strong className="font-mono">
+                    {waQuotaAlert.monthlyUsed.toLocaleString('id-ID')} /{' '}
+                    {waQuotaAlert.monthlyQuota.toLocaleString('id-ID')}
+                  </strong>{' '}
+                  pesan. Ajukan tambah limit ke Master Admin atau tingkatkan ke paket 10.000 pesan (Rp70rb/bln).
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate('/settings/custom-fields?tab=payments_wa')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-stone-900 bg-white hover:bg-stone-50 border border-stone-300 rounded-lg whitespace-nowrap shrink-0"
+            >
+              <span>Kelola Kuota &amp; Log WA</span>
+              <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </button>
+          </section>
+        )}
 
         {/* Empty State */}
         {totalNotifCount === 0 && (

@@ -129,6 +129,7 @@ export function AddEditItemModal({
   const [customSizeAmount, setCustomSizeAmount] = useState('');
   const [customSizeUnit, setCustomSizeUnit] = useState('gram');
   const [sku, setSku] = useState('');
+  const [hasBarcode, setHasBarcode] = useState(true);
   const [barcodeQr, setBarcodeQr] = useState('');
   const [barcodeScannerOpen, setBarcodeScannerOpen] = useState(false);
   const [barcodeLookupStatus, setBarcodeLookupStatus] = useState<
@@ -270,6 +271,7 @@ export function AddEditItemModal({
       setBrand(editingProduct.brand ?? '');
       setSizeLabel(editingProduct.sizeLabel ?? '');
       setSku(editingProduct.sku);
+      setHasBarcode(Boolean(editingProduct.barcodeQr?.trim()));
       setBarcodeQr(editingProduct.barcodeQr);
       setUnit(editingProduct.unit);
       const existingTiers = (activeWorkspace.priceTiers ?? [])
@@ -360,6 +362,7 @@ export function AddEditItemModal({
       setBrand('');
       setSizeLabel('');
       setSku('');
+      setHasBarcode(true);
       setBarcodeQr('');
       setUnit(
         defType === 'MENU_ITEM'
@@ -788,7 +791,7 @@ export function AddEditItemModal({
       brand: brand.trim() || undefined,
       sizeLabel: sizeLabel.trim() || undefined,
       sku: sku.trim() || `SKU-${Date.now().toString().slice(-4)}`,
-      barcodeQr: barcodeQr.trim() || `899${Date.now().toString().slice(-9)}`,
+      barcodeQr: isRetailType && !hasBarcode ? '' : barcodeQr.trim(),
       name: effectiveName,
       description:
         description.trim() ||
@@ -850,7 +853,7 @@ export function AddEditItemModal({
         }
       }
 
-      if (itemType === 'RETAIL_GOODS' && barcodeQr.trim().length >= 8) {
+      if (itemType === 'RETAIL_GOODS' && hasBarcode && barcodeQr.trim().length >= 8) {
         const selectedCategoryName =
           activeWorkspace.categories.find((c) => c.id === payload.categoryId)?.name ?? '';
         saveLearnedBarcodeMapping({
@@ -1030,7 +1033,7 @@ export function AddEditItemModal({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label htmlFor="cat-item-type" className="block text-xs font-semibold text-slate-700 mb-1">
-              Jenis Item (item_type) *
+              Jenis Produk / Layanan *
             </label>
             <select
               id="cat-item-type"
@@ -1039,11 +1042,11 @@ export function AddEditItemModal({
               className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600"
             >
               {verticalCaps.supportsRawMaterialsAndBom && (
-                <option value="MENU_ITEM">MENU_ITEM — Menu Dapur (Resep BOM)</option>
+                <option value="MENU_ITEM">Menu Masakan / Racikan (Potong Bahan)</option>
               )}
-              <option value="RETAIL_GOODS">RETAIL_GOODS — Barang Ritel / Sembako (Stok)</option>
+              <option value="RETAIL_GOODS">Barang Stok / Eceran</option>
               {verticalCaps.vertical === 'FREELANCE' && (
-                <option value="SERVICE_FREELANCE">SERVICE_FREELANCE — Paket Jasa / Layanan</option>
+                <option value="SERVICE_FREELANCE">Paket Jasa / Layanan</option>
               )}
             </select>
           </div>
@@ -1515,48 +1518,70 @@ export function AddEditItemModal({
               />
             </div>
             <div>
-              <label htmlFor="cat-barcode" className="block text-xs font-semibold text-slate-700 mb-1">
-                Barcode / EAN-13
-              </label>
-              <div className="flex gap-1.5">
-                <input
-                  id="cat-barcode"
-                  data-hid-scan-input="true"
-                  type="text"
-                  value={barcodeQr}
-                  onChange={(e) => setBarcodeQr(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      void runBarcodeAutofill(barcodeQr);
-                    }
-                  }}
-                  placeholder="Scan / 899..."
-                  className="flex-1 min-w-0 px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-lg"
-                />
-                <button
-                  type="button"
-                  onClick={() => void runBarcodeAutofill(barcodeQr)}
-                  disabled={barcodeLookupStatus === 'LOADING' || !barcodeQr.trim()}
-                  title="Cek data produk dari barcode"
-                  aria-label="Cek data produk dari barcode"
-                  className="px-2.5 py-2 text-xs font-semibold text-stone-700 bg-white hover:bg-stone-100 disabled:opacity-50 border border-stone-200 rounded-lg inline-flex items-center gap-1 shrink-0"
-                >
-                  <Search className="w-3.5 h-3.5" strokeWidth={1.75} />
-                  <span>Cek</span>
-                </button>
-                <button
-                  type="button"
-                  data-testid="catalog-scan-barcode-btn"
-                  onClick={() => setBarcodeScannerOpen(true)}
-                  title="Scan barcode kemasan pakai kamera HP"
-                  aria-label="Scan barcode kemasan dengan kamera"
-                  className="px-2.5 py-2 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg inline-flex items-center gap-1 shrink-0"
-                >
-                  <Camera className="w-3.5 h-3.5" strokeWidth={1.75} />
-                  <span>Scan</span>
-                </button>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label htmlFor="cat-barcode" className="block text-xs font-semibold text-slate-700">
+                  Barcode Kemasan
+                </label>
+                <label className="inline-flex items-center gap-1 text-[11px] font-medium text-stone-600 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    data-testid="cat-no-barcode-checkbox"
+                    checked={!hasBarcode}
+                    onChange={(e) => {
+                      const noBarcode = e.target.checked;
+                      setHasBarcode(!noBarcode);
+                      if (noBarcode) setBarcodeQr('');
+                    }}
+                    className="rounded border-slate-300 text-emerald-600"
+                  />
+                  <span>Tanpa Barcode</span>
+                </label>
               </div>
+              {!hasBarcode ? (
+                <div className="px-3 py-2 text-xs text-stone-500 bg-white border border-dashed border-stone-300 rounded-lg">
+                  Disimpan tanpa kode barcode
+                </div>
+              ) : (
+                <div className="flex gap-1.5">
+                  <input
+                    id="cat-barcode"
+                    data-hid-scan-input="true"
+                    type="text"
+                    value={barcodeQr}
+                    onChange={(e) => setBarcodeQr(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void runBarcodeAutofill(barcodeQr);
+                      }
+                    }}
+                    placeholder="Scan / 899..."
+                    className="flex-1 min-w-0 px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-lg"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void runBarcodeAutofill(barcodeQr)}
+                    disabled={barcodeLookupStatus === 'LOADING' || !barcodeQr.trim()}
+                    title="Cek data produk dari barcode"
+                    aria-label="Cek data produk dari barcode"
+                    className="px-2.5 py-2 text-xs font-semibold text-stone-700 bg-white hover:bg-stone-100 disabled:opacity-50 border border-stone-200 rounded-lg inline-flex items-center gap-1 shrink-0"
+                  >
+                    <Search className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    <span>Cek</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="catalog-scan-barcode-btn"
+                    onClick={() => setBarcodeScannerOpen(true)}
+                    title="Scan barcode kemasan pakai kamera HP"
+                    aria-label="Scan barcode kemasan dengan kamera"
+                    className="px-2.5 py-2 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg inline-flex items-center gap-1 shrink-0"
+                  >
+                    <Camera className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    <span>Scan</span>
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         ) : (
@@ -1816,11 +1841,11 @@ export function AddEditItemModal({
           </label>
         </div>
 
-        {/* Custom Attributes (JSONB) */}
+        {/* Keterangan Tambahan Produk */}
         {productCustomFields.length > 0 && (
           <div className="pt-3 border-t border-slate-100 space-y-2.5">
             <p className="text-xs font-semibold text-slate-700">
-              Atribut Kustom Produk (JSONB Dinamis)
+              Keterangan Tambahan Produk
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {productCustomFields.map((cf) => (

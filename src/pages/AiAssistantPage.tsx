@@ -171,8 +171,8 @@ export function AiAssistantPage() {
     >
       <FeatureGuard
         moduleCode="ADDON_AI_ASSISTANT"
-        title="Asisten Bisnis AI (+Rp35.000/bulan · Terpisah dari Paket Inti)"
-        description="Paket LITE, BASIC, PRO, dan EXPERT dirancang 100% bebas biaya token AI agar harga langganan tetap terjangkau mulai Rp49rb/bln. Aktifkan Add-On ini hanya jika Anda membutuhkan konsultasi AI."
+        title="Asisten Bisnis AI (+Rp35.000/bulan · Opsional)"
+        description="Fitur konsultasi analitik bisnis dan pajak berbasis AI tersedia terpisah agar harga paket inti tetap terjangkau mulai Rp49rb/bln. Aktifkan hanya jika usaha Anda memerlukannya."
       >
         <div className="max-w-4xl mx-auto space-y-6">
           {/* Quota & Privacy Summary */}

@@ -17,6 +17,7 @@ import {
   ADDON_DEFINITIONS,
   calculateHybridPricing,
   HYBRID_PLANS,
+  resolveWaFonnteMonthlyPrice,
 } from '../lib/saas/hybrid-pricing';
 import { formatRupiah } from '../lib/pos/checkout-service';
 import type {
@@ -24,6 +25,7 @@ import type {
   BillingCycle,
   SubscriptionInvoice,
   SubscriptionPlanCode,
+  WaFonnteQuotaTier,
 } from '../types/domain';
 
 export function SubscriptionPlansPage() {
@@ -38,6 +40,9 @@ export function SubscriptionPlansPage() {
   );
   const [selectedAddOns, setSelectedAddOns] = useState<AddOnModuleCode[]>(
     activeWorkspace.tenant.activeAddOns ?? []
+  );
+  const [waFonnteQuotaTier, setWaFonnteQuotaTier] = useState<WaFonnteQuotaTier>(
+    activeWorkspace.tenant.settings?.waFonnteQuotaTier ?? '1000'
   );
   const [billingCycle, setBillingCycle] = useState<BillingCycle>(
     activeWorkspace.tenant.billingCycle ?? 'MONTHLY'
@@ -131,8 +136,9 @@ export function SubscriptionPlansPage() {
         planCode: selectedPlan,
         selectedAddOns,
         billingCycle,
+        waFonnteQuotaTier,
       }),
-    [selectedPlan, selectedAddOns, billingCycle]
+    [selectedPlan, selectedAddOns, billingCycle, waFonnteQuotaTier]
   );
 
   const toggleAddOnSelection = (code: AddOnModuleCode) => {
@@ -153,7 +159,9 @@ export function SubscriptionPlansPage() {
         body: JSON.stringify({ tenantId: activeWorkspace.tenant.id }),
       }).catch(() => {});
     }
-    switchHybridPlan(paidInv.planCode ?? selectedPlan, paidInv.selectedAddOns ?? selectedAddOns);
+    switchHybridPlan(paidInv.planCode ?? selectedPlan, paidInv.selectedAddOns ?? selectedAddOns, {
+      waFonnteQuotaTier: paidInv.waFonnteQuotaTier ?? waFonnteQuotaTier,
+    });
     setPendingInvoice(null);
     setSavedNotice(
       `Pembayaran QRIS DOKU (${paidInv.invoiceNumber}) terverifikasi lunas. Paket ${paidInv.planCode ?? selectedPlan} aktif di ${activeWorkspace.tenant.name}.`
@@ -236,7 +244,7 @@ export function SubscriptionPlansPage() {
   const handleApplyPlan = async () => {
     setCheckoutError(null);
     if (isFreeSwitchScope) {
-      switchHybridPlan(selectedPlan, selectedAddOns);
+      switchHybridPlan(selectedPlan, selectedAddOns, { waFonnteQuotaTier });
       setSavedNotice(
         `Langganan ${activeWorkspace.tenant.name} berhasil diperbarui ke Paket ${selectedPlan} (${selectedAddOns.length} add-on aktif).`
       );
@@ -256,6 +264,9 @@ export function SubscriptionPlansPage() {
           billingCycle,
           planCode: selectedPlan,
           selectedAddOns,
+          waFonnteQuotaTier: selectedAddOns.includes('ADDON_WA_FONNTE')
+            ? waFonnteQuotaTier
+            : undefined,
           paymentMethod: 'QRIS_DYNAMIC',
         }),
       });
@@ -284,8 +295,8 @@ export function SubscriptionPlansPage() {
 
   return (
     <AppShell
-      title="Paket Langganan Hybrid & Add-On Modular"
-      subtitle="Mulai Rp49.000/bln dengan 0 biaya token AI di seluruh paket inti · Aktifkan fitur tambahan sesuai kebutuhan usaha"
+      title="Paket Langganan & Fitur Tambahan"
+      subtitle="Mulai Rp49.000/bln dengan harga transparan · Tambahkan modul opsional sesuai kebutuhan usaha Anda"
     >
       <div className="space-y-6">
         {savedNotice && (
@@ -307,9 +318,9 @@ export function SubscriptionPlansPage() {
         {/* Billing Cycle Segmented Control */}
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h2 className="text-base font-bold text-slate-900">1. Pilih Paket Dasar (100% 0 Token AI)</h2>
+            <h2 className="text-base font-bold text-slate-900">1. Pilih Paket Dasar</h2>
             <p className="text-xs text-slate-500">
-              Bayar tahunan hemat 15% (LITE hanya Rp41.650/bln, BASIC Rp85.000/bln).
+              Bayar tahunan lebih hemat 15% (LITE Rp41.650/bln, BASIC Rp84.150/bln).
             </p>
           </div>
           <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
@@ -368,9 +379,6 @@ export function SubscriptionPlansPage() {
                       {formatRupiah(displayPrice)}
                       <span className="text-xs font-sans font-normal text-slate-500">/bulan</span>
                     </p>
-                    <p className="text-[11px] font-medium text-emerald-700 mt-1">
-                      {plan.zeroAiTokenNote}
-                    </p>
                   </div>
                   <ul className="space-y-2 pt-3 border-t border-slate-100 text-xs text-slate-700">
                     {plan.highlights.map((h) => (
@@ -418,41 +426,76 @@ export function SubscriptionPlansPage() {
                 {regularAddOns.map((addon) => {
                   const included = pricing.includedAddOns.includes(addon.code);
                   const checked = included || selectedAddOns.includes(addon.code);
+                  const isWaFonnte = addon.code === 'ADDON_WA_FONNTE';
+                  const displayedPrice = isWaFonnte
+                    ? resolveWaFonnteMonthlyPrice(waFonnteQuotaTier)
+                    : addon.monthlyPrice;
                   return (
-                    <label
-                      key={addon.code}
-                      className="py-3 flex items-start justify-between gap-4 cursor-pointer"
-                    >
-                      <div className="flex items-start gap-3 min-w-0">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          disabled={included}
-                          onChange={() => toggleAddOnSelection(addon.code)}
-                          className="mt-1 rounded border-slate-300 text-emerald-600"
-                        />
-                        <div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <p className="text-xs font-semibold text-slate-900">{addon.name}</p>
-                            {addon.badgeLabel && (
-                              <span className="text-[10px] font-semibold px-2 py-0.5 rounded border border-emerald-200 bg-emerald-50 text-emerald-800">
-                                {addon.badgeLabel}
-                              </span>
-                            )}
+                    <div key={addon.code} className="py-3 space-y-2.5">
+                      <label className="flex items-start justify-between gap-4 cursor-pointer">
+                        <div className="flex items-start gap-3 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            disabled={included}
+                            onChange={() => toggleAddOnSelection(addon.code)}
+                            className="mt-1 rounded border-slate-300 text-emerald-600"
+                          />
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="text-xs font-semibold text-slate-900">{addon.name}</p>
+                              {addon.badgeLabel && (
+                                <span className="text-[10px] font-semibold px-2 py-0.5 rounded border border-emerald-200 bg-emerald-50 text-emerald-800">
+                                  {addon.badgeLabel}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">
+                              {addon.description}
+                            </p>
                           </div>
-                          <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">
-                            {addon.description}
-                          </p>
                         </div>
-                      </div>
-                      <span className="text-xs font-mono font-semibold tabular-nums whitespace-nowrap shrink-0 text-slate-800">
-                        {included ? (
-                          <span className="text-emerald-700 font-sans">Termasuk</span>
-                        ) : (
-                          `+${formatRupiah(addon.monthlyPrice)}/bln`
-                        )}
-                      </span>
-                    </label>
+                        <span className="text-xs font-mono font-semibold tabular-nums whitespace-nowrap shrink-0 text-slate-800">
+                          {included ? (
+                            <span className="text-emerald-700 font-sans">Termasuk</span>
+                          ) : (
+                            `+${formatRupiah(displayedPrice)}/bln`
+                          )}
+                        </span>
+                      </label>
+
+                      {isWaFonnte && checked && (
+                        <div className="pl-7 flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            data-testid="billing-wa-tier-1000"
+                            onClick={() => setWaFonnteQuotaTier('1000')}
+                            className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition-colors ${
+                              waFonnteQuotaTier === '1000'
+                                ? 'border-emerald-600 bg-emerald-50 text-emerald-900'
+                                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            1.000 pesan/bln · Rp35.000
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="billing-wa-tier-10000"
+                            onClick={() => setWaFonnteQuotaTier('10000')}
+                            className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition-colors ${
+                              waFonnteQuotaTier === '10000'
+                                ? 'border-emerald-600 bg-emerald-50 text-emerald-900'
+                                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            10.000 pesan/bln · Rp70.000
+                          </button>
+                          <span className="text-[11px] text-slate-500">
+                            Butuh lebih? Bisa ajukan tambah limit ke Master Admin
+                          </span>
+                        </div>
+                      )}
+                    </div>
                   );
                 })}
               </div>

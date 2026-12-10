@@ -29,6 +29,7 @@ import type {
   Tenant,
   TenantRegionalTaxSettings,
   TenantWorkspaceData,
+  WaFonnteQuotaTier,
 } from '../../types/domain.ts';
 
 Decimal.set({ precision: 28, rounding: Decimal.ROUND_HALF_UP });
@@ -143,6 +144,7 @@ export interface ProvisionOnboardedCustomerInput {
   customFields: Array<Omit<CustomFieldDefinition, 'id' | 'tenantId'>>;
   regionalTax?: TenantRegionalTaxSettings;
   businessWhatsappNumber?: string;
+  waFonnteQuotaTier?: WaFonnteQuotaTier;
 }
 
 export function provisionOnboardedCustomer(
@@ -232,7 +234,7 @@ export function provisionOnboardedCustomer(
       tenantId,
       categoryId: cat.id,
       sku: `SKU-${String(idx + 1).padStart(3, '0')}`,
-      barcodeQr: draft.barcodeQr?.trim() || `899${String(Date.now()).slice(-7)}${idx + 1}`,
+      barcodeQr: draft.barcodeQr?.trim() || '',
       name: draft.name.trim(),
       description: draft.description.trim() || `${draft.name.trim()} — produk unggulan ${input.businessName.trim()}.`,
       imageUrl: draft.imageUrl,
@@ -317,6 +319,9 @@ export function provisionOnboardedCustomer(
       thermalPaperWidth: input.thermalPaperWidth,
       qrisMdrRate: '0.007',
       businessWhatsappNumber: (input.businessWhatsappNumber ?? input.phone ?? '').trim(),
+      waFonnteQuotaTier: input.waFonnteQuotaTier ?? input.invoice.waFonnteQuotaTier ?? '1000',
+      waFonnteMonthlyLimit:
+        (input.waFonnteQuotaTier ?? input.invoice.waFonnteQuotaTier) === '10000' ? 10000 : 1000,
       regionalTax: input.regionalTax,
     },
     createdAt: now,

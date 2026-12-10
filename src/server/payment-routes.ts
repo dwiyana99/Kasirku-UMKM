@@ -1030,6 +1030,25 @@ export function mountPaymentAndWaRoutes(app: express.Express, deps: PaymentRoute
     if (!txn) {
       return res.status(404).json({ error: 'Transaksi pembayaran tidak ditemukan.' });
     }
+    if (txn.provider === 'DOKU') {
+      return res.status(403).json({
+        error:
+          'Transaksi QRIS Dinamis DOKU live wajib dibayar lewat scan QRIS DOKU dan diverifikasi melalui webhook/cek status resmi DOKU.',
+      });
+    }
+    const rec = tenantDb.findWorkspaceByTenantId(txn.tenantId);
+    if (txn.checkoutMode === 'COUNTER_SCREEN') {
+      const session = extractSessionFromRequest(req);
+      if (!session || !rec || !assertTenantAccess(session, txn.tenantId, rec.scope)) {
+        return res.status(403).json({
+          error: 'Autentikasi kasir atau pemilik usaha diperlukan untuk simulasi pembayaran layar kasir.',
+        });
+      }
+    } else if (txn.provider !== 'SIMULATOR') {
+      return res.status(403).json({
+        error: 'Simulasi pembayaran hanya diperbolehkan untuk transaksi mode sandbox Simulator.',
+      });
+    }
     const payloadObj = {
       transactionId: txn.id,
       gatewayRefId: txn.gatewayRefId || txn.id,

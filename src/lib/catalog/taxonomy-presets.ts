@@ -20,7 +20,7 @@ import type {
   TenantWorkspaceData,
 } from '../../types/domain.ts';
 
-export const CURRENT_TAXONOMY_PRESET_VERSION = 3;
+export const CURRENT_TAXONOMY_PRESET_VERSION = 4;
 
 export interface HierarchicalPresetType {
   name: string;
@@ -1048,8 +1048,11 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
   TOKO_RETAIL: {
     commonCategories: [
       ...RETAIL_COMMON_CATEGORY_NAMES,
-      'Elektronik & Gadget',
-      'Fashion & Aksesoris',
+      'Frozen Food, Es Krim & Chiller',
+      'Skincare, Kosmetik & Vitamin',
+      'Perlengkapan Rumah & Dapur',
+      'Elektronik Harian & Aksesoris HP',
+      'Kebutuhan Harian & Perjalanan',
     ],
     globalSizes: [
       { label: '250 ml', measurementUnit: 'ml' },
@@ -1059,48 +1062,165 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
       { label: '250 gram', measurementUnit: 'gram' },
       { label: '500 gram', measurementUnit: 'gram' },
       { label: '1 kg', measurementUnit: 'kg' },
+      { label: '5 kg', measurementUnit: 'kg' },
       { label: '70 gsm', measurementUnit: 'gsm' },
       { label: 'All Size', measurementUnit: 'pcs' },
     ],
-    globalUnits: ['pcs', 'pack', 'pouch', 'botol', 'dus', 'box', 'rim', 'renceng', 'pasang', 'set'],
+    globalUnits: [
+      'pcs',
+      'pack',
+      'pouch',
+      'botol',
+      'kaleng',
+      'karung',
+      'dus',
+      'box',
+      'rim',
+      'renceng',
+      'strip',
+      'pasang',
+      'set',
+    ],
     hierarchicalPresets: [
       ...INDOMARET_ALFAMART_RETAIL_GROUPS,
       {
-        categoryName: 'Elektronik & Gadget',
-        aliases: ['gadget', 'aksesoris hp'],
+        categoryName: 'Frozen Food, Es Krim & Chiller',
+        aliases: ['frozen food', 'es krim', 'chiller & dairy', 'makanan beku'],
         types: [
           {
-            name: 'Aksesoris HP & Charger',
-            brands: ['Anker', 'Baseus', 'Robot', 'Ugreen', 'Vivan'],
-            sizes: ['1 Meter', '2 Meter', '20W', '33W', 'All Size'],
+            name: 'Nugget, Sosis & Bakso Beku',
+            brands: ['Fiesta', 'So Good', 'Kanzler', 'Champ', 'Belfoods', 'Bernardi', 'SunnyGold'],
+            sizes: ['250 gram', '400 gram', '500 gram', '1 kg'],
+            units: ['pack', 'pcs', 'dus'],
+            allowedMeasurementUnits: ['gram', 'kg'],
+          },
+          {
+            name: 'Es Krim Stick / Cup / Tub',
+            brands: ["Wall's", 'Aice', 'Campina', 'Glico Wings', 'Joyday', 'Magnum'],
+            sizes: ['50 ml', '80 ml', '90 ml', '350 ml', '700 ml'],
+            units: ['pcs', 'cup', 'box', 'tub'],
+            allowedMeasurementUnits: ['ml'],
+          },
+          {
+            name: 'Keju, Mentega & Yoghurt Chiller',
+            brands: ['Kraft', 'Prochiz', 'Blue Band', 'Cimory', 'Yakult', 'Greenfields', 'Anchor'],
+            sizes: ['65 ml (Pack 5)', '120 gram', '165 gram', '200 gram', '250 ml', '1 liter'],
+            units: ['pack', 'pcs', 'botol', 'box'],
+            allowedMeasurementUnits: ['gram', 'ml', 'liter'],
+          },
+          {
+            name: 'Roti Tawar & Kue Minimarket',
+            brands: ['Sari Roti', 'Mr. Bread', 'Sharon Bakery', 'MyRoti', 'Padimas'],
+            sizes: ['50 gram', '75 gram', '350 gram', '400 gram'],
+            units: ['pcs', 'pack'],
+            allowedMeasurementUnits: ['gram', 'pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Skincare, Kosmetik & Vitamin',
+        aliases: ['skincare', 'kosmetik', 'kesehatan & vitamin', 'kecantikan'],
+        types: [
+          {
+            name: 'Facial Wash & Pembersih Wajah',
+            brands: ['Wardah', 'Kahf', 'Garnier', 'Ponds', 'Nivea Men', 'Biore', 'Emina', 'Skintific'],
+            sizes: ['50 ml', '100 ml', '125 ml', '150 ml'],
+            units: ['tube', 'botol', 'pcs'],
+            allowedMeasurementUnits: ['ml'],
+          },
+          {
+            name: 'Sunscreen, Serum & Pelembap',
+            brands: ['Azarine', 'Wardah', 'Emina', 'Garnier', 'Nivea', 'Vaseline', 'Scarlett'],
+            sizes: ['20 ml', '30 ml', '50 ml', '100 ml', '200 ml'],
+            units: ['tube', 'botol', 'pcs'],
+            allowedMeasurementUnits: ['ml'],
+          },
+          {
+            name: 'Vitamin & Suplemen Harian',
+            brands: ['Enervon-C', 'Redoxon', 'Imboost', 'Blackmores', 'CDR', 'You C1000', 'Hemaviton'],
+            sizes: ['Strip 4 Tablet', 'Strip 10 Tablet', 'Botol 30 Tablet', '140 ml'],
+            units: ['strip', 'botol', 'box', 'pcs'],
+            allowedMeasurementUnits: ['pcs', 'ml'],
+          },
+          {
+            name: 'Parfum & Body Mist',
+            brands: ['Gatsby', 'Axe', 'Posh', 'Vitalis', 'Casablanca', 'Morris', 'Kahf'],
+            sizes: ['50 ml', '100 ml', '150 ml'],
+            units: ['botol', 'pcs'],
+            allowedMeasurementUnits: ['ml'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Perlengkapan Rumah & Dapur',
+        aliases: ['perlengkapan rumah', 'alat dapur', 'houseware'],
+        types: [
+          {
+            name: 'Alat Kebersihan (Sapu, Pel & Spons)',
+            brands: ['Scotch-Brite', 'Nagata', 'Lion Star', 'Bolde', 'Bagus'],
+            sizes: ['Standar', 'Isi 3 pcs', 'Set Lengkap'],
+            units: ['pcs', 'pack', 'set'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+          {
+            name: 'Wadah Makan, Botol Minum & Gelas',
+            brands: ['Lion Star', 'LocknLock', 'Technoplast', 'Ecentio', 'Kedaung'],
+            sizes: ['500 ml', '750 ml', '1 liter', 'Isi 6 pcs'],
+            units: ['pcs', 'set', 'lusin'],
+            allowedMeasurementUnits: ['ml', 'liter', 'pcs'],
+          },
+          {
+            name: 'Kantong Sampah, Plastik & Aluminium Foil',
+            brands: ['Bagus', 'Klin Pak', 'Loco', 'Bawang', 'Total'],
+            sizes: ['Roll Kecil (40x50 cm)', 'Roll Sedang (60x80 cm)', 'Roll Besar (90x120 cm)', '1 Pack'],
+            units: ['roll', 'pack', 'pcs'],
+            allowedMeasurementUnits: ['cm', 'pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Elektronik Harian & Aksesoris HP',
+        aliases: ['elektronik & gadget', 'gadget', 'aksesoris hp', 'listrik harian'],
+        types: [
+          {
+            name: 'Kabel Data, Charger & Earphone',
+            brands: ['Anker', 'Baseus', 'Robot', 'Vivan', 'Ugreen', 'Foomee'],
+            sizes: ['1 Meter', '2 Meter', '20W', '33W', 'Type-C', 'All Size'],
             units: ['pcs', 'box', 'pack'],
             allowedMeasurementUnits: ['pcs', 'cm'],
           },
           {
             name: 'Baterai & Lampu LED',
-            brands: ['ABC Alkaline', 'Energizer', 'Philips LED', 'Hannochs'],
-            sizes: ['AA (Isi 2)', 'AAA (Isi 2)', '9 Watt', '12 Watt'],
+            brands: ['ABC Alkaline', 'Energizer', 'Panasonic', 'Philips LED', 'Hannochs', 'Broco'],
+            sizes: ['AA (Isi 2)', 'AAA (Isi 2)', '7 Watt', '9 Watt', '12 Watt', '15 Watt'],
             units: ['pack', 'pcs', 'box', 'dus'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+          {
+            name: 'Stop Kontak & Steker Listrik',
+            brands: ['Uticon', 'Broco', 'Matsui', 'Philips'],
+            sizes: ['3 Lubang', '4 Lubang', '5 Lubang (1.5m)'],
+            units: ['pcs', 'box'],
             allowedMeasurementUnits: ['pcs'],
           },
         ],
       },
       {
-        categoryName: 'Fashion & Aksesoris',
-        aliases: ['fashion & pakaian', 'aksesoris & tas'],
+        categoryName: 'Kebutuhan Harian & Perjalanan',
+        aliases: ['kebutuhan harian', 'sandal & payung', 'travel'],
         types: [
           {
-            name: 'Kemeja & Kaos',
-            brands: ['Sentosa Basic', 'Urban Cotton', 'Nusantara Batik', 'Polos Premium'],
-            sizes: ['S', 'M', 'L', 'XL'],
-            units: ['pcs', 'lusin', 'pack'],
+            name: 'Sandal, Kaos Kaki & Payung',
+            brands: ['Swallow', 'Carvil', 'World Cup', 'Soka', 'Osaka'],
+            sizes: ['38', '39', '40', '41', '42', 'All Size'],
+            units: ['pasang', 'pcs', 'lusin'],
             allowedMeasurementUnits: ['pcs'],
           },
           {
-            name: 'Sandal & Kaos Kaki',
-            brands: ['Swallow', 'Carvil', 'World Cup', 'Soka'],
-            sizes: ['39', '40', '41', '42', 'All Size'],
-            units: ['pasang', 'pcs', 'lusin'],
+            name: 'Jas Hujan, Masker & Korek Api',
+            brands: ['Tiger Head', 'Sensi', 'OneMed', 'Tokai', 'Cricket'],
+            sizes: ['All Size', 'Isi 5 pcs', 'Box 50 pcs'],
+            units: ['pcs', 'pack', 'box'],
             allowedMeasurementUnits: ['pcs'],
           },
         ],
@@ -1111,13 +1231,16 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
       productTypes: [
         'Beras',
         'Minyak Goreng',
+        'Gula Pasir',
         'Mie Instan',
         'Air Mineral',
         'Susu UHT & Steril',
+        'Nugget, Sosis & Bakso Beku',
+        'Es Krim Stick / Cup / Tub',
         'Sabun Mandi',
+        'Facial Wash & Pembersih Wajah',
         'Deterjen & Pelembut Pakaian',
-        'A4',
-        'Aksesoris HP & Charger',
+        'Kabel Data, Charger & Earphone',
         'Baterai & Lampu LED',
       ],
       brands: [
@@ -1125,14 +1248,18 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
         'Indomie',
         'Aqua',
         'Ultra Milk',
+        'Fiesta',
+        'Kanzler',
+        "Wall's",
         'Lifebuoy',
+        'Wardah',
         'Rinso',
         'Sinar Dunia (SiDU)',
         'Anker',
         'Philips LED',
       ],
-      sizes: ['500 ml', '1 liter', '2 liter', '500 gram', '1 kg', '70 gsm', 'All Size'],
-      units: ['pcs', 'pack', 'pouch', 'botol', 'dus', 'box', 'rim', 'pasang'],
+      sizes: ['250 ml', '500 ml', '1 liter', '2 liter', '250 gram', '500 gram', '1 kg', '5 kg', 'All Size'],
+      units: ['pcs', 'pack', 'pouch', 'botol', 'kaleng', 'karung', 'dus', 'box', 'rim', 'pasang'],
     },
   },
   TOKO_FASHION: {
@@ -1142,6 +1269,7 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
       'Sepatu & Sneakers',
       'Hijab & Busana Muslim',
       'Tas & Aksesoris',
+      'Pakaian Dalam & Kaos Kaki',
     ],
     globalSizes: [
       { label: 'S', measurementUnit: 'pcs' },
@@ -1149,24 +1277,28 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
       { label: 'L', measurementUnit: 'pcs' },
       { label: 'XL', measurementUnit: 'pcs' },
       { label: 'XXL', measurementUnit: 'pcs' },
+      { label: '39', measurementUnit: 'pcs' },
+      { label: '40', measurementUnit: 'pcs' },
+      { label: '41', measurementUnit: 'pcs' },
+      { label: '42', measurementUnit: 'pcs' },
       { label: 'All Size', measurementUnit: 'pcs' },
     ],
     globalUnits: ['pcs', 'pasang', 'set', 'lusin', 'kodi', 'box'],
     hierarchicalPresets: [
       {
         categoryName: 'Atasan & Distro',
-        aliases: ['atasan', 'kaos & kemeja'],
+        aliases: ['atasan', 'kaos & kemeja', 'baju distro & jaket'],
         types: [
           {
             name: 'Kaos & T-Shirt Distro',
-            brands: ['Erigo', 'Roughneck 1991', 'Screamous', 'Thanksinsomnia', 'Cotton Combed 24s'],
+            brands: ['Erigo', 'Roughneck 1991', 'Screamous', 'Thanksinsomnia', '3Second', 'Cotton Combed 24s'],
             sizes: ['S', 'M', 'L', 'XL', 'XXL'],
             units: ['pcs', 'lusin', 'kodi'],
             allowedMeasurementUnits: ['pcs'],
           },
           {
             name: 'Kemeja, Hoodie & Jaket',
-            brands: ['Erigo', 'Uniqlo Lokal', 'Executive', 'Eiger', 'Consina'],
+            brands: ['Erigo', 'Executive', 'Eiger', 'Consina', 'M231', 'Cardinal'],
             sizes: ['S', 'M', 'L', 'XL', 'XXL'],
             units: ['pcs', 'lusin'],
             allowedMeasurementUnits: ['pcs'],
@@ -1179,8 +1311,15 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
         types: [
           {
             name: 'Celana Jeans / Chino / Cargo',
-            brands: ['Lea', 'Cardinal', 'Lois', 'Emba Denim', 'Hammer'],
+            brands: ['Lea', 'Cardinal', 'Lois', 'Emba Denim', 'Hammer', 'Edwin'],
             sizes: ['28', '29', '30', '31', '32', '34', '36'],
+            units: ['pcs', 'lusin'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+          {
+            name: 'Rok & Celana Santai',
+            brands: ['Berrybenka', 'This Is April', 'Colorbox', 'Lokal Butik'],
+            sizes: ['S', 'M', 'L', 'XL', 'All Size'],
             units: ['pcs', 'lusin'],
             allowedMeasurementUnits: ['pcs'],
           },
@@ -1188,12 +1327,19 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
       },
       {
         categoryName: 'Sepatu & Sneakers',
-        aliases: ['sepatu', 'sandal & sepatu'],
+        aliases: ['sepatu', 'sandal & sepatu', 'sepatu sneakers & boots'],
         types: [
           {
             name: 'Sneakers & Sepatu Kasual',
-            brands: ['Compass', 'Ventela', 'Patrobas', 'Aerostreet', 'Geoff Max', 'Brodo'],
+            brands: ['Compass', 'Ventela', 'Patrobas', 'Aerostreet', 'Geoff Max', 'Brodo', 'Ortuseight'],
             sizes: ['38', '39', '40', '41', '42', '43', '44'],
+            units: ['pasang', 'box'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+          {
+            name: 'Sandal & Sepatu Formal',
+            brands: ['Brodo', 'Buccheri', 'Carvil', 'Yongki Komaladi', 'Bata'],
+            sizes: ['37', '38', '39', '40', '41', '42', '43'],
             units: ['pasang', 'box'],
             allowedMeasurementUnits: ['pcs'],
           },
@@ -1205,14 +1351,14 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
         types: [
           {
             name: 'Hijab Voal / Pashmina',
-            brands: ['Buttonscarves', 'Umama', 'Azara', 'Rabbani', 'Elzatta'],
+            brands: ['Buttonscarves', 'Umama', 'Azara', 'Rabbani', 'Elzatta', 'Lozy'],
             sizes: ['110 x 110 cm', '115 x 115 cm', '175 x 75 cm', 'All Size'],
             units: ['pcs', 'kodi', 'lusin', 'box'],
             allowedMeasurementUnits: ['cm', 'pcs'],
           },
           {
-            name: 'Baju Koko & Gamis',
-            brands: ['Wadimor', 'Gajah Duduk', 'Rabbani', 'Al-Mia', 'Zoya'],
+            name: 'Baju Koko, Gamis & Sarung',
+            brands: ['Wadimor', 'Gajah Duduk', 'Rabbani', 'Al-Mia', 'Zoya', 'Atlas'],
             sizes: ['S', 'M', 'L', 'XL', 'All Size'],
             units: ['pcs', 'box', 'kodi'],
             allowedMeasurementUnits: ['pcs'],
@@ -1225,10 +1371,30 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
         types: [
           {
             name: 'Tas Ransel, Selempang & Dompet',
-            brands: ['Eiger', 'Bodypack', 'Exsport', 'Kalibre', 'Torch'],
+            brands: ['Eiger', 'Bodypack', 'Exsport', 'Kalibre', 'Torch', 'Visval'],
             sizes: ['15 Liter', '20 Liter', '25 Liter', 'All Size'],
             units: ['pcs', 'set'],
             allowedMeasurementUnits: ['pcs', 'liter'],
+          },
+          {
+            name: 'Topi, Sabuk & Kacamata',
+            brands: ['Eiger', 'Erigo', 'Cardinal', 'Urban Lokal'],
+            sizes: ['All Size', '110 cm', '120 cm'],
+            units: ['pcs', 'lusin'],
+            allowedMeasurementUnits: ['pcs', 'cm'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Pakaian Dalam & Kaos Kaki',
+        aliases: ['kaos kaki', 'pakaian dalam'],
+        types: [
+          {
+            name: 'Kaos Kaki & Pakaian Dalam',
+            brands: ['GT Man', 'Rider', 'Soka', 'World Cup', 'Sorex'],
+            sizes: ['M', 'L', 'XL', 'All Size'],
+            units: ['pack', 'pasang', 'lusin', 'box'],
+            allowedMeasurementUnits: ['pcs'],
           },
         ],
       },
@@ -1242,9 +1408,10 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
         'Sneakers & Sepatu Kasual',
         'Hijab Voal / Pashmina',
         'Tas Ransel, Selempang & Dompet',
+        'Kaos Kaki & Pakaian Dalam',
       ],
-      brands: ['Erigo', 'Ventela', 'Compass', 'Eiger', 'Lea', 'Rabbani', 'Umama'],
-      sizes: ['S', 'M', 'L', 'XL', '30', '32', '40', '41', '42'],
+      brands: ['Erigo', 'Ventela', 'Compass', 'Brodo', 'Eiger', 'Lea', 'Rabbani', 'Umama'],
+      sizes: ['S', 'M', 'L', 'XL', '30', '32', '40', '41', '42', 'All Size'],
       units: ['pcs', 'pasang', 'set', 'lusin', 'kodi', 'box'],
     },
   },
@@ -1260,14 +1427,14 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
       { label: '40 Kg', measurementUnit: 'kg' },
       { label: '50 Kg', measurementUnit: 'kg' },
       { label: '5 Kg', measurementUnit: 'kg' },
-      { label: '20 Kg', measurementUnit: 'kg' },
+      { label: '25 Kg (Pail)', measurementUnit: 'kg' },
       { label: '6 Meter', measurementUnit: 'cm' },
     ],
-    globalUnits: ['sak', 'kubik', 'batang', 'lembar', 'dus', 'kaleng', 'pail', 'pcs', 'kg'],
+    globalUnits: ['sak', 'kubik', 'batang', 'lembar', 'dus', 'kaleng', 'pail', 'pcs', 'kg', 'roll'],
     hierarchicalPresets: [
       {
         categoryName: 'Semen, Pasir & Bata',
-        aliases: ['semen & perekat', 'material dasar'],
+        aliases: ['semen & pasir', 'semen & perekat', 'material dasar'],
         types: [
           {
             name: 'Semen Portland',
@@ -1283,11 +1450,18 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
             units: ['sak', 'pack'],
             allowedMeasurementUnits: ['kg'],
           },
+          {
+            name: 'Pasir, Split & Bata Ringan (Hebel)',
+            brands: ['Pasir Lumajang', 'Pasir Bangka', 'Blesscon', 'Citicon', 'Bata Merah Lokal'],
+            sizes: ['1 Kubik (m3)', '7.5 cm (Hebel)', '10 cm (Hebel)', '1 Pick Up'],
+            units: ['kubik', 'pcs', 'rit'],
+            allowedMeasurementUnits: ['cm', 'pcs'],
+          },
         ],
       },
       {
         categoryName: 'Cat & Pelapis',
-        aliases: ['cat', 'cat & pelapis anti bocor'],
+        aliases: ['cat', 'cat & keramik', 'cat & pelapis anti bocor'],
         types: [
           {
             name: 'Cat Tembok Interior / Eksterior',
@@ -1298,7 +1472,7 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
           },
           {
             name: 'Pelapis Anti Bocor & Thinner',
-            brands: ['No Drop', 'Aquaproof', 'Avian', 'Impala'],
+            brands: ['No Drop', 'Aquaproof', 'Avian', 'Impala', 'Sika'],
             sizes: ['1 Kg', '4 Kg', '20 Kg', '1 Liter'],
             units: ['kaleng', 'pail', 'botol'],
             allowedMeasurementUnits: ['kg', 'liter'],
@@ -1307,18 +1481,18 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
       },
       {
         categoryName: 'Besi, Baja Ringan & Kayu',
-        aliases: ['besi & baja', 'kayu & triplek'],
+        aliases: ['besi & baja ringan', 'besi & baja', 'kayu & triplek'],
         types: [
           {
             name: 'Besi Beton & Baja Ringan',
-            brands: ['Krakatau Steel', 'Master Steel', 'Taso', 'Kencana'],
+            brands: ['Krakatau Steel', 'Master Steel', 'Taso', 'Kencana', 'Bluescope'],
             sizes: ['8 mm x 12 m', '10 mm x 12 m', '12 mm x 12 m', 'C75 x 6 m'],
             units: ['batang', 'ikat'],
             allowedMeasurementUnits: ['mm', 'cm'],
           },
           {
             name: 'Triplek, GRC & Gypsum',
-            brands: ['Jayaboard', 'Elephant', 'Aplus', 'Meranti'],
+            brands: ['Jayaboard', 'Elephant', 'Aplus', 'Meranti', 'Sengon'],
             sizes: ['3 mm (122x244 cm)', '9 mm (122x244 cm)', '12 mm (122x244 cm)'],
             units: ['lembar', 'kodi'],
             allowedMeasurementUnits: ['mm', 'lembar'],
@@ -1338,10 +1512,17 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
           },
           {
             name: 'Keramik & Granit Lantai',
-            brands: ['Roman', 'Platinum', 'Mulia', 'Asia Tile', 'Granito'],
+            brands: ['Roman', 'Platinum', 'Mulia', 'Asia Tile', 'Granito', 'Niro Granite'],
             sizes: ['30x30 cm', '40x40 cm', '50x50 cm', '60x60 cm'],
             units: ['dus', 'm2', 'pcs'],
             allowedMeasurementUnits: ['cm', 'pcs'],
+          },
+          {
+            name: 'Kran Air, Kloset & Wastafel',
+            brands: ['Toto', 'Onda', 'American Standard', 'Wasser'],
+            sizes: ['1/2 inch', 'Standar'],
+            units: ['pcs', 'set', 'unit'],
+            allowedMeasurementUnits: ['pcs'],
           },
         ],
       },
@@ -1356,6 +1537,13 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
             units: ['kg', 'dus', 'pcs', 'set'],
             allowedMeasurementUnits: ['kg', 'cm', 'pcs'],
           },
+          {
+            name: 'Kabel Listrik, MCB & Saklar',
+            brands: ['Eterna', 'Supreme', 'Schneider', 'Broco', 'Panasonic'],
+            sizes: ['2x1.5 mm (50m)', '3x2.5 mm (50m)', '6A', '10A', 'Standar'],
+            units: ['roll', 'meter', 'pcs', 'box'],
+            allowedMeasurementUnits: ['mm', 'cm', 'pcs'],
+          },
         ],
       },
     ],
@@ -1363,14 +1551,16 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
       presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
       productTypes: [
         'Semen Portland',
+        'Semen Instan / Mortar',
         'Cat Tembok Interior / Eksterior',
         'Besi Beton & Baja Ringan',
         'Pipa PVC & Fitting',
         'Keramik & Granit Lantai',
+        'Paku, Baut & Perkakas',
       ],
-      brands: ['Tiga Roda', 'Semen Gresik', 'Nippon Paint', 'Dulux', 'Rucika', 'Roman'],
+      brands: ['Tiga Roda', 'Semen Gresik', 'Nippon Paint', 'Dulux', 'Krakatau Steel', 'Rucika', 'Roman'],
       sizes: ['40 Kg', '50 Kg', '5 Kg', '25 Kg (Pail)', '40x40 cm', '60x60 cm'],
-      units: ['sak', 'kaleng', 'pail', 'batang', 'lembar', 'dus', 'pcs', 'kg'],
+      units: ['sak', 'kaleng', 'pail', 'batang', 'lembar', 'dus', 'kubik', 'pcs', 'kg'],
     },
   },
   PET_SHOP: {
@@ -1382,13 +1572,16 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
       'Aksesoris & Kandang',
     ],
     globalSizes: [
+      { label: '85 gram (Pouch)', measurementUnit: 'gram' },
       { label: '400 gram', measurementUnit: 'gram' },
       { label: '800 gram', measurementUnit: 'gram' },
       { label: '1.5 kg', measurementUnit: 'kg' },
+      { label: '2 kg', measurementUnit: 'kg' },
       { label: '7 kg', measurementUnit: 'kg' },
+      { label: '7 Liter', measurementUnit: 'liter' },
       { label: '10 Liter', measurementUnit: 'liter' },
     ],
-    globalUnits: ['pcs', 'pack', 'sak', 'kaleng', 'sesi', 'malam', 'botol'],
+    globalUnits: ['pcs', 'pack', 'pouch', 'sak', 'kaleng', 'sesi', 'ekor', 'malam', 'botol'],
     hierarchicalPresets: [
       {
         categoryName: 'Makanan Kucing',
@@ -1406,15 +1599,15 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
               'Felibite',
               'Maxi',
             ],
-            sizes: ['500 gram', '800 gram', '1.2 kg', '3 kg', '7 kg', '20 kg (Sak)'],
+            sizes: ['500 gram', '800 gram', '1.2 kg', '2 kg', '3 kg', '7 kg', '20 kg (Sak)'],
             units: ['pack', 'sak', 'kg', 'pcs'],
             allowedMeasurementUnits: ['gram', 'kg'],
           },
           {
-            name: 'Wet Food / Kaleng & Pouch',
-            brands: ['Whiskas', 'Sheba', 'Supercat', 'Me-O Creamy', 'Kit Cat'],
-            sizes: ['80 gram (Pouch)', '85 gram (Pouch)', '400 gram (Kaleng)'],
-            units: ['pouch', 'kaleng', 'pcs', 'dus'],
+            name: 'Wet Food / Kaleng & Snack Kucing',
+            brands: ['Whiskas', 'Sheba', 'Supercat', 'Me-O Creamy', 'Kit Cat', 'Life Cat'],
+            sizes: ['60 gram (Isi 4)', '80 gram (Pouch)', '85 gram (Pouch)', '400 gram (Kaleng)'],
+            units: ['pouch', 'kaleng', 'pack', 'pcs', 'dus'],
             allowedMeasurementUnits: ['gram'],
           },
         ],
@@ -1425,28 +1618,35 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
         types: [
           {
             name: 'Dry Food Anjing',
-            brands: ['Royal Canin', 'Pedigree', 'Pro Plan', 'Alpo', 'Nature Bridge'],
+            brands: ['Royal Canin', 'Pedigree', 'Pro Plan', 'Alpo', 'Nature Bridge', 'Science Diet'],
             sizes: ['1.5 kg', '3 kg', '10 kg', '15 kg (Sak)'],
             units: ['pack', 'sak', 'kg'],
             allowedMeasurementUnits: ['kg', 'gram'],
+          },
+          {
+            name: 'Wet Food & Snack Tulang Anjing',
+            brands: ['Pedigree', 'Cesar', 'JerHigh', 'Dentastix'],
+            sizes: ['70 gram', '130 gram', '400 gram (Kaleng)'],
+            units: ['pouch', 'kaleng', 'pack', 'pcs'],
+            allowedMeasurementUnits: ['gram'],
           },
         ],
       },
       {
         categoryName: 'Pasir, Vitamin & Kebersihan',
-        aliases: ['pasir, vitamin & aksesoris', 'pasir kucing'],
+        aliases: ['pasir & aksesoris', 'pasir, vitamin & aksesoris', 'pasir kucing'],
         types: [
           {
             name: 'Pasir Kucing (Bentonite / Tofu)',
-            brands: ['Markotop', 'Top Cat', 'Soya Tofu', 'Clean Cat', 'Fuku'],
-            sizes: ['5 Liter', '10 Liter', '25 Liter (Sak)'],
-            units: ['sak', 'pack', 'pcs'],
+            brands: ['Markotop', 'Top Cat', 'Soya Tofu', 'Clean Cat', 'Fuku', 'Cub n Kit'],
+            sizes: ['5 Liter', '7 Liter', '10 Liter', '25 Liter (Sak)'],
+            units: ['pack', 'sak', 'pcs'],
             allowedMeasurementUnits: ['liter', 'kg'],
           },
           {
             name: 'Shampo, Obat & Vitamin Hewan',
-            brands: ['Nutri-Plus Gel', 'Olive Care', 'Raid All', 'Revolution', 'Drontal'],
-            sizes: ['100 ml', '250 ml', '1 Tablet'],
+            brands: ['Nutri-Plus Gel', 'Olive Care', 'Raid All', 'Revolution', 'Drontal', 'VCO Pet'],
+            sizes: ['100 ml', '250 ml', '500 ml', '1 Tablet'],
             units: ['botol', 'tube', 'tablet', 'pcs'],
             allowedMeasurementUnits: ['ml', 'pcs'],
           },
@@ -1454,20 +1654,40 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
       },
       {
         categoryName: 'Layanan Grooming & Pet Hotel',
-        aliases: ['layanan grooming', 'penitipan / pet hotel'],
+        aliases: ['grooming & pet hotel', 'layanan grooming', 'penitipan / pet hotel'],
         types: [
           {
             name: 'Grooming Sehat / Kutu / Jamur',
             brands: ['Kucing Kecil', 'Kucing Dewasa', 'Anjing Kecil', 'Anjing Besar'],
-            sizes: ['1 Sesi (60 Menit)'],
-            units: ['sesi', 'paket'],
+            sizes: ['1 Sesi (60 Menit)', '1 Sesi (90 Menit)'],
+            units: ['ekor', 'sesi', 'paket'],
             allowedMeasurementUnits: ['pcs'],
           },
           {
             name: 'Penitipan / Pet Hotel',
-            brands: ['Kandang Standar', 'VIP Room'],
+            brands: ['Kandang Standar', 'VIP AC Room'],
             sizes: ['Per Malam'],
             units: ['malam', 'paket'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Aksesoris & Kandang',
+        aliases: ['kandang & aksesoris', 'mainan hewan'],
+        types: [
+          {
+            name: 'Kandang, Pet Cargo & Litter Box',
+            brands: ['Sweet', 'Octagon', 'Lucky Pet', 'Dayang'],
+            sizes: ['Size S', 'Size M', 'Size L', 'Lipat 60 cm'],
+            units: ['unit', 'pcs', 'set'],
+            allowedMeasurementUnits: ['cm', 'pcs'],
+          },
+          {
+            name: 'Kalung, Harness & Mangkuk Makan',
+            brands: ['PetMate', 'Pawise', 'Lokal Pet'],
+            sizes: ['Size S', 'Size M', 'Size L', 'All Size'],
+            units: ['pcs', 'set'],
             allowedMeasurementUnits: ['pcs'],
           },
         ],
@@ -1477,14 +1697,16 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
       presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
       productTypes: [
         'Dry Food Kucing',
-        'Wet Food / Kaleng & Pouch',
+        'Wet Food / Kaleng & Snack Kucing',
         'Dry Food Anjing',
         'Pasir Kucing (Bentonite / Tofu)',
         'Shampo, Obat & Vitamin Hewan',
+        'Grooming Sehat / Kutu / Jamur',
+        'Kandang, Pet Cargo & Litter Box',
       ],
-      brands: ['Royal Canin', 'Whiskas', 'Bolt', 'Me-O', 'Pro Plan', 'Markotop'],
-      sizes: ['85 gram (Pouch)', '500 gram', '1.2 kg', '7 kg', '10 Liter'],
-      units: ['pack', 'pouch', 'kaleng', 'sak', 'botol', 'sesi', 'malam', 'pcs'],
+      brands: ['Royal Canin', 'Whiskas', 'Bolt', 'Me-O', 'Pro Plan', 'Markotop', 'Soya Tofu'],
+      sizes: ['85 gram (Pouch)', '500 gram', '1.2 kg', '2 kg', '7 Liter', '10 Liter'],
+      units: ['pack', 'pouch', 'kaleng', 'sak', 'botol', 'ekor', 'sesi', 'malam', 'pcs'],
     },
   },
   KEDAI_MAKAN: {
@@ -1508,17 +1730,18 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
     hierarchicalPresets: [
       {
         categoryName: 'Kopi & Espresso',
+        aliases: ['kopi', 'coffee & espresso'],
         types: [
           {
             name: 'Kopi Susu',
-            brands: ['House Blend', 'Arabika Gayo', 'Arabika Flores'],
+            brands: ['House Blend', 'Arabika Gayo', 'Arabika Flores', 'Oat Milk Series'],
             sizes: ['Regular (250 ml)', 'Large (350 ml)', '1 liter'],
             units: ['gelas', 'cup', 'botol'],
             allowedMeasurementUnits: ['ml', 'liter'],
           },
           {
             name: 'Kopi Hitam / Manual Brew',
-            brands: ['Arabika Gayo', 'Arabika Toraja', 'House Blend'],
+            brands: ['Arabika Gayo', 'Arabika Toraja', 'Arabika Kintamani', 'House Blend'],
             sizes: ['Regular (250 ml)', 'Large (350 ml)'],
             units: ['gelas', 'cup'],
             allowedMeasurementUnits: ['ml'],
@@ -1527,18 +1750,27 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
       },
       {
         categoryName: 'Non-Kopi & Teh',
+        aliases: ['minuman non kopi', 'teh & cokelat'],
         types: [
           {
             name: 'Matcha, Cokelat & Thai Tea',
-            brands: ['Uji Matcha', 'Belgian Choco', 'Thai Tea'],
+            brands: ['Uji Matcha', 'Belgian Choco', 'Thai Tea', 'Red Velvet'],
             sizes: ['Regular (250 ml)', 'Large (350 ml)', '1 liter'],
             units: ['gelas', 'cup', 'botol'],
             allowedMeasurementUnits: ['ml', 'liter'],
+          },
+          {
+            name: 'Teh & Mocktail Segar',
+            brands: ['Lychee Tea', 'Lemon Tea', 'Mojito Mocktail'],
+            sizes: ['Regular (250 ml)', 'Large (350 ml)'],
+            units: ['gelas', 'cup'],
+            allowedMeasurementUnits: ['ml'],
           },
         ],
       },
       {
         categoryName: 'Makanan Kedai',
+        aliases: ['makanan berat', 'nasi & mie'],
         types: [
           {
             name: 'Nasi & Mie Spesial',
@@ -1547,30 +1779,38 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
             units: ['porsi', 'piring', 'box'],
             allowedMeasurementUnits: ['pcs'],
           },
+          {
+            name: 'Rice Bowl & Ayam Geprek',
+            brands: ['Homemade', 'Signature Kedai'],
+            sizes: ['Reguler', 'Large'],
+            units: ['porsi', 'bowl', 'box'],
+            allowedMeasurementUnits: ['pcs'],
+          },
         ],
       },
       {
         categoryName: 'Camilan & Pastry',
-        aliases: ['jajan & keripik umkm', 'pastry & snack'],
+        aliases: ['jajan & keripik umkm', 'pastry & snack', 'snack'],
         types: [
           {
             name: 'Donat, Croissant & Kue Titipan',
             brands: ['Tanpa Merek (Titipan UMKM)', 'Homemade', 'Produksi Rumahan'],
-            sizes: ['Satuan (1 pcs)', 'Rp2.000-an', 'Isi 6 pcs'],
+            sizes: ['Satuan (1 pcs)', 'Isi 3 pcs', 'Isi 6 pcs'],
             units: ['pcs', 'box', 'mika', 'pack'],
             allowedMeasurementUnits: ['pcs', 'gram'],
           },
           {
-            name: 'Keripik & Snack Kedai',
-            brands: ['Tanpa Merek (Titipan UMKM)', 'Homemade'],
-            sizes: ['1 Porsi', '100 gram', '200 gram'],
-            units: ['porsi', 'bungkus', 'pack', 'toples'],
-            allowedMeasurementUnits: ['gram', 'pcs'],
+            name: 'Kentang Goreng, Pisang & Toast',
+            brands: ['Homemade', 'Signature Kedai'],
+            sizes: ['1 Porsi', 'Sharing Platter'],
+            units: ['porsi', 'box', 'pack'],
+            allowedMeasurementUnits: ['pcs', 'gram'],
           },
         ],
       },
       {
         categoryName: 'Bahan Baku',
+        aliases: ['bahan baku kedai', 'raw material'],
         types: [
           {
             name: 'Biji Kopi',
@@ -1581,17 +1821,38 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
           },
           {
             name: 'Susu & Sirup',
-            brands: ['Greenfields', 'Diamond', 'Oatside', 'Monin', 'Denali'],
+            brands: ['Greenfields', 'Diamond', 'Oatside', 'Monin', 'Denali', 'DRiPP'],
             sizes: ['750 ml', '1 liter'],
             units: ['liter', 'botol', 'pack'],
             allowedMeasurementUnits: ['ml', 'liter'],
           },
         ],
       },
+      {
+        categoryName: 'Kemasan & Cup',
+        aliases: ['kemasan', 'packaging'],
+        types: [
+          {
+            name: 'Cup Gelas, Tutup & Sedotan',
+            brands: ['Starindo', 'Hok', 'Polos Custom'],
+            sizes: ['12 oz (Isi 50)', '14 oz (Isi 50)', '16 oz (Isi 50)'],
+            units: ['pack', 'slop', 'dus'],
+            allowedMeasurementUnits: ['oz', 'pcs'],
+          },
+        ],
+      },
     ],
     defaultTaxonomy: {
       presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
-      productTypes: ['Kopi Susu', 'Kopi Hitam / Manual Brew', 'Matcha, Cokelat & Thai Tea', 'Nasi & Mie Spesial', 'Biji Kopi', 'Susu & Sirup'],
+      productTypes: [
+        'Kopi Susu',
+        'Kopi Hitam / Manual Brew',
+        'Matcha, Cokelat & Thai Tea',
+        'Nasi & Mie Spesial',
+        'Donat, Croissant & Kue Titipan',
+        'Biji Kopi',
+        'Susu & Sirup',
+      ],
       brands: ['House Blend', 'Arabika Gayo', 'Greenfields', 'Diamond', 'Oatside', 'Monin', 'Homemade'],
       sizes: ['Regular (250 ml)', 'Large (350 ml)', '1 liter', '500 gram', '1 kg', '1 Porsi'],
       units: ['gelas', 'cup', 'porsi', 'botol', 'pcs', 'kg', 'liter', 'gram', 'pack'],
@@ -1617,37 +1878,86 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
     hierarchicalPresets: [
       {
         categoryName: 'Hidangan Utama',
+        aliases: ['menu utama', 'main course'],
         types: [
           {
-            name: 'Ayam / Bebek',
+            name: 'Ayam / Bebek / Sate',
             brands: ['Signature Chef', 'Lokal Segar'],
             sizes: ['Reguler', 'Jumbo'],
             units: ['porsi', 'piring', 'paket'],
             allowedMeasurementUnits: ['pcs'],
           },
           {
-            name: 'Daging Sapi',
+            name: 'Daging Sapi / Soto / Rawon',
             brands: ['Signature Chef', 'Impor Premium'],
             sizes: ['Reguler', 'Jumbo'],
             units: ['porsi', 'mangkok', 'paket'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+          {
+            name: 'Nasi Goreng, Mie & Seafood',
+            brands: ['Signature Chef', 'Fresh Seafood'],
+            sizes: ['Reguler', 'Jumbo'],
+            units: ['porsi', 'piring'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Menu Pembuka',
+        aliases: ['appetizer', 'lauk tambahan'],
+        types: [
+          {
+            name: 'Gorengan, Lumpia & Salad',
+            brands: ['Homemade Kitchen', 'Signature Chef'],
+            sizes: ['Isi 4 pcs', '1 Porsi'],
+            units: ['porsi', 'piring'],
             allowedMeasurementUnits: ['pcs'],
           },
         ],
       },
       {
         categoryName: 'Minuman & Jus',
+        aliases: ['minuman', 'beverage'],
         types: [
           {
-            name: 'Jus Segar & Es Teh',
-            brands: ['Fresh Made', 'Homemade'],
-            sizes: ['300 ml (Gelas)', '1 Liter (Pitcher)'],
+            name: 'Jus Segar, Es Teh & Kopi',
+            brands: ['Fresh Made', 'Homemade', 'Arabika Gayo'],
+            sizes: ['300 ml (Gelas)', '450 ml (Large)', '1 Liter (Pitcher)'],
             units: ['gelas', 'teko', 'botol'],
             allowedMeasurementUnits: ['ml', 'liter'],
           },
         ],
       },
       {
+        categoryName: 'Dessert',
+        aliases: ['penutup', 'es campur & puding'],
+        types: [
+          {
+            name: 'Es Campur, Puding & Kue',
+            brands: ['Homemade Kitchen', 'Signature Chef'],
+            sizes: ['1 Mangkok', '1 Porsi'],
+            units: ['mangkok', 'porsi', 'pcs'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Paket Keluarga',
+        aliases: ['paket hemat', 'paket katering'],
+        types: [
+          {
+            name: 'Paket Bancakan / Keluarga',
+            brands: ['Untuk 4 Orang', 'Untuk 6 Orang', 'Untuk 10 Orang'],
+            sizes: ['Paket 4 Pax', 'Paket 6 Pax', 'Paket 10 Pax'],
+            units: ['paket', 'set'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
         categoryName: 'Bahan Baku Dapur',
+        aliases: ['bahan baku', 'bahan dapur'],
         types: [
           {
             name: 'Daging & Unggas',
@@ -1656,14 +1966,28 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
             units: ['kg', 'pack'],
             allowedMeasurementUnits: ['gram', 'kg'],
           },
+          {
+            name: 'Bumbu, Sayur & Sembako Dapur',
+            brands: ['Pasar Induk Segar', 'Racikan Dapur', 'Bango', 'Sania'],
+            sizes: ['250 gram', '500 gram', '1 kg', '2 liter'],
+            units: ['kg', 'liter', 'pack', 'ikat'],
+            allowedMeasurementUnits: ['gram', 'kg', 'liter'],
+          },
         ],
       },
     ],
     defaultTaxonomy: {
       presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
-      productTypes: ['Ayam / Bebek', 'Daging Sapi', 'Jus Segar & Es Teh', 'Daging & Unggas'],
-      brands: ['Signature Chef', 'Lokal Segar', 'Impor Premium', 'Homemade'],
-      sizes: ['Reguler', 'Jumbo', '500 gram', '1 kg'],
+      productTypes: [
+        'Ayam / Bebek / Sate',
+        'Daging Sapi / Soto / Rawon',
+        'Nasi Goreng, Mie & Seafood',
+        'Jus Segar, Es Teh & Kopi',
+        'Daging & Unggas',
+        'Bumbu, Sayur & Sembako Dapur',
+      ],
+      brands: ['Signature Chef', 'Lokal Segar', 'Impor Premium', 'Homemade', 'PT Unggas Jaya'],
+      sizes: ['Reguler', 'Jumbo', '300 ml (Gelas)', '500 gram', '1 kg'],
       units: ['porsi', 'piring', 'mangkok', 'gelas', 'teko', 'paket', 'kg', 'liter', 'pcs'],
     },
   },
@@ -1685,6 +2009,7 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
     hierarchicalPresets: [
       {
         categoryName: 'Layanan Desain & Konsultasi',
+        aliases: ['desain & konsultasi', 'jasa konsultasi'],
         types: [
           {
             name: 'Brand Identity & Logo',
@@ -1702,10 +2027,65 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
           },
         ],
       },
+      {
+        categoryName: 'Desain & Branding',
+        types: [
+          {
+            name: 'Desain Kemasan & Media Sosial',
+            brands: ['Paket UMKM', 'Paket Brand', 'Revisi Fleksibel'],
+            sizes: ['1-3 Hari Kerja', '1 Minggu'],
+            units: ['paket', 'pcs', 'proyek'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Pengembangan Web & App',
+        types: [
+          {
+            name: 'Landing Page & Company Profile',
+            brands: ['Paket Starter', 'Paket Bisnis', 'Custom Fullstack'],
+            sizes: ['1 Minggu', '2 Minggu', '1 Bulan'],
+            units: ['proyek', 'halaman', 'paket'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Konten & Pemasaran Digital',
+        types: [
+          {
+            name: 'Foto Produk, Video Reels & Iklan',
+            brands: ['Paket 10 Konten', 'Paket 20 Konten', 'Per Campaign'],
+            sizes: ['1 Minggu', '1 Bulan'],
+            units: ['paket', 'sesi', 'bulan'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Maintenance Bulanan',
+        types: [
+          {
+            name: 'Retainer Support & Update',
+            brands: ['Retainer Silver', 'Retainer Gold'],
+            sizes: ['1 Bulan', 'Per Jam'],
+            units: ['bulan', 'jam', 'paket'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
     ],
     defaultTaxonomy: {
       presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
-      productTypes: ['Brand Identity & Logo', 'UI/UX & Website', 'Audit & Konsultasi', 'Maintenance Bulanan'],
+      productTypes: [
+        'Brand Identity & Logo',
+        'UI/UX & Website',
+        'Desain Kemasan & Media Sosial',
+        'Landing Page & Company Profile',
+        'Foto Produk, Video Reels & Iklan',
+        'Retainer Support & Update',
+      ],
       brands: ['Paket Basic', 'Paket Professional', 'Paket Enterprise', 'Custom'],
       sizes: ['1-3 Hari Kerja', '1 Minggu', '2 Minggu', '1 Bulan'],
       units: ['proyek', 'jam', 'paket', 'bulan', 'halaman', 'sesi'],
@@ -1720,7 +2100,7 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
       { label: '1 Bulan', measurementUnit: 'pcs' },
       { label: '1 Tahun', measurementUnit: 'pcs' },
     ],
-    globalUnits: ['bulan', 'tahun', 'kamar', 'kwh', 'm3', 'paket'],
+    globalUnits: ['bulan', 'tahun', 'kamar', 'kwh', 'm3', 'paket', 'pcs'],
     hierarchicalPresets: [
       {
         categoryName: 'Sewa Kamar',
@@ -1729,23 +2109,59 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
             name: 'Kamar Standar',
             brands: ['AC + KM Dalam', 'Non-AC + KM Luar'],
             sizes: ['3x3 m', '3x4 m'],
-            units: ['bulan', 'tahun'],
+            units: ['bulan', 'tahun', 'kamar'],
             allowedMeasurementUnits: ['cm', 'pcs'],
           },
           {
             name: 'Kamar VIP / Studio',
             brands: ['Full Furnished', 'Semi Furnished'],
             sizes: ['4x5 m'],
-            units: ['bulan', 'tahun'],
+            units: ['bulan', 'tahun', 'kamar'],
             allowedMeasurementUnits: ['cm', 'pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Utilitas & Listrik',
+        types: [
+          {
+            name: 'Token Listrik, Air & WiFi',
+            brands: ['PLN Prabayar', 'PDAM', 'WiFi Fiber'],
+            sizes: ['1 Bulan', 'Per kWh'],
+            units: ['bulan', 'kwh', 'm3', 'paket'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Layanan Tambahan',
+        types: [
+          {
+            name: 'Laundry, Parkir & Bersih Kamar',
+            brands: ['Bulanan', 'Per Permintaan'],
+            sizes: ['1 Bulan', '1 Sesi'],
+            units: ['bulan', 'paket', 'sesi'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Perlengkapan Kamar',
+        types: [
+          {
+            name: 'Sprei, Kunci & Akses Kartu',
+            brands: ['Inventaris Kost'],
+            sizes: ['Single', 'Queen', 'Standar'],
+            units: ['pcs', 'set'],
+            allowedMeasurementUnits: ['pcs'],
           },
         ],
       },
     ],
     defaultTaxonomy: {
       presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
-      productTypes: ['Kamar Standar', 'Kamar VIP / Studio', 'Token Listrik', 'Air & WiFi', 'Laundry'],
-      brands: ['AC + KM Dalam', 'Full Furnished', 'PLN', 'PDAM'],
+      productTypes: ['Kamar Standar', 'Kamar VIP / Studio', 'Token Listrik, Air & WiFi', 'Laundry, Parkir & Bersih Kamar'],
+      brands: ['AC + KM Dalam', 'Full Furnished', 'PLN Prabayar', 'PDAM'],
       sizes: ['3x3 m', '3x4 m', '4x5 m', '1 Bulan', '1 Tahun'],
       units: ['bulan', 'tahun', 'kamar', 'kwh', 'm3', 'paket'],
     },
@@ -1764,41 +2180,91 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
     hierarchicalPresets: [
       {
         categoryName: 'Pakan Ternak',
+        aliases: ['pakan', 'pakan ayam & ikan'],
         types: [
           {
             name: 'Pakan Broiler Starter/Finisher',
-            brands: ['Pokphand (CP)', 'Japfa Comfeed', 'Malindo', 'New Hope'],
+            brands: ['Pokphand (CP)', 'Japfa Comfeed', 'Malindo', 'New Hope', 'Sierad'],
             sizes: ['25 kg', '50 kg'],
+            units: ['sak', 'karung', 'kg'],
+            allowedMeasurementUnits: ['kg'],
+          },
+          {
+            name: 'Pakan Ikan / Pelet & Konsentrat',
+            brands: ['Hi-Pro-Vite', 'Matahari Sakti', 'Comfeed', 'Cargo'],
+            sizes: ['10 kg', '30 kg', '50 kg'],
             units: ['sak', 'karung', 'kg'],
             allowedMeasurementUnits: ['kg'],
           },
         ],
       },
       {
-        categoryName: 'Pupuk & Nutrisi',
+        categoryName: 'Bibit & Benih',
+        aliases: ['bibit', 'benih tanaman'],
         types: [
           {
-            name: 'Pupuk Urea / NPK',
-            brands: ['Pupuk Indonesia', 'Phonska', 'Mutiara 16-16-16'],
+            name: 'Bibit DOC Ayam & Ikan',
+            brands: ['CP 707', 'MB 202 Platinum', 'Bibit Lele Sangkuriang', 'Nila Nirwana'],
+            sizes: ['Box 100 Ekor', 'Per 1.000 Ekor'],
+            units: ['box', 'ekor', 'paket'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+          {
+            name: 'Benih Padi, Jagung & Sayur',
+            brands: ['Inpari 32', 'Ciherang', 'Bisi-18', 'Cap Panah Merah'],
+            sizes: ['1 kg', '5 kg', '250 gram'],
+            units: ['pack', 'kg', 'sak'],
+            allowedMeasurementUnits: ['gram', 'kg'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Pupuk & Nutrisi',
+        aliases: ['pupuk', 'nutrisi tanaman'],
+        types: [
+          {
+            name: 'Pupuk Urea / NPK / Organik',
+            brands: ['Pupuk Indonesia', 'Phonska', 'Mutiara 16-16-16', 'Petroganik'],
             sizes: ['25 kg', '50 kg'],
-            units: ['karung', 'kg'],
+            units: ['karung', 'sak', 'kg'],
             allowedMeasurementUnits: ['kg'],
           },
         ],
       },
       {
+        categoryName: 'Obat & Vitamin',
+        aliases: ['obat ternak', 'vaksin & pestisida'],
+        types: [
+          {
+            name: 'Vitamin, Vaksin & Obat Hama',
+            brands: ['Medion', 'Vita Chicks', 'Sanbe', 'Syngenta', 'Bayer'],
+            sizes: ['100 ml', '250 ml', '500 ml', '1 liter', '250 gram'],
+            units: ['botol', 'pack', 'sachet', 'liter'],
+            allowedMeasurementUnits: ['ml', 'liter', 'gram'],
+          },
+        ],
+      },
+      {
         categoryName: 'Hasil Panen',
+        aliases: ['panen', 'produk panen'],
         types: [
           {
             name: 'Ayam Broiler Hidup / Karkas',
-            brands: ['Grade A', 'Grade B'],
+            brands: ['Grade A', 'Grade B', 'Panen Kandang'],
             sizes: ['1 kg', '1.8 kg', '2 kg'],
             units: ['kg', 'ekor'],
             allowedMeasurementUnits: ['kg'],
           },
           {
+            name: 'Telur Ayam & Hasil Kebun',
+            brands: ['Grade A', 'Organik Segar', 'Panen Pagi'],
+            sizes: ['1 kg', '1 Tray (30 Butir)', '15 kg (Peti)'],
+            units: ['kg', 'tray', 'peti'],
+            allowedMeasurementUnits: ['kg', 'pcs'],
+          },
+          {
             name: 'Gabah Kering Panen / Beras',
-            brands: ['IR64', 'Ciherang', 'Invari 32'],
+            brands: ['IR64', 'Ciherang', 'Inpari 32'],
             sizes: ['25 kg', '50 kg'],
             units: ['kg', 'karung', 'ton'],
             allowedMeasurementUnits: ['kg'],
@@ -1808,7 +2274,14 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
     ],
     defaultTaxonomy: {
       presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
-      productTypes: ['Ayam Broiler Hidup / Karkas', 'Gabah Kering Panen / Beras', 'Pakan Broiler Starter/Finisher', 'Bibit DOC', 'Pupuk Urea / NPK', 'Vitamin & Vaksin'],
+      productTypes: [
+        'Ayam Broiler Hidup / Karkas',
+        'Gabah Kering Panen / Beras',
+        'Pakan Broiler Starter/Finisher',
+        'Bibit DOC Ayam & Ikan',
+        'Pupuk Urea / NPK / Organik',
+        'Vitamin, Vaksin & Obat Hama',
+      ],
       brands: ['Pokphand (CP)', 'Japfa Comfeed', 'Pupuk Indonesia', 'Phonska', 'Medion', 'Grade A'],
       sizes: ['1 kg', '5 kg', '25 kg', '50 kg', '500 ml', '1 liter'],
       units: ['kg', 'ekor', 'ton', 'karung', 'sak', 'liter', 'botol', 'box', 'tray'],
@@ -1846,6 +2319,30 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
         ],
       },
       {
+        categoryName: 'Perawatan Rambut & Creambath',
+        types: [
+          {
+            name: 'Creambath & Hair Spa',
+            brands: ['Makarizo', 'Loreal', 'Matrix'],
+            sizes: ['45 Menit', '60 Menit'],
+            units: ['sesi', 'paket'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Pewarnaan & Smoothing',
+        types: [
+          {
+            name: 'Hair Coloring & Smoothing',
+            brands: ['Loreal', 'Matrix', 'Makarizo'],
+            sizes: ['60 Menit', '120 Menit'],
+            units: ['sesi', 'paket'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
         categoryName: 'Produk Retail Haircare',
         types: [
           {
@@ -1858,7 +2355,7 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
           {
             name: 'Hair Tonic & Serum',
             brands: ['Makarizo', 'Loreal', 'Chief Barber'],
-            sizes: ['100 ml', '250 ml'],
+            sizes: ['100 ml', '150 ml', '250 ml'],
             units: ['botol', 'pcs'],
             allowedMeasurementUnits: ['ml'],
           },
@@ -1867,55 +2364,112 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
     ],
     defaultTaxonomy: {
       presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
-      productTypes: ['Gentleman Haircut', 'Shaving & Beard Trim', 'Creambath & Spa', 'Hair Coloring', 'Pomade & Clay', 'Hair Tonic & Serum'],
+      productTypes: ['Gentleman Haircut', 'Shaving & Beard Trim', 'Creambath & Hair Spa', 'Hair Coloring & Smoothing', 'Pomade & Clay', 'Hair Tonic & Serum'],
       brands: ['Senior Barber', 'VIP Stylist', 'Suavecito', 'Chief Barber', 'Makarizo', 'Loreal'],
       sizes: ['30 Menit', '45 Menit', '60 Menit', '100 gram', '100 ml', '250 ml'],
       units: ['sesi', 'paket', 'jar', 'botol', 'tube', 'pcs'],
     },
   },
   MANUFAKTUR_KECIL: {
-    commonCategories: ['Produk Jadi Konveksi / Mebel', 'Bahan Baku Kain & Kayu', 'Aksesoris & Finishing'],
+    commonCategories: ['Produk Jadi Konveksi / Mebel', 'Bahan Baku Kain & Kayu', 'Aksesoris & Finishing', 'Pesanan Custom'],
     globalSizes: [
       { label: 'S', measurementUnit: 'pcs' },
       { label: 'M', measurementUnit: 'pcs' },
       { label: 'L', measurementUnit: 'pcs' },
       { label: 'XL', measurementUnit: 'pcs' },
+      { label: '120 x 60 cm', measurementUnit: 'cm' },
       { label: '1 Meter', measurementUnit: 'cm' },
       { label: '1 Lembar', measurementUnit: 'lembar' },
     ],
-    globalUnits: ['pcs', 'meter', 'yard', 'lembar', 'batang', 'set', 'lusin', 'kodi'],
+    globalUnits: ['pcs', 'unit', 'meter', 'yard', 'lembar', 'batang', 'set', 'lusin', 'kodi', 'roll'],
     hierarchicalPresets: [
       {
         categoryName: 'Produk Jadi Konveksi / Mebel',
+        aliases: ['produk jadi jahit', 'produk jadi', 'hasil produksi'],
         types: [
           {
-            name: 'Baju Jahit / Seragam Custom',
-            brands: ['Produksi Sendiri', 'Custom Order'],
-            sizes: ['S', 'M', 'L', 'XL'],
+            name: 'Baju Jahit / Kemeja / Seragam',
+            brands: ['Produksi Sendiri', 'Custom Order', 'Makloon'],
+            sizes: ['S', 'M', 'L', 'XL', 'XXL'],
             units: ['pcs', 'lusin', 'kodi'],
             allowedMeasurementUnits: ['pcs'],
+          },
+          {
+            name: 'Meja, Kursi & Furniture Kayu',
+            brands: ['Jati Grade A', 'Mahoni Oven', 'Produksi Sendiri'],
+            sizes: ['100 x 60 cm', '120 x 60 cm', '150 x 80 cm', 'Custom'],
+            units: ['unit', 'set', 'pcs'],
+            allowedMeasurementUnits: ['cm', 'pcs'],
           },
         ],
       },
       {
         categoryName: 'Bahan Baku Kain & Kayu',
+        aliases: ['bahan baku', 'kain & kayu'],
         types: [
           {
-            name: 'Kain Katun & Bahan Baku',
-            brands: ['Toyobo', 'Cotton Combed 24s', 'Nagata Drill'],
-            sizes: ['1 Meter', '1 Roll (50 Yard)'],
+            name: 'Kain Katun, Linen & Drill',
+            brands: ['Toyobo', 'Linen Premium', 'Cotton Combed 24s', 'Nagata Drill'],
+            sizes: ['1 Meter', '1 Yard', '1 Roll (50 Yard)'],
             units: ['meter', 'yard', 'roll'],
             allowedMeasurementUnits: ['cm', 'pcs'],
+          },
+          {
+            name: 'Papan Kayu & Multipleks',
+            brands: ['Perhutani Jati', 'Mahoni', 'Meranti', 'Multipleks 18mm'],
+            sizes: ['1 Lembar (122x244 cm)', '200 x 20 cm', '1 Batang'],
+            units: ['lembar', 'batang', 'kubik'],
+            allowedMeasurementUnits: ['cm', 'lembar'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Aksesoris & Finishing',
+        aliases: ['aksesoris jahit', 'finishing'],
+        types: [
+          {
+            name: 'Benang, Kancing & Resleting',
+            brands: ['YKK', 'Extra', 'Yamalon', 'Batok Kelapa'],
+            sizes: ['1 Lusin', '1 Gross', '1 Cone'],
+            units: ['set', 'lusin', 'pcs', 'roll'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+          {
+            name: 'Pelitur, Vernis & Lem Kayu',
+            brands: ['Propan Impra', 'Boyo', 'Fox Kuning', 'Presto'],
+            sizes: ['1 Liter', '5 Liter', '600 gram'],
+            units: ['kaleng', 'liter', 'pack'],
+            allowedMeasurementUnits: ['liter', 'gram'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Pesanan Custom',
+        aliases: ['makloon', 'pre-order custom'],
+        types: [
+          {
+            name: 'Jasa Jahit / Produksi Custom (PO)',
+            brands: ['Custom Order', 'Makloon Pabrik'],
+            sizes: ['Min 12 pcs', 'Min 50 pcs', 'Per Unit'],
+            units: ['pcs', 'lusin', 'unit', 'paket'],
+            allowedMeasurementUnits: ['pcs'],
           },
         ],
       },
     ],
     defaultTaxonomy: {
       presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
-      productTypes: ['Baju Jahit / Seragam Custom', 'Furniture Kayu', 'Kain Katun & Bahan Baku', 'Benang & Aksesoris'],
-      brands: ['Produksi Sendiri', 'Custom Order', 'Toyobo', 'Cotton Combed 24s'],
-      sizes: ['S', 'M', 'L', 'XL', '1 Meter', '1 Lembar'],
-      units: ['pcs', 'meter', 'yard', 'lembar', 'batang', 'set', 'lusin', 'kodi'],
+      productTypes: [
+        'Baju Jahit / Kemeja / Seragam',
+        'Meja, Kursi & Furniture Kayu',
+        'Kain Katun, Linen & Drill',
+        'Papan Kayu & Multipleks',
+        'Benang, Kancing & Resleting',
+        'Pelitur, Vernis & Lem Kayu',
+      ],
+      brands: ['Produksi Sendiri', 'Custom Order', 'Toyobo', 'Linen Premium', 'Perhutani Jati', 'YKK'],
+      sizes: ['S', 'M', 'L', 'XL', '120 x 60 cm', '1 Meter', '1 Lembar'],
+      units: ['pcs', 'unit', 'meter', 'yard', 'lembar', 'batang', 'set', 'lusin', 'kodi'],
     },
   },
   LAUNDRY: {
@@ -1924,45 +2478,165 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
       { label: 'Reguler 2 Hari', measurementUnit: 'pcs' },
       { label: 'Express 6 Jam', measurementUnit: 'pcs' },
       { label: '1 Kg', measurementUnit: 'kg' },
+      { label: '5 Liter', measurementUnit: 'liter' },
     ],
-    globalUnits: ['kg', 'pcs', 'pasang', 'paket', 'set'],
+    globalUnits: ['kg', 'pcs', 'pasang', 'paket', 'set', 'jerigen', 'liter'],
     hierarchicalPresets: [
       {
         categoryName: 'Cuci Kiloan',
+        aliases: ['laundry kiloan'],
         types: [
           {
             name: 'Cuci Komplit Lipat / Setrika',
-            brands: ['Reguler', 'Express'],
+            brands: ['Reguler 2 Hari', 'One Day Service', 'Express 6 Jam'],
             sizes: ['1 Kg', '3 Kg', '5 Kg'],
             units: ['kg', 'paket'],
             allowedMeasurementUnits: ['kg'],
+          },
+          {
+            name: 'Setrika Saja / Cuci Lipat',
+            brands: ['Reguler 2 Hari', 'Express'],
+            sizes: ['1 Kg', '3 Kg'],
+            units: ['kg'],
+            allowedMeasurementUnits: ['kg'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Cuci Satuan & Dry Clean',
+        aliases: ['laundry satuan', 'dry clean'],
+        types: [
+          {
+            name: 'Bedcover, Selimut & Sprei',
+            brands: ['Single', 'Queen', 'King Size'],
+            sizes: ['Single', 'Queen / King'],
+            units: ['pcs', 'set'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+          {
+            name: 'Jas, Kebaya, Sepatu & Karpet',
+            brands: ['Dry Clean Premium', 'Deep Clean'],
+            sizes: ['Standar', 'Besar'],
+            units: ['pcs', 'pasang', 'm2'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Express & Kilat',
+        aliases: ['layanan kilat', 'express'],
+        types: [
+          {
+            name: 'Cuci Kilat 3 Jam / 6 Jam',
+            brands: ['Express 6 Jam', 'Super Kilat 3 Jam'],
+            sizes: ['1 Kg', 'Min 3 Kg'],
+            units: ['kg', 'paket'],
+            allowedMeasurementUnits: ['kg'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Parfum & Deterjen',
+        aliases: ['perlengkapan deterjen', 'bahan laundry'],
+        types: [
+          {
+            name: 'Deterjen Cair, Softener & Parfum',
+            brands: ['Sakura Fresh', 'Snappy', 'Ocean Mist', 'Downy', 'Rinso Matic'],
+            sizes: ['1 Liter', '5 Liter'],
+            units: ['jerigen', 'liter', 'botol'],
+            allowedMeasurementUnits: ['liter'],
           },
         ],
       },
     ],
     defaultTaxonomy: {
       presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
-      productTypes: ['Cuci Komplit Lipat / Setrika', 'Setrika Saja', 'Bedcover & Selimut', 'Cuci Sepatu / Tas'],
-      brands: ['Reguler', 'Express', 'VIP'],
-      sizes: ['Reguler 2 Hari', 'Express 6 Jam', '1 Kg'],
-      units: ['kg', 'pcs', 'pasang', 'paket', 'set'],
+      productTypes: [
+        'Cuci Komplit Lipat / Setrika',
+        'Setrika Saja / Cuci Lipat',
+        'Bedcover, Selimut & Sprei',
+        'Jas, Kebaya, Sepatu & Karpet',
+        'Cuci Kilat 3 Jam / 6 Jam',
+        'Deterjen Cair, Softener & Parfum',
+      ],
+      brands: ['Reguler 2 Hari', 'Express 6 Jam', 'Dry Clean Premium', 'Sakura Fresh', 'Ocean Mist'],
+      sizes: ['Reguler 2 Hari', 'Express 6 Jam', '1 Kg', '5 Liter'],
+      units: ['kg', 'pcs', 'pasang', 'paket', 'set', 'jerigen'],
     },
   },
   CUCI_KENDARAAN: {
     commonCategories: ['Cuci Motor', 'Cuci Mobil', 'Detailing & Salon Mobil', 'Aksesoris & Parfum'],
     globalSizes: [
       { label: 'Motor Bebek/Matic', measurementUnit: 'pcs' },
-      { label: 'Motor Besar', measurementUnit: 'pcs' },
-      { label: 'Mobil Kecil/City Car', measurementUnit: 'pcs' },
-      { label: 'Mobil SUV/MPV', measurementUnit: 'pcs' },
+      { label: 'Motor Besar (Moge)', measurementUnit: 'pcs' },
+      { label: 'Mobil Kecil / City Car', measurementUnit: 'pcs' },
+      { label: 'Mobil SUV / MPV', measurementUnit: 'pcs' },
     ],
     globalUnits: ['unit', 'sesi', 'paket', 'botol', 'pcs'],
-    hierarchicalPresets: [],
+    hierarchicalPresets: [
+      {
+        categoryName: 'Cuci Motor',
+        aliases: ['steam motor'],
+        types: [
+          {
+            name: 'Cuci Steam / Salju Motor',
+            brands: ['Standar', 'Plus Semir Ban & Wax'],
+            sizes: ['Motor Bebek/Matic', 'Motor Sport 150-250cc', 'Motor Besar (Moge)'],
+            units: ['unit', 'sesi'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Cuci Mobil',
+        aliases: ['cuci mobil & wax', 'steam mobil'],
+        types: [
+          {
+            name: 'Cuci Hidrolik & Vakum Interior',
+            brands: ['Reguler Snow Wash', 'Premium + Wax'],
+            sizes: ['Mobil Kecil / City Car', 'Mobil SUV / MPV', 'Minibus / Pick Up'],
+            units: ['unit', 'sesi', 'paket'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Detailing & Salon Mobil',
+        aliases: ['poles & detailing', 'salon mobil'],
+        types: [
+          {
+            name: 'Poles Body, Jamur Kaca & Fogging',
+            brands: ['Meguiars', '3M', 'Turtle Wax', 'Nano Ceramic'],
+            sizes: ['Mobil Kecil / City Car', 'Mobil SUV / MPV'],
+            units: ['paket', 'unit'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Aksesoris & Parfum',
+        aliases: ['kantin & parfum', 'parfum mobil'],
+        types: [
+          {
+            name: 'Parfum Mobil, Lap Microfiber & Minuman',
+            brands: ['Kopi Bali', 'Stella', 'Glade', 'Little Trees', 'Teh Pucuk'],
+            sizes: ['Standar', '350 ml', '500 ml'],
+            units: ['pcs', 'botol', 'pack'],
+            allowedMeasurementUnits: ['pcs', 'ml'],
+          },
+        ],
+      },
+    ],
     defaultTaxonomy: {
       presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
-      productTypes: ['Cuci Salju Motor', 'Cuci Hidrolik Mobil', 'Vacuum Interior', 'Wax & Poles Body'],
-      brands: ['Standar', 'Premium Wax', 'Nano Ceramic'],
-      sizes: ['Motor Bebek/Matic', 'Motor Besar', 'Mobil Kecil/City Car', 'Mobil SUV/MPV'],
+      productTypes: [
+        'Cuci Steam / Salju Motor',
+        'Cuci Hidrolik & Vakum Interior',
+        'Poles Body, Jamur Kaca & Fogging',
+        'Parfum Mobil, Lap Microfiber & Minuman',
+      ],
+      brands: ['Standar', 'Premium + Wax', 'Meguiars', '3M', 'Kopi Bali'],
+      sizes: ['Motor Bebek/Matic', 'Motor Besar (Moge)', 'Mobil Kecil / City Car', 'Mobil SUV / MPV'],
       units: ['unit', 'sesi', 'paket', 'botol', 'pcs'],
     },
   },
@@ -1972,31 +2646,178 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
       { label: '30 Menit', measurementUnit: 'pcs' },
       { label: '45 Menit', measurementUnit: 'pcs' },
       { label: '100 gram', measurementUnit: 'gram' },
+      { label: '150 ml', measurementUnit: 'ml' },
     ],
     globalUnits: ['sesi', 'paket', 'jar', 'botol', 'pcs'],
-    hierarchicalPresets: [],
+    hierarchicalPresets: [
+      {
+        categoryName: 'Potong Rambut Pria',
+        aliases: ['haircut pria', 'potong rambut'],
+        types: [
+          {
+            name: 'Gentleman Haircut & Fade',
+            brands: ['Senior Kapster', 'Master Barber', 'Kids Cut'],
+            sizes: ['30 Menit', '45 Menit'],
+            units: ['sesi', 'paket'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+          {
+            name: 'Hair Coloring & Perm Pria',
+            brands: ['Loreal', 'Makarizo', 'Natural Black'],
+            sizes: ['60 Menit', '90 Menit'],
+            units: ['sesi', 'paket'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Shaving & Grooming',
+        aliases: ['perawatan jenggot & kepala', 'shaving'],
+        types: [
+          {
+            name: 'Hot Towel Shave & Beard Trim',
+            brands: ['Senior Kapster', 'Master Barber'],
+            sizes: ['20 Menit', '30 Menit'],
+            units: ['sesi'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+          {
+            name: 'Creambath, Hair Spa & Pijat Kepala',
+            brands: ['Ginseng', 'Mint Cool', 'Aloe Vera'],
+            sizes: ['30 Menit', '45 Menit'],
+            units: ['sesi', 'paket'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Produk Pomade & Haircare',
+        aliases: ['pomade & haircare', 'produk grooming'],
+        types: [
+          {
+            name: 'Pomade, Clay & Hair Powder',
+            brands: ['Chief Barber', 'Smith Men Supply', 'Suavecito', 'Gatsby', 'Tezzen'],
+            sizes: ['20 gram', '80 gram', '100 gram'],
+            units: ['jar', 'pcs', 'botol'],
+            allowedMeasurementUnits: ['gram'],
+          },
+          {
+            name: 'Hair Tonic, Shampo & Beard Oil',
+            brands: ['Chief Barber', 'Kahf', 'Makarizo', 'Wak Doyok'],
+            sizes: ['50 ml', '100 ml', '150 ml'],
+            units: ['botol', 'pcs'],
+            allowedMeasurementUnits: ['ml'],
+          },
+        ],
+      },
+    ],
     defaultTaxonomy: {
       presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
-      productTypes: ['Gentleman Haircut', 'Skin Fade', 'Beard Trim & Shave', 'Hot Towel Massage', 'Pomade & Clay'],
-      brands: ['Senior Kapster', 'Master Barber', 'Chief', 'Smith'],
-      sizes: ['30 Menit', '45 Menit', '100 gram'],
+      productTypes: [
+        'Gentleman Haircut & Fade',
+        'Hot Towel Shave & Beard Trim',
+        'Creambath, Hair Spa & Pijat Kepala',
+        'Pomade, Clay & Hair Powder',
+        'Hair Tonic, Shampo & Beard Oil',
+      ],
+      brands: ['Senior Kapster', 'Master Barber', 'Chief Barber', 'Smith Men Supply', 'Gatsby'],
+      sizes: ['30 Menit', '45 Menit', '100 gram', '150 ml'],
       units: ['sesi', 'paket', 'jar', 'botol', 'pcs'],
     },
   },
   SALON_KECANTIKAN: {
-    commonCategories: ['Potong & Blow Wanita', 'Smoothing & Rebonding', 'Nail Art & Mani-Pedi', 'Hair Coloring & Treatment'],
+    commonCategories: [
+      'Potong & Blow Wanita',
+      'Smoothing & Rebonding',
+      'Nail Art & Mani-Pedi',
+      'Hair Coloring & Treatment',
+      'Serum & Haircare',
+    ],
     globalSizes: [
       { label: 'Rambut Pendek', measurementUnit: 'pcs' },
       { label: 'Rambut Sedang', measurementUnit: 'pcs' },
       { label: 'Rambut Panjang', measurementUnit: 'pcs' },
+      { label: '60 ml', measurementUnit: 'ml' },
     ],
     globalUnits: ['sesi', 'paket', 'set', 'botol', 'pcs'],
-    hierarchicalPresets: [],
+    hierarchicalPresets: [
+      {
+        categoryName: 'Potong & Blow Wanita',
+        aliases: ['potong rambut wanita', 'styling'],
+        types: [
+          {
+            name: 'Ladies Haircut, Cuci & Blow',
+            brands: ['Stylist', 'Senior Stylist', 'Blow Variasi'],
+            sizes: ['Rambut Pendek', 'Rambut Sedang', 'Rambut Panjang'],
+            units: ['sesi', 'paket'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Smoothing & Rebonding',
+        aliases: ['hair treatment (rebounding/coloring)', 'smoothing'],
+        types: [
+          {
+            name: 'Smoothing Keratin & Rebonding',
+            brands: ['Makarizo', 'Loreal', 'Matrix', 'Kerastase'],
+            sizes: ['Rambut Pendek', 'Rambut Sedang', 'Rambut Panjang'],
+            units: ['paket', 'sesi'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Nail Art & Mani-Pedi',
+        aliases: ['nail art', 'manicure pedicure'],
+        types: [
+          {
+            name: 'Gel Polish, Nail Art & Extension',
+            brands: ['OPI Gel', 'Charzieg', 'AS Gel', 'Express Mani-Pedi'],
+            sizes: ['10 Jari Standar', 'Custom Nail Art', 'Full Set'],
+            units: ['paket', 'set', 'sesi'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Hair Coloring & Treatment',
+        aliases: ['coloring', 'creambath & hair spa'],
+        types: [
+          {
+            name: 'Hair Coloring, Balayage & Hair Spa',
+            brands: ['Loreal', 'Matrix', 'Makarizo', 'Shiseido'],
+            sizes: ['Rambut Pendek', 'Rambut Sedang', 'Rambut Panjang'],
+            units: ['paket', 'sesi'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Serum & Haircare',
+        aliases: ['produk kecantikan', 'haircare'],
+        types: [
+          {
+            name: 'Hair Vitamin, Serum & Hair Mask',
+            brands: ['Loreal Elseve', 'Ellips', 'Makarizo', 'Kerastase', 'Argan Oil'],
+            sizes: ['60 ml', '100 ml', '250 ml', '500 gram'],
+            units: ['botol', 'jar', 'pcs'],
+            allowedMeasurementUnits: ['ml', 'gram'],
+          },
+        ],
+      },
+    ],
     defaultTaxonomy: {
       presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
-      productTypes: ['Rebonding / Smoothing', 'Nail Art Gel', 'Manicure & Pedicure', 'Hair Coloring', 'Creambath & Hair Spa'],
-      brands: ['Loreal', 'Makarizo', 'Matrix', 'OPI Gel'],
-      sizes: ['Rambut Pendek', 'Rambut Sedang', 'Rambut Panjang'],
+      productTypes: [
+        'Ladies Haircut, Cuci & Blow',
+        'Smoothing Keratin & Rebonding',
+        'Gel Polish, Nail Art & Extension',
+        'Hair Coloring, Balayage & Hair Spa',
+        'Hair Vitamin, Serum & Hair Mask',
+      ],
+      brands: ['Loreal', 'Makarizo', 'Matrix', 'OPI Gel', 'Ellips'],
+      sizes: ['Rambut Pendek', 'Rambut Sedang', 'Rambut Panjang', '60 ml'],
       units: ['sesi', 'paket', 'set', 'botol', 'pcs'],
     },
   },
@@ -2006,58 +2827,179 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
       { label: '60 Menit', measurementUnit: 'pcs' },
       { label: '90 Menit', measurementUnit: 'pcs' },
       { label: '120 Menit', measurementUnit: 'pcs' },
+      { label: '30 ml', measurementUnit: 'ml' },
     ],
-    globalUnits: ['sesi', 'paket', 'botol', 'pcs'],
-    hierarchicalPresets: [],
-    defaultTaxonomy: {
-      presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
-      productTypes: ['Traditional Massage', 'Reflexology', 'Balinese Boreh / Lulur', 'Aromatherapy SPA', 'Sauna & Bath'],
-      brands: ['Terapis Senior', 'VIP Room', 'Bali Botanical'],
-      sizes: ['60 Menit', '90 Menit', '120 Menit'],
-      units: ['sesi', 'paket', 'botol', 'pcs'],
-    },
-  },
-  BAKERY_CATERING: {
-    commonCategories: ['Roti & Pastry Harian', 'Kue Ulang Tahun (Pre-Order)', 'Nasi Box & Catering', 'Hampers & Parcel'],
-    globalSizes: [
-      { label: 'Diameter 16 cm', measurementUnit: 'cm' },
-      { label: 'Diameter 20 cm', measurementUnit: 'cm' },
-      { label: 'Box Isi 6', measurementUnit: 'pcs' },
-      { label: 'Box Isi 12', measurementUnit: 'pcs' },
-    ],
-    globalUnits: ['pcs', 'box', 'loyang', 'paket', 'porsi', 'keranjang'],
+    globalUnits: ['sesi', 'paket', 'botol', 'jar', 'pcs'],
     hierarchicalPresets: [
       {
-        categoryName: 'Roti & Pastry Harian',
+        categoryName: 'Pijat & Refleksi',
+        aliases: ['refleksi & aromaterapi', 'body massage'],
         types: [
           {
-            name: 'Roti Manis & Croissant',
-            brands: ['Homemade Kitchen', 'Premium Butter'],
-            sizes: ['Satuan', 'Box Isi 6', 'Box Isi 12'],
-            units: ['pcs', 'box'],
+            name: 'Balinese / Javanese Traditional Massage',
+            brands: ['Terapis Senior', 'Aromatherapy Oil', 'Hot Stone'],
+            sizes: ['60 Menit', '90 Menit', '120 Menit'],
+            units: ['sesi', 'paket'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+          {
+            name: 'Foot Reflexology & Pijat Punggung',
+            brands: ['Terapis Senior', 'Herbal Jahe'],
+            sizes: ['60 Menit', '90 Menit'],
+            units: ['sesi'],
             allowedMeasurementUnits: ['pcs'],
           },
         ],
       },
       {
-        categoryName: 'Kue Ulang Tahun (Pre-Order)',
+        categoryName: 'Body Scrub & Lulur',
+        aliases: ['body massage & lulur', 'lulur'],
         types: [
           {
-            name: 'Birthday Cake Custom',
-            brands: ['Custom PO', 'Premium Butter'],
+            name: 'Lulur Tradisional, Boreh & Mandi Susu',
+            brands: ['Royal Javanese', 'Bali Boreh', 'Green Tea', 'Bengkoang'],
+            sizes: ['90 Menit', '120 Menit'],
+            units: ['paket', 'sesi'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Paket Couple & VIP SPA',
+        aliases: ['paket spa', 'vip spa'],
+        types: [
+          {
+            name: 'Romantic Couple / Full Day SPA',
+            brands: ['VIP Room', 'Jacuzzi Flower Bath'],
+            sizes: ['120 Menit', '150 Menit'],
+            units: ['paket', 'sesi'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Essential Oil & Herbal',
+        aliases: ['produk essential oil', 'aromaterapi'],
+        types: [
+          {
+            name: 'Essential Oil, Body Scrub & Wedang',
+            brands: ['Bali Botanical', 'Sensatia', 'Utama Spice', 'Herbal House'],
+            sizes: ['15 ml', '30 ml', '100 ml', '250 gram'],
+            units: ['botol', 'jar', 'pcs'],
+            allowedMeasurementUnits: ['ml', 'gram'],
+          },
+        ],
+      },
+    ],
+    defaultTaxonomy: {
+      presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
+      productTypes: [
+        'Balinese / Javanese Traditional Massage',
+        'Foot Reflexology & Pijat Punggung',
+        'Lulur Tradisional, Boreh & Mandi Susu',
+        'Romantic Couple / Full Day SPA',
+        'Essential Oil, Body Scrub & Wedang',
+      ],
+      brands: ['Terapis Senior', 'VIP Room', 'Bali Botanical', 'Sensatia'],
+      sizes: ['60 Menit', '90 Menit', '120 Menit', '30 ml'],
+      units: ['sesi', 'paket', 'botol', 'jar', 'pcs'],
+    },
+  },
+  BAKERY_CATERING: {
+    commonCategories: [
+      'Roti & Pastry Harian',
+      'Kue Ulang Tahun (Pre-Order)',
+      'Nasi Box & Catering',
+      'Hampers & Parcel',
+      'Bahan Baku Kue',
+    ],
+    globalSizes: [
+      { label: 'Diameter 16 cm', measurementUnit: 'cm' },
+      { label: 'Diameter 20 cm', measurementUnit: 'cm' },
+      { label: 'Box Isi 6', measurementUnit: 'pcs' },
+      { label: 'Box Isi 12', measurementUnit: 'pcs' },
+      { label: '1 Kg', measurementUnit: 'kg' },
+    ],
+    globalUnits: ['pcs', 'box', 'loyang', 'paket', 'porsi', 'kaleng', 'kg'],
+    hierarchicalPresets: [
+      {
+        categoryName: 'Roti & Pastry Harian',
+        aliases: ['roti & pastry', 'pastry'],
+        types: [
+          {
+            name: 'Roti Manis, Croissant & Brownies',
+            brands: ['Homemade Kitchen', 'Premium Butter'],
+            sizes: ['Satuan', 'Box Isi 6', 'Box Isi 12', 'Loyang 20x10 cm'],
+            units: ['pcs', 'box', 'loyang'],
+            allowedMeasurementUnits: ['pcs', 'cm'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Kue Ulang Tahun (Pre-Order)',
+        aliases: ['kue & cake custom', 'birthday cake'],
+        types: [
+          {
+            name: 'Birthday Cake & Tart Custom',
+            brands: ['Belgian Chocolate', 'Red Velvet', 'Cheese Cake', 'Custom PO'],
             sizes: ['Diameter 16 cm', 'Diameter 20 cm', 'Diameter 24 cm'],
             units: ['loyang', 'box', 'pcs'],
             allowedMeasurementUnits: ['cm'],
           },
         ],
       },
+      {
+        categoryName: 'Nasi Box & Catering',
+        aliases: ['catering nasi kotak', 'nasi kotak'],
+        types: [
+          {
+            name: 'Nasi Kotak, Tumpeng & Snack Box',
+            brands: ['Paket Ekonomis', 'Paket Komplit', 'Paket VIP'],
+            sizes: ['1 Box', 'Tumpeng 10 Pax', 'Tumpeng 20 Pax'],
+            units: ['box', 'paket', 'porsi'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Hampers & Parcel',
+        aliases: ['hampers musiman', 'kue kering'],
+        types: [
+          {
+            name: 'Kue Kering & Hampers Lebaran/Natal',
+            brands: ['Wijsman Premium', 'Homemade Kitchen'],
+            sizes: ['Toples 500 gram', 'Paket 2 Jar', 'Paket 3 Jar'],
+            units: ['paket', 'toples', 'box'],
+            allowedMeasurementUnits: ['gram', 'pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Bahan Baku Kue',
+        aliases: ['bahan kue', 'raw material'],
+        types: [
+          {
+            name: 'Mentega, Tepung, Cokelat & Kemasan',
+            brands: ['Wijsman', 'Anchor', 'Bogasari Segitiga Biru', 'Colatta', 'Tulip'],
+            sizes: ['500 gram', '1 kg', '2.27 kg (Kaleng)', 'Pack 50 pcs'],
+            units: ['kaleng', 'kg', 'pack', 'box'],
+            allowedMeasurementUnits: ['gram', 'kg', 'pcs'],
+          },
+        ],
+      },
     ],
     defaultTaxonomy: {
       presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
-      productTypes: ['Birthday Cake Custom', 'Nasi Box Catering', 'Hampers Lebaran/Natal', 'Roti Manis & Croissant', 'Kue Kering'],
-      brands: ['Homemade Kitchen', 'Premium Butter', 'Custom PO'],
-      sizes: ['Diameter 16 cm', 'Diameter 20 cm', 'Box Isi 6', 'Box Isi 12'],
-      units: ['pcs', 'box', 'loyang', 'paket', 'porsi', 'keranjang'],
+      productTypes: [
+        'Roti Manis, Croissant & Brownies',
+        'Birthday Cake & Tart Custom',
+        'Nasi Kotak, Tumpeng & Snack Box',
+        'Kue Kering & Hampers Lebaran/Natal',
+        'Mentega, Tepung, Cokelat & Kemasan',
+      ],
+      brands: ['Homemade Kitchen', 'Wijsman', 'Anchor', 'Belgian Chocolate', 'Custom PO'],
+      sizes: ['Diameter 16 cm', 'Diameter 20 cm', 'Box Isi 6', 'Box Isi 12', '1 Kg'],
+      units: ['pcs', 'box', 'loyang', 'paket', 'porsi', 'kaleng', 'kg'],
     },
   },
   RENTAL_KENDARAAN: {
@@ -2068,45 +3010,240 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
       { label: 'Mingguan', measurementUnit: 'pcs' },
     ],
     globalUnits: ['hari', 'jam', 'paket', 'unit'],
-    hierarchicalPresets: [],
+    hierarchicalPresets: [
+      {
+        categoryName: 'Sewa Mobil Lepas Kunci',
+        aliases: ['sewa mobil'],
+        types: [
+          {
+            name: 'MPV 7-Seater & City Car Matic',
+            brands: ['Toyota Avanza', 'Toyota Innova Zenix', 'Honda Brio', 'Mitsubishi Xpander'],
+            sizes: ['12 Jam', '24 Jam / Harian', 'Mingguan'],
+            units: ['hari', 'paket', 'unit'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Sewa Mobil + Sopir',
+        aliases: ['charter mobil'],
+        types: [
+          {
+            name: 'Sewa Mobil + Driver + BBM',
+            brands: ['Toyota Innova', 'Toyota Hiace', 'Alphard'],
+            sizes: ['12 Jam (Dalam Kota)', 'Full Day Luar Kota'],
+            units: ['hari', 'paket'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Sewa Motor Harian',
+        aliases: ['sewa motor'],
+        types: [
+          {
+            name: 'Motor Matic 110cc - 160cc',
+            brands: ['Honda Scoopy', 'Honda Vario 125', 'Honda PCX 160', 'Yamaha NMAX'],
+            sizes: ['24 Jam / Harian', 'Mingguan'],
+            units: ['hari', 'unit'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Biaya Tambahan (Overtime/BBM)',
+        aliases: ['layanan tambahan'],
+        types: [
+          {
+            name: 'Antar-Jemput Bandara, Overtime & Baby Seat',
+            brands: ['Standar', 'VIP'],
+            sizes: ['Per Jam', 'Per Trip'],
+            units: ['jam', 'paket', 'unit'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+    ],
     defaultTaxonomy: {
       presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
-      productTypes: ['MPV 7-Seater', 'City Car Matic', 'Motor Matic 150cc', 'Jasa Sopir', 'Antar-Jemput Bandara'],
-      brands: ['Toyota', 'Honda', 'Daihatsu', 'Yamaha'],
+      productTypes: ['MPV 7-Seater & City Car Matic', 'Sewa Mobil + Driver + BBM', 'Motor Matic 110cc - 160cc', 'Antar-Jemput Bandara, Overtime & Baby Seat'],
+      brands: ['Toyota Avanza', 'Toyota Innova Zenix', 'Honda PCX 160', 'Yamaha NMAX'],
       sizes: ['12 Jam', '24 Jam / Harian', 'Mingguan'],
       units: ['hari', 'jam', 'paket', 'unit'],
     },
   },
   SEWA_LAPANGAN: {
-    commonCategories: ['Lapangan Badminton', 'Lapangan Futsal', 'Lapangan Padel', 'Sewa Alat & Kantin'],
+    commonCategories: ['Lapangan Badminton', 'Lapangan Futsal', 'Lapangan Padel', 'Minuman & Kantin', 'Shuttlecock & Sewa Alat'],
     globalSizes: [
       { label: '1 Jam', measurementUnit: 'pcs' },
       { label: '2 Jam', measurementUnit: 'pcs' },
-      { label: 'Member Bulanan', measurementUnit: 'pcs' },
+      { label: '500 ml', measurementUnit: 'ml' },
+      { label: '1 Slop (12 pcs)', measurementUnit: 'pcs' },
     ],
-    globalUnits: ['jam', 'sesi', 'paket', 'tabung', 'botol', 'pcs'],
-    hierarchicalPresets: [],
+    globalUnits: ['jam', 'sesi', 'paket', 'slop', 'botol', 'pcs'],
+    hierarchicalPresets: [
+      {
+        categoryName: 'Lapangan Badminton',
+        types: [
+          {
+            name: 'Booking Court Badminton',
+            brands: ['Reguler Siang', 'Prime Time Malam', 'Member Bulanan'],
+            sizes: ['1 Jam', '2 Jam', 'Member 4x/Bulan'],
+            units: ['jam', 'sesi', 'paket'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Lapangan Futsal',
+        types: [
+          {
+            name: 'Booking Court Futsal Sintetis/Vinyl',
+            brands: ['Reguler Siang', 'Prime Time Malam'],
+            sizes: ['1 Jam', '2 Jam'],
+            units: ['jam', 'sesi'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Lapangan Padel',
+        types: [
+          {
+            name: 'Booking Court Padel Panoramic',
+            brands: ['Off-Peak', 'Prime Time'],
+            sizes: ['1 Jam', '2 Jam'],
+            units: ['jam', 'sesi'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Minuman & Kantin',
+        aliases: ['kantin'],
+        types: [
+          {
+            name: 'Minuman Isotonik & Air Mineral',
+            brands: ['Pocari Sweat', 'Isoplus', 'Le Minerale', 'Aqua', 'Hydro Coco'],
+            sizes: ['350 ml', '500 ml', '600 ml'],
+            units: ['botol', 'pcs', 'dus'],
+            allowedMeasurementUnits: ['ml'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Shuttlecock & Sewa Alat',
+        aliases: ['sewa alat & kantin', 'sewa alat'],
+        types: [
+          {
+            name: 'Shuttlecock & Bola Padel/Tenis',
+            brands: ['Yonex', 'Li-Ning', 'JP Gold', 'Head Padel'],
+            sizes: ['1 Slop (12 pcs)', '1 Tube (3 Bola)'],
+            units: ['slop', 'tabung', 'pcs'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+          {
+            name: 'Sewa Raket, Grip & Rompi',
+            brands: ['Yonex', 'Babolat Padel', 'Standar Arena'],
+            sizes: ['Per Sesi', 'All Size'],
+            units: ['sesi', 'pcs', 'set'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+    ],
     defaultTaxonomy: {
       presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
-      productTypes: ['Court Badminton', 'Court Futsal Vinyl', 'Court Padel', 'Shuttlecock', 'Sewa Raket', 'Minuman Dingin'],
-      brands: ['Reguler Siang', 'Prime Time Malam', 'Yonex', 'Pocari'],
-      sizes: ['1 Jam', '2 Jam', 'Member Bulanan'],
-      units: ['jam', 'sesi', 'paket', 'tabung', 'botol', 'pcs'],
+      productTypes: [
+        'Booking Court Badminton',
+        'Booking Court Futsal Sintetis/Vinyl',
+        'Booking Court Padel Panoramic',
+        'Minuman Isotonik & Air Mineral',
+        'Shuttlecock & Bola Padel/Tenis',
+        'Sewa Raket, Grip & Rompi',
+      ],
+      brands: ['Reguler Siang', 'Prime Time Malam', 'Yonex', 'Babolat Padel', 'Pocari Sweat'],
+      sizes: ['1 Jam', '2 Jam', '500 ml', '1 Slop (12 pcs)'],
+      units: ['jam', 'sesi', 'paket', 'slop', 'botol', 'pcs'],
     },
   },
   BIMBEL_KURSUS_GYM: {
-    commonCategories: ['SPP & Paket Kursus', 'Membership Gym / Studio', 'Kelas Privat & Personal Trainer', 'Modul & Perlengkapan'],
+    commonCategories: ['Program Bimbel & Kursus', 'Membership Gym / Studio', 'Daycare Anak', 'Modul & Perlengkapan'],
     globalSizes: [
       { label: 'Bulanan', measurementUnit: 'pcs' },
       { label: 'Per 8 Sesi', measurementUnit: 'pcs' },
       { label: 'Harian / Visit', measurementUnit: 'pcs' },
     ],
     globalUnits: ['bulan', 'sesi', 'paket', 'visit', 'pcs'],
-    hierarchicalPresets: [],
+    hierarchicalPresets: [
+      {
+        categoryName: 'Program Bimbel & Kursus',
+        aliases: ['spp & paket kursus', 'bimbel'],
+        types: [
+          {
+            name: 'SPP Bimbel SD/SMP/SMA & UTBK',
+            brands: ['Reguler 2x/Minggu', 'Intensif 3x/Minggu', 'Privat 1-on-1'],
+            sizes: ['Bulanan', 'Per Semester'],
+            units: ['bulan', 'paket', 'sesi'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+          {
+            name: 'Kursus Bahasa Inggris, Coding & Musik',
+            brands: ['Level Basic', 'Level Intermediate', 'Privat'],
+            sizes: ['Per 8 Sesi', 'Bulanan'],
+            units: ['bulan', 'sesi', 'paket'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Membership Gym / Studio',
+        aliases: ['gym & pilates', 'membership'],
+        types: [
+          {
+            name: 'Membership Gym, Pilates & Zumba',
+            brands: ['All-Access', 'Personal Trainer', 'Harian / Visit'],
+            sizes: ['Harian / Visit', 'Bulanan', 'Paket 3 Bulan'],
+            units: ['bulan', 'visit', 'sesi', 'paket'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Daycare Anak',
+        types: [
+          {
+            name: 'Penitipan Anak Full-Day / Half-Day',
+            brands: ['Full-Day (07:30-17:00)', 'Half-Day', 'Harian'],
+            sizes: ['Bulanan', 'Harian / Visit'],
+            units: ['bulan', 'hari', 'paket'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Modul & Perlengkapan',
+        types: [
+          {
+            name: 'Buku Modul, Seragam & Matras Yoga',
+            brands: ['Modul Akademi', 'Official Merch'],
+            sizes: ['1 Buku', '1 Set', 'All Size'],
+            units: ['pcs', 'set', 'paket'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+    ],
     defaultTaxonomy: {
       presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
-      productTypes: ['SPP Bimbel Bulanan', 'Kursus Bahasa / Musik', 'Daycare Bulanan', 'Gym Membership', 'Personal Trainer'],
-      brands: ['Reguler', 'Intensif', 'VIP Privat'],
+      productTypes: [
+        'SPP Bimbel SD/SMP/SMA & UTBK',
+        'Kursus Bahasa Inggris, Coding & Musik',
+        'Membership Gym, Pilates & Zumba',
+        'Penitipan Anak Full-Day / Half-Day',
+        'Buku Modul, Seragam & Matras Yoga',
+      ],
+      brands: ['Reguler 2x/Minggu', 'Intensif 3x/Minggu', 'All-Access', 'Full-Day (07:30-17:00)'],
       sizes: ['Bulanan', 'Per 8 Sesi', 'Harian / Visit'],
       units: ['bulan', 'sesi', 'paket', 'visit', 'pcs'],
     },
@@ -2119,10 +3256,60 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
       { label: 'Slot 6 Jam', measurementUnit: 'pcs' },
     ],
     globalUnits: ['malam', 'slot', 'paket', 'pcs'],
-    hierarchicalPresets: [],
+    hierarchicalPresets: [
+      {
+        categoryName: 'Sewa Kamar & Villa',
+        aliases: ['villa private pool', 'kamar homestay'],
+        types: [
+          {
+            name: 'Private Pool Villa & Deluxe Room',
+            brands: ['Direct Booking', 'Airbnb', 'Traveloka', 'Tiket.com'],
+            sizes: ['Per Malam', 'Weekend Rate'],
+            units: ['malam', 'paket'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Sewa Slot Jam / Transit',
+        types: [
+          {
+            name: 'Transit / Day-Use Room',
+            brands: ['Direct Booking'],
+            sizes: ['Slot 3 Jam', 'Slot 6 Jam'],
+            units: ['slot', 'paket'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Extra Bed & Sarapan',
+        types: [
+          {
+            name: 'Extra Bed, Floating Breakfast & BBQ',
+            brands: ['Standar', 'Honeymoon Decor'],
+            sizes: ['Per Orang', 'Per Malam', 'Paket 2 Orang'],
+            units: ['paket', 'malam', 'pcs'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Layanan Tamu',
+        types: [
+          {
+            name: 'Airport Transfer, Sewa Motor & Laundry',
+            brands: ['Partner Villa'],
+            sizes: ['Per Trip', 'Per Hari'],
+            units: ['paket', 'hari', 'pcs'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+    ],
     defaultTaxonomy: {
       presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
-      productTypes: ['Private Pool Villa', 'Deluxe Room', 'Family Suite', 'Extra Bed', 'Floating Breakfast'],
+      productTypes: ['Private Pool Villa & Deluxe Room', 'Transit / Day-Use Room', 'Extra Bed, Floating Breakfast & BBQ', 'Airport Transfer, Sewa Motor & Laundry'],
       brands: ['Direct Booking', 'Traveloka', 'Airbnb', 'Tiket.com'],
       sizes: ['Per Malam', 'Slot 3 Jam', 'Slot 6 Jam'],
       units: ['malam', 'slot', 'paket', 'pcs'],
@@ -2135,11 +3322,49 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
       { label: 'Kanopi', measurementUnit: 'pcs' },
     ],
     globalUnits: ['bulan', 'hari', 'slot', 'paket'],
-    hierarchicalPresets: [],
+    hierarchicalPresets: [
+      {
+        categoryName: 'Sewa Garasi Bulanan',
+        aliases: ['slot garasi mobil'],
+        types: [
+          {
+            name: 'Slot Mobil Indoor / Kanopi',
+            brands: ['Bulanan', 'Tahunan'],
+            sizes: ['Indoor Tertutup', 'Kanopi'],
+            units: ['bulan', 'slot'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Parkir Harian / Mingguan',
+        types: [
+          {
+            name: 'Titip Mobil / Motor Harian',
+            brands: ['Harian', 'Mingguan'],
+            sizes: ['Indoor Tertutup', 'Kanopi'],
+            units: ['hari', 'paket', 'slot'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Layanan Tambahan',
+        types: [
+          {
+            name: 'Cuci Mobil Bulanan & Cover Mobil',
+            brands: ['Standar'],
+            sizes: ['Bulanan', 'Per Sesi'],
+            units: ['bulan', 'paket', 'sesi'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+    ],
     defaultTaxonomy: {
       presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
-      productTypes: ['Slot Mobil Indoor', 'Slot Mobil Kanopi', 'Slot Motor', 'Cuci Mobil Bulanan'],
-      brands: ['Bulanan', 'Harian'],
+      productTypes: ['Slot Mobil Indoor / Kanopi', 'Titip Mobil / Motor Harian', 'Cuci Mobil Bulanan & Cover Mobil'],
+      brands: ['Bulanan', 'Harian', 'Mingguan'],
       sizes: ['Indoor Tertutup', 'Kanopi'],
       units: ['bulan', 'hari', 'slot', 'paket'],
     },
@@ -2152,6 +3377,24 @@ export const RETAIL_PRESET_AUTO_HYDRATE_VERTICALS: ReadonlySet<BusinessVertical>
   'TOKO_FASHION',
   'TOKO_BANGUNAN',
   'PET_SHOP',
+  'KEDAI_MAKAN',
+  'RESTORAN',
+  'BAKERY_CATERING',
+  'MANUFAKTUR_KECIL',
+  'PETERNAKAN_PERTANIAN',
+  'LAUNDRY',
+  'CUCI_KENDARAAN',
+  'BARBERSHOP',
+  'SALON_KECANTIKAN',
+  'SPA_WELLNESS',
+  'BARBERSHOP_SALON',
+  'SEWA_LAPANGAN',
+  'BIMBEL_KURSUS_GYM',
+  'FREELANCE',
+  'KOST_KONTRAKAN',
+  'RENTAL_KENDARAAN',
+  'HOMESTAY_VILLA',
+  'SEWA_GARASI',
 ]);
 
 export function mergeUniqueTaxonomyValues(existing: string[], incoming: string[]): string[] {

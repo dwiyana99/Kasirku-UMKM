@@ -723,12 +723,10 @@ export function TaxonomyManager({ categoryTabLabel, onNotify }: TaxonomyManagerP
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="text-base font-bold text-slate-900">
-              Master Bertingkat: Kategori → Jenis → Merek → Ukuran &amp; Satuan
+              Susunan Kategori, Jenis, Merek, Ukuran &amp; Satuan
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Tambahkan Kategori terlebih dahulu, lalu pilih Kategori saat menambah Jenis &amp; Merek.
-              Saat menambah produk baru, pilihan otomatis tersaring (contoh: Kertas &amp; ATK → A4 →
-              Sinar Dunia → 70 gsm → rim/dus).
+              Pilihan di form tambah barang akan otomatis tersaring mengikuti susunan di bawah ini.
             </p>
           </div>
           <button
@@ -738,7 +736,7 @@ export function TaxonomyManager({ categoryTabLabel, onNotify }: TaxonomyManagerP
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors whitespace-nowrap"
           >
             <Sparkles className="w-3.5 h-3.5" />
-            <span>Muat Semua Preset Umum</span>
+            <span>Isi Daftar Standar</span>
           </button>
         </div>
 
@@ -796,11 +794,9 @@ export function TaxonomyManager({ categoryTabLabel, onNotify }: TaxonomyManagerP
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           <div className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
             <div>
-              <h3 className="text-sm font-bold text-slate-900">
-                Langkah 1: Tambah {categoryTabLabel}
-              </h3>
+              <h3 className="text-sm font-bold text-slate-900">Tambah {categoryTabLabel}</h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Simpan kategori dulu agar bisa dipilih sebagai induk saat mengisi Jenis &amp; Merek.
+                Buat kelompok utama atau klik pilihan standar di bawah.
               </p>
             </div>
 
@@ -833,7 +829,7 @@ export function TaxonomyManager({ categoryTabLabel, onNotify }: TaxonomyManagerP
 
             <div className="pt-3 border-t border-slate-100 space-y-2">
               <p className="text-[11px] font-semibold text-slate-600 uppercase tracking-wider">
-                Preset Kategori Umum (Klik untuk Menambahkan)
+                Pilihan Cepat (Klik untuk Tambah)
               </p>
               <div className="flex flex-wrap gap-1.5">
                 {presets.commonCategories.map((presetName) => {
@@ -867,9 +863,8 @@ export function TaxonomyManager({ categoryTabLabel, onNotify }: TaxonomyManagerP
           <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl overflow-hidden">
             <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
               <h3 className="text-sm font-bold text-slate-900">
-                DataTable Kategori ({filteredCategories.length})
+                Daftar Kategori ({filteredCategories.length})
               </h3>
-              <span className="text-[11px] text-slate-500">CRUD penuh + paginasi</span>
             </div>
             <DataTable
               data={filteredCategories}
@@ -891,12 +886,9 @@ export function TaxonomyManager({ categoryTabLabel, onNotify }: TaxonomyManagerP
             className="lg:col-span-4 bg-white border border-slate-200 rounded-2xl p-5 space-y-3.5"
           >
             <div>
-              <h3 className="text-sm font-bold text-slate-900">
-                Langkah 2: Tambah Jenis Barang
-              </h3>
+              <h3 className="text-sm font-bold text-slate-900">Tambah Jenis</h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Pilih Kategori induk terlebih dahulu, lalu masukkan nama Jenis (mis. Kategori: Kertas
-                &amp; ATK → Jenis: A4, Folio (F4)).
+                Pilih kategori lalu isi jenis barang atau layanan di dalamnya.
               </p>
             </div>
 
@@ -954,9 +946,8 @@ export function TaxonomyManager({ categoryTabLabel, onNotify }: TaxonomyManagerP
           <div className="lg:col-span-8 bg-white border border-slate-200 rounded-2xl overflow-hidden">
             <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
               <h3 className="text-sm font-bold text-slate-900">
-                DataTable Jenis Barang ({filteredTypes.length})
+                Daftar Jenis ({filteredTypes.length})
               </h3>
-              <span className="text-[11px] text-slate-500">Terhubung ke Kategori Induk</span>
             </div>
             <DataTable
               data={filteredTypes}
@@ -978,12 +969,9 @@ export function TaxonomyManager({ categoryTabLabel, onNotify }: TaxonomyManagerP
             className="lg:col-span-4 bg-white border border-slate-200 rounded-2xl p-5 space-y-3.5"
           >
             <div>
-              <h3 className="text-sm font-bold text-slate-900">
-                Langkah 3: Tambah Merek / Brand
-              </h3>
+              <h3 className="text-sm font-bold text-slate-900">Tambah Merek</h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Pilih Kategori dan Jenis agar saat input produk, pilihan Merek langsung tersaring
-                sesuai Jenis barang.
+                Hubungkan merek dengan kategori dan jenis agar mudah dipilih saat input barang.
               </p>
             </div>
 
@@ -1012,7 +1000,7 @@ export function TaxonomyManager({ categoryTabLabel, onNotify }: TaxonomyManagerP
 
             <div>
               <label htmlFor="brand-parent-type" className="block text-xs font-semibold text-slate-700 mb-1">
-                2. Pilih Jenis (Cascading dari Kategori)
+                2. Pilih Jenis (Opsional)
               </label>
               <select
                 id="brand-parent-type"
@@ -1060,9 +1048,8 @@ export function TaxonomyManager({ categoryTabLabel, onNotify }: TaxonomyManagerP
           <div className="lg:col-span-8 bg-white border border-slate-200 rounded-2xl overflow-hidden">
             <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
               <h3 className="text-sm font-bold text-slate-900">
-                DataTable Merek / Brand ({filteredBrands.length})
+                Daftar Merek ({filteredBrands.length})
               </h3>
-              <span className="text-[11px] text-slate-500">Terhubung ke Kategori → Jenis</span>
             </div>
             <DataTable
               data={filteredBrands}
@@ -1084,12 +1071,9 @@ export function TaxonomyManager({ categoryTabLabel, onNotify }: TaxonomyManagerP
             className="lg:col-span-4 bg-white border border-slate-200 rounded-2xl p-5 space-y-3.5"
           >
             <div>
-              <h3 className="text-sm font-bold text-slate-900">
-                Langkah 4: Ukuran / Berat / Spek
-              </h3>
+              <h3 className="text-sm font-bold text-slate-900">Tambah Ukuran / Berat</h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Isi ukuran berat, volume, atau ketebalan (kg, gram, ml, liter, 70 gsm, 80 gsm).
-                Jumlah/stok barang diisi nanti saat penambahan produk.
+                Contoh: 500 gram, 1 liter, 5 kg, ukuran L, atau 60 menit.
               </p>
             </div>
 
@@ -1209,9 +1193,8 @@ export function TaxonomyManager({ categoryTabLabel, onNotify }: TaxonomyManagerP
           <div className="lg:col-span-8 bg-white border border-slate-200 rounded-2xl overflow-hidden">
             <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
               <h3 className="text-sm font-bold text-slate-900">
-                DataTable Ukuran / Berat ({filteredSizes.length})
+                Daftar Ukuran / Berat ({filteredSizes.length})
               </h3>
-              <span className="text-[11px] text-slate-500">kg, gram, ml, liter, gsm — bisa ditambah &amp; dikurang</span>
             </div>
             <DataTable
               data={filteredSizes}
@@ -1233,12 +1216,9 @@ export function TaxonomyManager({ categoryTabLabel, onNotify }: TaxonomyManagerP
             className="lg:col-span-4 bg-white border border-slate-200 rounded-2xl p-5 space-y-3.5"
           >
             <div>
-              <h3 className="text-sm font-bold text-slate-900">
-                Langkah 5: Satuan Siap Pilih
-              </h3>
+              <h3 className="text-sm font-bold text-slate-900">Tambah Satuan</h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Tambah atau hapus satuan stok &amp; penjualan (mis. pcs, rim, dus, karung, pouch,
-                botol, ikat).
+                Contoh: pcs, dus, pack, botol, karung, rim, sak, atau sesi.
               </p>
             </div>
 
@@ -1314,9 +1294,8 @@ export function TaxonomyManager({ categoryTabLabel, onNotify }: TaxonomyManagerP
           <div className="lg:col-span-8 bg-white border border-slate-200 rounded-2xl overflow-hidden">
             <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
               <h3 className="text-sm font-bold text-slate-900">
-                DataTable Satuan ({filteredUnits.length})
+                Daftar Satuan ({filteredUnits.length})
               </h3>
-              <span className="text-[11px] text-slate-500">Bisa ditambah, diubah &amp; dihapus kapan saja</span>
             </div>
             <DataTable
               data={filteredUnits}

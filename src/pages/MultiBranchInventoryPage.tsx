@@ -797,7 +797,7 @@ export function MultiBranchInventoryPage({
         return {
           title: 'Purchase Order (PO Supplier) & Restok',
           subtitle:
-            'Terbitkan dokumen PO PDF resmi ke distributor, kelola ongkir Landed Cost, hutang tempo (2101), dan saran restok otomatis tanpa token AI.',
+            'Terbitkan dokumen PO PDF resmi ke distributor, catat ongkir masuk modal, hutang tempo (2101), dan saran restok otomatis.',
         };
       case 'OPNAME':
         return {

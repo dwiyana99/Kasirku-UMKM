@@ -13,7 +13,7 @@ import {
   GraduationCap,
   Hammer,
   Home,
-  LayoutGrid,
+  Minus,
   PawPrint,
   Scissors,
   Shirt,
@@ -28,15 +28,16 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { ADDON_DEFINITIONS, HYBRID_PLANS } from '../lib/saas/hybrid-pricing';
+import { PLAN_COMPARISON_ROWS, PLAN_SPOTLIGHT_META } from '../lib/saas/plan-comparison';
 import { formatRupiah } from '../lib/pos/checkout-service';
 import {
   ACTIVE_VERTICAL_DEFINITIONS,
   VERTICAL_GROUP_LABELS,
   type VerticalCategoryGroup,
 } from '../lib/verticals/vertical-registry';
-import { PackageComparisonModal } from '../components/PackageComparisonModal';
 import { PWAInstallButton } from '../components/PWAInstallButton';
-import type { BusinessVertical } from '../types/domain';
+import { useSwipeGesture } from '../lib/ui/useSwipeGesture';
+import type { BillingCycle, BusinessVertical } from '../types/domain';
 
 function getVerticalIcon(id: BusinessVertical) {
   switch (id) {
@@ -98,89 +99,128 @@ const GROUP_FILTER_OPTIONS: Array<{ id: 'ALL' | VerticalCategoryGroup; label: st
   { id: 'PRODUKSI_AGRO', label: VERTICAL_GROUP_LABELS.PRODUKSI_AGRO },
 ];
 
-const CORE_POINTS = [
+const HERO_SUMMARY_POINTS = [
   {
-    title: 'Menu khusus sesuai usaha',
-    detail: 'Warung tidak melihat menu meja resto. Kost tidak diganggu menu gudang.',
+    number: '01',
+    title: 'Menu pas untuk usaha Anda',
+    detail: 'Warung tidak melihat menu meja restoran. Pemilik kost tidak direpotkan menu gudang.',
   },
   {
+    number: '02',
     title: 'Tetap jalan saat internet terputus',
-    detail: 'Kasir dan QR meja memakai penyimpanan lokal, bisa langsung selesai tanpa printer struk.',
+    detail: 'Catatan kasir tetap berjalan di perangkat Anda dan bisa selesai tanpa printer struk.',
   },
   {
-    title: 'Stok, retur, dan untung sinkron',
-    detail: 'Kulakan, retur barang, dan laporan laba-rugi langsung cocok tanpa rekap ulang.',
+    number: '03',
+    title: 'Stok, kulakan & untung langsung cocok',
+    detail: 'Penjualan tunai, QRIS Dinamis, hingga retur barang otomatis masuk laporan tanpa rekap ulang.',
   },
   {
-    title: 'Siap pajak nasional & daerah',
-    detail: 'Pantau batas bebas Rp500 juta, PPN 11%, dan tarif PBJT sesuai kota domisili.',
+    number: '04',
+    title: 'Siap aturan pajak nasional & daerah',
+    detail: 'Pantau batas bebas pajak Rp500 juta, PPN 11%, dan tarif pajak daerah sesuai kota Anda.',
   },
 ];
 
-const PLAN_SHORT_COPY: Record<string, { forWho: string; bullets: string[] }> = {
-  LITE: {
-    forWho: 'Usaha perorangan, 1 kasir',
-    bullets: [
-      'Kasir tunai cepat, bisa tanpa cetak struk',
-      'Catatan belanja kulakan & monitor stok',
-      'Laporan untung-rugi sederhana (harian sampai YTD)',
-      'Kirim nota & pengingat lewat WhatsApp usaha (wa.me)',
-    ],
+const ADVANTAGES = [
+  {
+    number: '01',
+    title: 'Tampilan bersih, hanya tampilkan yang dipakai',
+    detail:
+      'Setiap jenis usaha punya cara kerja berbeda. Saat mendaftar, menu kasir, stok, dan laporan otomatis mengikuti bidang usaha Anda agar tidak penuh fitur yang tidak relevan.',
+    span: 'lg:col-span-2',
   },
-  BASIC: {
-    forWho: 'Toko harian dengan QRIS & tim kecil',
-    bullets: [
-      'Semua fitur LITE + hingga 3 akun pegawai',
-      'QRIS Dinamis otomatis (DOKU) & Layar Pelanggan kasir',
-      'Cetak struk thermal 58mm/80mm',
-      'Simulasi harga jual agar untung tetap terjaga',
-    ],
+  {
+    number: '02',
+    title: 'Kasir cepat, bisa offline & tanpa printer',
+    detail:
+      'Dilengkapi data barcode barang pabrik siap scan. Bila belum punya printer, cukup selesaikan transaksi atau kirim nota langsung ke WhatsApp pembeli.',
+    span: 'lg:col-span-1',
   },
-  PRO: {
-    forWho: 'Usaha berkembang dengan kontrol stok ketat',
-    bullets: [
-      'Semua fitur BASIC + hingga 10 akun pegawai',
-      'Purchase Order (PO) supplier & hutang tempo',
-      'Cek fisik stok berkala, resep bahan baku & satuan dus-eceran',
-      'Harga grosir, promo, buku kasbon & komisi tim',
-    ],
+  {
+    number: '03',
+    title: 'Tutup kasir tidak bikin pusing',
+    detail:
+      'Penjualan tunai dan QRIS Dinamis DOKU tersinkron otomatis sehingga selisih laci langsung terlihat. Untuk usaha tanpa kasir, fitur buka/tutup shift bisa dimatikan.',
+    span: 'lg:col-span-1',
   },
-  EXPERT: {
-    forWho: 'Usaha mapan, CV/PT & pelaporan lengkap',
-    bullets: [
-      'Semua fitur PRO + hingga 20 akun pegawai',
-      'Neraca, Arus Kas, Jurnal Umum & penyusutan aset',
-      'Proyeksi pajak bulanan, Coretax & PBJT daerah',
-      'Kolom data custom sesuai kebutuhan usaha',
-    ],
+  {
+    number: '04',
+    title: 'Laporan rapi tanpa harus jadi akuntan',
+    detail:
+      'Cukup catat transaksi harian, belanja kulakan, dan pengeluaran rutin. Laporan untung-rugi hingga Neraca SAK EMKM tersusun otomatis.',
+    span: 'lg:col-span-1',
   },
-};
+  {
+    number: '05',
+    title: 'Harga jelas & fitur tambahan fleksibel',
+    detail:
+      'Mulai Rp49.000 per bulan tanpa biaya tersembunyi. Kirim nota via WhatsApp usaha (wa.me) gratis di semua paket, dan fitur tambahan cukup dipasang saat dibutuhkan.',
+    span: 'lg:col-span-1',
+  },
+];
 
 const SHORT_FAQ = [
   {
-    q: 'Apakah harus paham akuntansi dulu?',
-    a: 'Tidak. Cukup catat jualan, kulakan, retur, dan pengeluaran harian. Laporan keuangan serta jurnal tersusun otomatis di belakang layar.',
+    q: 'Apakah saya harus paham akuntansi dulu sebelum memakai aplikasi ini?',
+    a: 'Tidak perlu. Anda cukup mencatat jualan, kulakan, retur, dan pengeluaran harian seperti biasa. Laporan untung-rugi dan pembukuan sudah tersusun otomatis.',
   },
   {
-    q: 'Bisa dipakai kalau belum punya printer struk?',
-    a: 'Bisa. Di kasir ada pilihan selesai tanpa cetak struk, atau kirim nota langsung ke WhatsApp pembeli.',
+    q: 'Apakah harga paket bulanan lebih hemat dibanding menambah Add-On sendiri?',
+    a: 'Ya. Setiap paket disusun agar selalu lebih murah dibanding mengambil paket di bawahnya lalu membeli fitur tambahannya satu per satu, sekaligus sudah mencakup jumlah akun staf lebih banyak.',
   },
   {
-    q: 'Apakah bisa kirim pesan WA tanpa add-on berbayar?',
-    a: 'Bisa mulai Paket LITE lewat tautan wa.me memakai nomor WhatsApp usaha Anda sendiri. Add-on WA otomatis hanya dibutuhkan jika ingin kirim tanpa klik.',
+    q: 'Bisa dipakai kalau toko belum punya printer struk?',
+    a: 'Bisa. Anda dapat menyelesaikan transaksi tanpa cetak struk, atau mengirim nota langsung ke WhatsApp pembeli memakai nomor WA usaha Anda sendiri tanpa biaya tambahan.',
   },
   {
-    q: 'Bagaimana kalau internet toko tiba-tiba mati?',
-    a: 'Halaman kasir dan QR order tersimpan di cache browser (PWA), jadi pencatatan dasar tetap berjalan dan tersinkron saat koneksi kembali.',
+    q: 'Bagaimana jika internet di toko sedang mati?',
+    a: 'Halaman kasir tetap bisa digunakan dengan penyimpanan lokal di perangkat (mode offline PWA), lalu datanya akan menyesuaikan kembali saat koneksi internet pulih.',
+  },
+  {
+    q: 'Apakah data usaha dan pelanggan saya aman?',
+    a: 'Seluruh data transaksi, barang, dan pelanggan sepenuhnya milik usaha Anda, terpisah antar-akun, serta dilindungi sesuai ketentuan perlindungan data pribadi (UU PDP).',
   },
 ];
+
+function renderComparisonCell(val: string | boolean, highlight?: boolean) {
+  if (val === true) {
+    return (
+      <span
+        aria-label="Termasuk"
+        className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-emerald-50 text-emerald-700"
+      >
+        <Check className="h-3.5 w-3.5" strokeWidth={2.25} />
+      </span>
+    );
+  }
+  if (val === false) {
+    return (
+      <span aria-label="Tidak termasuk" className="inline-flex h-6 w-6 items-center justify-center text-stone-300">
+        <Minus className="h-4 w-4" strokeWidth={1.75} />
+      </span>
+    );
+  }
+  return (
+    <span
+      className={`text-xs leading-snug ${
+        highlight ? 'font-semibold text-emerald-800' : 'font-medium text-stone-700'
+      }`}
+    >
+      {val}
+    </span>
+  );
+}
+
 
 export function LandingPage() {
   const { navigate, session } = useApp();
   const [activeGroup, setActiveGroup] = useState<'ALL' | VerticalCategoryGroup>('ALL');
   const [activeVertical, setActiveVertical] = useState<BusinessVertical>('WARUNG_SEMBAKO');
+  const [billingCycle, setBillingCycle] = useState<BillingCycle>('MONTHLY');
+  const [activePlanIndex, setActivePlanIndex] = useState<number>(2); // PRO spotlight
+  const [showComparison, setShowComparison] = useState<boolean>(false);
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
-  const [compareOpen, setCompareOpen] = useState(false);
 
   const filteredVerticals = useMemo(
     () =>
@@ -190,12 +230,12 @@ export function LandingPage() {
     [activeGroup]
   );
 
-  const currentVertical = useMemo(
-    () =>
-      ACTIVE_VERTICAL_DEFINITIONS.find((v) => v.id === activeVertical) ??
-      ACTIVE_VERTICAL_DEFINITIONS[0],
-    [activeVertical]
-  );
+  const currentVerticalIndex = useMemo(() => {
+    const idx = filteredVerticals.findIndex((v) => v.id === activeVertical);
+    return idx >= 0 ? idx : 0;
+  }, [filteredVerticals, activeVertical]);
+
+  const currentVertical = filteredVerticals[currentVerticalIndex] ?? ACTIVE_VERTICAL_DEFINITIONS[0];
 
   const handleSelectGroup = (group: 'ALL' | VerticalCategoryGroup) => {
     setActiveGroup(group);
@@ -208,96 +248,143 @@ export function LandingPage() {
     }
   };
 
+  const handleStepVertical = (direction: -1 | 1) => {
+    if (filteredVerticals.length === 0) return;
+    const nextIdx = Math.min(
+      filteredVerticals.length - 1,
+      Math.max(0, currentVerticalIndex + direction)
+    );
+    setActiveVertical(filteredVerticals[nextIdx].id);
+  };
+
+  const handleStepPlan = (direction: -1 | 1) => {
+    setActivePlanIndex((prev) => Math.min(HYBRID_PLANS.length - 1, Math.max(0, prev + direction)));
+  };
+
+  const verticalSwipe = useSwipeGesture({
+    currentIndex: currentVerticalIndex,
+    itemCount: filteredVerticals.length,
+    onStep: handleStepVertical,
+    ignoreInteractiveElements: true,
+  });
+
+  const planSwipe = useSwipeGesture({
+    currentIndex: activePlanIndex,
+    itemCount: HYBRID_PLANS.length,
+    onStep: handleStepPlan,
+    ignoreInteractiveElements: true,
+  });
+
+  const comparisonCategories = useMemo(
+    () => Array.from(new Set(PLAN_COMPARISON_ROWS.map((r) => r.category))),
+    []
+  );
+
   const scrollToSection = (id: string) => {
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
+  const handleGoLogin = () =>
+    navigate(
+      session.role !== 'GUEST'
+        ? session.role === 'MASTER_ADMIN'
+          ? '/master'
+          : '/dashboard'
+        : '/login'
+    );
+
   return (
     <div className="min-h-screen bg-[#FAFAF9] text-stone-900 antialiased">
-      {/* Sticky Navbar */}
+      {/* Clean 3-Zone Top Navigation */}
       <header className="sticky top-0 z-40 bg-[#FAFAF9]/95 backdrop-blur-sm border-b border-stone-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
           <button
             type="button"
             onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-            className="flex items-center gap-2.5 shrink-0"
+            className="text-base font-bold tracking-tight text-stone-900 whitespace-nowrap shrink-0"
           >
-            <span className="w-8 h-8 rounded-lg bg-emerald-600 text-white font-bold text-sm flex items-center justify-center">
-              KA
-            </span>
-            <span className="text-base font-bold tracking-tight text-stone-900 whitespace-nowrap">
-              KasirAkun <span className="text-emerald-700">UMKM</span>
-            </span>
+            KasirAkun <span className="text-emerald-700">UMKM</span>
           </button>
 
-          <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-stone-600">
+          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-stone-600">
+            <button
+              type="button"
+              onClick={() => scrollToSection('keunggulan')}
+              className="hover:text-stone-950 whitespace-nowrap shrink-0 transition-colors"
+            >
+              Keunggulan
+            </button>
             <button
               type="button"
               onClick={() => scrollToSection('umkm')}
-              className="hover:text-stone-900 whitespace-nowrap transition-colors"
+              className="hover:text-stone-950 whitespace-nowrap shrink-0 transition-colors"
             >
-              22 Jenis Usaha
+              Jenis Usaha
             </button>
             <button
               type="button"
               onClick={() => scrollToSection('harga')}
-              className="hover:text-stone-900 whitespace-nowrap transition-colors"
+              className="hover:text-stone-950 whitespace-nowrap shrink-0 transition-colors"
             >
               Paket &amp; Harga
             </button>
             <button
               type="button"
               onClick={() => scrollToSection('faq')}
-              className="hover:text-stone-900 whitespace-nowrap transition-colors"
+              className="hover:text-stone-950 whitespace-nowrap shrink-0 transition-colors"
             >
-              FAQ
+              Tanya Jawab
             </button>
-          </nav>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <div className="hidden sm:block">
-              <PWAInstallButton />
-            </div>
             <button
               type="button"
               data-testid="landing-login-btn"
-              onClick={() =>
-                navigate(
-                  session.role !== 'GUEST'
-                    ? session.role === 'MASTER_ADMIN'
-                      ? '/master'
-                      : '/dashboard'
-                    : '/login'
-                )
-              }
-              className="px-3.5 py-2 text-sm font-semibold text-stone-700 hover:text-stone-900 bg-white hover:bg-stone-100 border border-stone-300 rounded-lg whitespace-nowrap transition-colors"
+              onClick={handleGoLogin}
+              className="text-stone-800 hover:text-emerald-700 font-semibold whitespace-nowrap shrink-0 transition-colors"
             >
-              Login
+              Masuk
+            </button>
+          </nav>
+
+          <div className="flex items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={handleGoLogin}
+              className="md:hidden text-xs font-semibold text-stone-700 hover:text-stone-950 whitespace-nowrap shrink-0"
+            >
+              Masuk
             </button>
             <button
               type="button"
               data-testid="landing-goto-demo-btn"
               onClick={() => navigate('/demo')}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap transition-colors"
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap shrink-0 transition-colors"
             >
               <span>Coba Demo</span>
-              <ArrowRight className="w-4 h-4" strokeWidth={1.75} />
+              <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.75} />
             </button>
           </div>
         </div>
       </header>
 
       <main>
-        {/* 1. Asymmetric Split Hero */}
+        {/* 1. Primary Hero — Editorial Text-Only Layout */}
         <section className="bg-[#FAFAF9] border-b border-stone-200">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 lg:py-16 grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
-            <div className="lg:col-span-7 space-y-5">
-              <h1 className="text-4xl sm:text-5xl font-bold tracking-[-0.03em] text-stone-900 leading-[1.08] text-balance">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 lg:py-20 grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
+            <div className="lg:col-span-7 space-y-6">
+              <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-stone-500">
+                <span className="text-emerald-700 font-semibold">Untuk 22 Jenis UMKM Indonesia</span>
+                <span aria-hidden="true">·</span>
+                <span>Mulai Rp49.000/bulan</span>
+                <span aria-hidden="true">·</span>
+                <span>Bisa dipakai tanpa printer</span>
+              </div>
+
+              <h1 className="text-[clamp(2.15rem,3.8vw,3.35rem)] font-bold tracking-[-0.03em] text-stone-900 leading-[1.08] text-balance">
                 Kasir, Stok, dan Pembukuan Rapi untuk 22 Jenis UMKM
               </h1>
 
-              <p className="text-base text-stone-600 leading-relaxed max-w-[52ch] text-pretty">
-                Pilih bidang usaha Anda saat daftar. Menu, catatan stok, kontrak digital, hingga hitungan pajak otomatis menyesuaikan agar tampilan tetap ringkas dan tepat guna.
+              <p className="text-base text-stone-600 leading-relaxed max-w-[54ch]">
+                Pilih bidang usaha Anda saat mendaftar. Menu kasir, catatan stok, kirim nota WhatsApp, sampai hitungan pajak otomatis menyesuaikan supaya pekerjaan harian di toko jadi jauh lebih ringan.
               </p>
 
               <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -305,7 +392,7 @@ export function LandingPage() {
                   type="button"
                   data-testid="landing-hero-demo-btn"
                   onClick={() => navigate('/demo')}
-                  className="inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors"
+                  className="inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap transition-colors"
                 >
                   <span>Coba Demo Gratis</span>
                   <ArrowRight className="w-4 h-4" strokeWidth={1.75} />
@@ -314,38 +401,39 @@ export function LandingPage() {
                   type="button"
                   data-testid="landing-hero-onboarding-btn"
                   onClick={() => navigate('/onboarding?mode=real')}
-                  className="inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold text-stone-800 bg-white hover:bg-stone-100 border border-stone-300 rounded-lg transition-colors"
+                  className="inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold text-stone-800 bg-white hover:bg-stone-100 border border-stone-300 rounded-lg whitespace-nowrap transition-colors"
                 >
                   <span>Daftar Usaha Baru</span>
                 </button>
+                <PWAInstallButton />
               </div>
 
-              <ul className="pt-3 border-t border-stone-200 grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs font-medium text-stone-600">
-                <li className="flex items-center gap-1.5">
-                  <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" strokeWidth={1.75} />
-                  <span>Mulai Rp49.000/bln</span>
-                </li>
-                <li className="flex items-center gap-1.5">
-                  <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" strokeWidth={1.75} />
-                  <span>Bisa tanpa printer struk</span>
-                </li>
-                <li className="flex items-center gap-1.5">
-                  <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" strokeWidth={1.75} />
-                  <span>Mode offline POS (PWA)</span>
-                </li>
-              </ul>
+              <div className="pt-4 border-t border-stone-200 grid grid-cols-3 gap-4 text-xs">
+                <div>
+                  <p className="font-mono text-base font-bold tabular-nums text-stone-900">22</p>
+                  <p className="text-stone-500 mt-0.5">Bidang usaha siap pakai</p>
+                </div>
+                <div>
+                  <p className="font-mono text-base font-bold tabular-nums text-stone-900">Rp49rb</p>
+                  <p className="text-stone-500 mt-0.5">Paket mulai per bulan</p>
+                </div>
+                <div>
+                  <p className="font-mono text-base font-bold tabular-nums text-stone-900">Offline</p>
+                  <p className="text-stone-500 mt-0.5">Kasir tetap jalan saat sinyal putus</p>
+                </div>
+              </div>
             </div>
 
             <div
               data-testid="landing-hero-overview"
-              className="lg:col-span-5 bg-white border border-stone-200 rounded-xl divide-y divide-stone-200 overflow-hidden"
+              className="lg:col-span-5 bg-white border border-stone-200 rounded-2xl divide-y divide-stone-200 overflow-hidden"
             >
-              {CORE_POINTS.map((pt, idx) => (
-                <div key={pt.title} className="px-5 py-4 flex items-start gap-3.5">
+              {HERO_SUMMARY_POINTS.map((pt) => (
+                <div key={pt.number} className="px-6 py-5 flex items-start gap-4">
                   <span className="font-mono text-xs font-bold text-emerald-700 pt-0.5 tabular-nums shrink-0">
-                    0{idx + 1}.
+                    {pt.number}.
                   </span>
-                  <div className="space-y-0.5">
+                  <div className="space-y-1">
                     <h2 className="text-sm font-bold text-stone-900">{pt.title}</h2>
                     <p className="text-xs text-stone-600 leading-relaxed">{pt.detail}</p>
                   </div>
@@ -355,23 +443,57 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* 2. 22 UMKM Verticals — Compact Interactive Picker */}
-        <section id="umkm" className="py-14 bg-white border-b border-stone-200">
+        {/* 2. Keunggulan Aplikasi */}
+        <section id="keunggulan" className="py-16 bg-white border-b border-stone-200">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
+            <div className="max-w-2xl space-y-2">
+              <p className="text-xs font-semibold text-emerald-700">Kenapa KasirAkun UMKM</p>
+              <h2 className="text-2xl sm:text-3xl font-bold tracking-[-0.025em] text-stone-900">
+                Dibuat untuk rutinitas nyata di toko, bukan sekadar mencatat angka
+              </h2>
+              <p className="text-sm sm:text-base text-stone-600 leading-relaxed">
+                Bahasa menu mudah dimengerti pemilik usaha maupun kasir baru, jadi bisa langsung dipakai tanpa pelatihan panjang.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {ADVANTAGES.map((adv) => (
+                <div
+                  key={adv.number}
+                  className={`${adv.span} bg-[#FAFAF9] border border-stone-200 rounded-xl p-6 space-y-2.5`}
+                >
+                  <span className="font-mono text-xs font-semibold text-emerald-700 tabular-nums">
+                    {adv.number}.
+                  </span>
+                  <h3 className="text-base font-bold text-stone-900 leading-snug">{adv.title}</h3>
+                  <p className="text-sm text-stone-600 leading-relaxed">{adv.detail}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* 3. 22 Jenis Usaha — Smooth Text-Only Editorial Slider */}
+        <section id="umkm" className="py-16 bg-[#FAFAF9] border-b border-stone-200">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-              <div>
-                <h2 className="text-2xl sm:text-3xl font-bold tracking-[-0.02em] text-stone-900">
+            <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+              <div className="space-y-1.5">
+                <p className="text-xs font-semibold text-emerald-700">22 Jenis Usaha Siap Pakai</p>
+                <h2 className="text-2xl sm:text-3xl font-bold tracking-[-0.025em] text-stone-900">
                   Pilih Jenis Usaha Anda
                 </h2>
-                <p className="text-sm text-stone-600 mt-1">
-                  Klik bidang usaha di bawah untuk melihat fitur inti yang otomatis aktif.
+                <p className="text-sm text-stone-600">
+                  Usap kartu ke kiri atau kanan untuk melihat fitur yang langsung aktif di tiap jenis usaha.
                 </p>
               </div>
-              <span className="text-xs font-mono font-semibold text-stone-500 tabular-nums">
-                {filteredVerticals.length} / {ACTIVE_VERTICAL_DEFINITIONS.length} usaha
+
+              <span className="text-xs font-mono font-semibold text-stone-500 tabular-nums self-start md:self-auto">
+                {String(currentVerticalIndex + 1).padStart(2, '0')} /{' '}
+                {String(filteredVerticals.length).padStart(2, '0')}
               </span>
             </div>
 
+            {/* Category Filter Buttons */}
             <div className="flex flex-wrap items-center gap-2">
               {GROUP_FILTER_OPTIONS.map((grp) => (
                 <button
@@ -379,10 +501,10 @@ export function LandingPage() {
                   type="button"
                   data-testid={`landing-group-filter-${grp.id}`}
                   onClick={() => handleSelectGroup(grp.id)}
-                  className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
+                  className={`px-3.5 py-2 text-xs font-semibold rounded-lg border whitespace-nowrap transition-colors ${
                     activeGroup === grp.id
                       ? 'bg-stone-900 text-white border-stone-900'
-                      : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100 hover:text-stone-900'
+                      : 'bg-white text-stone-600 border-stone-200 hover:bg-stone-100 hover:text-stone-900'
                   }`}
                 >
                   {grp.label}
@@ -390,6 +512,7 @@ export function LandingPage() {
               ))}
             </div>
 
+            {/* Quick-Jump Selector Grid for all 22 Verticals */}
             <div
               role="tablist"
               aria-label="Pilih 22 Jenis Usaha UMKM"
@@ -397,7 +520,7 @@ export function LandingPage() {
             >
               {filteredVerticals.map((item) => {
                 const Icon = getVerticalIcon(item.id);
-                const isActive = item.id === activeVertical;
+                const isActive = item.id === currentVertical.id;
                 return (
                   <button
                     key={item.id}
@@ -408,7 +531,7 @@ export function LandingPage() {
                     onClick={() => setActiveVertical(item.id)}
                     className={`flex items-center gap-2 px-3 py-2 text-left text-xs font-semibold rounded-lg border transition-colors ${
                       isActive
-                        ? 'border-emerald-600 text-emerald-900 bg-emerald-50/70'
+                        ? 'border-emerald-600 text-emerald-950 bg-emerald-50/80'
                         : 'border-stone-200 text-stone-600 bg-white hover:border-stone-300 hover:text-stone-900'
                     }`}
                   >
@@ -424,174 +547,471 @@ export function LandingPage() {
               })}
             </div>
 
-            {/* Concise Vertical Summary Panel */}
+            {/* Hand-Swipeable Horizontal Track for UMKM Explanation */}
             <div
               data-testid="landing-vertical-panel"
-              className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start bg-stone-50 border border-stone-200 rounded-xl p-5"
+              className="rounded-2xl border border-stone-200 bg-white overflow-hidden"
             >
-              <div className="lg:col-span-5 space-y-3">
-                <p className="text-xs font-semibold text-emerald-700">{currentVertical.label}</p>
-                <h3 className="text-lg font-bold text-stone-900 leading-snug">
-                  {currentVertical.headline}
-                </h3>
-                <ul className="space-y-2 text-xs text-stone-700">
-                  {currentVertical.keyBenefits.map((benefit) => (
-                    <li key={benefit} className="flex items-start gap-2">
-                      <Check
-                        className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5"
-                        strokeWidth={1.75}
-                      />
-                      <span>{benefit}</span>
-                    </li>
-                  ))}
-                </ul>
+              <div
+                {...verticalSwipe.bind}
+                className={`overflow-hidden touch-pan-y select-none ${
+                  verticalSwipe.isDragging ? 'cursor-grabbing' : 'cursor-grab'
+                }`}
+              >
+                <div
+                  className={`flex will-change-transform ${
+                    verticalSwipe.isDragging
+                      ? 'transition-none'
+                      : 'transition-transform duration-400 ease-[cubic-bezier(0.16,1,0.3,1)]'
+                  }`}
+                  style={{
+                    transform: `translate3d(calc(-${currentVerticalIndex * 100}% + ${verticalSwipe.dragOffsetPx}px), 0, 0)`,
+                  }}
+                >
+                  {filteredVerticals.map((vertical) => {
+                    const SlideIcon = getVerticalIcon(vertical.id);
+                    return (
+                      <div
+                        key={vertical.id}
+                        className="w-full shrink-0 p-6 sm:p-8 lg:p-10 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start"
+                      >
+                        {/* Left: Clean Editorial Overview */}
+                        <div className="lg:col-span-5 space-y-4">
+                          <div className="flex items-center gap-2.5 text-xs text-stone-500">
+                            <SlideIcon className="w-4 h-4 text-emerald-700 shrink-0" strokeWidth={1.75} />
+                            <span className="font-semibold text-emerald-700">
+                              {VERTICAL_GROUP_LABELS[vertical.categoryGroup]}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span>{vertical.label}</span>
+                          </div>
+
+                          <h3 className="text-xl sm:text-2xl font-bold tracking-[-0.02em] text-stone-900 leading-snug">
+                            {vertical.headline}
+                          </h3>
+
+                          <ul className="space-y-2.5 pt-2 border-t border-stone-200">
+                            {vertical.keyBenefits.map((benefit) => (
+                              <li
+                                key={benefit}
+                                className="flex items-start gap-2.5 text-xs sm:text-sm text-stone-700 leading-relaxed"
+                              >
+                                <Check
+                                  className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5"
+                                  strokeWidth={2}
+                                />
+                                <span>{benefit}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+
+                        {/* Right: 4 Active Features */}
+                        <div className="lg:col-span-7 bg-[#FAFAF9] border border-stone-200 rounded-xl p-5 sm:p-6 space-y-4">
+                          <div className="flex items-center justify-between gap-2 pb-3 border-b border-stone-200">
+                            <p className="text-xs font-semibold text-stone-600">
+                              Fitur yang langsung tersedia untuk {vertical.shortLabel}
+                            </p>
+                            <span className="text-xs font-mono text-stone-400 tabular-nums">
+                              {vertical.features.length} fitur utama
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+                            {vertical.features.map((feat, idx) => (
+                              <div key={feat.title} className="space-y-1">
+                                <div className="flex items-baseline gap-1.5">
+                                  <span className="font-mono text-[11px] font-semibold text-emerald-700 tabular-nums">
+                                    0{idx + 1}.
+                                  </span>
+                                  <h4 className="text-sm font-bold text-stone-900">{feat.title}</h4>
+                                </div>
+                                <p className="text-xs text-stone-600 leading-relaxed pl-5">
+                                  {feat.detail}
+                                </p>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
 
-              <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {currentVertical.features.map((feat) => (
-                  <div
-                    key={feat.title}
-                    className="bg-white border border-stone-200 rounded-lg p-3.5 space-y-1"
-                  >
-                    <h4 className="text-xs font-bold text-stone-900">{feat.title}</h4>
-                    <p className="text-xs text-stone-600 leading-relaxed">{feat.detail}</p>
-                  </div>
-                ))}
+              {/* Subtle Swipe Progress Footer */}
+              <div className="px-6 sm:px-8 py-3.5 bg-[#FAFAF9] border-t border-stone-200 flex flex-wrap items-center justify-between gap-4 text-xs text-stone-500">
+                <span>
+                  Sedang melihat: <strong className="text-stone-800">{currentVertical.label}</strong>
+                </span>
+                <span className="text-stone-500">
+                  Geser kiri / kanan untuk berpindah jenis usaha
+                </span>
               </div>
             </div>
           </div>
         </section>
 
-        {/* 3. Pricing & Comparison Modal */}
-        <section id="harga" className="py-14 bg-[#FAFAF9] border-b border-stone-200">
+        {/* 4. Paket & Harga — Single Smooth Package Slider (No Checkout Shortcuts, Hidden Comparison Table) */}
+        <section id="harga" className="py-16 bg-white border-b border-stone-200">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
             <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-              <div>
-                <h2 className="text-2xl sm:text-3xl font-bold tracking-[-0.02em] text-stone-900">
-                  Paket Bulanan Transparan
+              <div className="space-y-1.5">
+                <p className="text-xs font-semibold text-emerald-700">Transparan &amp; Terjangkau</p>
+                <h2 className="text-2xl sm:text-3xl font-bold tracking-[-0.025em] text-stone-900">
+                  Pilihan Paket &amp; Harga
                 </h2>
-                <p className="text-sm text-stone-600 mt-1">
-                  Bayar hanya yang dipakai. Tambah Add-On kapan saja bila usaha berkembang.
+                <p className="text-sm text-stone-600 max-w-2xl">
+                  Mulai dari Rp49.000/bulan. Setiap paket sudah disusun agar selalu lebih hemat dibanding membeli fitur tambahannya secara terpisah.
                 </p>
               </div>
-              <button
-                type="button"
-                data-testid="open-package-comparison-btn"
-                onClick={() => setCompareOpen(true)}
-                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg whitespace-nowrap shrink-0 transition-colors"
+
+              {/* Billing Cycle Switch */}
+              <div
+                role="group"
+                aria-label="Pilih siklus tagihan"
+                className="inline-flex items-center p-1 bg-stone-100 rounded-lg border border-stone-200 self-start lg:self-auto"
               >
-                <LayoutGrid className="w-4 h-4" strokeWidth={1.75} />
-                <span>Bandingkan Semua Paket (LITE vs BASIC vs PRO vs EXPERT)</span>
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-              {HYBRID_PLANS.map((plan) => {
-                const shortCopy = PLAN_SHORT_COPY[plan.code];
-                const isPopular = plan.code === 'PRO';
-                return (
-                  <div
-                    key={plan.code}
-                    data-testid={`landing-plan-card-${plan.code}`}
-                    className={`rounded-xl p-5 flex flex-col justify-between border bg-white ${
-                      isPopular
-                        ? 'border-emerald-600 ring-1 ring-emerald-600/15'
-                        : 'border-stone-200'
-                    }`}
-                  >
-                    <div className="space-y-4">
-                      <div>
-                        <div className="flex items-center justify-between gap-2">
-                          <h3 className="text-base font-bold text-stone-900">{plan.name}</h3>
-                          {plan.badge && (
-                            <span className="text-[11px] font-semibold text-emerald-700">
-                              {plan.badge}
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-xs text-stone-500 mt-0.5">{shortCopy?.forWho}</p>
-                      </div>
-
-                      <div className="pt-3 border-t border-stone-200">
-                        <div className="flex items-baseline gap-1">
-                          <span className="text-2xl font-bold font-mono tabular-nums text-stone-900">
-                            {formatRupiah(plan.monthlyPrice)}
-                          </span>
-                          <span className="text-xs text-stone-500">/bln</span>
-                        </div>
-                        <p className="text-[11px] text-stone-500 mt-0.5 font-mono tabular-nums">
-                          Tahunan: {formatRupiah(plan.annualMonthlyEquivalent)}/bln
-                        </p>
-                      </div>
-
-                      <ul className="space-y-2">
-                        {(shortCopy?.bullets ?? plan.highlights).map((b) => (
-                          <li key={b} className="flex items-start gap-2 text-xs text-stone-700">
-                            <Check
-                              className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5"
-                              strokeWidth={1.75}
-                            />
-                            <span>{b}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-
-                    <button
-                      type="button"
-                      data-testid={`landing-select-plan-${plan.code}`}
-                      onClick={() => navigate(`/onboarding?mode=real&plan=${plan.code}`)}
-                      className={`mt-5 w-full py-2.5 px-4 rounded-lg text-xs font-semibold transition-colors ${
-                        isPopular
-                          ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                          : 'bg-stone-900 text-white hover:bg-stone-800'
-                      }`}
-                    >
-                      Pilih {plan.name}
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Compact Add-On Strip */}
-            <div className="bg-white rounded-xl border border-stone-200 p-5 space-y-3">
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h3 className="text-sm font-bold text-stone-900">Add-On Opsional (Aktifkan Jika Perlu)</h3>
-                <p className="text-xs text-stone-600">
-                  Termasuk <strong className="text-stone-900">Landing Page Usaha (+Rp25.000/bln)</strong>: website profil &amp; katalog otomatis sesuai jenis UMKM, gratis bantuan kustomisasi awal oleh admin.
-                </p>
+                <button
+                  type="button"
+                  data-testid="billing-toggle-monthly"
+                  onClick={() => setBillingCycle('MONTHLY')}
+                  className={`px-3.5 py-2 text-xs font-semibold rounded-md whitespace-nowrap transition-colors ${
+                    billingCycle === 'MONTHLY'
+                      ? 'bg-white text-stone-900 shadow-sm'
+                      : 'text-stone-600 hover:text-stone-900'
+                  }`}
+                >
+                  Bulanan
+                </button>
+                <button
+                  type="button"
+                  data-testid="billing-toggle-annual"
+                  onClick={() => setBillingCycle('ANNUAL')}
+                  className={`px-3.5 py-2 text-xs font-semibold rounded-md whitespace-nowrap transition-colors ${
+                    billingCycle === 'ANNUAL'
+                      ? 'bg-white text-stone-900 shadow-sm'
+                      : 'text-stone-600 hover:text-stone-900'
+                  }`}
+                >
+                  Tahunan · Hemat 15%
+                </button>
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
-                {ADDON_DEFINITIONS.map((addon) => (
-                  <div
-                    key={addon.code}
-                    className={`px-3 py-2.5 rounded-lg border flex items-center justify-between gap-2 ${
-                      addon.code === 'ADDON_LANDING_PAGE'
-                        ? 'border-emerald-300 bg-emerald-50/50'
-                        : 'border-stone-200 bg-stone-50/70'
+            </div>
+
+            {/* Single Unified Smooth Package Slider — Pure Explanation, Zero Checkout Buttons */}
+            <div
+              data-testid="landing-plan-hero-slider"
+              className="rounded-2xl border border-stone-200 bg-[#FAFAF9] overflow-hidden"
+            >
+              {/* Slider Selector Bar */}
+              <div className="px-5 py-3.5 bg-white border-b border-stone-200 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {HYBRID_PLANS.map((plan, idx) => {
+                    const selected = idx === activePlanIndex;
+                    const priceValue =
+                      billingCycle === 'ANNUAL' ? plan.annualMonthlyEquivalent : plan.monthlyPrice;
+                    return (
+                      <button
+                        key={plan.code}
+                        type="button"
+                        data-testid={`plan-slide-tab-${plan.code}`}
+                        onClick={() => setActivePlanIndex(idx)}
+                        className={`px-3.5 py-2 text-xs font-semibold rounded-lg border whitespace-nowrap transition-colors ${
+                          selected
+                            ? 'bg-stone-900 text-white border-stone-900'
+                            : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
+                        }`}
+                      >
+                        <span>{plan.name.replace('Paket ', '')}</span>
+                        <span className="mx-1.5 opacity-45">·</span>
+                        <span className="font-mono tabular-nums">{formatRupiah(priceValue)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <span className="text-xs font-mono font-semibold text-stone-500 tabular-nums">
+                  0{activePlanIndex + 1} / 0{HYBRID_PLANS.length}
+                </span>
+              </div>
+
+              {/* Hand-Swipeable Horizontal Track for the 4 Packages */}
+              <div
+                {...planSwipe.bind}
+                className={`overflow-hidden touch-pan-y select-none ${
+                  planSwipe.isDragging ? 'cursor-grabbing' : 'cursor-grab'
+                }`}
+              >
+                <div
+                  className={`flex will-change-transform ${
+                    planSwipe.isDragging
+                      ? 'transition-none'
+                      : 'transition-transform duration-400 ease-[cubic-bezier(0.16,1,0.3,1)]'
+                  }`}
+                  style={{
+                    transform: `translate3d(calc(-${activePlanIndex * 100}% + ${planSwipe.dragOffsetPx}px), 0, 0)`,
+                  }}
+                >
+                  {HYBRID_PLANS.map((plan) => {
+                    const meta = PLAN_SPOTLIGHT_META[plan.code];
+                    const shownPrice =
+                      billingCycle === 'ANNUAL' ? plan.annualMonthlyEquivalent : plan.monthlyPrice;
+                    return (
+                      <div
+                        key={plan.code}
+                        data-testid={`landing-plan-slide-${plan.code}`}
+                        className="w-full shrink-0 p-6 sm:p-8 lg:p-10 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start"
+                      >
+                        <div className="lg:col-span-5 space-y-4">
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-stone-500">
+                            <span className="font-semibold text-emerald-700">
+                              {plan.badge ?? plan.name}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span>
+                              {plan.maxBranches} Lokasi · Maks {plan.maxStaff} Akun
+                            </span>
+                          </div>
+
+                          <div>
+                            <h3 className="text-2xl sm:text-3xl font-bold tracking-[-0.02em] text-stone-900">
+                              {plan.name}
+                            </h3>
+                            <p className="text-sm text-stone-600 mt-1">{meta.audience}</p>
+                          </div>
+
+                          <div className="pt-2">
+                            <div className="flex items-baseline gap-1.5">
+                              <span className="text-3xl sm:text-4xl font-bold font-mono tabular-nums text-stone-900">
+                                {formatRupiah(shownPrice)}
+                              </span>
+                              <span className="text-sm text-stone-500">/bulan</span>
+                            </div>
+                            <p className="text-xs text-stone-500 mt-1 font-mono tabular-nums">
+                              {billingCycle === 'ANNUAL'
+                                ? `Hemat 15% dari tarif bulanan ${formatRupiah(plan.monthlyPrice)}/bln`
+                                : `Bayar tahunan lebih hemat: ${formatRupiah(plan.annualMonthlyEquivalent)}/bln`}
+                            </p>
+                          </div>
+
+                          <p className="text-xs font-medium text-emerald-800 pt-2 border-t border-stone-200 leading-relaxed">
+                            {meta.bundleSavingNote}
+                          </p>
+                        </div>
+
+                        <div className="lg:col-span-7 bg-white border border-stone-200 rounded-xl p-6 space-y-4">
+                          <p className="text-sm text-stone-700 leading-relaxed">{meta.summary}</p>
+                          <div className="border-t border-stone-200 pt-4">
+                            <p className="text-xs font-semibold text-stone-500 mb-3">
+                              Yang sudah termasuk di {plan.name}
+                            </p>
+                            <ul className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                              {meta.featuredModules.map((mod) => (
+                                <li
+                                  key={mod}
+                                  className="flex items-start gap-2 text-xs sm:text-sm text-stone-800 leading-snug"
+                                >
+                                  <Check
+                                    className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5"
+                                    strokeWidth={2}
+                                  />
+                                  <span>{mod}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Subtle Swipe Indicator Bar */}
+              <div className="px-6 sm:px-8 py-3.5 bg-white border-t border-stone-200 flex items-center justify-between gap-4 text-xs text-stone-500">
+                <div className="flex items-center gap-1.5" aria-hidden="true">
+                  {HYBRID_PLANS.map((plan, idx) => (
+                    <span
+                      key={plan.code}
+                      className={`h-1.5 rounded-full transition-all duration-300 ${
+                        idx === activePlanIndex ? 'w-6 bg-emerald-600' : 'w-1.5 bg-stone-300'
+                      }`}
+                    />
+                  ))}
+                </div>
+                <span>Geser kiri / kanan untuk melihat paket lainnya</span>
+              </div>
+            </div>
+
+            {/* Hidden-by-Default Full Comparison Table Trigger */}
+            <div className="space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-stone-200 bg-[#FAFAF9] px-5 py-4">
+                <div>
+                  <h3 className="text-sm font-bold text-stone-900">
+                    Ingin membandingkan fitur LITE, BASIC, PRO, dan EXPERT secara berdampingan?
+                  </h3>
+                  <p className="text-xs text-stone-600 mt-0.5">
+                    Klik tombol di samping untuk membuka tabel perbandingan lengkap antar paket.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  data-testid="toggle-package-comparison-btn"
+                  aria-expanded={showComparison}
+                  onClick={() => setShowComparison((prev) => !prev)}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-stone-900 bg-white hover:bg-stone-100 border border-stone-300 rounded-lg whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <span>
+                    {showComparison
+                      ? 'Sembunyikan Perbandingan Paket'
+                      : 'Lihat Perbandingan Lengkap'}
+                  </span>
+                  <ChevronDown
+                    className={`w-4 h-4 text-stone-600 transition-transform duration-300 ${
+                      showComparison ? 'rotate-180' : ''
                     }`}
-                  >
-                    <span className="text-xs font-semibold text-stone-800 truncate">
-                      {addon.shortLabel}
-                    </span>
-                    <span className="text-xs font-mono font-bold tabular-nums text-emerald-700 shrink-0">
-                      +{formatRupiah(addon.monthlyPrice)}
-                    </span>
-                  </div>
-                ))}
+                    strokeWidth={1.75}
+                  />
+                </button>
+              </div>
+
+              {showComparison && (
+                <div
+                  data-testid="landing-comparison-table"
+                  className="overflow-x-auto rounded-xl border border-stone-200 bg-white"
+                >
+                  <table className="w-full min-w-[740px] border-collapse text-left">
+                    <thead>
+                      <tr className="border-b border-stone-200 bg-[#FAFAF9]">
+                        <th className="w-[36%] px-4 py-3.5 text-xs font-semibold text-stone-600">
+                          Fitur Utama
+                        </th>
+                        {HYBRID_PLANS.map((plan) => {
+                          const priceVal =
+                            billingCycle === 'ANNUAL'
+                              ? plan.annualMonthlyEquivalent
+                              : plan.monthlyPrice;
+                          const isPopular = plan.code === 'PRO';
+                          return (
+                            <th
+                              key={plan.code}
+                              className={`w-[16%] px-3 py-3.5 text-center align-top ${
+                                isPopular ? 'bg-emerald-50/60' : ''
+                              }`}
+                            >
+                              <div className="text-xs font-bold text-stone-900">
+                                {plan.name.replace('Paket ', '')}
+                              </div>
+                              <div className="mt-0.5 font-mono text-xs font-bold tabular-nums text-emerald-700">
+                                {formatRupiah(priceVal)}/bln
+                              </div>
+                            </th>
+                          );
+                        })}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-stone-100">
+                      {comparisonCategories.map((cat) => (
+                        <React.Fragment key={cat}>
+                          <tr className="bg-stone-50/90">
+                            <td colSpan={5} className="px-4 py-2 text-xs font-bold text-stone-700">
+                              {cat}
+                            </td>
+                          </tr>
+                          {PLAN_COMPARISON_ROWS.filter((r) => r.category === cat).map((row) => (
+                            <tr key={row.label} className="hover:bg-stone-50/60">
+                              <td className="px-4 py-3">
+                                <div className="text-xs sm:text-sm font-medium text-stone-900">
+                                  {row.label}
+                                </div>
+                                {row.hint && (
+                                  <div className="mt-0.5 text-xs text-stone-500">{row.hint}</div>
+                                )}
+                              </td>
+                              <td className="px-3 py-3 text-center">
+                                {renderComparisonCell(row.lite)}
+                              </td>
+                              <td className="px-3 py-3 text-center">
+                                {renderComparisonCell(row.basic)}
+                              </td>
+                              <td className="bg-emerald-50/25 px-3 py-3 text-center">
+                                {renderComparisonCell(row.pro, true)}
+                              </td>
+                              <td className="px-3 py-3 text-center">
+                                {renderComparisonCell(row.expert)}
+                              </td>
+                            </tr>
+                          ))}
+                        </React.Fragment>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {/* Informational Add-On Reference Strip */}
+            <div className="bg-[#FAFAF9] rounded-xl border border-stone-200 p-6 space-y-4">
+              <div className="flex flex-col md:flex-row md:items-baseline justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-bold text-stone-900">
+                    Fitur Tambahan (Add-On Opsional)
+                  </h3>
+                  <p className="text-xs text-stone-600 mt-0.5">
+                    Cukup aktifkan modul yang memang diperlukan. Jika total paket dan Add-On melewati harga paket di atasnya, sistem otomatis menyarankan paket yang lebih hemat.
+                  </p>
+                </div>
+                <span className="text-xs text-stone-500">
+                  Harga belum termasuk PPN sesuai PMK 131/2024
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                {ADDON_DEFINITIONS.map((addon) => {
+                  const includedLabel =
+                    addon.includedInPlans.length > 0
+                      ? `Sudah termasuk di ${addon.includedInPlans[0]}${
+                          addon.includedInPlans.length > 1 ? '+' : ''
+                        }`
+                      : 'Opsional di semua paket';
+                  return (
+                    <div
+                      key={addon.code}
+                      className="px-3.5 py-3 rounded-lg border border-stone-200 bg-white flex flex-col justify-between gap-1.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="text-xs font-bold text-stone-900 leading-snug">
+                          {addon.shortLabel}
+                        </span>
+                        <span className="text-xs font-mono font-bold tabular-nums text-emerald-700 shrink-0">
+                          +{formatRupiah(addon.monthlyPrice)}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-stone-500 leading-snug">
+                        {addon.code === 'ADDON_WA_FONNTE'
+                          ? `${includedLabel} · 1.000 pesan Rp35rb / 10.000 pesan Rp70rb`
+                          : includedLabel}
+                      </p>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </div>
         </section>
 
-        {/* 4. Compact FAQ */}
-        <section id="faq" className="py-14 bg-white border-b border-stone-200">
+        {/* 5. Tanya Jawab (FAQ) */}
+        <section id="faq" className="py-16 bg-[#FAFAF9] border-b border-stone-200">
           <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
-            <h2 className="text-2xl font-bold tracking-[-0.02em] text-stone-900">
-              Pertanyaan Umum
-            </h2>
-            <div className="border border-stone-200 rounded-xl divide-y divide-stone-200">
+            <div className="space-y-1">
+              <p className="text-xs font-semibold text-emerald-700">Tanya Jawab</p>
+              <h2 className="text-2xl font-bold tracking-[-0.02em] text-stone-900">
+                Pertanyaan yang Sering Ditanyakan
+              </h2>
+            </div>
+
+            <div className="bg-white border border-stone-200 rounded-xl divide-y divide-stone-200">
               {SHORT_FAQ.map((item, idx) => {
                 const open = openFaqIdx === idx;
                 return (
@@ -599,7 +1019,7 @@ export function LandingPage() {
                     <button
                       type="button"
                       onClick={() => setOpenFaqIdx(open ? null : idx)}
-                      className="w-full px-5 py-3.5 flex items-center justify-between gap-4 text-left hover:bg-stone-50 transition-colors"
+                      className="w-full px-5 py-4 flex items-center justify-between gap-4 text-left hover:bg-stone-50 transition-colors"
                     >
                       <span className="text-sm font-semibold text-stone-900">{item.q}</span>
                       <ChevronDown
@@ -610,7 +1030,7 @@ export function LandingPage() {
                       />
                     </button>
                     {open && (
-                      <div className="px-5 pb-4 text-xs sm:text-sm text-stone-600 leading-relaxed">
+                      <div className="px-5 pb-4 text-sm text-stone-600 leading-relaxed">
                         {item.a}
                       </div>
                     )}
@@ -622,49 +1042,75 @@ export function LandingPage() {
         </section>
       </main>
 
+      {/* Quiet Editorial Footer with Legal Links */}
       <footer className="bg-stone-900 text-stone-400">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-5">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2 text-white font-bold text-sm">
-              <span className="w-6 h-6 rounded-md bg-emerald-600 text-white text-xs flex items-center justify-center">
-                KA
-              </span>
-              <span>KasirAkun UMKM</span>
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-8">
+          <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+            <div className="space-y-1.5 max-w-md">
+              <div className="text-white font-bold text-base tracking-tight">
+                KasirAkun <span className="text-emerald-400">UMKM</span>
+              </div>
+              <p className="text-xs text-stone-400 leading-relaxed">
+                Aplikasi kasir, pengelolaan stok, kontrak digital, pembukuan, dan kepatuhan pajak untuk 22 jenis usaha UMKM di Indonesia.
+              </p>
             </div>
-            <p className="text-xs text-stone-400">
-              Kasir, stok, kontrak digital, pembukuan, dan pajak untuk 22 jenis usaha UMKM Indonesia.
-            </p>
+
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs font-medium">
+              <button
+                type="button"
+                onClick={() => navigate('/demo')}
+                className="hover:text-white transition-colors"
+              >
+                Coba Demo
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/onboarding?mode=real')}
+                className="hover:text-white transition-colors"
+              >
+                Daftar Akun
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/login')}
+                className="hover:text-white transition-colors"
+              >
+                Masuk
+              </button>
+              <button
+                type="button"
+                data-testid="footer-terms-link"
+                onClick={() => navigate('/syarat-ketentuan')}
+                className="hover:text-white transition-colors"
+              >
+                Syarat &amp; Ketentuan
+              </button>
+              <button
+                type="button"
+                data-testid="footer-privacy-link"
+                onClick={() => navigate('/kebijakan-privasi')}
+                className="hover:text-white transition-colors"
+              >
+                Kebijakan Privasi
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/master/login')}
+                className="hover:text-white transition-colors"
+              >
+                Master Admin
+              </button>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-5 text-xs font-medium">
-            <button type="button" onClick={() => navigate('/demo')} className="hover:text-white">
-              Coba Demo
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('/onboarding?mode=real')}
-              className="hover:text-white"
-            >
-              Daftar Akun
-            </button>
-            <button type="button" onClick={() => navigate('/login')} className="hover:text-white">
-              Login
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('/master/login')}
-              className="hover:text-white"
-            >
-              Master Admin
-            </button>
+
+          <div className="pt-6 border-t border-stone-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-[11px] text-stone-500">
+            <span>© 2026 KasirAkun UMKM · Seluruh hak dilindungi.</span>
+            <span>
+              Penggunaan layanan mengikuti Syarat &amp; Ketentuan serta Kebijakan Privasi (UU PDP).
+            </span>
           </div>
         </div>
       </footer>
-
-      <PackageComparisonModal
-        open={compareOpen}
-        onClose={() => setCompareOpen(false)}
-        onSelectDemo={() => navigate('/demo')}
-      />
     </div>
   );
 }

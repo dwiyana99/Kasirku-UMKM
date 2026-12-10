@@ -41,6 +41,7 @@ const NotificationsPage = lazy(() => import('./pages/NotificationsPage').then((m
 const VerticalOperationsPage = lazy(() => import('./pages/VerticalOperationsPage').then((m) => ({ default: m.VerticalOperationsPage })));
 const PublicTenantLandingPage = lazy(() => import('./pages/PublicTenantLandingPage').then((m) => ({ default: m.PublicTenantLandingPage })));
 const TenantLandingEditorPage = lazy(() => import('./pages/TenantLandingEditorPage').then((m) => ({ default: m.TenantLandingEditorPage })));
+const LegalDocumentPage = lazy(() => import('./pages/LegalDocumentPage').then((m) => ({ default: m.LegalDocumentPage })));
 
 function RouteLoadingFallback() {
   return (
@@ -159,6 +160,12 @@ function AppRouter() {
   switch (route) {
     case '/':
       return <LandingPage />;
+    case '/syarat-ketentuan':
+    case '/terms':
+      return <LegalDocumentPage mode="TERMS" />;
+    case '/kebijakan-privasi':
+    case '/privacy':
+      return <LegalDocumentPage mode="PRIVACY" />;
     case '/demo':
       return <DemoHubPage />;
     case '/login':

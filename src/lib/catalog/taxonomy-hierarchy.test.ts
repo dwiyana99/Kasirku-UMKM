@@ -15,6 +15,9 @@ import {
   VERTICAL_TAXONOMY_PRESETS,
 } from './taxonomy-presets';
 import type { Category, TenantWorkspaceData } from '../../types/domain';
+import { createInitialCustomers, createInitialWorkspaces } from '../../data/seedData';
+import { ACTIVE_VERTICAL_DEFINITIONS } from '../verticals/vertical-registry';
+import { validateBalancedJournal } from '../accounting/journal-engine';
 
 test('Cascading taxonomy filters Kertas & ATK -> A4 / Folio -> Sinar Dunia -> 70 gsm -> rim/dus', () => {
   const categories: Category[] = [
@@ -338,3 +341,72 @@ test('Jajan & Keripik UMKM supports unbranded/consignment snacks and Mie & Makan
     assert.deepEqual(bihunkuSizes, ['55 gram', '60 gram', '1 Dus (24 pcs)']);
   }
 });
+
+test('All 22 active UMKM demo accounts map 1-to-1 with unique emails, non-empty taxonomies, and TOKO_RETAIL is Minimarket (not Boutique)', () => {
+  const customers = createInitialCustomers();
+  const workspaces = createInitialWorkspaces();
+
+  const seenEmails = new Set<string>();
+
+  for (const def of ACTIVE_VERTICAL_DEFINITIONS) {
+    // 1. Unique demo email per vertical
+    const emailLower = def.demoEmail.toLowerCase();
+    assert.ok(!seenEmails.has(emailLower), `Duplicate demo email ${emailLower}`);
+    seenEmails.add(emailLower);
+
+    // 2. Customer account exists and points to matching vertical workspace
+    const customer = customers.find((c) => c.email.toLowerCase() === emailLower);
+    assert.ok(customer, `Missing demo customer for ${def.id} (${def.demoEmail})`);
+    const matchingWs = workspaces.find(
+      (ws) => customer.tenantIds.includes(ws.tenant.id) && ws.tenant.vertical === def.id
+    );
+    assert.ok(matchingWs, `Customer ${def.demoEmail} does not own a ${def.id} workspace`);
+    assert.equal(matchingWs.tenant.name, def.demoBusinessName);
+
+    // 3. Complete hierarchical taxonomy presets exist for every vertical
+    const preset = VERTICAL_TAXONOMY_PRESETS[def.id];
+    assert.ok(preset, `Missing taxonomy preset for ${def.id}`);
+    assert.ok(
+      preset.hierarchicalPresets.length > 0,
+      `Expected non-empty hierarchicalPresets for ${def.id}`
+    );
+
+    // 4. All seeded journals for every demo workspace are strictly balanced
+    for (const j of matchingWs.journalEntries) {
+      const bal = validateBalancedJournal(
+        j.lines.map((l) => ({
+          accountCode: l.accountCodeSnapshot,
+          debit: l.debit,
+          credit: l.credit,
+        }))
+      );
+      assert.equal(bal.valid, true, `Unbalanced journal in ${def.id}: ${bal.error}`);
+    }
+  }
+
+  // 5. TOKO_RETAIL specific regression check: Modern Minimarket (broader than Warung Sembako, zero boutique items)
+  const retailWs = workspaces.find((ws) => ws.tenant.vertical === 'TOKO_RETAIL')!;
+  assert.equal(retailWs.tenant.name, 'Minimarket & Retail Sentosa');
+  assert.ok(
+    !retailWs.products.some((p) => /kemeja|boutique|chino/i.test(p.name)),
+    'TOKO_RETAIL must NOT contain legacy boutique fashion items'
+  );
+  assert.ok(
+    retailWs.categories.some((c) => c.name === 'Frozen Food, Es Krim & Chiller'),
+    'TOKO_RETAIL must include modern minimarket categories'
+  );
+  assert.ok(
+    VERTICAL_TAXONOMY_PRESETS.TOKO_RETAIL.commonCategories.length >
+      VERTICAL_TAXONOMY_PRESETS.WARUNG_SEMBAKO.commonCategories.length,
+    'TOKO_RETAIL should have broader category coverage than WARUNG_SEMBAKO'
+  );
+  for (const ord of retailWs.orders) {
+    if (ord.payment) {
+      assert.ok(
+        ord.payment.paymentMethod === 'CASH' || ord.payment.paymentMethod === 'QRIS_DYNAMIC',
+        `TOKO_RETAIL demo payment must only use CASH or QRIS_DYNAMIC, got ${ord.payment.paymentMethod}`
+      );
+    }
+  }
+});
+

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -10,6 +10,8 @@ import {
   Car,
   Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Coffee,
   Droplets,
   Factory,
@@ -40,8 +42,10 @@ import { useApp } from '../context/AppContext';
 import {
   ADDON_DEFINITIONS,
   HYBRID_PLANS,
+  WA_FONNTE_QUOTA_TIERS,
   calculateHybridPricing,
   getHybridPlan,
+  resolveWaFonnteMonthlyPrice,
 } from '../lib/saas/hybrid-pricing';
 import { formatRupiah } from '../lib/pos/checkout-service';
 import {
@@ -50,10 +54,12 @@ import {
   type VerticalCategoryGroup,
 } from '../lib/verticals/vertical-registry';
 import { PackageComparisonModal } from '../components/PackageComparisonModal';
+import { useSwipeGesture } from '../lib/ui/useSwipeGesture';
 import type {
   AddOnModuleCode,
   BusinessVertical,
   SubscriptionPlanCode,
+  WaFonnteQuotaTier,
 } from '../types/domain';
 
 interface DemoVerticalCard {
@@ -184,9 +190,22 @@ export function DemoHubPage() {
   );
   const [selectedPlan, setSelectedPlan] = useState<SubscriptionPlanCode>('LITE');
   const [selectedAddOns, setSelectedAddOns] = useState<AddOnModuleCode[]>([]);
+  const [waFonnteQuotaTier, setWaFonnteQuotaTier] = useState<WaFonnteQuotaTier>('1000');
   const [launching, setLaunching] = useState(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
   const [compareOpen, setCompareOpen] = useState(false);
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1280
+  );
+  const [umkmSlideIndex, setUmkmSlideIndex] = useState(0);
+  const [planSlideIndex, setPlanSlideIndex] = useState(0);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const filteredVerticals = useMemo(
     () =>
@@ -195,6 +214,54 @@ export function DemoHubPage() {
         : visibleVerticals.filter((v) => v.categoryGroup === activeGroup),
     [activeGroup, visibleVerticals]
   );
+
+  const umkmCardsPerSlide = viewportWidth >= 1024 ? 4 : viewportWidth >= 640 ? 2 : 1;
+  const planCardsPerSlide = viewportWidth >= 640 ? 2 : 1;
+
+  const verticalSlides = useMemo(() => {
+    const pages: DemoVerticalCard[][] = [];
+    for (let i = 0; i < filteredVerticals.length; i += umkmCardsPerSlide) {
+      pages.push(filteredVerticals.slice(i, i + umkmCardsPerSlide));
+    }
+    return pages;
+  }, [filteredVerticals, umkmCardsPerSlide]);
+
+  const planSlides = useMemo(() => {
+    const pages: typeof HYBRID_PLANS[] = [];
+    for (let i = 0; i < HYBRID_PLANS.length; i += planCardsPerSlide) {
+      pages.push(HYBRID_PLANS.slice(i, i + planCardsPerSlide));
+    }
+    return pages;
+  }, [planCardsPerSlide]);
+
+  const safeUmkmSlideIndex = Math.min(
+    Math.max(0, umkmSlideIndex),
+    Math.max(0, verticalSlides.length - 1)
+  );
+  const safePlanSlideIndex = Math.min(
+    Math.max(0, planSlideIndex),
+    Math.max(0, planSlides.length - 1)
+  );
+
+  const umkmSwipe = useSwipeGesture({
+    currentIndex: safeUmkmSlideIndex,
+    itemCount: verticalSlides.length,
+    onStep: (dir) =>
+      setUmkmSlideIndex((prev) =>
+        Math.min(Math.max(0, verticalSlides.length - 1), Math.max(0, prev + dir))
+      ),
+    ignoreInteractiveElements: false,
+  });
+
+  const planSwipe = useSwipeGesture({
+    currentIndex: safePlanSlideIndex,
+    itemCount: planSlides.length,
+    onStep: (dir) =>
+      setPlanSlideIndex((prev) =>
+        Math.min(Math.max(0, planSlides.length - 1), Math.max(0, prev + dir))
+      ),
+    ignoreInteractiveElements: false,
+  });
 
   // Appointment Request state (when Master Admin sets APPOINTMENT_APPROVAL)
   const [reqFullName, setReqFullName] = useState('');
@@ -220,22 +287,28 @@ export function DemoHubPage() {
         planCode: selectedPlan,
         selectedAddOns,
         billingCycle: 'MONTHLY',
+        waFonnteQuotaTier,
       }),
-    [selectedPlan, selectedAddOns]
+    [selectedPlan, selectedAddOns, waFonnteQuotaTier]
   );
 
   const handleSelectVertical = (card: DemoVerticalCard) => {
     setSelectedVertical(card.id);
     setSelectedPlan(card.recommendedPlan);
     setSelectedAddOns(card.recommendedAddOns);
+    const planIdx = HYBRID_PLANS.findIndex((p) => p.code === card.recommendedPlan);
+    if (planIdx >= 0) {
+      setPlanSlideIndex(Math.floor(planIdx / planCardsPerSlide));
+    }
     setLaunchError(null);
   };
 
   const handleSelectPlan = (planCode: SubscriptionPlanCode) => {
     setSelectedPlan(planCode);
-    // When switching to LITE or BASIC, reset optional add-ons
-    // so LITE starts ultra-simple (cash-only, no PO, no thermal receipt)
-    // and BASIC starts strictly as a 1-location workspace unless user explicitly adds one.
+    const planIdx = HYBRID_PLANS.findIndex((p) => p.code === planCode);
+    if (planIdx >= 0) {
+      setPlanSlideIndex(Math.floor(planIdx / planCardsPerSlide));
+    }
     if (planCode === 'LITE' || planCode === 'BASIC') {
       setSelectedAddOns([]);
     }
@@ -257,6 +330,9 @@ export function DemoHubPage() {
     });
     if (selectedAddOns.length > 0) {
       params.set('addons', selectedAddOns.join(','));
+    }
+    if (selectedAddOns.includes('ADDON_WA_FONNTE')) {
+      params.set('waTier', waFonnteQuotaTier);
     }
     return `/onboarding?${params.toString()}`;
   };
@@ -290,6 +366,9 @@ export function DemoHubPage() {
     const res = await enterInstantDemo(selectedVertical, {
       selectedPlan,
       selectedAddOns,
+      waFonnteQuotaTier: selectedAddOns.includes('ADDON_WA_FONNTE')
+        ? waFonnteQuotaTier
+        : undefined,
       registrantEmail: registeredTrial?.email,
     });
     setLaunching(false);
@@ -336,28 +415,30 @@ export function DemoHubPage() {
     <div className="min-h-screen bg-slate-50 text-slate-900">
       {/* Clean 3-Zone Header */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/80">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-4">
           <button
             type="button"
             onClick={() => navigate('/')}
-            className="flex items-center gap-2.5 text-left"
+            className="flex items-center gap-2 sm:gap-2.5 text-left min-w-0 shrink-0"
           >
-            <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-xs">
-              <Building2 className="w-5 h-5" />
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-xs shrink-0">
+              <Building2 className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
-            <div>
-              <p className="text-sm font-bold text-slate-900 tracking-tight leading-none">
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-slate-900 tracking-tight leading-none whitespace-nowrap">
                 KasirAkun <span className="text-emerald-600">UMKM</span>
               </p>
-              <p className="text-[10px] text-slate-500 mt-0.5">Pusat Uji Coba Demo &amp; Simulasi Paket</p>
+              <p className="hidden sm:block text-[10px] text-slate-500 mt-0.5 truncate">
+                Pusat Uji Coba Demo &amp; Simulasi Paket
+              </p>
             </div>
           </button>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             <button
               type="button"
               onClick={() => navigate('/')}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 rounded-lg"
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 rounded-lg whitespace-nowrap"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>Beranda</span>
@@ -365,7 +446,7 @@ export function DemoHubPage() {
             <button
               type="button"
               onClick={() => navigate('/login')}
-              className="px-3.5 py-2 text-xs font-semibold text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg"
+              className="px-2.5 sm:px-3.5 py-2 text-xs font-semibold text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg whitespace-nowrap"
             >
               Login
             </button>
@@ -373,10 +454,11 @@ export function DemoHubPage() {
               type="button"
               data-testid="demo-hub-goto-onboarding"
               onClick={() => navigate(buildSubscribeUrl())}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg"
+              className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap"
             >
-              <ShoppingCart className="w-3.5 h-3.5" />
-              <span>Berlangganan Akun Asli</span>
+              <ShoppingCart className="w-3.5 h-3.5 shrink-0" />
+              <span className="sm:hidden">Langganan</span>
+              <span className="hidden sm:inline">Berlangganan Akun Asli</span>
             </button>
           </div>
         </div>
@@ -387,16 +469,14 @@ export function DemoHubPage() {
         <section className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 border-b border-slate-200 pb-8">
           <div className="max-w-3xl space-y-2">
             <p className="text-xs font-bold uppercase tracking-wider text-emerald-700">
-              Coba Gratis &amp; Simulasi Paket KasirAkun UMKM
+              Coba Demo Gratis
             </p>
             <h1 className="text-3xl sm:text-4xl font-bold text-slate-900 tracking-tight">
-              Simulasikan Paket &amp; Coba Demo Real Sesuai Usaha Anda
+              Coba Langsung Sesuai Jenis Usaha Anda
             </h1>
             <p className="text-sm text-slate-600 leading-relaxed">
-              Pilih dari 22 jenis usaha UMKM terlebih dahulu, lalu pilih paket (LITE / BASIC / PRO /
-              EXPERT) dan fitur tambahan yang ingin dicoba. Hak akses dan menu di dalam demo seperti
-              kasir tunai saja, kirim WA gratis lewat wa.me, QRIS Dinamis (DOKU), kontrak rental, hingga
-              multi-cabang akan tampil 100% sesuai pilihan Anda.
+              Pilih bidang usaha dan paket yang ingin dicoba. Tampilan kasir, katalog, pembayaran
+              QRIS Dinamis, hingga laporan di dalam demo otomatis menyesuaikan pilihan Anda.
             </p>
           </div>
           <div className="bg-white border border-slate-200 rounded-2xl p-4 flex items-center gap-3 shrink-0">
@@ -696,7 +776,10 @@ export function DemoHubPage() {
                       key={grp.id}
                       type="button"
                       data-testid={`demo-group-filter-${grp.id}`}
-                      onClick={() => setActiveGroup(grp.id)}
+                      onClick={() => {
+                        setActiveGroup(grp.id);
+                        setUmkmSlideIndex(0);
+                      }}
                       className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
                         activeGroup === grp.id
                           ? 'bg-slate-900 text-white border-slate-900'
@@ -715,44 +798,137 @@ export function DemoHubPage() {
                   Saat ini belum ada akun demo yang diaktifkan pada kategori ini.
                 </div>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-                  {filteredVerticals.map((card) => {
-                    const Icon = card.icon;
-                    const active = selectedVertical === card.id;
-                    return (
+                <div
+                  data-testid="demo-vertical-slider"
+                  className="bg-white border border-slate-200 rounded-2xl overflow-hidden"
+                >
+                  <div className="px-4 py-2.5 bg-slate-50/80 border-b border-slate-200 flex items-center justify-between gap-3">
+                    <p className="text-xs text-slate-600">
+                      Geser kartu ke samping atau pakai tombol panah untuk memilih jenis usaha.
+                    </p>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-[11px] font-mono text-slate-500 tabular-nums">
+                        {safeUmkmSlideIndex + 1} / {verticalSlides.length}
+                      </span>
                       <button
-                        key={card.id}
                         type="button"
-                        data-testid={`demo-select-vertical-${card.id}`}
-                        onClick={() => handleSelectVertical(card)}
-                        className={`text-left p-4 rounded-2xl border transition-all ${
-                          active
-                            ? 'bg-emerald-50/70 border-emerald-600 ring-2 ring-emerald-500/15 shadow-xs'
-                            : 'bg-white border-slate-200 hover:border-slate-300'
-                        }`}
+                        aria-label="Slide UMKM sebelumnya"
+                        data-testid="demo-umkm-prev-btn"
+                        disabled={safeUmkmSlideIndex <= 0}
+                        onClick={() => setUmkmSlideIndex((p) => Math.max(0, p - 1))}
+                        className="w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
                       >
-                        <div className="flex items-center justify-between gap-2 mb-2.5">
-                          <div
-                            className={`w-9 h-9 rounded-xl flex items-center justify-center ${
-                              active ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-700'
-                            }`}
-                          >
-                            <Icon className="w-4 h-4" />
-                          </div>
-                          {active && (
-                            <span className="text-[11px] font-bold text-emerald-700 inline-flex items-center gap-1">
-                              <Check className="w-3.5 h-3.5" /> Dipilih
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-sm font-bold text-slate-900">{card.label}</p>
-                        <p className="text-[11px] font-medium text-emerald-700 mt-0.5">
-                          Demo: {card.demoBusinessName}
-                        </p>
-                        <p className="text-xs text-slate-500 mt-2 leading-relaxed">{card.summary}</p>
+                        <ChevronLeft className="w-4 h-4" />
                       </button>
-                    );
-                  })}
+                      <button
+                        type="button"
+                        aria-label="Slide UMKM berikutnya"
+                        data-testid="demo-umkm-next-btn"
+                        disabled={safeUmkmSlideIndex >= verticalSlides.length - 1}
+                        onClick={() =>
+                          setUmkmSlideIndex((p) => Math.min(verticalSlides.length - 1, p + 1))
+                        }
+                        className="w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
+                      >
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div
+                    {...umkmSwipe.bind}
+                    className={`overflow-hidden touch-pan-y select-none ${
+                      umkmSwipe.isDragging ? 'cursor-grabbing' : 'cursor-grab'
+                    }`}
+                  >
+                    <div
+                      className={`flex will-change-transform ${
+                        umkmSwipe.isDragging
+                          ? 'transition-none'
+                          : 'transition-transform duration-300 ease-out'
+                      }`}
+                      style={{
+                        transform: `translate3d(calc(-${safeUmkmSlideIndex * 100}% + ${umkmSwipe.dragOffsetPx}px), 0, 0)`,
+                      }}
+                    >
+                      {verticalSlides.map((slideCards, sIdx) => (
+                        <div
+                          key={sIdx}
+                          className="w-full shrink-0 p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5"
+                        >
+                          {slideCards.map((card) => {
+                            const Icon = card.icon;
+                            const active = selectedVertical === card.id;
+                            return (
+                              <button
+                                key={card.id}
+                                type="button"
+                                data-testid={`demo-select-vertical-${card.id}`}
+                                onClick={() => {
+                                  if (umkmSwipe.shouldSuppressClick()) return;
+                                  handleSelectVertical(card);
+                                }}
+                                className={`text-left p-4 rounded-2xl border transition-all flex flex-col justify-between ${
+                                  active
+                                    ? 'bg-emerald-50/70 border-emerald-600 ring-2 ring-emerald-500/15 shadow-xs'
+                                    : 'bg-white border-slate-200 hover:border-slate-300'
+                                }`}
+                              >
+                                <div>
+                                  <div className="flex items-center justify-between gap-2 mb-2.5">
+                                    <div
+                                      className={`w-9 h-9 rounded-xl flex items-center justify-center ${
+                                        active
+                                          ? 'bg-emerald-600 text-white'
+                                          : 'bg-slate-100 text-slate-700'
+                                      }`}
+                                    >
+                                      <Icon className="w-4 h-4" />
+                                    </div>
+                                    {active && (
+                                      <span className="text-[11px] font-bold text-emerald-700 inline-flex items-center gap-1">
+                                        <Check className="w-3.5 h-3.5" /> Dipilih
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="text-sm font-bold text-slate-900">{card.label}</p>
+                                  <p className="text-[11px] font-medium text-emerald-700 mt-0.5">
+                                    Contoh: {card.demoBusinessName}
+                                  </p>
+                                  <p className="text-xs text-slate-500 mt-2 leading-relaxed line-clamp-3">
+                                    {card.summary}
+                                  </p>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {verticalSlides.length > 1 && (
+                    <div className="px-4 py-2.5 bg-slate-50/80 border-t border-slate-200 flex items-center justify-between gap-3">
+                      <span className="text-[11px] text-slate-600">
+                        Dipilih: <strong className="text-slate-900">{activeVerticalObj?.label}</strong>
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {verticalSlides.map((_, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            aria-label={`Pilih slide UMKM ${idx + 1}`}
+                            onClick={() => setUmkmSlideIndex(idx)}
+                            className={`h-2 rounded-full transition-all ${
+                              idx === safeUmkmSlideIndex
+                                ? 'w-5 bg-emerald-600'
+                                : 'w-2 bg-slate-300 hover:bg-slate-400'
+                            }`}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </section>
@@ -760,7 +936,7 @@ export function DemoHubPage() {
             {/* Step 2: Pilih Paket & Add-On yang Ingin Disimulasikan di Ruang Demo */}
             {visibleVerticals.length > 0 && (
               <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                <div className="lg:col-span-8 space-y-6">
+                <div className="lg:col-span-8 min-w-0 space-y-6">
                   <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
                     <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                       <div>
@@ -768,11 +944,10 @@ export function DemoHubPage() {
                           Langkah 2 dari 2
                         </p>
                         <h2 className="text-lg font-bold text-slate-900">
-                          Pilih Paket &amp; Fitur Add-On untuk Ruang Demo Anda
+                          Pilih Paket &amp; Fitur Tambahan
                         </h2>
                         <p className="text-xs text-slate-500 mt-0.5">
-                          Menu dan hak akses di dalam akun demo akan mengikuti paket &amp; add-on
-                          yang Anda centang di sini agar pengalaman uji coba benar-benar realistis.
+                          Menu di dalam akun demo otomatis mengikuti paket dan fitur tambahan yang dipilih.
                         </p>
                       </div>
                       <button
@@ -786,66 +961,153 @@ export function DemoHubPage() {
                       </button>
                     </div>
 
-                    {/* 4 Core Plans (LITE / BASIC / PRO / EXPERT) */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                      {HYBRID_PLANS.map((plan) => {
-                        const active = selectedPlan === plan.code;
-                        return (
+                    {/* 4 Core Plans (LITE / BASIC / PRO / EXPERT) — Swipeable Horizontal Card Slider */}
+                    <div
+                      data-testid="demo-plan-slider"
+                      className="rounded-xl border border-slate-200 bg-slate-50/60 overflow-hidden"
+                    >
+                      <div className="px-3.5 py-2 bg-white border-b border-slate-200 flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-medium text-slate-600">
+                          Geser kartu paket ke samping atau pilih langsung
+                        </span>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-[11px] font-mono text-slate-500 tabular-nums">
+                            {safePlanSlideIndex + 1} / {planSlides.length}
+                          </span>
                           <button
-                            key={plan.code}
                             type="button"
-                            data-testid={`demo-select-plan-${plan.code}`}
-                            onClick={() => handleSelectPlan(plan.code)}
-                            className={`text-left p-4 rounded-xl border transition-all flex flex-col justify-between ${
-                              active
-                                ? 'bg-slate-900 text-white border-slate-900'
-                                : 'bg-white text-slate-900 border-slate-200 hover:border-slate-300'
-                            }`}
+                            aria-label="Slide paket sebelumnya"
+                            data-testid="demo-plan-prev-btn"
+                            disabled={safePlanSlideIndex <= 0}
+                            onClick={() => setPlanSlideIndex((p) => Math.max(0, p - 1))}
+                            className="w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
                           >
-                            <div>
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-xs font-bold uppercase tracking-wider">
-                                  {plan.name}
-                                </span>
-                                {active && <CheckCircle2 className="w-4 h-4 text-emerald-400" />}
-                              </div>
-                              <p className="text-lg font-bold font-mono tabular-nums mt-1.5">
-                                {formatRupiah(plan.monthlyPrice)}
-                                <span
-                                  className={`text-[11px] font-sans font-normal ${
-                                    active ? 'text-slate-300' : 'text-slate-500'
-                                  }`}
-                                >
-                                  /bln
-                                </span>
-                              </p>
-                              <p
-                                className={`text-[11px] mt-1.5 leading-relaxed ${
-                                  active ? 'text-slate-300' : 'text-slate-500'
-                                }`}
-                              >
-                                {plan.tagline}
-                              </p>
-                            </div>
-                            <ul className="mt-3 pt-3 border-t border-current/10 space-y-1.5 text-[11px]">
-                              {plan.highlights.slice(0, 3).map((hl) => (
-                                <li key={hl} className="flex items-start gap-1.5">
-                                  <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0 mt-0.5" />
-                                  <span className={active ? 'text-slate-200' : 'text-slate-600'}>
-                                    {hl}
-                                  </span>
-                                </li>
-                              ))}
-                            </ul>
+                            <ChevronLeft className="w-4 h-4" />
                           </button>
-                        );
-                      })}
+                          <button
+                            type="button"
+                            aria-label="Slide paket berikutnya"
+                            data-testid="demo-plan-next-btn"
+                            disabled={safePlanSlideIndex >= planSlides.length - 1}
+                            onClick={() =>
+                              setPlanSlideIndex((p) => Math.min(planSlides.length - 1, p + 1))
+                            }
+                            className="w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
+                          >
+                            <ChevronRight className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div
+                        {...planSwipe.bind}
+                        className={`overflow-hidden touch-pan-y select-none ${
+                          planSwipe.isDragging ? 'cursor-grabbing' : 'cursor-grab'
+                        }`}
+                      >
+                        <div
+                          className={`flex will-change-transform ${
+                            planSwipe.isDragging
+                              ? 'transition-none'
+                              : 'transition-transform duration-300 ease-out'
+                          }`}
+                          style={{
+                            transform: `translate3d(calc(-${safePlanSlideIndex * 100}% + ${planSwipe.dragOffsetPx}px), 0, 0)`,
+                          }}
+                        >
+                          {planSlides.map((slidePlans, pIdx) => (
+                            <div
+                              key={pIdx}
+                              className="w-full shrink-0 p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3.5"
+                            >
+                              {slidePlans.map((plan) => {
+                                const active = selectedPlan === plan.code;
+                                return (
+                                  <button
+                                    key={plan.code}
+                                    type="button"
+                                    data-testid={`demo-select-plan-${plan.code}`}
+                                    onClick={() => {
+                                      if (planSwipe.shouldSuppressClick()) return;
+                                      handleSelectPlan(plan.code);
+                                    }}
+                                    className={`text-left p-4 rounded-xl border transition-all flex flex-col justify-between ${
+                                      active
+                                        ? 'bg-slate-900 text-white border-slate-900'
+                                        : 'bg-white text-slate-900 border-slate-200 hover:border-slate-300'
+                                    }`}
+                                  >
+                                    <div>
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className="text-xs font-bold uppercase tracking-wider">
+                                          {plan.name}
+                                        </span>
+                                        {active && <CheckCircle2 className="w-4 h-4 text-emerald-400" />}
+                                      </div>
+                                      <p className="text-lg font-bold font-mono tabular-nums mt-1.5">
+                                        {formatRupiah(plan.monthlyPrice)}
+                                        <span
+                                          className={`text-[11px] font-sans font-normal ${
+                                            active ? 'text-slate-300' : 'text-slate-500'
+                                          }`}
+                                        >
+                                          /bln
+                                        </span>
+                                      </p>
+                                      <p
+                                        className={`text-[11px] mt-1.5 leading-relaxed ${
+                                          active ? 'text-slate-300' : 'text-slate-500'
+                                        }`}
+                                      >
+                                        {plan.tagline}
+                                      </p>
+                                    </div>
+                                    <ul className="mt-3 pt-3 border-t border-current/10 space-y-1.5 text-[11px]">
+                                      {plan.highlights.slice(0, 3).map((hl) => (
+                                        <li key={hl} className="flex items-start gap-1.5">
+                                          <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0 mt-0.5" />
+                                          <span className={active ? 'text-slate-200' : 'text-slate-600'}>
+                                            {hl}
+                                          </span>
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      {planSlides.length > 1 && (
+                        <div className="px-3.5 py-2 bg-white border-t border-slate-200 flex items-center justify-between gap-2">
+                          <span className="text-[11px] text-slate-500">
+                            Paket aktif: <strong className="text-slate-900">{activePlanObj.name}</strong>
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            {planSlides.map((_, idx) => (
+                              <button
+                                key={idx}
+                                type="button"
+                                aria-label={`Pilih slide paket ${idx + 1}`}
+                                onClick={() => setPlanSlideIndex(idx)}
+                                className={`h-2 rounded-full transition-all ${
+                                  idx === safePlanSlideIndex
+                                    ? 'w-5 bg-emerald-600'
+                                    : 'w-2 bg-slate-300 hover:bg-slate-400'
+                                }`}
+                              />
+                            ))}
+                          </div>
+                        </div>
+                      )}
                     </div>
 
                     {/* Modular Add-On Checkboxes */}
                     <div className="pt-2 space-y-3">
                       <p className="text-xs font-bold text-slate-800">
-                        Tambahkan Modul Add-On Opsional (Jika Ingin Diuji Coba)
+                        Fitur Tambahan Opsional
                       </p>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         {ADDON_DEFINITIONS.filter(
@@ -855,40 +1117,83 @@ export function DemoHubPage() {
                         ).map((addon) => {
                           const includedInPlan = activePlanObj.includedAddOns.includes(addon.code);
                           const checked = includedInPlan || selectedAddOns.includes(addon.code);
+                          const effectivePrice =
+                            addon.code === 'ADDON_WA_FONNTE'
+                              ? resolveWaFonnteMonthlyPrice(waFonnteQuotaTier)
+                              : addon.monthlyPrice;
                           return (
-                            <label
+                            <div
                               key={addon.code}
-                              className={`flex items-start gap-3 p-3.5 rounded-xl border transition-colors ${
+                              className={`p-3.5 rounded-xl border transition-colors ${
                                 includedInPlan
-                                  ? 'bg-emerald-50/60 border-emerald-200 cursor-default'
+                                  ? 'bg-emerald-50/60 border-emerald-200'
                                   : checked
-                                  ? 'bg-sky-50/70 border-sky-300 cursor-pointer'
-                                  : 'bg-white border-slate-200 hover:bg-slate-50 cursor-pointer'
+                                  ? 'bg-sky-50/70 border-sky-300'
+                                  : 'bg-white border-slate-200 hover:bg-slate-50'
                               }`}
                             >
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                disabled={includedInPlan}
-                                onChange={() => toggleAddOn(addon.code)}
-                                className="mt-0.5 rounded border-slate-300 text-emerald-600"
-                              />
-                              <div className="flex-1 min-w-0">
-                                <div className="flex items-center justify-between gap-2">
-                                  <p className="text-xs font-bold text-slate-900">
-                                    {addon.shortLabel}
+                              <label
+                                className={`flex items-start gap-3 ${
+                                  includedInPlan ? 'cursor-default' : 'cursor-pointer'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  disabled={includedInPlan}
+                                  onChange={() => toggleAddOn(addon.code)}
+                                  className="mt-0.5 rounded border-slate-300 text-emerald-600"
+                                />
+                                <div className="flex-1 min-w-0">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <p className="text-xs font-bold text-slate-900">
+                                      {addon.shortLabel}
+                                    </p>
+                                    <span className="text-[11px] font-mono font-semibold text-emerald-700 whitespace-nowrap">
+                                      {includedInPlan
+                                        ? 'Termasuk Paket'
+                                        : `+${formatRupiah(effectivePrice)}/bln`}
+                                    </span>
+                                  </div>
+                                  <p className="text-[11px] text-slate-500 mt-1 leading-snug">
+                                    {addon.description}
                                   </p>
-                                  <span className="text-[11px] font-mono font-semibold text-emerald-700 whitespace-nowrap">
-                                    {includedInPlan
-                                      ? 'Termasuk Paket'
-                                      : `+${formatRupiah(addon.monthlyPrice)}/bln`}
-                                  </span>
                                 </div>
-                                <p className="text-[11px] text-slate-500 mt-1 leading-snug">
-                                  {addon.description}
-                                </p>
-                              </div>
-                            </label>
+                              </label>
+
+                              {addon.code === 'ADDON_WA_FONNTE' && checked && !includedInPlan && (
+                                <div className="mt-2.5 pt-2 border-t border-sky-200/80 grid grid-cols-2 gap-1.5">
+                                  {(['1000', '10000'] as WaFonnteQuotaTier[]).map((tier) => {
+                                    const tierMeta = WA_FONNTE_QUOTA_TIERS[tier];
+                                    const selectedTier = waFonnteQuotaTier === tier;
+                                    return (
+                                      <button
+                                        key={tier}
+                                        type="button"
+                                        data-testid={`demo-wa-tier-${tier}`}
+                                        onClick={() => setWaFonnteQuotaTier(tier)}
+                                        className={`px-2 py-1.5 rounded-lg border text-left text-[11px] transition-colors ${
+                                          selectedTier
+                                            ? 'bg-emerald-700 text-white border-emerald-700'
+                                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                                        }`}
+                                      >
+                                        <span className="font-semibold block">
+                                          {tier === '1000' ? '1.000 pesan' : '10.000 pesan'}
+                                        </span>
+                                        <span
+                                          className={`font-mono text-[10px] ${
+                                            selectedTier ? 'text-emerald-100' : 'text-slate-500'
+                                          }`}
+                                        >
+                                          {formatRupiah(tierMeta.monthlyPrice)}/bln
+                                        </span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
                           );
                         })}
                       </div>
@@ -897,7 +1202,7 @@ export function DemoHubPage() {
                 </div>
 
                 {/* Sticky Launch Summary Card */}
-                <aside className="lg:col-span-4 bg-white border border-slate-200 rounded-2xl p-6 space-y-5 lg:sticky lg:top-24">
+                <aside className="lg:col-span-4 min-w-0 bg-white border border-slate-200 rounded-2xl p-6 space-y-5 lg:sticky lg:top-24">
                   <div>
                     <p className="text-xs font-bold text-emerald-700 uppercase tracking-wider">
                       Ringkasan Sesi Demo
@@ -912,7 +1217,7 @@ export function DemoHubPage() {
 
                   <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
                     <div className="flex justify-between">
-                      <span className="text-slate-600">Paket Simulasi</span>
+                      <span className="text-slate-600">Paket Pilihan</span>
                       <span className="font-bold text-slate-900">{activePlanObj.name}</span>
                     </div>
                     <div className="flex justify-between">
@@ -922,26 +1227,26 @@ export function DemoHubPage() {
                         className="font-semibold text-slate-800"
                       >
                         {selectedAddOns.includes('ADDON_EXTRA_BRANCH')
-                          ? 'Multi-Cabang Aktif'
-                          : '1 Lokasi (Tanpa Cabang)'}
+                          ? 'Banyak Cabang'
+                          : '1 Lokasi Usaha'}
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-slate-600">Add-On Tambahan</span>
+                      <span className="text-slate-600">Fitur Tambahan</span>
                       <span className="font-semibold text-slate-800">
                         {pricingPreview.billableAddOns.length > 0
-                          ? `${pricingPreview.billableAddOns.length} modul`
-                          : 'Standar paket'}
+                          ? `${pricingPreview.billableAddOns.length} fitur`
+                          : 'Sesuai paket'}
                       </span>
                     </div>
                     <div className="flex justify-between pt-2 border-t border-slate-200">
-                      <span className="text-slate-600">Estimasi Jika Berlangganan</span>
+                      <span className="text-slate-600">Estimasi Langganan</span>
                       <span className="font-mono font-bold text-emerald-700 tabular-nums">
                         {formatRupiah(pricingPreview.effectiveMonthlySubtotal)}/bln
                       </span>
                     </div>
                     <p className="text-[10px] text-slate-500">
-                      * Uji coba di ruang demo 100% GRATIS tanpa kartu kredit &amp; tanpa biaya token AI.
+                      * Uji coba demo gratis dan tidak dipungut biaya.
                     </p>
                   </div>
 

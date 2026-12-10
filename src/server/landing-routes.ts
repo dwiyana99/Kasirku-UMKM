@@ -412,7 +412,13 @@ export function mountLandingPageRoutes(app: express.Express, deps: LandingRoutes
     if (!session) return res.status(401).json({ error: 'Silakan login terlebih dahulu.' });
 
     const rawSlug = String(req.query.slug || '');
-    const tenantId = String(req.query.tenantId || '');
+    const tenantId = String(req.query.tenantId || '').trim();
+    if (tenantId) {
+      const rec = deps.tenantDb.findWorkspaceByTenantId(tenantId);
+      if (!rec || !assertTenantAccess(session, tenantId, rec.scope)) {
+        return res.status(403).json({ error: 'Akses ditolak untuk UMKM ini.' });
+      }
+    }
     const validation = validateLandingSlug(rawSlug);
     if (!validation.valid) {
       return res.status(200).json({
@@ -562,6 +568,14 @@ export function mountLandingPageRoutes(app: express.Express, deps: LandingRoutes
     if (!rec) return res.status(404).json({ error: 'Workspace UMKM tidak ditemukan.' });
     if (!assertTenantAccess(session, tenantId, rec.scope)) {
       return res.status(403).json({ error: 'Akses ditolak untuk UMKM ini.' });
+    }
+
+    if (rec.scope === 'REAL' && session.role !== 'MASTER_ADMIN') {
+      return res.status(402).json({
+        code: 'PAYMENT_REQUIRED',
+        error:
+          'Aktivasi Add-On Landing Page (+Rp25.000/bulan) untuk akun aktif dilakukan melalui menu Paket & Langganan (QRIS Dinamis DOKU).',
+      });
     }
 
     const currentAddOns = rec.workspace.tenant.activeAddOns ?? [];

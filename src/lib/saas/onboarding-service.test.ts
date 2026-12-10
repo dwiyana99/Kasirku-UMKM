@@ -365,3 +365,64 @@ test('BOM Recipe HPP & Moving Average Restock with Balanced Inventory Purchase J
   assert.equal(new Decimal(bom.unitCost).toFixed(0), '16500');
   assert.equal(bom.maxCraftablePortions, 10);
 });
+
+test('Onboarding preserves empty barcodeQr for non-barcode items and provisions WA Fonnte 10k quota tier', () => {
+  const paidInvoice: SubscriptionInvoice = {
+    id: 'inv-fonnte-10k',
+    invoiceNumber: 'SUB-2026-0199',
+    customerEmail: 'retail.baru@umkm.id',
+    billingCycle: 'MONTHLY',
+    planCode: 'BASIC',
+    selectedAddOns: ['ADDON_WA_FONNTE'],
+    waFonnteQuotaTier: '10000',
+    selectedModules: ['POS_BASIC', 'ACCOUNTING_FULL'],
+    subtotalAmount: '169000.0000',
+    dppNilaiLain: '154917.0000',
+    ppnAmount: '18590.0000',
+    grandTotal: '187590.0000',
+    paymentMethod: 'QRIS_DYNAMIC',
+    paymentStatus: 'VERIFIED_PAID',
+    gatewayRefId: 'QRIS-SUB-10K',
+    paidAt: new Date().toISOString(),
+    createdAt: new Date().toISOString(),
+  };
+
+  const { workspace } = provisionOnboardedCustomer({
+    invoice: paidInvoice,
+    fullName: 'Siti Aminah',
+    email: 'retail.baru@umkm.id',
+    passwordDemo: 'RetailBaru2026!',
+    phone: '081211112222',
+    businessName: 'Toko Modern Aminah',
+    vertical: 'TOKO_RETAIL',
+    taxEntity: 'WP_OP',
+    isPkp: false,
+    npwp16: '3174081205920010',
+    nitku22: '3174081205920010000001',
+    address: 'Jl. Melati No. 5, Depok',
+    receiptFooter: 'Terima kasih!',
+    thermalPaperWidth: '80mm',
+    autoPrintQrOrders: false,
+    tableCount: 0,
+    initialCapital: '10000000',
+    waFonnteQuotaTier: '10000',
+    menuDrafts: [
+      {
+        name: 'Telur Ayam Curah 1 Kg',
+        description: 'Tanpa barcode kemasan pabrik',
+        categoryName: 'Bahan Pokok',
+        sellingPrice: '29000',
+        costPriceAvg: '25000',
+        stockQty: '30',
+        unit: 'kg',
+      },
+    ],
+    customFields: [],
+  });
+
+  assert.equal(workspace.tenant.vertical, 'TOKO_RETAIL');
+  assert.equal(workspace.tenant.settings.waFonnteQuotaTier, '10000');
+  assert.equal(workspace.tenant.settings.waFonnteMonthlyLimit, 10000);
+  assert.equal(workspace.products[0].barcodeQr, '', 'No synthetic 899 barcode may be generated');
+});
+

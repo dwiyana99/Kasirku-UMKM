@@ -34,6 +34,7 @@ import {
   calculateHybridPricing,
   deriveLegacyModulesFromHybrid,
   enforceWorkspacePlanEntitlements,
+  resolveWaFonnteMonthlyLimit,
   tenantHasAddOn,
 } from './src/lib/saas/hybrid-pricing.ts';
 import {
@@ -131,6 +132,9 @@ import type {
   SubscriptionPlanCode,
   SystemDemoConfig,
   TenantWorkspaceData,
+  WaFonnteMessageLogEntry,
+  WaFonnteQuotaRequest,
+  WaFonnteQuotaTier,
 } from './src/types/domain.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -152,9 +156,24 @@ function getQrisWebhookSecret(): string {
 const ALL_VERTICAL_ENUM = [
   'WARUNG_SEMBAKO',
   'TOKO_RETAIL',
+  'TOKO_FASHION',
+  'TOKO_BANGUNAN',
+  'MANUFAKTUR_KECIL',
+  'BARBERSHOP',
+  'SALON_KECANTIKAN',
+  'SPA_WELLNESS',
   'BARBERSHOP_SALON',
   'KEDAI_MAKAN',
   'RESTORAN',
+  'BAKERY_CATERING',
+  'LAUNDRY',
+  'CUCI_KENDARAAN',
+  'RENTAL_KENDARAAN',
+  'SEWA_LAPANGAN',
+  'PET_SHOP',
+  'BIMBEL_KURSUS_GYM',
+  'HOMESTAY_VILLA',
+  'SEWA_GARASI',
   'FREELANCE',
   'KOST_KONTRAKAN',
   'PETERNAKAN_PERTANIAN',
@@ -267,6 +286,8 @@ const DEMO_REQUESTS_PATH = path.join(DATA_ROOT, '_demo_requests.json');
 const AI_USAGE_PATH = path.join(DATA_ROOT, '_ai_usage.json');
 const INFRA_CONFIG_PATH = path.join(DATA_ROOT, '_infra_config.json');
 const FONNTE_GATEWAY_PATH = path.join(DATA_ROOT, '_fonnte_gateway.json');
+const WA_FONNTE_LOGS_JSON_PATH = path.join(DATA_ROOT, '_wa_fonnte_logs.json');
+const WA_FONNTE_WEB_LOG_PATH = path.join(DATA_ROOT, '_wa_fonnte_web.log');
 
 function loadJsonFile<T>(filePath: string, fallback: T): T {
   try {
@@ -419,6 +440,7 @@ interface StoredSubscriptionInvoice {
   billingCycle: 'MONTHLY' | 'ANNUAL';
   planCode: SubscriptionPlanCode;
   selectedAddOns: AddOnModuleCode[];
+  waFonnteQuotaTier?: WaFonnteQuotaTier;
   selectedModules: string[];
   subtotalAmount: string;
   dppNilaiLain: string;
@@ -503,6 +525,7 @@ const subscriptionCheckoutSchema = z.object({
   billingCycle: z.enum(['MONTHLY', 'ANNUAL']).default('MONTHLY'),
   planCode: z.enum(['LITE', 'BASIC', 'PRO', 'EXPERT']).default('BASIC'),
   selectedAddOns: z.array(z.enum(ALL_ADDONS_ENUM)).optional().default([]),
+  waFonnteQuotaTier: z.enum(['1000', '10000']).optional().default('1000'),
   extraBranchQty: z.number().int().min(1).max(50).optional().default(1),
   extraStaffQty: z.number().int().min(1).max(100).optional().default(1),
   selectedModules: z
@@ -1620,9 +1643,10 @@ export async function createExpressApp(
         ? 'SIMULATION'
         : 'REAL';
 
+    let verifiedInvoice: StoredSubscriptionInvoice | undefined;
     if (targetScope === 'REAL') {
-      const serverInvoice = findSubscriptionInvoice(body.invoiceId || body.customer.lastInvoiceNumber);
-      if (serverInvoice && serverInvoice.paymentStatus !== 'VERIFIED_PAID') {
+      verifiedInvoice = findSubscriptionInvoice(body.invoiceId || body.customer.lastInvoiceNumber);
+      if (!verifiedInvoice || verifiedInvoice.paymentStatus !== 'VERIFIED_PAID') {
         return res.status(402).json({
           error:
             'Pembayaran QRIS Dinamis DOKU pada invoice paket ini belum terverifikasi lunas.',
@@ -1639,6 +1663,36 @@ export async function createExpressApp(
     const rawPass = body.customer.passwordDemo?.trim() || `Ka-${Date.now().toString(36)}`;
     const passwordHash = await hashAccountPassword(rawPass);
 
+    const authoritativePlan = verifiedInvoice
+      ? verifiedInvoice.planCode
+      : body.customer.subscriptionPlan ?? body.workspace.tenant.subscriptionPlan ?? 'BASIC';
+    const authoritativeAddOns = verifiedInvoice
+      ? verifiedInvoice.selectedAddOns
+      : body.customer.activeAddOns ?? body.workspace.tenant.activeAddOns ?? [];
+    const authoritativeLegacyModules = deriveLegacyModulesFromHybrid(
+      authoritativePlan,
+      authoritativeAddOns
+    );
+    const authoritativeBillingCycle = verifiedInvoice
+      ? verifiedInvoice.billingCycle
+      : body.customer.billingCycle;
+    const authoritativeWaTier: WaFonnteQuotaTier =
+      verifiedInvoice?.waFonnteQuotaTier ??
+      body.workspace.tenant.settings?.waFonnteQuotaTier ??
+      '1000';
+    const authoritativeWaLimit = resolveWaFonnteMonthlyLimit(authoritativeWaTier);
+    const authoritativeMrr =
+      targetScope === 'SIMULATION'
+        ? '0.0000'
+        : verifiedInvoice
+        ? verifiedInvoice.billingCycle === 'ANNUAL'
+          ? new Decimal(verifiedInvoice.subtotalAmount)
+              .div(12)
+              .toDecimalPlaces(0, Decimal.ROUND_HALF_UP)
+              .toFixed(4)
+          : new Decimal(verifiedInvoice.subtotalAmount).toFixed(4)
+        : body.customer.monthlyRecurringRevenue;
+
     const nextCustomer: ManagedCustomerAccount = {
       ...body.customer,
       username: resolvedUsername,
@@ -1649,24 +1703,50 @@ export async function createExpressApp(
       allowPasswordLogin: true,
       accountScope: targetScope,
       isDemoAccount: false,
-      monthlyRecurringRevenue:
-        targetScope === 'SIMULATION' ? '0.0000' : body.customer.monthlyRecurringRevenue,
+      subscriptionPlan: authoritativePlan,
+      activeAddOns: authoritativeAddOns,
+      activeModules: authoritativeLegacyModules,
+      billingCycle: authoritativeBillingCycle,
+      monthlyRecurringRevenue: authoritativeMrr,
       idleTimeoutMinutes: normalizeIdleTimeoutMinutes(
         body.customer.idleTimeoutMinutes,
         DEFAULT_USER_IDLE_TIMEOUT_MINUTES,
       ),
     };
-    const nextWorkspace: TenantWorkspaceData = {
+    const nextWorkspaceRaw: TenantWorkspaceData = enforceWorkspacePlanEntitlements({
       ...body.workspace,
       tenant: {
         ...body.workspace.tenant,
         accountScope: targetScope,
         ownerAccountId: nextCustomer.id,
+        subscriptionPlan: authoritativePlan,
+        activeAddOns: authoritativeAddOns,
+        activeModules: authoritativeLegacyModules,
+        billingCycle: authoritativeBillingCycle,
+        settings: {
+          ...body.workspace.tenant.settings,
+          waFonnteQuotaTier: authoritativeWaTier,
+          waFonnteMonthlyLimit: authoritativeWaLimit,
+        },
       },
-    };
+    });
 
-    const savedCustomer = tenantDb.upsertCustomer(nextCustomer);
-    const savedWorkspace = tenantDb.saveWorkspace(targetScope, savedCustomer.id, nextWorkspace);
+    const acidCheck = validateWorkspaceAcidInvariants(nextWorkspaceRaw);
+    if (!acidCheck.valid) {
+      return res.status(422).json({
+        error: acidCheck.errors[0] || 'Data akuntansi awal tidak memenuhi validasi ACID.',
+        details: acidCheck.errors,
+      });
+    }
+
+    const { savedCustomer, savedWorkspace } = await withTenantLock(
+      nextWorkspaceRaw.tenant.id,
+      async () => {
+        const cust = tenantDb.upsertCustomer(nextCustomer);
+        const ws = tenantDb.saveWorkspace(targetScope, cust.id, nextWorkspaceRaw);
+        return { savedCustomer: cust, savedWorkspace: ws };
+      }
+    );
 
     const pgSync = await syncUserAccountToPostgres({
       email: savedCustomer.email,
@@ -2026,6 +2106,9 @@ export async function createExpressApp(
       return { applied: false };
     }
     const nextLegacy = deriveLegacyModulesFromHybrid(invoice.planCode, invoice.selectedAddOns);
+    const nextWaTier: WaFonnteQuotaTier =
+      invoice.waFonnteQuotaTier ?? rec.workspace.tenant.settings?.waFonnteQuotaTier ?? '1000';
+    const nextWaLimit = resolveWaFonnteMonthlyLimit(nextWaTier);
     const updatedWs = enforceWorkspacePlanEntitlements({
       ...rec.workspace,
       tenant: {
@@ -2034,9 +2117,23 @@ export async function createExpressApp(
         activeAddOns: invoice.selectedAddOns,
         activeModules: nextLegacy,
         billingCycle: invoice.billingCycle,
+        settings: {
+          ...rec.workspace.tenant.settings,
+          waFonnteQuotaTier: nextWaTier,
+          waFonnteMonthlyLimit: nextWaLimit,
+        },
       },
     });
     const savedWs = tenantDb.saveWorkspace(rec.scope, rec.ownerAccountId, updatedWs);
+    if (invoice.selectedAddOns.includes('ADDON_WA_FONNTE')) {
+      fonnteVault.tenantMonthlyQuotas[savedWs.tenant.id] = {
+        tier: nextWaTier,
+        monthlyLimit: nextWaLimit,
+        updatedAt: new Date().toISOString(),
+        updatedBy: 'SUBSCRIPTION_CHECKOUT',
+      };
+      saveJsonFile(FONNTE_GATEWAY_PATH, fonnteVault);
+    }
     const owner = tenantDb.findCustomerById(rec.ownerAccountId);
     if (owner) {
       const mrrDec =
@@ -2203,6 +2300,7 @@ export async function createExpressApp(
     const {
       planCode,
       selectedAddOns,
+      waFonnteQuotaTier,
       billingCycle,
       extraBranchQty,
       extraStaffQty,
@@ -2216,6 +2314,7 @@ export async function createExpressApp(
     const pricing = calculateHybridPricing({
       planCode,
       selectedAddOns,
+      waFonnteQuotaTier,
       billingCycle,
       extraBranchQty,
       extraStaffQty,
@@ -2264,6 +2363,7 @@ export async function createExpressApp(
           billingCycle,
           planCode,
           selectedAddOns,
+          waFonnteQuotaTier,
           selectedModules: uniqueMods,
           subtotalAmount: subtotal.toFixed(4),
           dppNilaiLain: dppNilaiLain.toFixed(4),
@@ -2320,6 +2420,7 @@ export async function createExpressApp(
       billingCycle,
       planCode,
       selectedAddOns,
+      waFonnteQuotaTier,
       selectedModules: uniqueMods,
       subtotalAmount: subtotal.toFixed(4),
       dppNilaiLain: dppNilaiLain.toFixed(4),
@@ -2451,7 +2552,7 @@ export async function createExpressApp(
       return res.status(403).json({ error: 'Akses tenant ditolak.' });
     }
     invoice.tenantId = targetTenantId;
-    const result = await applyPaidPlanUpgradeToTenant(invoice);
+    const result = await withTenantLock(targetTenantId, () => applyPaidPlanUpgradeToTenant(invoice));
     return res.status(200).json({
       activated: true,
       invoice,
@@ -2621,10 +2722,14 @@ export async function createExpressApp(
       return res.status(400).json({ error: 'Payload webhook QRIS tidak valid.', details: parsed.error.flatten() });
     }
 
-    const receivedSig = String(req.headers['x-qris-signature'] || '');
+    const receivedSig = String(req.headers['x-qris-signature'] || '').trim();
     const expectedSig = computeHmacSignature(JSON.stringify(parsed.data));
+    const qrisSigOk =
+      receivedSig.length === expectedSig.length &&
+      receivedSig.length > 0 &&
+      crypto.timingSafeEqual(Buffer.from(receivedSig, 'utf8'), Buffer.from(expectedSig, 'utf8'));
 
-    if (!receivedSig || receivedSig !== expectedSig) {
+    if (!qrisSigOk) {
       return res.status(401).json({ error: 'Verifikasi tanda tangan HMAC-SHA256 QRIS gagal.' });
     }
 
@@ -2644,8 +2749,15 @@ export async function createExpressApp(
       });
     }
 
-    const paidAt = new Date().toISOString();
+    const ticket = liveTickets.get(orderId);
     const amountDec = new Decimal(amountPaid);
+    if (ticket && amountDec.lt(new Decimal(ticket.grandTotal))) {
+      return res.status(422).json({
+        error: 'Nominal pembayaran QRIS kurang dari total tagihan pesanan.',
+      });
+    }
+
+    const paidAt = new Date().toISOString();
     const mdrFee = amountDec.times(new Decimal(mdrRate)).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
     const netQrisReceivable = amountDec.minus(mdrFee);
 
@@ -2655,7 +2767,6 @@ export async function createExpressApp(
       mdrFee: mdrFee.toFixed(4),
     });
 
-    const ticket = liveTickets.get(orderId);
     if (ticket) {
       ticket.paymentStatus = 'PAID';
       ticket.paidAt = paidAt;
@@ -2679,9 +2790,22 @@ export async function createExpressApp(
     });
   });
 
-  // 3. Kitchen Display Tickets Sync
+  // 3. Kitchen Display Tickets Sync (Protected with Tenant Access Check)
   app.get('/api/kitchen/tickets', (req, res) => {
-    const tenantId = String(req.query.tenantId || '');
+    const session = extractSessionFromRequest(req);
+    if (!session) {
+      return res.status(401).json({ error: 'Autentikasi diperlukan untuk melihat antrean dapur.' });
+    }
+    const tenantId = String(req.query.tenantId || '').trim();
+    if (!tenantId && session.role !== 'MASTER_ADMIN') {
+      return res.status(400).json({ error: 'Parameter tenantId wajib diisi.' });
+    }
+    if (tenantId) {
+      const rec = tenantDb.findWorkspaceByTenantId(tenantId);
+      if (!rec || !assertTenantAccess(session, tenantId, rec.scope)) {
+        return res.status(403).json({ error: 'Akses ditolak untuk antrean dapur usaha ini.' });
+      }
+    }
     const all = Array.from(liveTickets.values()).filter(
       (t) => (!tenantId || t.tenantId === tenantId) && t.paymentStatus === 'PAID'
     );
@@ -2689,6 +2813,10 @@ export async function createExpressApp(
   });
 
   app.patch('/api/kitchen/tickets/:id/status', (req, res) => {
+    const session = extractSessionFromRequest(req);
+    if (!session) {
+      return res.status(401).json({ error: 'Autentikasi diperlukan untuk mengubah status dapur.' });
+    }
     const schema = z.object({ kitchenStatus: z.enum(['PENDING', 'COOKING', 'READY', 'SERVED']) });
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) {
@@ -2698,21 +2826,41 @@ export async function createExpressApp(
     if (!ticket) {
       return res.status(404).json({ error: 'Tiket dapur tidak ditemukan.' });
     }
+    const rec = tenantDb.findWorkspaceByTenantId(ticket.tenantId);
+    if (!rec || !assertTenantAccess(session, ticket.tenantId, rec.scope)) {
+      return res.status(403).json({ error: 'Akses ditolak untuk tiket dapur usaha lain.' });
+    }
     ticket.kitchenStatus = parsed.data.kitchenStatus;
     liveTickets.set(req.params.id, ticket);
     res.json({ ticket });
   });
 
-  // 4. Dynamic Custom Fields API
+  // 4. Dynamic Custom Fields API (Protected with Tenant Access Check)
   app.get('/api/custom-fields', (req, res) => {
-    const tenantId = String(req.query.tenantId || '');
+    const session = extractSessionFromRequest(req);
+    if (!session) {
+      return res.status(401).json({ error: 'Autentikasi diperlukan.' });
+    }
+    const tenantId = String(req.query.tenantId || '').trim();
+    const rec = tenantId ? tenantDb.findWorkspaceByTenantId(tenantId) : null;
+    if (!tenantId || !rec || !assertTenantAccess(session, tenantId, rec.scope)) {
+      return res.status(403).json({ error: 'Akses ditolak untuk konfigurasi kolom usaha ini.' });
+    }
     res.json({ fields: dynamicCustomFields.get(tenantId) ?? [] });
   });
 
   app.post('/api/custom-fields', (req, res) => {
+    const session = extractSessionFromRequest(req);
+    if (!session) {
+      return res.status(401).json({ error: 'Autentikasi diperlukan.' });
+    }
     const parsed = customFieldSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ error: 'Definisi custom field tidak valid.', details: parsed.error.flatten() });
+    }
+    const rec = tenantDb.findWorkspaceByTenantId(parsed.data.tenantId);
+    if (!rec || !assertTenantAccess(session, parsed.data.tenantId, rec.scope)) {
+      return res.status(403).json({ error: 'Akses ditolak untuk usaha ini.' });
     }
     const list = dynamicCustomFields.get(parsed.data.tenantId) ?? [];
     if (list.some((f) => f.targetEntity === parsed.data.targetEntity && f.fieldKey === parsed.data.fieldKey)) {
@@ -2724,7 +2872,15 @@ export async function createExpressApp(
   });
 
   app.delete('/api/custom-fields/:id', (req, res) => {
-    const tenantId = String(req.query.tenantId || '');
+    const session = extractSessionFromRequest(req);
+    if (!session) {
+      return res.status(401).json({ error: 'Autentikasi diperlukan.' });
+    }
+    const tenantId = String(req.query.tenantId || '').trim();
+    const rec = tenantId ? tenantDb.findWorkspaceByTenantId(tenantId) : null;
+    if (!tenantId || !rec || !assertTenantAccess(session, tenantId, rec.scope)) {
+      return res.status(403).json({ error: 'Akses ditolak untuk usaha ini.' });
+    }
     const list = dynamicCustomFields.get(tenantId) ?? [];
     dynamicCustomFields.set(
       tenantId,
@@ -3100,19 +3256,37 @@ export async function createExpressApp(
         )
       : demoCust.activeAddOns ?? [];
 
+    const requestedWaTier: '1000' | '10000' | undefined =
+      req.body?.waFonnteQuotaTier === '10000'
+        ? '10000'
+        : req.body?.waFonnteQuotaTier === '1000'
+          ? '1000'
+          : undefined;
+
     const effectiveLegacyModules = deriveLegacyModulesFromHybrid(requestedPlan, requestedAddOns);
     const baseWorkspaces = tenantDb.listWorkspacesForOwner('DEMO', demoCust.id);
-    const configuredWorkspaces: TenantWorkspaceData[] = baseWorkspaces.map((w) =>
-      enforceWorkspacePlanEntitlements({
+    const configuredWorkspaces: TenantWorkspaceData[] = baseWorkspaces.map((w) => {
+      const nextTier = requestedWaTier ?? w.tenant.settings?.waFonnteQuotaTier ?? '1000';
+      const nextMonthlyLimit = requestedWaTier
+        ? requestedWaTier === '10000'
+          ? 10000
+          : 1000
+        : (w.tenant.settings?.waFonnteMonthlyLimit ?? (nextTier === '10000' ? 10000 : 1000));
+      return enforceWorkspacePlanEntitlements({
         ...w,
         tenant: {
           ...w.tenant,
           subscriptionPlan: requestedPlan,
           activeAddOns: requestedAddOns,
           activeModules: effectiveLegacyModules,
+          settings: {
+            ...w.tenant.settings,
+            waFonnteQuotaTier: nextTier,
+            waFonnteMonthlyLimit: nextMonthlyLimit,
+          },
         },
-      })
-    );
+      });
+    });
 
     // If user registered a demo trial account, link the cloned/configured demo workspace to their trial account
     if (registeredTrialCustomer && configuredWorkspaces.length > 0) {
@@ -3388,7 +3562,11 @@ export async function createExpressApp(
   app.get('/api/ai-assistant/usage', (req, res) => {
     const session = extractSessionFromRequest(req);
     if (!session) return res.status(401).json({ error: 'Unauthorized' });
-    const tenantId = String(req.query.tenantId || '');
+    const tenantId = String(req.query.tenantId || '').trim();
+    const rec = tenantId ? tenantDb.findWorkspaceByTenantId(tenantId) : null;
+    if (!tenantId || !rec || !assertTenantAccess(session, tenantId, rec.scope)) {
+      return res.status(403).json({ error: 'Akses ditolak untuk kuota AI usaha ini.' });
+    }
     const monthKey = new Date().toISOString().slice(0, 7);
     const usage = aiUsageLogs.find(
       (u) => u.tenantId === tenantId && (u.monthYear === monthKey || u.month === monthKey)
@@ -3401,8 +3579,8 @@ export async function createExpressApp(
   });
 
   // =========================================================================
-  // 7. WHATSAPP GATEWAY ADD-ON (FONNTE — Rp66.000/bulan)
-  //    Supports 3 modes per tenant:
+  // 7. WHATSAPP GATEWAY ADD-ON (FONNTE — Rp35.000/1.000 pesan atau Rp70.000/10.000 pesan per bulan)
+  //    Supports 3 modes per tenant + monthly quota monitoring + web message log file (.log / .json)
   //    - WA_ME_DIRECT (Gratis via wa.me, tanpa Add-On)
   //    - FONNTE_MASTER (Numpang WA Fonnte Master Admin — wajib ADDON_WA_FONNTE + izin Master)
   //    - FONNTE_OWN (WA Fonnte langganan sendiri — wajib ADDON_WA_FONNTE + token pribadi terenkripsi)
@@ -3423,6 +3601,17 @@ export async function createExpressApp(
       }
     >;
     dailyRelayUsage: Record<string, Record<string, number>>; // YYYY-MM-DD -> tenantId -> count
+    monthlyUsage: Record<string, Record<string, number>>; // YYYY-MM -> tenantId -> count
+    tenantMonthlyQuotas: Record<
+      string,
+      {
+        tier: WaFonnteQuotaTier | 'CUSTOM';
+        monthlyLimit: number;
+        updatedAt: string;
+        updatedBy?: string;
+      }
+    >;
+    quotaRequests: WaFonnteQuotaRequest[];
   }
 
   const DEFAULT_FONNTE_VAULT: StoredFonnteGatewayVault = {
@@ -3433,14 +3622,99 @@ export async function createExpressApp(
     updatedAt: new Date().toISOString(),
     tenantConfigs: {},
     dailyRelayUsage: {},
+    monthlyUsage: {},
+    tenantMonthlyQuotas: {},
+    quotaRequests: [],
   };
 
+  const loadedFonnteVault = loadJsonFile<Partial<StoredFonnteGatewayVault>>(
+    FONNTE_GATEWAY_PATH,
+    DEFAULT_FONNTE_VAULT
+  );
   let fonnteVault: StoredFonnteGatewayVault = {
     ...DEFAULT_FONNTE_VAULT,
-    ...loadJsonFile<Partial<StoredFonnteGatewayVault>>(FONNTE_GATEWAY_PATH, DEFAULT_FONNTE_VAULT),
+    ...loadedFonnteVault,
+    tenantConfigs: loadedFonnteVault.tenantConfigs ?? {},
+    dailyRelayUsage: loadedFonnteVault.dailyRelayUsage ?? {},
+    monthlyUsage: loadedFonnteVault.monthlyUsage ?? {},
+    tenantMonthlyQuotas: loadedFonnteVault.tenantMonthlyQuotas ?? {},
+    quotaRequests: Array.isArray(loadedFonnteVault.quotaRequests)
+      ? loadedFonnteVault.quotaRequests
+      : [],
+  };
+
+  let waFonnteMessageLogs: WaFonnteMessageLogEntry[] = loadJsonFile<WaFonnteMessageLogEntry[]>(
+    WA_FONNTE_LOGS_JSON_PATH,
+    []
+  );
+
+  const appendWaFonnteWebLog = (entry: WaFonnteMessageLogEntry): void => {
+    waFonnteMessageLogs = [entry, ...waFonnteMessageLogs].slice(0, 1000);
+    saveJsonFile(WA_FONNTE_LOGS_JSON_PATH, waFonnteMessageLogs);
+    try {
+      fs.mkdirSync(path.dirname(WA_FONNTE_WEB_LOG_PATH), { recursive: true });
+      const safePreview = entry.messagePreview.replace(/[\r\n]+/g, ' ').slice(0, 120);
+      const logLine = `[${entry.createdAt}] tenant=${entry.tenantId} name="${entry.tenantName.replace(/"/g, "'")}" mode=${entry.gatewayMode} status=${entry.dispatchMode} to=${entry.targetPhone} quota=${entry.monthlyUsedAfter}/${entry.monthlyLimitSnapshot} ref=${entry.documentRef || '-'} msgId=${entry.providerMessageId || '-'} preview="${safePreview.replace(/"/g, "'")}"\n`;
+      fs.appendFileSync(WA_FONNTE_WEB_LOG_PATH, logLine, 'utf8');
+    } catch {
+      // Non-fatal file log error
+    }
   };
 
   const getTodayDateKey = () => new Date().toISOString().slice(0, 10);
+  const getCurrentMonthKey = () => new Date().toISOString().slice(0, 7);
+
+  const resolveTenantMonthlyQuota = (
+    tenantId: string,
+    workspace?: TenantWorkspaceData
+  ): { tier: WaFonnteQuotaTier | 'CUSTOM'; monthlyLimit: number } => {
+    const vaultOverride = fonnteVault.tenantMonthlyQuotas[tenantId];
+    if (vaultOverride && Number.isFinite(vaultOverride.monthlyLimit) && vaultOverride.monthlyLimit > 0) {
+      return {
+        tier: vaultOverride.tier,
+        monthlyLimit: vaultOverride.monthlyLimit,
+      };
+    }
+    const settingsLimit = workspace?.tenant.settings?.waFonnteMonthlyLimit;
+    const settingsTier = workspace?.tenant.settings?.waFonnteQuotaTier;
+    if (typeof settingsLimit === 'number' && Number.isFinite(settingsLimit) && settingsLimit > 0) {
+      return {
+        tier: settingsTier ?? (settingsLimit >= 10000 ? '10000' : settingsLimit === 1000 ? '1000' : 'CUSTOM'),
+        monthlyLimit: Math.round(settingsLimit),
+      };
+    }
+    if (settingsTier === '10000') {
+      return { tier: '10000', monthlyLimit: 10000 };
+    }
+    return { tier: '1000', monthlyLimit: 1000 };
+  };
+
+  const getTenantMonthlyUsed = (tenantId: string): number => {
+    const monthKey = getCurrentMonthKey();
+    return fonnteVault.monthlyUsage[monthKey]?.[tenantId] ?? 0;
+  };
+
+  const incrementTenantWaUsage = (tenantId: string, incrementDailyRelay: boolean): { usedToday: number; usedMonth: number } => {
+    const todayKey = getTodayDateKey();
+    const monthKey = getCurrentMonthKey();
+    if (incrementDailyRelay) {
+      if (!fonnteVault.dailyRelayUsage[todayKey]) {
+        fonnteVault.dailyRelayUsage[todayKey] = {};
+      }
+      fonnteVault.dailyRelayUsage[todayKey][tenantId] =
+        (fonnteVault.dailyRelayUsage[todayKey][tenantId] ?? 0) + 1;
+    }
+    if (!fonnteVault.monthlyUsage[monthKey]) {
+      fonnteVault.monthlyUsage[monthKey] = {};
+    }
+    fonnteVault.monthlyUsage[monthKey][tenantId] =
+      (fonnteVault.monthlyUsage[monthKey][tenantId] ?? 0) + 1;
+    saveJsonFile(FONNTE_GATEWAY_PATH, fonnteVault);
+    return {
+      usedToday: fonnteVault.dailyRelayUsage[todayKey]?.[tenantId] ?? 0,
+      usedMonth: fonnteVault.monthlyUsage[monthKey][tenantId],
+    };
+  };
 
   const safeDecryptVaultToken = (enc: string | undefined): string => {
     if (!enc) return '';
@@ -3466,8 +3740,13 @@ export async function createExpressApp(
   const buildMasterFonntePublicConfig = () => {
     const resolved = resolveMasterFonnteToken();
     const todayKey = getTodayDateKey();
+    const monthKey = getCurrentMonthKey();
     const todayUsageByTenant = fonnteVault.dailyRelayUsage[todayKey] ?? {};
+    const monthlyUsageByTenant = fonnteVault.monthlyUsage[monthKey] ?? {};
     const totalRelayedToday = Object.values(todayUsageByTenant).reduce((acc, n) => acc + n, 0);
+    const pendingQuotaRequestsCount = fonnteVault.quotaRequests.filter(
+      (r) => r.status === 'PENDING'
+    ).length;
     return {
       masterTokenConfigured: Boolean(resolved.token),
       masterTokenSource: resolved.source,
@@ -3478,6 +3757,55 @@ export async function createExpressApp(
       updatedAt: fonnteVault.updatedAt,
       todayUsageByTenant,
       totalRelayedToday,
+      monthlyUsageByTenant,
+      tenantMonthlyQuotas: fonnteVault.tenantMonthlyQuotas,
+      quotaRequests: fonnteVault.quotaRequests.slice(0, 100),
+      pendingQuotaRequestsCount,
+    };
+  };
+
+  const buildTenantFonntePublicConfig = (
+    tenantId: string,
+    workspace: TenantWorkspaceData,
+    hasAddOn: boolean
+  ) => {
+    const tenantVault = fonnteVault.tenantConfigs[tenantId];
+    const ownPlain = safeDecryptVaultToken(tenantVault?.ownEncryptedToken);
+    const resolvedMaster = resolveMasterFonnteToken();
+    const todayKey = getTodayDateKey();
+    const usedToday = fonnteVault.dailyRelayUsage[todayKey]?.[tenantId] ?? 0;
+    const quota = resolveTenantMonthlyQuota(tenantId, workspace);
+    const monthlyUsed = getTenantMonthlyUsed(tenantId);
+    const ratio = quota.monthlyLimit > 0 ? monthlyUsed / quota.monthlyLimit : 0;
+    const pendingQuotaRequest =
+      fonnteVault.quotaRequests.find(
+        (r) => r.tenantId === tenantId && r.status === 'PENDING'
+      ) ?? null;
+
+    const rawMode =
+      tenantVault?.channelMode ??
+      workspace.tenant.settings?.whatsappChannelMode ??
+      (hasAddOn ? 'FONNTE_MASTER' : 'WA_ME_DIRECT');
+    const channelMode = !hasAddOn && rawMode !== 'WA_ME_DIRECT' ? 'WA_ME_DIRECT' : rawMode;
+
+    return {
+      tenantId,
+      channelMode,
+      hasAddOn,
+      hasOwnToken: Boolean(ownPlain),
+      ownMaskedToken: ownPlain ? maskSecretKey(ownPlain) : null,
+      ownSenderLabel: tenantVault?.ownSenderLabel || workspace.tenant.name,
+      masterRelayAllowed: fonnteVault.allowTenantMasterRelay,
+      masterTokenConfigured: Boolean(resolvedMaster.token),
+      masterDailyQuota: fonnteVault.dailyQuotaPerTenant,
+      masterUsedToday: usedToday,
+      masterSenderFooter: fonnteVault.masterSenderFooter || 'via KasirAkun UMKM',
+      quotaTier: quota.tier,
+      monthlyQuota: quota.monthlyLimit,
+      monthlyUsed,
+      lowQuotaWarning: hasAddOn && ratio >= 0.8 && monthlyUsed < quota.monthlyLimit,
+      quotaExhausted: hasAddOn && monthlyUsed >= quota.monthlyLimit,
+      pendingQuotaRequest,
     };
   };
 
@@ -3544,6 +3872,92 @@ export async function createExpressApp(
     });
   });
 
+  // Master Admin: Manage Per-Tenant Monthly Quota & Approve/Reject Tenant Quota Increase Requests
+  app.get('/api/master/fonnte-quota-requests', (req, res) => {
+    const session = extractSessionFromRequest(req);
+    if (!session || session.role !== 'MASTER_ADMIN') {
+      return res.status(403).json({ error: 'Hanya Master Admin yang dapat melihat permintaan kuota WA.' });
+    }
+    return res.status(200).json({
+      requests: fonnteVault.quotaRequests,
+      tenantMonthlyQuotas: fonnteVault.tenantMonthlyQuotas,
+      monthlyUsageByTenant: fonnteVault.monthlyUsage[getCurrentMonthKey()] ?? {},
+    });
+  });
+
+  const masterQuotaPatchSchema = z.object({
+    tenantId: z.string().min(1),
+    monthlyLimit: z.number().int().min(100).max(500000),
+    requestId: z.string().optional(),
+    action: z.enum(['APPROVE', 'REJECT', 'SET_LIMIT']).optional().default('SET_LIMIT'),
+    adminNote: z.string().trim().max(240).optional(),
+  });
+
+  app.patch('/api/master/fonnte-quota', (req, res) => {
+    const session = extractSessionFromRequest(req);
+    if (!session || session.role !== 'MASTER_ADMIN') {
+      return res.status(403).json({ error: 'Hanya Master Admin yang berwenang mengatur kuota WA Fonnte.' });
+    }
+    const parsed = masterQuotaPatchSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: 'Parameter penyesuaian kuota tidak valid.',
+        details: parsed.error.flatten().fieldErrors,
+      });
+    }
+    const { tenantId, monthlyLimit, requestId, action, adminNote } = parsed.data;
+    const rec = tenantDb.findWorkspaceByTenantId(tenantId);
+    if (!rec) {
+      return res.status(404).json({ error: 'Workspace usaha tidak ditemukan.' });
+    }
+
+    const nowIso = new Date().toISOString();
+    if (action !== 'REJECT') {
+      const nextTier: WaFonnteQuotaTier | 'CUSTOM' =
+        monthlyLimit === 1000 ? '1000' : monthlyLimit === 10000 ? '10000' : 'CUSTOM';
+      fonnteVault.tenantMonthlyQuotas[tenantId] = {
+        tier: nextTier,
+        monthlyLimit,
+        updatedAt: nowIso,
+        updatedBy: session.email,
+      };
+      const updatedWs: TenantWorkspaceData = {
+        ...rec.workspace,
+        tenant: {
+          ...rec.workspace.tenant,
+          settings: {
+            ...rec.workspace.tenant.settings,
+            waFonnteQuotaTier: monthlyLimit >= 10000 ? '10000' : '1000',
+            waFonnteMonthlyLimit: monthlyLimit,
+          },
+        },
+      };
+      tenantDb.saveWorkspace(rec.scope, rec.ownerAccountId, updatedWs);
+    }
+
+    if (requestId) {
+      fonnteVault.quotaRequests = fonnteVault.quotaRequests.map((r) =>
+        r.id === requestId
+          ? {
+              ...r,
+              status: action === 'REJECT' ? 'REJECTED' : 'APPROVED',
+              adminNote: adminNote || r.adminNote,
+              reviewedAt: nowIso,
+              reviewedBy: session.email,
+            }
+          : r
+      );
+    }
+
+    fonnteVault.updatedAt = nowIso;
+    saveJsonFile(FONNTE_GATEWAY_PATH, fonnteVault);
+
+    return res.status(200).json({
+      ok: true,
+      config: buildMasterFonntePublicConfig(),
+    });
+  });
+
   // Tenant: Get & Save Channel Preference (wa.me vs Master Relay vs Own Fonnte Token)
   app.get('/api/tenant/fonnte-config', (req, res) => {
     const session = extractSessionFromRequest(req);
@@ -3565,33 +3979,10 @@ export async function createExpressApp(
     const hasAddOn =
       session.role === 'MASTER_ADMIN' ||
       tenantHasAddOn(record.workspace.tenant, 'ADDON_WA_FONNTE');
-    const tenantVault = fonnteVault.tenantConfigs[tenantId];
-    const ownPlain = safeDecryptVaultToken(tenantVault?.ownEncryptedToken);
-    const resolvedMaster = resolveMasterFonnteToken();
-    const todayKey = getTodayDateKey();
-    const usedToday = fonnteVault.dailyRelayUsage[todayKey]?.[tenantId] ?? 0;
-
-    const rawMode =
-      tenantVault?.channelMode ??
-      record.workspace.tenant.settings?.whatsappChannelMode ??
-      (hasAddOn ? 'FONNTE_MASTER' : 'WA_ME_DIRECT');
-    const channelMode = !hasAddOn && rawMode !== 'WA_ME_DIRECT' ? 'WA_ME_DIRECT' : rawMode;
 
     return res.status(200).json({
       ok: true,
-      config: {
-        tenantId,
-        channelMode,
-        hasAddOn,
-        hasOwnToken: Boolean(ownPlain),
-        ownMaskedToken: ownPlain ? maskSecretKey(ownPlain) : null,
-        ownSenderLabel: tenantVault?.ownSenderLabel || record.workspace.tenant.name,
-        masterRelayAllowed: fonnteVault.allowTenantMasterRelay,
-        masterTokenConfigured: Boolean(resolvedMaster.token),
-        masterDailyQuota: fonnteVault.dailyQuotaPerTenant,
-        masterUsedToday: usedToday,
-        masterSenderFooter: fonnteVault.masterSenderFooter || 'via KasirAkun UMKM',
-      },
+      config: buildTenantFonntePublicConfig(tenantId, record.workspace, hasAddOn),
     });
   });
 
@@ -3643,7 +4034,7 @@ export async function createExpressApp(
       return res.status(403).json({
         ok: false,
         error:
-          'Untuk memakai WA Fonnte Master maupun WA Fonnte langganan sendiri, aktifkan Add-On WA Fonnte (Rp66.000/bulan) terlebih dahulu.',
+          'Untuk memakai WA Fonnte Master maupun WA Fonnte langganan sendiri, aktifkan Add-On WA Otomatis (Rp35.000/bulan untuk 1.000 pesan atau Rp70.000/bulan untuk 10.000 pesan) terlebih dahulu.',
         requiredAddOn: 'ADDON_WA_FONNTE',
       });
     }
@@ -3678,7 +4069,6 @@ export async function createExpressApp(
     };
     saveJsonFile(FONNTE_GATEWAY_PATH, fonnteVault);
 
-    // Sync non-secret channel preference into tenant settings (token NEVER enters workspace JSON)
     const updatedWs = {
       ...record.workspace,
       tenant: {
@@ -3691,27 +4081,136 @@ export async function createExpressApp(
     };
     tenantDb.saveWorkspace(record.scope, record.ownerAccountId, updatedWs);
 
-    const ownPlain = safeDecryptVaultToken(nextOwnEncrypted);
-    const resolvedMaster = resolveMasterFonnteToken();
-    const todayKey = getTodayDateKey();
-    const usedToday = fonnteVault.dailyRelayUsage[todayKey]?.[tenantId] ?? 0;
-
     return res.status(200).json({
       ok: true,
-      config: {
-        tenantId,
-        channelMode,
-        hasAddOn,
-        hasOwnToken: Boolean(ownPlain),
-        ownMaskedToken: ownPlain ? maskSecretKey(ownPlain) : null,
-        ownSenderLabel: fonnteVault.tenantConfigs[tenantId].ownSenderLabel,
-        masterRelayAllowed: fonnteVault.allowTenantMasterRelay,
-        masterTokenConfigured: Boolean(resolvedMaster.token),
-        masterDailyQuota: fonnteVault.dailyQuotaPerTenant,
-        masterUsedToday: usedToday,
-        masterSenderFooter: fonnteVault.masterSenderFooter || 'via KasirAkun UMKM',
-      },
+      config: buildTenantFonntePublicConfig(tenantId, updatedWs, hasAddOn),
     });
+  });
+
+  // Tenant: Request Extra Monthly WA Fonnte Quota from Master Admin
+  const requestQuotaSchema = z.object({
+    tenantId: z.string().min(1),
+    requestedLimit: z.number().int().min(1500).max(500000),
+    reason: z.string().trim().min(5).max(300),
+  });
+
+  app.post('/api/whatsapp/fonnte/request-quota', (req, res) => {
+    const session = extractSessionFromRequest(req);
+    if (!session) {
+      return res.status(401).json({ ok: false, error: 'Autentikasi diperlukan.' });
+    }
+    const parsed = requestQuotaSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Jumlah kuota atau alasan pengajuan tidak valid (min. 1.500 pesan).',
+        details: parsed.error.flatten().fieldErrors,
+      });
+    }
+    const { tenantId, requestedLimit, reason } = parsed.data;
+    const record = tenantDb.findWorkspaceByTenantId(tenantId);
+    if (!record) {
+      return res.status(404).json({ ok: false, error: 'Workspace usaha tidak ditemukan.' });
+    }
+    if (!assertTenantAccess(session, tenantId, record.scope)) {
+      return res.status(403).json({ ok: false, error: 'Akses ditolak untuk usaha ini.' });
+    }
+
+    const currentQuota = resolveTenantMonthlyQuota(tenantId, record.workspace);
+    const reqEntry: WaFonnteQuotaRequest = {
+      id: `fqr-${Date.now().toString(36)}`,
+      tenantId,
+      tenantName: record.workspace.tenant.name,
+      ownerEmail: session.email,
+      currentLimit: currentQuota.monthlyLimit,
+      requestedLimit,
+      reason,
+      status: 'PENDING',
+      createdAt: new Date().toISOString(),
+    };
+    fonnteVault.quotaRequests = [
+      reqEntry,
+      ...fonnteVault.quotaRequests.filter((r) => !(r.tenantId === tenantId && r.status === 'PENDING')),
+    ].slice(0, 200);
+    saveJsonFile(FONNTE_GATEWAY_PATH, fonnteVault);
+
+    return res.status(201).json({
+      ok: true,
+      request: reqEntry,
+    });
+  });
+
+  // Tenant & Master Admin: View & Download Persistent Web Message Logs (.log / .json)
+  app.get('/api/whatsapp/fonnte/logs', (req, res) => {
+    const session = extractSessionFromRequest(req);
+    if (!session) {
+      return res.status(401).json({ ok: false, error: 'Autentikasi diperlukan.' });
+    }
+    const tenantId = String(req.query.tenantId || '').trim();
+    if (!tenantId && session.role !== 'MASTER_ADMIN') {
+      return res.status(400).json({ ok: false, error: 'Parameter tenantId wajib diisi.' });
+    }
+    if (tenantId) {
+      const record = tenantDb.findWorkspaceByTenantId(tenantId);
+      if (!record || !assertTenantAccess(session, tenantId, record.scope)) {
+        return res.status(403).json({ ok: false, error: 'Akses ditolak untuk log usaha ini.' });
+      }
+    }
+    const filtered = tenantId
+      ? waFonnteMessageLogs.filter((l) => l.tenantId === tenantId)
+      : waFonnteMessageLogs;
+    return res.status(200).json({
+      ok: true,
+      logs: filtered.slice(0, 200),
+      totalCount: filtered.length,
+    });
+  });
+
+  app.get('/api/whatsapp/fonnte/logs/download', (req, res) => {
+    const session = extractSessionFromRequest(req);
+    if (!session) {
+      return res.status(401).json({ ok: false, error: 'Autentikasi diperlukan.' });
+    }
+    const tenantId = String(req.query.tenantId || '').trim();
+    const format = String(req.query.format || 'log').toLowerCase() === 'json' ? 'json' : 'log';
+    if (!tenantId && session.role !== 'MASTER_ADMIN') {
+      return res.status(400).json({ ok: false, error: 'Parameter tenantId wajib diisi.' });
+    }
+    if (tenantId) {
+      const record = tenantDb.findWorkspaceByTenantId(tenantId);
+      if (!record || !assertTenantAccess(session, tenantId, record.scope)) {
+        return res.status(403).json({ ok: false, error: 'Akses ditolak untuk unduh log usaha ini.' });
+      }
+    }
+    const filtered = tenantId
+      ? waFonnteMessageLogs.filter((l) => l.tenantId === tenantId)
+      : waFonnteMessageLogs;
+
+    if (format === 'json') {
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="wa-fonnte-web-${tenantId || 'all'}.json"`
+      );
+      return res.status(200).send(JSON.stringify(filtered, null, 2));
+    }
+
+    const lines =
+      filtered.length > 0
+        ? filtered
+            .map(
+              (entry) =>
+                `[${entry.createdAt}] tenant=${entry.tenantId} name="${entry.tenantName.replace(/"/g, "'")}" mode=${entry.gatewayMode} status=${entry.dispatchMode} to=${entry.targetPhone} quota=${entry.monthlyUsedAfter}/${entry.monthlyLimitSnapshot} ref=${entry.documentRef || '-'} msgId=${entry.providerMessageId || '-'} detail="${entry.detail.replace(/"/g, "'")}" preview="${entry.messagePreview.replace(/[\r\n]+/g, ' ').slice(0, 120).replace(/"/g, "'")}"`
+            )
+            .join('\n')
+        : `# Belum ada log pengiriman pesan WA Fonnte web untuk ${tenantId || 'semua usaha'}.\n`;
+
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="wa-fonnte-web-${tenantId || 'all'}.log"`
+    );
+    return res.status(200).send(lines);
   });
 
   const fonnteSendSchema = z.object({
@@ -3743,6 +4242,7 @@ export async function createExpressApp(
       tenantId,
       targetPhone,
       message,
+      documentType,
       documentRef,
       referenceNo,
       preferredGateway,
@@ -3757,7 +4257,6 @@ export async function createExpressApp(
       return res.status(403).json({ ok: false, error: 'Akses ditolak untuk usaha ini.' });
     }
 
-    // Strict Add-On Gate: requires ADDON_WA_FONNTE (Rp66.000/bln) for BOTH Master Relay & Own Fonnte.
     const demoOverride = record.scope === 'DEMO' && demoAddOnActivated === true;
     if (
       session.role !== 'MASTER_ADMIN' &&
@@ -3767,7 +4266,7 @@ export async function createExpressApp(
       return res.status(403).json({
         ok: false,
         error:
-          'Fitur kirim rincian transaksi via WA Fonnte (baik numpang Master Admin maupun Fonnte sendiri) memerlukan Add-On WA Fonnte (Rp66.000/bulan).',
+          'Fitur kirim rincian transaksi via WA Fonnte memerlukan Add-On WA Otomatis (Rp35.000/bulan untuk 1.000 pesan atau Rp70.000/bulan untuk 10.000 pesan).',
         requiredAddOn: 'ADDON_WA_FONNTE',
       });
     }
@@ -3788,6 +4287,35 @@ export async function createExpressApp(
       ? digits
       : `62${digits}`;
 
+    const quota = resolveTenantMonthlyQuota(tenantId, record.workspace);
+    const currentMonthlyUsed = getTenantMonthlyUsed(tenantId);
+
+    if (currentMonthlyUsed >= quota.monthlyLimit && session.role !== 'MASTER_ADMIN') {
+      const blockedReason = `Kuota pesan WA Fonnte bulan ini telah habis (${currentMonthlyUsed}/${quota.monthlyLimit} pesan). Ajukan tambah limit ke Master Admin atau upgrade ke paket 10.000 pesan/bulan (Rp70rb).`;
+      appendWaFonnteWebLog({
+        id: `walog-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        tenantId,
+        tenantName: record.workspace.tenant.name,
+        targetPhone: normalizedPhone,
+        gatewayMode: configuredMode,
+        dispatchMode: 'QUOTA_BLOCKED',
+        documentType,
+        documentRef: effectiveRef,
+        providerMessageId: null,
+        messagePreview: message.trim().slice(0, 120),
+        detail: blockedReason,
+        monthlyUsedAfter: currentMonthlyUsed,
+        monthlyLimitSnapshot: quota.monthlyLimit,
+        createdAt: new Date().toISOString(),
+      });
+      return res.status(429).json({
+        ok: false,
+        error: blockedReason,
+        monthlyUsed: currentMonthlyUsed,
+        monthlyQuota: quota.monthlyLimit,
+      });
+    }
+
     let activeToken = '';
     let outboundMessage = message.trim();
     const todayKey = getTodayDateKey();
@@ -3802,7 +4330,6 @@ export async function createExpressApp(
         });
       }
     } else {
-      // FONNTE_MASTER (Shared Relay)
       if (!fonnteVault.allowTenantMasterRelay && session.role !== 'MASTER_ADMIN') {
         return res.status(403).json({
           ok: false,
@@ -3848,22 +4375,52 @@ export async function createExpressApp(
           id?: string[];
         };
         if (!apiResp.ok || apiJson.status === false) {
-          return res.status(502).json({
-            ok: false,
-            error: apiJson.reason || 'Fonnte API menolak pengiriman pesan. Periksa status perangkat Fonnte.',
+          const failReason =
+            apiJson.reason || 'Fonnte API menolak pengiriman pesan. Periksa status perangkat Fonnte.';
+          appendWaFonnteWebLog({
+            id: `walog-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+            tenantId,
+            tenantName: record.workspace.tenant.name,
+            targetPhone: normalizedPhone,
+            gatewayMode: configuredMode,
+            dispatchMode: 'FAILED',
+            documentType,
+            documentRef: effectiveRef,
+            providerMessageId: null,
+            messagePreview: outboundMessage.slice(0, 120),
+            detail: failReason,
+            monthlyUsedAfter: currentMonthlyUsed,
+            monthlyLimitSnapshot: quota.monthlyLimit,
+            createdAt: new Date().toISOString(),
           });
+          return res.status(502).json({ ok: false, error: failReason });
         }
 
-        if (configuredMode === 'FONNTE_MASTER') {
-          if (!fonnteVault.dailyRelayUsage[todayKey]) {
-            fonnteVault.dailyRelayUsage[todayKey] = {};
-          }
-          fonnteVault.dailyRelayUsage[todayKey][tenantId] =
-            (fonnteVault.dailyRelayUsage[todayKey][tenantId] ?? 0) + 1;
-          saveJsonFile(FONNTE_GATEWAY_PATH, fonnteVault);
-        }
-
+        const usageAfter = incrementTenantWaUsage(tenantId, configuredMode === 'FONNTE_MASTER');
         const messageId = Array.isArray(apiJson.id) ? apiJson.id[0] : `FNT-${Date.now()}`;
+        const detailMsg =
+          configuredMode === 'FONNTE_MASTER'
+            ? 'Pesan terkirim langsung via WA Fonnte Master Admin (Shared Relay).'
+            : 'Pesan terkirim langsung via WA Fonnte langganan Anda sendiri.';
+        const sentAt = new Date().toISOString();
+
+        appendWaFonnteWebLog({
+          id: `walog-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+          tenantId,
+          tenantName: record.workspace.tenant.name,
+          targetPhone: normalizedPhone,
+          gatewayMode: configuredMode,
+          dispatchMode: 'LIVE_FONNTE',
+          documentType,
+          documentRef: effectiveRef,
+          providerMessageId: messageId,
+          messagePreview: outboundMessage.slice(0, 120),
+          detail: detailMsg,
+          monthlyUsedAfter: usageAfter.usedMonth,
+          monthlyLimitSnapshot: quota.monthlyLimit,
+          createdAt: sentAt,
+        });
+
         return res.status(200).json({
           ok: true,
           dispatched: true,
@@ -3874,31 +4431,58 @@ export async function createExpressApp(
           documentRef: effectiveRef,
           providerMessageId: messageId,
           messageId,
-          detail:
-            configuredMode === 'FONNTE_MASTER'
-              ? 'Pesan terkirim langsung via WA Fonnte Master Admin (Shared Relay).'
-              : 'Pesan terkirim langsung via WA Fonnte langganan Anda sendiri.',
-          sentAt: new Date().toISOString(),
+          monthlyUsed: usageAfter.usedMonth,
+          monthlyQuota: quota.monthlyLimit,
+          lowQuotaWarning:
+            quota.monthlyLimit > 0 && usageAfter.usedMonth / quota.monthlyLimit >= 0.8,
+          detail: detailMsg,
+          sentAt,
         });
       } catch {
-        return res.status(502).json({
-          ok: false,
-          error: 'Gagal terhubung ke gateway api.fonnte.com. Periksa koneksi server.',
+        const netErr = 'Gagal terhubung ke gateway api.fonnte.com. Periksa koneksi server.';
+        appendWaFonnteWebLog({
+          id: `walog-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+          tenantId,
+          tenantName: record.workspace.tenant.name,
+          targetPhone: normalizedPhone,
+          gatewayMode: configuredMode,
+          dispatchMode: 'FAILED',
+          documentType,
+          documentRef: effectiveRef,
+          providerMessageId: null,
+          messagePreview: outboundMessage.slice(0, 120),
+          detail: netErr,
+          monthlyUsedAfter: currentMonthlyUsed,
+          monthlyLimitSnapshot: quota.monthlyLimit,
+          createdAt: new Date().toISOString(),
         });
+        return res.status(502).json({ ok: false, error: netErr });
       }
     }
 
-    // Preview/Staging safe response when Master FONNTE_TOKEN not yet configured in server environment
-    if (configuredMode === 'FONNTE_MASTER') {
-      if (!fonnteVault.dailyRelayUsage[todayKey]) {
-        fonnteVault.dailyRelayUsage[todayKey] = {};
-      }
-      fonnteVault.dailyRelayUsage[todayKey][tenantId] =
-        (fonnteVault.dailyRelayUsage[todayKey][tenantId] ?? 0) + 1;
-      saveJsonFile(FONNTE_GATEWAY_PATH, fonnteVault);
-    }
-
+    const usageAfter = incrementTenantWaUsage(tenantId, configuredMode === 'FONNTE_MASTER');
     const simId = `FNT-SIM-${Date.now().toString(36).toUpperCase()}`;
+    const sentAt = new Date().toISOString();
+    const simDetail =
+      'Mode Numpang WA Fonnte Master aktif & tercatat (Sandbox). Isi Token Device Fonnte di Konsol Master -> WA Fonnte Gateway agar pesan dikirim otomatis ke WhatsApp asli.';
+
+    appendWaFonnteWebLog({
+      id: `walog-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+      tenantId,
+      tenantName: record.workspace.tenant.name,
+      targetPhone: normalizedPhone,
+      gatewayMode: configuredMode,
+      dispatchMode: 'SANDBOX_SIMULATED',
+      documentType,
+      documentRef: effectiveRef,
+      providerMessageId: simId,
+      messagePreview: outboundMessage.slice(0, 120),
+      detail: simDetail,
+      monthlyUsedAfter: usageAfter.usedMonth,
+      monthlyLimitSnapshot: quota.monthlyLimit,
+      createdAt: sentAt,
+    });
+
     return res.status(200).json({
       ok: true,
       dispatched: true,
@@ -3909,11 +4493,13 @@ export async function createExpressApp(
       documentRef: effectiveRef,
       providerMessageId: simId,
       messageId: simId,
-      sentAt: new Date().toISOString(),
-      detail:
-        'Mode Numpang WA Fonnte Master aktif & payload tervalidasi (Sandbox). Master Admin perlu mengisi Token Device Fonnte aktif di Konsol Master -> WA Fonnte Gateway agar pesan dikirim otomatis ke WhatsApp asli.',
-      note:
-        'Mode Numpang WA Fonnte Master aktif & payload tervalidasi (Sandbox).',
+      monthlyUsed: usageAfter.usedMonth,
+      monthlyQuota: quota.monthlyLimit,
+      lowQuotaWarning:
+        quota.monthlyLimit > 0 && usageAfter.usedMonth / quota.monthlyLimit >= 0.8,
+      sentAt,
+      detail: simDetail,
+      note: 'Mode Numpang WA Fonnte Master aktif & tercatat di log web.',
       waFallbackUrl: `https://wa.me/${normalizedPhone}?text=${encodeURIComponent(outboundMessage)}`,
     });
   });

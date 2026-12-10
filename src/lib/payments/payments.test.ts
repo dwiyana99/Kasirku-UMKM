@@ -409,7 +409,7 @@ test('Paket LITE with 3 modular add-ons triggers smart upsell to Paket BASIC', (
     ],
     billingCycle: 'MONTHLY',
   });
-  // 49k + 65k = 114k > 95k BASIC
+  // 49k + 65k = 114k > 99k BASIC
   assert.equal(new Decimal(pricing.effectiveMonthlySubtotal).toFixed(0), '114000');
   assert.ok(pricing.smartUpsellRecommendation?.includes('BASIC'));
 });

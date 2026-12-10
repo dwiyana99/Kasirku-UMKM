@@ -3,7 +3,6 @@ import Decimal from 'decimal.js';
 import {
   Edit3,
   Eye,
-  Package,
   Plus,
   Search,
   Trash2,
@@ -34,7 +33,10 @@ export function ProductManager({
 }: ProductManagerProps) {
   const { activeWorkspace, deleteProduct } = useApp();
 
-  const isWarungSembako = activeWorkspace.tenant.vertical === 'WARUNG_SEMBAKO';
+  const isCleanRetailCatalog =
+    activeWorkspace.tenant.vertical === 'WARUNG_SEMBAKO' ||
+    activeWorkspace.tenant.vertical === 'TOKO_RETAIL' ||
+    activeWorkspace.tenant.vertical === 'TOKO_BANGUNAN';
 
   const verticalCaps = useMemo(
     () => getVerticalCapabilities(activeWorkspace.tenant.vertical),
@@ -71,7 +73,12 @@ export function ProductManager({
   const columns: DataTableColumn<Product>[] = [
     {
       key: 'product',
-      header: isWarungSembako ? 'Barang & Spesifikasi' : 'Produk / Menu',
+      header:
+        verticalCaps.defaultSellableItemType === 'RETAIL_GOODS'
+          ? 'Barang & Spesifikasi'
+          : verticalCaps.defaultSellableItemType === 'MENU_ITEM'
+          ? 'Menu & Keterangan'
+          : 'Layanan / Produk',
       sortValue: (prod) => prod.name,
       csvHeader: 'Nama Produk',
       csvValue: (prod) => prod.name,
@@ -79,20 +86,17 @@ export function ProductManager({
         const specLine = [prod.productType, prod.brand, prod.sizeLabel]
           .filter(Boolean)
           .join(' · ');
+        const hasPhoto = isValidProductImageSource(prod.imageUrl);
         return (
           <div className="flex items-center gap-3 min-w-0">
-            {!isWarungSembako && (
+            {!isCleanRetailCatalog && hasPhoto && (
               <div className="w-10 h-10 rounded-lg border border-slate-200 bg-slate-50 overflow-hidden flex items-center justify-center shrink-0">
-                {isValidProductImageSource(prod.imageUrl) ? (
-                  <img
-                    src={prod.imageUrl}
-                    alt={prod.name}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <Package className="w-4 h-4 text-slate-300" />
-                )}
+                <img
+                  src={prod.imageUrl}
+                  alt={prod.name}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
               </div>
             )}
             <div className="min-w-0">
@@ -112,9 +116,9 @@ export function ProductManager({
     },
     {
       key: 'category',
-      header: 'Kategori & SKU',
+      header: 'Kategori & Kode',
       sortValue: (prod) => (prod.categoryId && categoryMap.get(prod.categoryId)) || 'Umum',
-      csvHeader: 'Kategori & SKU',
+      csvHeader: 'Kategori & Kode',
       csvValue: (prod) =>
         `${(prod.categoryId && categoryMap.get(prod.categoryId)) || 'Umum'} | ${prod.sku}`,
       render: (prod) => (
@@ -130,7 +134,7 @@ export function ProductManager({
     },
     {
       key: 'stock_bom',
-      header: isWarungSembako ? 'Stok & Bukti Nota' : 'Stok / Resep BOM',
+      header: verticalCaps.supportsRawMaterialsAndBom ? 'Stok / Resep' : 'Stok',
       sortValue: (prod) => Number(prod.stockQty || 0),
       csvHeader: 'Stok',
       csvValue: (prod) => `${new Decimal(prod.stockQty || '0').toFixed(2)} ${prod.unit}`,
@@ -158,7 +162,7 @@ export function ProductManager({
               </p>
             ) : recipeMetrics ? (
               <p className="text-emerald-700 font-medium whitespace-nowrap">
-                BOM ({linkedRecipes.length} bahan · {recipeMetrics.maxCraftablePortions} porsi)
+                Resep ({linkedRecipes.length} bahan · {recipeMetrics.maxCraftablePortions} porsi)
               </p>
             ) : (
               <span className="text-slate-400">—</span>
@@ -170,7 +174,7 @@ export function ProductManager({
                 className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800 hover:text-amber-950 underline"
               >
                 <Eye className="w-3 h-3" />
-                <span>Lihat Bukti Nota</span>
+                <span>Lihat Nota</span>
               </button>
             )}
           </div>
@@ -179,7 +183,7 @@ export function ProductManager({
     },
     {
       key: 'pricing',
-      header: 'Harga Jual / HPP / Laba',
+      header: 'Harga Jual & Modal',
       align: 'right',
       sortValue: (prod) => Number(prod.sellingPrice || 0),
       csvHeader: 'Harga Jual (Rp)',
@@ -192,7 +196,7 @@ export function ProductManager({
           <div className="font-mono tabular-nums whitespace-nowrap">
             <p className="font-bold text-slate-900">{formatRupiah(sell)}</p>
             <p className="text-[11px] text-slate-500">
-              HPP {formatRupiah(cost)} ·{' '}
+              Modal {formatRupiah(cost)} ·{' '}
               <span className={profit.gte(0) ? 'text-emerald-700 font-semibold' : 'text-rose-600'}>
                 +{formatRupiah(profit)}
               </span>
@@ -248,45 +252,26 @@ export function ProductManager({
 
   return (
     <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-      {/* Toolbar: Search + Single Clean Add Item Trigger */}
+      {/* Toolbar: Clean Search & Item Counter (Primary Add CTA sits once in Page Header) */}
       <div className="p-4 sm:px-5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="relative flex-1 max-w-md">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <label htmlFor="catalog-product-search" className="sr-only">
-            Cari nama produk, jenis, merek, SKU, atau barcode
+            Cari nama, jenis, merek, kode, atau barcode
           </label>
           <input
             id="catalog-product-search"
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Cari nama produk, jenis, merek, SKU, atau barcode..."
+            placeholder="Cari nama, jenis, merek, kode, atau barcode..."
             className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600"
           />
         </div>
 
-        <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
-          <span className="text-xs font-mono tabular-nums text-slate-500">
-            {filteredProducts.length} item
-          </span>
-          {canManageCatalog && (
-            <button
-              type="button"
-              onClick={onOpenAddModal}
-              data-testid="open-add-item-modal-btn"
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors whitespace-nowrap"
-            >
-              <Plus className="w-4 h-4" />
-              <span>
-                {verticalCaps.vertical === 'WARUNG_SEMBAKO'
-                  ? 'Tambah Barang'
-                  : verticalCaps.vertical === 'FREELANCE'
-                  ? 'Tambah Jasa'
-                  : 'Tambah Item / Menu'}
-              </span>
-            </button>
-          )}
-        </div>
+        <span className="text-xs font-mono tabular-nums text-slate-500 shrink-0">
+          {filteredProducts.length} item
+        </span>
       </div>
 
       <DataTable

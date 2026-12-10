@@ -20,7 +20,7 @@ import type {
   TenantWorkspaceData,
 } from '../../types/domain.ts';
 
-export const CURRENT_TAXONOMY_PRESET_VERSION = 4;
+export const CURRENT_TAXONOMY_PRESET_VERSION = 5;
 
 export interface HierarchicalPresetType {
   name: string;
@@ -670,7 +670,7 @@ const INDOMARET_ALFAMART_RETAIL_GROUPS: HierarchicalPresetGroup[] = [
   },
   {
     categoryName: 'Perawatan Tubuh & Kosmetik',
-    aliases: ['kosmetik & skincare', 'perawatan tubuh', 'sabun & shampo', 'personal care'],
+    aliases: ['kosmetik & skincare', 'perawatan tubuh', 'perawatan tubuh & mandi', 'sabun & shampo', 'personal care'],
     types: [
       {
         name: 'Sabun Mandi',
@@ -746,7 +746,7 @@ const INDOMARET_ALFAMART_RETAIL_GROUPS: HierarchicalPresetGroup[] = [
   },
   {
     categoryName: 'Kebersihan Rumah & Laundry',
-    aliases: ['kebutuhan rumah tangga', 'perlengkapan rumah', 'deterjen & kebersihan'],
+    aliases: ['kebersihan rumah & cucian', 'kebutuhan rumah tangga', 'perlengkapan rumah', 'deterjen & kebersihan'],
     types: [
       {
         name: 'Deterjen & Pelembut Pakaian',
@@ -796,7 +796,7 @@ const INDOMARET_ALFAMART_RETAIL_GROUPS: HierarchicalPresetGroup[] = [
   },
   {
     categoryName: 'Kebutuhan Bayi & Anak',
-    aliases: ['perlengkapan bayi', 'bayi & anak', 'popok & susu bayi'],
+    aliases: ['perlengkapan bayi & anak', 'perlengkapan bayi', 'bayi & anak', 'popok & susu bayi'],
     types: [
       {
         name: 'Popok Bayi (Diapers)',
@@ -854,17 +854,93 @@ const INDOMARET_ALFAMART_RETAIL_GROUPS: HierarchicalPresetGroup[] = [
         allowedMeasurementUnits: ['mm', 'pcs'],
       },
       {
+        name: 'Pulpen, Pensil & Spidol',
+        brands: ['Standard', 'Kenko', 'Pilot', 'Joyko', 'Faber-Castell', 'Staedtler', 'Snowman', 'Faster'],
+        sizes: ['0.5 mm', '0.7 mm', '2B (Satuan)', 'G-12 (Permanent)', 'BG-12 (Whiteboard)', '1 Box (12 pcs)'],
+        units: ['pcs', 'box', 'pack', 'lusin'],
+        allowedMeasurementUnits: ['mm', 'pcs'],
+      },
+      {
+        name: 'Lakban, Lem & Staples',
+        brands: ['Daimaru', 'Nachi', 'Joyko', 'Kenko', 'Povinal', 'UHU', 'Kangaro', '3M Scotch'],
+        sizes: ['12 mm', '24 mm x 72 yard', '48 mm x 90 yard', '8.2 gram', '22 ml', 'HD-10', 'No. 10'],
+        units: ['roll', 'pcs', 'botol', 'box', 'pack'],
+        allowedMeasurementUnits: ['mm', 'gram', 'ml', 'pcs'],
+      },
+      {
+        name: 'Gunting, Cutter, Penggaris & Tipe-X',
+        brands: ['Joyko', 'Kenko', 'Butterfly', 'Faber-Castell'],
+        sizes: ['7 ml', '12 meter', '30 cm', 'Sedang (SC-838)', 'L-500 (Besar)', 'Standar'],
+        units: ['pcs', 'pack', 'box'],
+        allowedMeasurementUnits: ['ml', 'cm', 'pcs'],
+      },
+      {
         name: 'Buku Tulis, Nota & Amplop',
         brands: ['SiDU Buku Tulis', 'Kiky', 'Paperline Nota', 'Merpati Amplop', 'Jaya Amplop'],
-        sizes: ['38 lembar', '58 lembar', '100 lembar', 'Isi 100 pcs (Amplop)'],
+        sizes: ['38 lembar', '50 lembar', '58 lembar', '100 lembar', '2 Ply Sedang', '1 Pack (10 buku)', 'Isi 100 pcs (Amplop)'],
         units: ['pcs', 'pack', 'box', 'lusin'],
         allowedMeasurementUnits: ['lembar', 'pcs'],
+      },
+      {
+        name: 'Map, Binder & Kertas Struk Thermal',
+        brands: ['Thermal Kasir', 'Daiichi / InterX', 'Bantex', 'Paperline'],
+        sizes: ['58 x 30 mm', '80 x 50 mm', 'Folio (F4)', 'A4'],
+        units: ['roll', 'pcs', 'pack'],
+        allowedMeasurementUnits: ['mm', 'pcs'],
+      },
+    ],
+  },
+  {
+    categoryName: 'Obat Bebas & P3K',
+    aliases: ['obat & p3k', 'apotek mini', 'kesehatan & p3k', 'obat warung'],
+    types: [
+      {
+        name: 'Obat Demam, Sakit Kepala & Nyeri',
+        brands: ['Panadol', 'Bodrex', 'Paramex', 'Sanmol', 'Oskadon', 'Biogesic'],
+        sizes: ['1 Strip (4 tablet)', '1 Strip (4 kaplet)', '1 Strip (10 kaplet)', '1 Box'],
+        units: ['strip', 'box', 'pcs'],
+        allowedMeasurementUnits: ['pcs'],
+      },
+      {
+        name: 'Obat Maag, Diare & Pencernaan',
+        brands: ['Promag', 'Mylanta', 'Polysilane', 'Entrostop', 'Diapet', 'Norit'],
+        sizes: ['7 ml (Sachet)', '50 ml', '150 ml', '1 Strip (4 kapsul)', '1 Blister (10 tablet)', '1 Strip (12 tablet)'],
+        units: ['strip', 'sachet', 'botol', 'box'],
+        allowedMeasurementUnits: ['ml', 'pcs'],
+      },
+      {
+        name: 'Obat Masuk Angin, Flu & Batuk',
+        brands: ['Tolak Angin', 'Antangin', 'Mixagrip', 'Ultraflu', 'Neozep', 'Komix', 'OBH Combi', 'Vicks', 'Woods', 'Antimo'],
+        sizes: ['7 ml (Sachet)', '15 ml (Sachet)', '54 ml', '100 ml', '1 Strip (4 kaplet)', '1 Strip (10 tablet)', '1 Box (12 sachet)'],
+        units: ['sachet', 'strip', 'botol', 'box', 'pcs'],
+        allowedMeasurementUnits: ['ml', 'pcs'],
+      },
+      {
+        name: 'Antiseptik, Plester & P3K',
+        brands: ['Betadine', 'Hansaplast', 'OneMed', 'OneMed / Husada', 'Rivanol'],
+        sizes: ['15 ml', '30 ml', '100 ml', 'Isi 10 lembar', 'Isi 16 lembar', '50 gram'],
+        units: ['botol', 'pack', 'box', 'roll', 'pcs'],
+        allowedMeasurementUnits: ['ml', 'gram', 'pcs'],
+      },
+      {
+        name: 'Minyak Angin, Balsem & Koyo',
+        brands: ['Minyak Kayu Putih Cap Lang', 'FreshCare', 'Safe Care', 'Vicks', 'Counterpain', 'Balsem Geliga', 'Salonpas Koyo', 'Koyo Cabe'],
+        sizes: ['10 ml', '20 gram', '25 gram', '30 gram', '30 ml', '60 ml', '120 ml', 'Isi 10 lembar'],
+        units: ['botol', 'jar', 'tube', 'pack', 'pcs'],
+        allowedMeasurementUnits: ['ml', 'gram', 'pcs'],
+      },
+      {
+        name: 'Masker Medis, Hand Sanitizer & Alkes',
+        brands: ['Sensi', 'OneMed', 'Antis', 'Nuvo', 'Dettol'],
+        sizes: ['50 ml', '95 ml', '250 ml', 'Isi 5 pcs', 'Box 50 pcs'],
+        units: ['botol', 'pack', 'box', 'pcs'],
+        allowedMeasurementUnits: ['ml', 'pcs'],
       },
     ],
   },
   {
     categoryName: 'Gas, Galon & Obat Harian',
-    aliases: ['gas & galon', 'gas elpiji', 'obat bebas & p3k', 'obat & kesehatan'],
+    aliases: ['gas & galon', 'gas elpiji', 'obat & kesehatan'],
     types: [
       {
         name: 'Gas Elpiji (LPG)',
@@ -947,8 +1023,8 @@ const INDOMARET_ALFAMART_RETAIL_GROUPS: HierarchicalPresetGroup[] = [
           'Korek Cricket',
           'Lilin Putih',
         ],
-        sizes: ['12 batang', '16 batang', '20 batang', '1 Pack (Isi 8/50)', '1 Slop (10 bungkus)'],
-        units: ['bungkus', 'slop', 'pcs', 'box'],
+        sizes: ['12 batang', '16 batang', '20 batang', 'Satuan', '1 Pack (Isi 8/50)', '1 Slop (10 bungkus)'],
+        units: ['bungkus', 'slop', 'pcs', 'pack', 'box'],
         allowedMeasurementUnits: ['pcs'],
       },
     ],
@@ -1137,10 +1213,10 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
           },
           {
             name: 'Vitamin & Suplemen Harian',
-            brands: ['Enervon-C', 'Redoxon', 'Imboost', 'Blackmores', 'CDR', 'You C1000', 'Hemaviton'],
-            sizes: ['Strip 4 Tablet', 'Strip 10 Tablet', 'Botol 30 Tablet', '140 ml'],
-            units: ['strip', 'botol', 'box', 'pcs'],
-            allowedMeasurementUnits: ['pcs', 'ml'],
+            brands: ['Enervon-C', 'Redoxon', 'Imboost', 'Vitamin C IPI', 'Sangobion', 'Madu TJ', 'Blackmores', 'CDR', 'You C1000', 'Hemaviton'],
+            sizes: ['Strip 4 Tablet', 'Strip 10 Tablet', 'Strip 10 Kapsul', 'Tube 10 Tablet', 'Botol 30 Tablet', 'Botol 45 Tablet', '140 ml', '150 gram'],
+            units: ['strip', 'tube', 'botol', 'box', 'pcs'],
+            allowedMeasurementUnits: ['pcs', 'ml', 'gram'],
           },
           {
             name: 'Parfum & Body Mist',

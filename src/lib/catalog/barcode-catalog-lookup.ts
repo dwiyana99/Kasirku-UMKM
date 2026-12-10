@@ -650,12 +650,30 @@ export function mapBarcodeHintToWorkspaceTaxonomy(
   const categories = workspace.categories ?? [];
   const targetCatLower = hint.categoryName.trim().toLowerCase();
 
-  // 1. Resolve Category ID (exact -> preset alias -> substring)
-  let matchedCat =
+  // 1. Resolve Category ID (exact -> preset group alias -> shared group -> substring)
+  const hintPresetGroup = findMatchingPresetGroup(workspace.tenant.vertical, hint.categoryName);
+  const hintAliasesLower = new Set(
+    [
+      targetCatLower,
+      hintPresetGroup?.categoryName.trim().toLowerCase() ?? '',
+      ...(hintPresetGroup?.aliases ?? []).map((a) => a.trim().toLowerCase()),
+      ...(targetCatLower === 'obat bebas & p3k' ? ['gas, galon & obat harian'] : []),
+    ].filter(Boolean)
+  );
+
+  const matchedCat =
     categories.find((c) => c.name.trim().toLowerCase() === targetCatLower) ??
     categories.find((c) => {
+      const cLower = c.name.trim().toLowerCase();
+      if (hintAliasesLower.has(cLower)) return true;
       const group = findMatchingPresetGroup(workspace.tenant.vertical, c.name);
-      return group?.categoryName.trim().toLowerCase() === targetCatLower;
+      if (!group) return false;
+      const groupLower = group.categoryName.trim().toLowerCase();
+      return (
+        groupLower === targetCatLower ||
+        Boolean(hintPresetGroup && groupLower === hintPresetGroup.categoryName.trim().toLowerCase()) ||
+        hintAliasesLower.has(groupLower)
+      );
     }) ??
     categories.find((c) => {
       const cLower = c.name.trim().toLowerCase();

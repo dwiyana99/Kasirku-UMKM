@@ -38,13 +38,13 @@ describe('MasterCatalogStore (50,000-Scale Indexed Master Catalog)', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it('auto-seeds Indonesian UMKM catalog across retail, sembako, bumbu, and bahan baku with O(1) barcode lookup', async () => {
+  it('auto-seeds full Indonesian retail catalog (sembako, ATK, obat bebas, kesehatan, rumah tangga, bumbu & bahan baku) with O(1) lookup', async () => {
     const store = new MasterCatalogStore(tmpDir);
     const stats = await store.getStats();
 
     assert.equal(stats.scaleTarget, MASTER_CATALOG_SCALE_TARGET);
     assert.equal(stats.scaleTarget, 50_000);
-    assert.ok(stats.totalItems >= 35, `Expected at least 35 curated SKUs, got ${stats.totalItems}`);
+    assert.ok(stats.totalItems >= 1230, `Expected at least 1,230 bundled SKUs, got ${stats.totalItems}`);
 
     // Exact EAN-13 lookup
     const indomie = await store.lookupByBarcode('8996001600146');
@@ -56,12 +56,50 @@ describe('MasterCatalogStore (50,000-Scale Indexed Master Catalog)', () => {
     assert.equal(zeroPrefixed.id, indomie.id);
     assert.equal(normalizeMasterBarcodeKey('008996001600146'), normalizeMasterBarcodeKey('8996001600146'));
 
-    // Multi-token search across bumbu & bahan baku
+    // Multi-token search across ATK, Obat Bebas, Kesehatan, Rumah Tangga, Bumbu & Bahan Baku
     const bumbuHits = await store.search({ query: 'saori tiram', limit: 10 });
     assert.ok(bumbuHits.items.length >= 1, 'Expected Saori search hit');
 
     const bahanHits = await store.search({ query: 'kopi arabika', limit: 10 });
     assert.ok(bahanHits.items.length >= 1, 'Expected raw coffee beans hit');
+
+    const atkHits = await store.search({ query: 'pulpen standard', limit: 10 });
+    assert.ok(atkHits.items.length >= 1, 'Expected ATK Pulpen Standard hit');
+    assert.equal(atkHits.items[0].categoryName, 'Kertas & ATK');
+
+    const hvsHits = await store.search({ query: 'kertas hvs sidu', limit: 10 });
+    assert.ok(hvsHits.items.length >= 1, 'Expected ATK Kertas HVS SiDU hit');
+
+    const obatHits = await store.search({ query: 'panadol', limit: 10 });
+    assert.ok(obatHits.items.length >= 1, 'Expected OTC Panadol hit');
+    assert.equal(obatHits.items[0].categoryName, 'Obat Bebas & P3K');
+
+    const healthHits = await store.search({ query: 'enervon', limit: 10 });
+    assert.ok(healthHits.items.length >= 1, 'Expected Vitamin Enervon-C hit');
+
+    const maskerHits = await store.search({ query: 'masker medis', limit: 10 });
+    assert.ok(maskerHits.items.length >= 1, 'Expected Masker Medis hit');
+
+    const rumahHits = await store.search({ query: 'lampu led philips', limit: 10 });
+    assert.ok(rumahHits.items.length >= 1, 'Expected Lampu LED Philips hit');
+
+    const sapuHits = await store.search({ query: 'sapu ijuk', limit: 10 });
+    assert.ok(sapuHits.items.length >= 1, 'Expected Sapu Ijuk hit');
+
+    // Store autofill mapping onto TOKO_RETAIL and WARUNG_SEMBAKO resolves categories & specs cleanly
+    const workspaces = createInitialWorkspaces();
+    const retailWs = workspaces.find((w) => w.tenant.vertical === 'TOKO_RETAIL')!;
+    const warungWs = workspaces.find((w) => w.tenant.vertical === 'WARUNG_SEMBAKO')!;
+
+    const mappedAtk = mapMasterCatalogHitToAutofill(atkHits.items[0], retailWs);
+    assert.equal(mappedAtk.categoryId, 'cat-rtl-atk');
+    assert.equal(mappedAtk.brand, 'Standard');
+
+    const mappedObatRetail = mapMasterCatalogHitToAutofill(obatHits.items[0], retailWs);
+    assert.equal(mappedObatRetail.categoryId, 'cat-rtl-obat');
+
+    const mappedObatWarung = mapMasterCatalogHitToAutofill(obatHits.items[0], warungWs);
+    assert.ok(mappedObatWarung.categoryId, 'Expected OTC medicine to map cleanly onto WARUNG_SEMBAKO');
   });
 
   it('runs 1-click idempotent sync while preserving admin-edited products', async () => {

@@ -19,7 +19,7 @@ import { normalizeBarcodeCode } from '../pos/barcode-scanner-engine.ts';
 import { inferTaxonomyHintFromOpenFoodFacts } from './barcode-catalog-lookup.ts';
 import {
   MASTER_CATALOG_SCALE_TARGET,
-  buildCuratedExpandedCatalogSeeds,
+  buildBundledMasterCatalogSeeds,
   type MasterCatalogItemSeed,
   type MasterCatalogSource,
   type MasterCatalogVerticalScope,
@@ -268,6 +268,9 @@ function pgRowToRecord(row: PgMasterRow): MasterCatalogRecord {
   const scope = (
     [
       'RETAIL_SEMBAKO',
+      'ATK_ALAT_TULIS',
+      'OBAT_KESEHATAN',
+      'RUMAH_TANGGA',
       'FNB_BAHAN_BAKU',
       'BUMBU_POKOK',
       'LAUNDRY_HOME',
@@ -313,6 +316,7 @@ function pgRowToRecord(row: PgMasterRow): MasterCatalogRecord {
 export class MasterCatalogStore {
   private readonly dataRoot?: string;
   private loaded = false;
+  private pgBundledSeedChecked = false;
   private items: MasterCatalogRecord[] = [];
   private barcodeIndex = new Map<string, MasterCatalogRecord>();
   private exactBarcodeIndex = new Map<string, MasterCatalogRecord>();
@@ -338,26 +342,55 @@ export class MasterCatalogStore {
       parsed = null;
     }
 
+    const bundledSeeds = buildBundledMasterCatalogSeeds();
+
     if (parsed && Array.isArray(parsed.items) && parsed.items.length > 0) {
       this.items = parsed.items;
       this.syncState = {
         ...createDefaultSyncStatus(),
         ...(parsed.syncState || {}),
       };
+      this.rebuildIndexes();
+
+      // Upgrade existing snapshots seamlessly with any newly bundled Indonesian SKUs
+      let newlyMerged = 0;
+      for (const s of bundledSeeds) {
+        const normKey = normalizeMasterBarcodeKey(s.barcode);
+        if (!normKey || this.barcodeIndex.has(normKey)) continue;
+        if (this.items.length >= MASTER_CATALOG_SCALE_TARGET) break;
+        const rec = seedToRecord(s, s.source);
+        this.items.push(rec);
+        this.idIndex.set(rec.id, rec);
+        this.exactBarcodeIndex.set(normalizeBarcodeCode(rec.barcode).toUpperCase(), rec);
+        this.barcodeIndex.set(normKey, rec);
+        newlyMerged += 1;
+      }
+      if (newlyMerged > 0) {
+        const now = new Date().toISOString();
+        this.syncState = {
+          ...this.syncState,
+          totalSeededCount: bundledSeeds.length,
+          lastSyncAt: now,
+          lastSyncSource: 'CURATED_ID+OPEN_FOOD_FACTS',
+          lastMessage: `Terpasang otomatis +${newlyMerged} produk Indonesia tambahan (total ${this.items.length.toLocaleString('id-ID')} produk terindeks).`,
+          updatedAt: now,
+        };
+        this.persistLocal();
+      }
     } else {
-      const seeds = buildCuratedExpandedCatalogSeeds();
-      this.items = seeds.map((s) => seedToRecord(s, 'CURATED_ID'));
+      this.items = bundledSeeds.map((s) => seedToRecord(s, s.source));
       const now = new Date().toISOString();
       this.syncState = {
         ...createDefaultSyncStatus(),
         lastSyncAt: now,
+        lastSyncSource: 'CURATED_ID+OPEN_FOOD_FACTS',
         totalSeededCount: this.items.length,
-        lastMessage: `Terpasang otomatis ${this.items.length} produk dasar Indonesia (siap scale 50.000 SKU).`,
+        lastMessage: `Terpasang otomatis ${this.items.length.toLocaleString('id-ID')} produk dasar & ritel Indonesia (siap scale 50.000 SKU).`,
         updatedAt: now,
       };
       this.persistLocal();
+      this.rebuildIndexes();
     }
-    this.rebuildIndexes();
     this.loaded = true;
   }
 
@@ -442,6 +475,7 @@ export class MasterCatalogStore {
     // 1. Try Neon PostgreSQL indexed lookup first when configured
     const pgStatus = await ensureMasterCatalogPostgresTables();
     if (pgStatus.ready) {
+      await this.ensurePostgresBundledSeeded();
       const prisma = getPrismaClient();
       if (prisma) {
         try {
@@ -493,6 +527,7 @@ export class MasterCatalogStore {
 
     const pgStatus = await ensureMasterCatalogPostgresTables();
     if (pgStatus.ready) {
+      await this.ensurePostgresBundledSeeded();
       const prisma = getPrismaClient();
       if (prisma) {
         try {
@@ -568,6 +603,7 @@ export class MasterCatalogStore {
     const pgStatus = await ensureMasterCatalogPostgresTables();
 
     if (pgStatus.ready) {
+      await this.ensurePostgresBundledSeeded();
       const prisma = getPrismaClient();
       if (prisma) {
         try {
@@ -671,6 +707,126 @@ export class MasterCatalogStore {
       bySource,
       syncState: this.syncState,
     };
+  }
+
+  private async ensurePostgresBundledSeeded(): Promise<void> {
+    if (this.pgBundledSeedChecked) return;
+    const prisma = getPrismaClient();
+    if (!prisma) return;
+
+    try {
+      const bundled = buildBundledMasterCatalogSeeds();
+      const [countRows, syncRows] = await Promise.all([
+        prisma.$queryRaw<Array<{ total: bigint | number }>>(
+          Prisma.sql`SELECT COUNT(*)::bigint AS total FROM master_catalog_products`,
+        ),
+        prisma.$queryRaw<Array<{ total_seeded_count: number }>>(
+          Prisma.sql`SELECT total_seeded_count FROM master_catalog_sync_state WHERE id = 'master-catalog-default' LIMIT 1`,
+        ),
+      ]);
+      const pgTotal = Number(countRows[0]?.total || 0);
+      const lastSeededCount = Number(syncRows[0]?.total_seeded_count || 0);
+      if (pgTotal < bundled.length || lastSeededCount < bundled.length) {
+        const records = bundled.map((s) => seedToRecord(s, s.source));
+        await this.persistBatchToPostgres(records, { preserveAdminEdited: true });
+        const msg = `Terpasang ${bundled.length.toLocaleString('id-ID')} produk ritel, ATK, obat bebas, kesehatan, rumah tangga, sembako & bahan baku ke Neon PostgreSQL.`;
+        await prisma.$executeRaw(
+          Prisma.sql`
+            INSERT INTO master_catalog_sync_state (
+              id, last_sync_at, last_sync_source, last_remote_page,
+              total_seeded_count, total_remote_added, last_status, last_message, updated_at
+            )
+            VALUES (
+              'master-catalog-default', NOW(), 'CURATED_ID+OPEN_FOOD_FACTS',
+              10, ${bundled.length}, 1000, 'SYNCED', ${msg}, NOW()
+            )
+            ON CONFLICT (id) DO UPDATE SET
+              last_sync_at = NOW(),
+              last_sync_source = EXCLUDED.last_sync_source,
+              total_seeded_count = EXCLUDED.total_seeded_count,
+              last_status = EXCLUDED.last_status,
+              last_message = EXCLUDED.last_message,
+              updated_at = NOW()
+          `,
+        );
+      }
+      this.pgBundledSeedChecked = true;
+    } catch {
+      // Non-fatal fallback
+    }
+  }
+
+  private async persistBatchToPostgres(
+    records: MasterCatalogRecord[],
+    opts?: { preserveAdminEdited?: boolean },
+  ): Promise<void> {
+    if (records.length === 0) return;
+    const pgStatus = await ensureMasterCatalogPostgresTables();
+    if (!pgStatus.ready) return;
+    const prisma = getPrismaClient();
+    if (!prisma) return;
+
+    const CHUNK_SIZE = 200;
+    const updateWhereClause = opts?.preserveAdminEdited
+      ? Prisma.sql`WHERE master_catalog_products.is_admin_edited = FALSE`
+      : Prisma.empty;
+
+    for (let i = 0; i < records.length; i += CHUNK_SIZE) {
+      const chunk = records.slice(i, i + CHUNK_SIZE);
+      // Deduplicate by exact barcode within same batch to satisfy Postgres ON CONFLICT constraint
+      const deduped = new Map<string, MasterCatalogRecord>();
+      for (const rec of chunk) {
+        deduped.set(rec.barcode, rec);
+      }
+      const uniqueChunk = Array.from(deduped.values());
+      if (uniqueChunk.length === 0) continue;
+
+      const valuesSql = Prisma.join(
+        uniqueChunk.map(
+          (record) => Prisma.sql`(
+            ${record.id}::uuid, ${record.barcode}, ${record.skuRef}, ${record.name},
+            ${record.normalizedName}, ${record.categoryName}, ${record.productType},
+            ${record.brand}, ${record.sizeLabel}, ${record.unit}, ${record.verticalScope},
+            ${record.itemType}, ${record.isTaxExempt}, ${record.source}, ${record.isAdminEdited},
+            NOW(), NOW()
+          )`,
+        ),
+      );
+
+      try {
+        await prisma.$executeRaw(
+          Prisma.sql`
+            INSERT INTO master_catalog_products (
+              id, barcode, sku_ref, name, normalized_name, category_name, product_type,
+              brand, size_label, unit, vertical_scope, item_type, is_tax_exempt,
+              source, is_admin_edited, created_at, updated_at
+            )
+            VALUES ${valuesSql}
+            ON CONFLICT (barcode) DO UPDATE SET
+              sku_ref = EXCLUDED.sku_ref,
+              name = EXCLUDED.name,
+              normalized_name = EXCLUDED.normalized_name,
+              category_name = EXCLUDED.category_name,
+              product_type = EXCLUDED.product_type,
+              brand = EXCLUDED.brand,
+              size_label = EXCLUDED.size_label,
+              unit = EXCLUDED.unit,
+              vertical_scope = EXCLUDED.vertical_scope,
+              item_type = EXCLUDED.item_type,
+              is_tax_exempt = EXCLUDED.is_tax_exempt,
+              source = EXCLUDED.source,
+              is_admin_edited = EXCLUDED.is_admin_edited,
+              updated_at = NOW()
+            ${updateWhereClause}
+          `,
+        );
+      } catch {
+        // Fallback row-by-row on partial conflict if needed
+        for (const rec of uniqueChunk) {
+          await this.persistRecordToPostgres(rec, opts);
+        }
+      }
+    }
   }
 
   private async persistRecordToPostgres(
@@ -829,6 +985,7 @@ export class MasterCatalogStore {
     let inserted = 0;
     let updated = 0;
     let skipped = 0;
+    const pgBatch: MasterCatalogRecord[] = [];
 
     for (const row of rows) {
       const cleanBarcode = normalizeBarcodeCode(row.barcode || '');
@@ -861,13 +1018,18 @@ export class MasterCatalogStore {
         source,
       );
       const outcome = this.upsertIntoLocalMemory(record, { preserveAdminEdited: true });
-      if (outcome === 'INSERTED') inserted += 1;
-      else if (outcome === 'UPDATED') updated += 1;
-      else skipped += 1;
-
-      await this.persistRecordToPostgres(record, { preserveAdminEdited: true });
+      if (outcome === 'INSERTED') {
+        inserted += 1;
+        pgBatch.push(record);
+      } else if (outcome === 'UPDATED') {
+        updated += 1;
+        pgBatch.push(record);
+      } else {
+        skipped += 1;
+      }
     }
 
+    await this.persistBatchToPostgres(pgBatch, { preserveAdminEdited: true });
     this.persistLocal();
     return {
       inserted,
@@ -879,9 +1041,9 @@ export class MasterCatalogStore {
 
   /**
    * 1-Click Master Catalog Sync:
-   * - Idempotently updates all curated Indonesian UMKM products (preserving `isAdminEdited`).
-   * - Optionally fetches next Indonesia product batch from Open Food Facts (`world.openfoodfacts.org`),
-   *   strictly allowlisted + validated numeric EAN-8..14 only + graceful offline fallback.
+   * - Fast batched upsert of all bundled Indonesian UMKM & Open Food Facts SKUs (preserving `isAdminEdited`).
+   * - Fetches additional live Indonesian pages (100/page) from Open Food Facts (`world.openfoodfacts.org`)
+   *   starting beyond pre-indexed snapshot pages, with 8.5s timeout + polite retry on HTTP 503.
    */
   async syncFromCenter(opts?: {
     fetchOpenFoodFacts?: boolean;
@@ -898,40 +1060,69 @@ export class MasterCatalogStore {
     syncState: MasterCatalogSyncStatus;
   }> {
     this.ensureLoaded();
-    const seeds = buildCuratedExpandedCatalogSeeds();
+    const seeds = buildBundledMasterCatalogSeeds();
     let curatedInserted = 0;
     let curatedUpdated = 0;
     let skippedAdminEdited = 0;
+    const pgBatch: MasterCatalogRecord[] = [];
 
     for (const s of seeds) {
-      const rec = seedToRecord(s, 'CURATED_ID');
+      const rec = seedToRecord(s, s.source);
       const outcome = this.upsertIntoLocalMemory(rec, { preserveAdminEdited: true });
-      if (outcome === 'INSERTED') curatedInserted += 1;
-      else if (outcome === 'UPDATED') curatedUpdated += 1;
-      else skippedAdminEdited += 1;
-      await this.persistRecordToPostgres(rec, { preserveAdminEdited: true });
+      if (outcome === 'INSERTED') {
+        curatedInserted += 1;
+        pgBatch.push(rec);
+      } else if (outcome === 'UPDATED') {
+        curatedUpdated += 1;
+        pgBatch.push(rec);
+      } else {
+        skippedAdminEdited += 1;
+      }
     }
+
+    await this.persistBatchToPostgres(pgBatch, { preserveAdminEdited: true });
+    this.pgBundledSeedChecked = true;
 
     let remoteInserted = 0;
     let remoteAttempted = false;
-    let nextRemotePage = this.syncState.lastRemotePage || 0;
+    let remoteThrottled = false;
+    let nextRemotePage =
+      this.syncState.lastRemotePage && this.syncState.lastRemotePage >= 11
+        ? this.syncState.lastRemotePage
+        : 10;
 
     if (opts?.fetchOpenFoodFacts !== false && typeof fetch === 'function') {
-      const pagesToPull = Math.min(3, Math.max(1, Number(opts?.maxRemotePages ?? 1)));
+      const pagesToPull = Math.min(3, Math.max(1, Number(opts?.maxRemotePages ?? 2)));
+      const remotePgBatch: MasterCatalogRecord[] = [];
+
       for (let step = 0; step < pagesToPull; step++) {
-        nextRemotePage = (nextRemotePage % 50) + 1;
+        nextRemotePage = nextRemotePage >= 90 ? 11 : nextRemotePage + 1;
         remoteAttempted = true;
         try {
-          const url = `https://world.openfoodfacts.org/cgi/search.pl?action=process&tagtype_0=countries&tag_contains_0=contains&tag_0=indonesia&fields=code,product_name,product_name_id,brands,quantity,categories_tags&json=1&page_size=50&page=${nextRemotePage}`;
-          const resp = await fetch(url, {
+          const url = `https://world.openfoodfacts.org/cgi/search.pl?action=process&tagtype_0=countries&tag_contains_0=contains&tag_0=indonesia&fields=code,product_name,product_name_id,brands,quantity,categories_tags&json=1&page_size=100&page=${nextRemotePage}`;
+          let resp = await fetch(url, {
             method: 'GET',
             headers: {
               Accept: 'application/json',
               'User-Agent': 'KasirAkunUMKM/1.0 (https://kasirakun.id)',
             },
-            signal: AbortSignal.timeout(4500),
+            signal: AbortSignal.timeout(8500),
           });
-          if (!resp.ok) break;
+          if (resp.status === 503 || resp.status === 429) {
+            await new Promise((r) => setTimeout(r, 900));
+            resp = await fetch(url, {
+              method: 'GET',
+              headers: {
+                Accept: 'application/json',
+                'User-Agent': 'KasirAkunUMKM/1.0 (https://kasirakun.id)',
+              },
+              signal: AbortSignal.timeout(8500),
+            });
+          }
+          if (!resp.ok) {
+            remoteThrottled = true;
+            break;
+          }
 
           const data = (await resp.json()) as {
             products?: Array<{
@@ -946,7 +1137,10 @@ export class MasterCatalogStore {
           const list = Array.isArray(data?.products) ? data.products : [];
           for (const p of list) {
             const rawCode = normalizeBarcodeCode(String(p.code || ''));
-            const rawName = String(p.product_name_id || p.product_name || '').trim();
+            const rawName = String(p.product_name_id || p.product_name || '')
+              .replace(/[\t\r\n]+/g, ' ')
+              .replace(/\s+/g, ' ')
+              .trim();
             if (!/^\d{8,14}$/.test(rawCode) || rawName.length < 3) continue;
 
             const hint = inferTaxonomyHintFromOpenFoodFacts(rawCode, {
@@ -979,14 +1173,21 @@ export class MasterCatalogStore {
               'OPEN_FOOD_FACTS',
             );
             const outcome = this.upsertIntoLocalMemory(rec, { preserveAdminEdited: true });
-            if (outcome === 'INSERTED') remoteInserted += 1;
-            else if (outcome === 'SKIPPED_ADMIN_EDITED') skippedAdminEdited += 1;
-            await this.persistRecordToPostgres(rec, { preserveAdminEdited: true });
+            if (outcome === 'INSERTED') {
+              remoteInserted += 1;
+              remotePgBatch.push(rec);
+            } else if (outcome === 'SKIPPED_ADMIN_EDITED') {
+              skippedAdminEdited += 1;
+            }
           }
         } catch {
-          // Graceful offline fallback: curated catalog sync still succeeds cleanly
+          remoteThrottled = true;
           break;
         }
+      }
+
+      if (remotePgBatch.length > 0) {
+        await this.persistBatchToPostgres(remotePgBatch, { preserveAdminEdited: true });
       }
     }
 
@@ -999,9 +1200,9 @@ export class MasterCatalogStore {
     const message =
       remoteInserted > 0
         ? `Update katalog pusat berhasil: +${curatedInserted} kurasi baru, +${remoteInserted} produk Indonesia terbaru, total ${this.items.length.toLocaleString('id-ID')} produk terindeks.`
-        : remoteAttempted
-        ? `Sinkronisasi katalog pusat selesai (${curatedInserted} baru, ${curatedUpdated} diperbarui, total ${this.items.length.toLocaleString('id-ID')} produk). Koneksi Open Food Facts sedang dilewati/offline.`
-        : `Sinkronisasi katalog dasar selesai (${curatedInserted} baru, ${curatedUpdated} diperbarui, total ${this.items.length.toLocaleString('id-ID')} produk).`;
+        : remoteAttempted && remoteThrottled
+        ? `Sinkronisasi katalog pusat selesai (${curatedInserted} baru, ${curatedUpdated} diperbarui, total ${this.items.length.toLocaleString('id-ID')} produk). Server Open Food Facts sedang padat—coba klik lagi beberapa saat lagi atau gunakan Impor CSV.`
+        : `Sinkronisasi katalog pusat selesai (${curatedInserted} baru, ${curatedUpdated} diperbarui, total ${this.items.length.toLocaleString('id-ID')} produk terindeks).`;
 
     this.syncState = {
       id: 'master-catalog-default',

@@ -22,6 +22,9 @@ import { getMasterCatalogStore } from '../lib/catalog/master-catalog-db.ts';
 
 const VERTICAL_SCOPE_ENUM = [
   'RETAIL_SEMBAKO',
+  'ATK_ALAT_TULIS',
+  'OBAT_KESEHATAN',
+  'RUMAH_TANGGA',
   'FNB_BAHAN_BAKU',
   'BUMBU_POKOK',
   'LAUNDRY_HOME',

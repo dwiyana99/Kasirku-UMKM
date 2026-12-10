@@ -24,6 +24,9 @@ interface MasterCatalogPanelProps {
 
 const SCOPE_LABELS: Record<MasterCatalogVerticalScope, string> = {
   RETAIL_SEMBAKO: 'Retail & Warung Sembako',
+  ATK_ALAT_TULIS: 'ATK & Alat Tulis Kantor',
+  OBAT_KESEHATAN: 'Obat Bebas, P3K & Kesehatan',
+  RUMAH_TANGGA: 'Rumah Tangga & Listrik Harian',
   FNB_BAHAN_BAKU: 'Bahan Baku F&B & Bakery',
   BUMBU_POKOK: 'Bumbu & Bahan Pokok',
   LAUNDRY_HOME: 'Kebersihan & Laundry',
@@ -150,7 +153,7 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
       const resp = await fetch('/api/master/catalog/sync', {
         method: 'POST',
         headers: buildHeaders(true),
-        body: JSON.stringify({ fetchOpenFoodFacts: true, maxRemotePages: 1 }),
+        body: JSON.stringify({ fetchOpenFoodFacts: true, maxRemotePages: 2 }),
       });
       const data = (await resp.json()) as {
         ok?: boolean;
@@ -368,7 +371,7 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
               </span>
             </div>
             <p className="text-xs text-stone-500">
-              Menjadi rujukan utama saat kasir atau pemilik usaha memindai barcode / mencari barang retail, sembako, bahan baku, dan bumbu.
+              Rujukan lengkap saat kasir atau pemilik toko memindai barcode / mencari sembako, F&amp;B, ATK, obat bebas, kesehatan, &amp; rumah tangga.
             </p>
           </div>
 
@@ -456,7 +459,7 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
               {stats?.byCategory?.length ?? 0}
             </p>
             <p className="text-[11px] text-stone-500 mt-1 truncate">
-              Sembako, F&amp;B, Bumbu, Rumah Tangga
+              Sembako, ATK, Obat Bebas, Kesehatan &amp; Rumah
             </p>
           </div>
 

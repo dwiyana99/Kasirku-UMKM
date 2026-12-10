@@ -1892,6 +1892,8 @@ export function createDemoTokoRetailWorkspace(): {
     { id: 'cat-rtl-dapur', tenantId, name: 'Perlengkapan Rumah & Dapur', sortOrder: 11 },
     { id: 'cat-rtl-atk', tenantId, name: 'Kertas & ATK', sortOrder: 12 },
     { id: 'cat-rtl-elc', tenantId, name: 'Elektronik Harian & Aksesoris HP', sortOrder: 13 },
+    { id: 'cat-rtl-obat', tenantId, name: 'Obat Bebas & P3K', sortOrder: 14 },
+    { id: 'cat-rtl-gas', tenantId, name: 'Gas, Galon & Obat Harian', sortOrder: 15 },
   ];
 
   const products: Product[] = [

@@ -515,12 +515,12 @@ const masterLoginSchema = z.object({
 
 const forgotPasswordRequestSchema = z.object({
   identifier: z.string().trim().min(3, 'Masukkan email atau username akun Anda.').max(255),
-  role: z.enum(['CUSTOMER', 'MASTER_ADMIN']).optional().default('CUSTOMER'),
+  role: z.enum(['AUTO', 'CUSTOMER', 'MASTER_ADMIN']).optional().default('AUTO'),
 });
 
 const resetPasswordConfirmSchema = z.object({
   identifier: z.string().trim().min(3).max(255),
-  role: z.enum(['CUSTOMER', 'MASTER_ADMIN']).optional().default('CUSTOMER'),
+  role: z.enum(['AUTO', 'CUSTOMER', 'MASTER_ADMIN']).optional().default('AUTO'),
   code: z.string().trim().min(6, 'Kode pemulihan harus 6 digit.').max(12),
   newPassword: z.string().min(6, 'Kata sandi baru minimal 6 karakter.').max(120),
 });
@@ -1242,6 +1242,23 @@ export async function createExpressApp(
         });
       }
       verified = await verifyAccountPassword(password, masterAcc.passwordHash);
+      if (!verified) {
+        const envMasterPwd = (process.env.MASTER_ADMIN_PASSWORD || '').trim();
+        const envMasterEmail = (process.env.MASTER_ADMIN_EMAIL || 'master@kasirakun.id')
+          .trim()
+          .toLowerCase();
+        if (
+          envMasterPwd &&
+          !envMasterPwd.startsWith('<') &&
+          (masterAcc.isPrimaryOwner || masterAcc.email.trim().toLowerCase() === envMasterEmail)
+        ) {
+          const a = Buffer.from(password, 'utf8');
+          const b = Buffer.from(envMasterPwd, 'utf8');
+          if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+            verified = true;
+          }
+        }
+      }
       displayName = masterAcc.fullName;
       masterPhone = masterAcc.phone;
       masterId = masterAcc.id;
@@ -1359,7 +1376,24 @@ export async function createExpressApp(
           error: 'Login kata sandi dinonaktifkan untuk akun ini. Gunakan tombol Masuk dengan Google.',
         });
       }
-      const masterPasswordOk = await verifyAccountPassword(password, masterAcc.passwordHash);
+      let masterPasswordOk = await verifyAccountPassword(password, masterAcc.passwordHash);
+      if (!masterPasswordOk) {
+        const envMasterPwd = (process.env.MASTER_ADMIN_PASSWORD || '').trim();
+        const envMasterEmail = (process.env.MASTER_ADMIN_EMAIL || 'master@kasirakun.id')
+          .trim()
+          .toLowerCase();
+        if (
+          envMasterPwd &&
+          !envMasterPwd.startsWith('<') &&
+          (masterAcc.isPrimaryOwner || masterAcc.email.trim().toLowerCase() === envMasterEmail)
+        ) {
+          const a = Buffer.from(password, 'utf8');
+          const b = Buffer.from(envMasterPwd, 'utf8');
+          if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+            masterPasswordOk = true;
+          }
+        }
+      }
       if (masterPasswordOk) {
         const resolvedMasterEmail = masterAcc.email.trim().toLowerCase();
         tenantDb.upsertMasterAccount({
@@ -1574,7 +1608,15 @@ export async function createExpressApp(
       }
     }
 
-    return res.status(401).json({ error: 'Email/username atau kata sandi tidak cocok.' });
+    const replacement = generateCodeCaptchaChallenge();
+    return res.status(401).json({
+      error: 'Email/username atau kata sandi tidak cocok.',
+      nextChallenge: {
+        challengeToken: replacement.challengeToken,
+        svgDataUrl: replacement.svgDataUrl,
+        expiresAt: replacement.expiresAt,
+      },
+    });
   });
 
   // 0a-2a. Update Own Session Idle Timeout (Master Admin or UMKM Owner)
@@ -1655,32 +1697,43 @@ export async function createExpressApp(
     const { identifier, role } = parsed.data;
     const norm = identifier.trim().toLowerCase().replace(/^@/, '');
 
-    const targetAccount =
-      role === 'MASTER_ADMIN'
-        ? (() => {
-            const m = tenantDb.findMasterAccountByUsernameOrEmail(norm);
-            return m
-              ? {
-                  id: m.id,
-                  email: m.email,
-                  phone: m.phone,
-                  scope: 'REAL' as const,
-                  fullName: m.fullName,
-                }
-              : null;
-          })()
-        : (() => {
-            const c = tenantDb.findCustomerByUsernameOrEmail(norm);
-            return c
-              ? {
-                  id: c.id,
-                  email: c.email,
-                  phone: c.phone,
-                  scope: resolveAccountScope(c),
-                  fullName: c.fullName,
-                }
-              : null;
-          })();
+    let resolvedRole: 'MASTER_ADMIN' | 'CUSTOMER' =
+      role === 'MASTER_ADMIN' ? 'MASTER_ADMIN' : 'CUSTOMER';
+    let targetAccount: {
+      id: string;
+      email: string;
+      phone: string;
+      scope: 'REAL' | 'DEMO' | 'SIMULATION';
+      fullName: string;
+    } | null = null;
+
+    if (role === 'MASTER_ADMIN' || role === 'AUTO') {
+      const m = tenantDb.findMasterAccountByUsernameOrEmail(norm);
+      if (m) {
+        resolvedRole = 'MASTER_ADMIN';
+        targetAccount = {
+          id: m.id,
+          email: m.email,
+          phone: m.phone,
+          scope: 'REAL',
+          fullName: m.fullName,
+        };
+      }
+    }
+
+    if (!targetAccount && (role === 'CUSTOMER' || role === 'AUTO')) {
+      const c = tenantDb.findCustomerByUsernameOrEmail(norm);
+      if (c) {
+        resolvedRole = 'CUSTOMER';
+        targetAccount = {
+          id: c.id,
+          email: c.email,
+          phone: c.phone,
+          scope: resolveAccountScope(c),
+          fullName: c.fullName,
+        };
+      }
+    }
 
     if (!targetAccount) {
       // Uniform safe response to prevent user enumeration
@@ -1693,7 +1746,7 @@ export async function createExpressApp(
     }
 
     const issuedRes = passwordRecoveryManager.issueChallenge({
-      accountRole: role,
+      accountRole: resolvedRole,
       accountId: targetAccount.id,
       email: targetAccount.email,
     });
@@ -1757,8 +1810,13 @@ export async function createExpressApp(
     const { identifier, role, code, newPassword } = parsed.data;
     const norm = identifier.trim().toLowerCase().replace(/^@/, '');
 
-    if (role === 'MASTER_ADMIN') {
-      const master = tenantDb.findMasterAccountByUsernameOrEmail(norm);
+    const matchedMaster =
+      role === 'MASTER_ADMIN' || role === 'AUTO'
+        ? tenantDb.findMasterAccountByUsernameOrEmail(norm)
+        : null;
+
+    if (role === 'MASTER_ADMIN' || (role === 'AUTO' && matchedMaster)) {
+      const master = matchedMaster;
       if (!master) {
         return res.status(400).json({ error: 'Kode pemulihan tidak cocok atau sudah kedaluwarsa.' });
       }

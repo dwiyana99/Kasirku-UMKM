@@ -471,6 +471,7 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
       const data = (await res.json()) as {
         ok?: boolean;
         maskedEmail?: string;
+        previewCode?: string;
         devCode?: string;
         message?: string;
         error?: string;
@@ -480,7 +481,7 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
         return;
       }
       setRecMaskedTarget(data.maskedEmail || recIdentifier.trim());
-      setRecDevCode(data.devCode ?? null);
+      setRecDevCode(data.previewCode ?? data.devCode ?? null);
       setRecMessage(data.message || 'Kode pemulihan 6 digit telah dibuat.');
       setRecStep('VERIFY');
     } catch {

@@ -932,23 +932,46 @@ export function BarcodeScannerModal({
 
         {/* Sticky Footer Action for Continuous Mode */}
         <div
-          className={`border-t border-stone-200 bg-stone-50 flex items-center justify-between gap-3 shrink-0 ${
+          className={`border-t border-stone-200 bg-stone-50 flex items-center justify-between gap-2 shrink-0 ${
             isCompact ? 'px-3.5 py-2.5' : 'px-4 sm:px-5 py-3'
           }`}
         >
-          <span className="text-xs text-stone-600 font-mono tabular-nums">
+          <span className="text-xs text-stone-600 font-mono tabular-nums truncate">
             {scanCount > 0 ? `${scanCount}x scan berhasil sesi ini` : 'Siap memindai'}
           </span>
-          <button
-            type="button"
-            data-testid="scanner-done-btn"
-            onClick={handleCloseSafely}
-            className={`${
-              isCompact ? 'min-h-[36px]' : 'min-h-[40px]'
-            } px-4 py-1.5 text-xs sm:text-sm font-semibold text-white bg-stone-900 hover:bg-stone-800 rounded-lg whitespace-nowrap`}
-          >
-            {scanCount > 0 ? `Selesai (${scanCount})` : 'Tutup'}
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {onQuickAddUnknownBarcode && (
+              <button
+                type="button"
+                data-testid="scanner-add-new-product-btn"
+                onClick={() => {
+                  const initialCode =
+                    (!lastFeedback?.ok && lastFeedback?.isNotFound ? lastFeedback.code : '') ||
+                    manualCode.trim();
+                  void stopActiveScanner().finally(() => {
+                    onClose();
+                    onQuickAddUnknownBarcode(initialCode);
+                  });
+                }}
+                className={`${
+                  isCompact ? 'min-h-[36px]' : 'min-h-[40px]'
+                } inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg whitespace-nowrap`}
+              >
+                <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <span>Barang Baru</span>
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="scanner-done-btn"
+              onClick={handleCloseSafely}
+              className={`${
+                isCompact ? 'min-h-[36px]' : 'min-h-[40px]'
+              } px-4 py-1.5 text-xs sm:text-sm font-semibold text-white bg-stone-900 hover:bg-stone-800 rounded-lg whitespace-nowrap`}
+            >
+              {scanCount > 0 ? `Selesai (${scanCount})` : 'Tutup'}
+            </button>
+          </div>
         </div>
       </div>
     </div>

@@ -39,6 +39,7 @@ const SOURCE_BADGES: Record<string, string> = {
   OPEN_FOOD_FACTS: 'Open Food Facts',
   CSV_IMPORT: 'Impor Massal',
   MASTER_MANUAL: 'Edit Admin',
+  USER_CONTRIBUTED: 'Kontribusi Pengguna',
 };
 
 export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
@@ -68,6 +69,7 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
   const [formCategory, setFormCategory] = useState('Bahan Pokok');
   const [formProductType, setFormProductType] = useState('');
   const [formBrand, setFormBrand] = useState('');
+  const [formVariant, setFormVariant] = useState('');
   const [formSizeLabel, setFormSizeLabel] = useState('');
   const [formUnit, setFormUnit] = useState('pcs');
   const [formScope, setFormScope] = useState<MasterCatalogVerticalScope>('RETAIL_SEMBAKO');
@@ -183,6 +185,7 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
     setFormCategory('Bahan Pokok');
     setFormProductType('');
     setFormBrand('');
+    setFormVariant('');
     setFormSizeLabel('');
     setFormUnit('pcs');
     setFormScope('RETAIL_SEMBAKO');
@@ -198,6 +201,7 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
     setFormCategory(item.categoryName);
     setFormProductType(item.productType);
     setFormBrand(item.brand);
+    setFormVariant(item.variant || '');
     setFormSizeLabel(item.sizeLabel);
     setFormUnit(item.unit);
     setFormScope(item.verticalScope);
@@ -223,6 +227,7 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
           categoryName: formCategory.trim() || 'Umum',
           productType: formProductType.trim(),
           brand: formBrand.trim(),
+          variant: formVariant.trim(),
           sizeLabel: formSizeLabel.trim(),
           unit: formUnit.trim() || 'pcs',
           verticalScope: formScope,
@@ -282,6 +287,7 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
       categoryName: string;
       productType: string;
       brand: string;
+      variant: string;
       sizeLabel: string;
       unit: string;
       verticalScope: MasterCatalogVerticalScope;
@@ -292,14 +298,16 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
       const cols = lines[idx].split(/[;,]/).map((c) => c.trim().replace(/^"|"$/g, ''));
       if (idx === 0 && cols[0]?.toLowerCase() === 'barcode') continue;
       if (cols.length < 2 || cols[0].length < 4 || !cols[1]) continue;
+      const hasVariantCol = cols.length >= 8;
       parsedItems.push({
         barcode: cols[0],
         name: cols[1],
         categoryName: cols[2] || 'Bahan Pokok',
         productType: cols[3] || '',
         brand: cols[4] || '',
-        sizeLabel: cols[5] || '',
-        unit: cols[6] || 'pcs',
+        variant: hasVariantCol ? cols[5] || '' : '',
+        sizeLabel: hasVariantCol ? cols[6] || '' : cols[5] || '',
+        unit: hasVariantCol ? cols[7] || 'pcs' : cols[6] || 'pcs',
         verticalScope: 'RETAIL_SEMBAKO',
         isTaxExempt: false,
       });
@@ -308,7 +316,7 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
     if (parsedItems.length === 0) {
       setFeedback({
         type: 'err',
-        text: 'Format CSV belum sesuai. Gunakan: barcode,nama,kategori,jenis,merek,ukuran,satuan',
+        text: 'Format CSV belum sesuai. Gunakan: barcode,nama,kategori,jenis,merek,varian,ukuran,satuan',
       });
       return;
     }
@@ -525,7 +533,7 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
                 <th className="px-4 py-3">Barcode / Kode</th>
                 <th className="px-4 py-3">Nama Produk</th>
                 <th className="px-4 py-3">Kategori &amp; Jenis</th>
-                <th className="px-4 py-3">Merek / Ukuran</th>
+                <th className="px-4 py-3">Merek, Varian &amp; Ukuran</th>
                 <th className="px-4 py-3">Sumber</th>
                 <th className="px-4 py-3 text-right">Aksi</th>
               </tr>
@@ -563,7 +571,10 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
                       <p className="text-[11px] text-stone-500">{item.productType || '-'}</p>
                     </td>
                     <td className="px-4 py-3">
-                      <p className="text-stone-800">{item.brand || '-'}</p>
+                      <p className="text-stone-800">
+                        {item.brand || '-'}
+                        {item.variant ? ` · ${item.variant}` : ''}
+                      </p>
                       <p className="text-[11px] text-stone-500">{item.sizeLabel || '-'}</p>
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap">
@@ -725,6 +736,19 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
                   />
                 </div>
                 <div>
+                  <label htmlFor="mc-variant" className="block font-semibold text-stone-700 mb-1">
+                    Varian / Rasa / Seri
+                  </label>
+                  <input
+                    id="mc-variant"
+                    data-testid="master-catalog-form-variant"
+                    value={formVariant}
+                    onChange={(e) => setFormVariant(e.target.value)}
+                    placeholder="mis. Coffee Candy, Mi Goreng Original..."
+                    className="w-full px-3 py-2 border border-stone-200 rounded-lg"
+                  />
+                </div>
+                <div className="sm:col-span-2">
                   <label htmlFor="mc-size" className="block font-semibold text-stone-700 mb-1">
                     Ukuran / Berat
                   </label>
@@ -825,7 +849,7 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
               <p className="text-stone-600">
                 Tempel baris CSV dengan urutan kolom:{' '}
                 <code className="font-mono text-[11px] bg-stone-100 px-1.5 py-0.5 rounded">
-                  barcode,nama,kategori,jenis,merek,ukuran,satuan
+                  barcode,nama,kategori,jenis,merek,varian,ukuran,satuan
                 </code>
               </p>
               <textarea
@@ -833,7 +857,7 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
                 required
                 value={csvText}
                 onChange={(e) => setCsvText(e.target.value)}
-                placeholder={`barcode,nama,kategori,jenis,merek,ukuran,satuan\n8991002101111,Kopi Hitam Sachet 25 gram,Kopi, Teh & Susu,Kopi Sachet,Lokal,25 gram,sachet`}
+                placeholder={`barcode,nama,kategori,jenis,merek,varian,ukuran,satuan\n8996001321188,Kopiko Coffee Candy 5 gram,Camilan & Biskuit,Permen & Es Krim,Kopiko,Coffee Candy,5 gram,pcs`}
                 className="w-full p-3 font-mono text-[11px] border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600"
               />
               <div className="pt-2 border-t border-stone-100 flex justify-end gap-2">

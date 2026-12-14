@@ -25,6 +25,8 @@ import {
   type MasterCatalogVerticalScope,
 } from './master-catalog-seed.ts';
 
+export const MASTER_CATALOG_SNAPSHOT_VERSION = 4;
+
 export interface MasterCatalogRecord {
   id: string;
   barcode: string;
@@ -34,6 +36,7 @@ export interface MasterCatalogRecord {
   categoryName: string;
   productType: string;
   brand: string;
+  variant: string;
   sizeLabel: string;
   unit: string;
   verticalScope: MasterCatalogVerticalScope;
@@ -121,6 +124,7 @@ function seedToRecord(
   source: MasterCatalogSource = 'CURATED_ID',
 ): MasterCatalogRecord {
   const cleanBarcode = normalizeBarcodeCode(seed.barcode);
+  const cleanVariant = (seed.variant || '').trim();
   const now = new Date().toISOString();
   return {
     id: crypto.randomUUID(),
@@ -128,11 +132,12 @@ function seedToRecord(
     skuRef: (seed.skuRef || '').trim(),
     name: seed.name.trim(),
     normalizedName: normalizeMasterSearchText(
-      `${seed.name} ${seed.brand} ${seed.categoryName} ${seed.productType} ${seed.sizeLabel}`,
+      `${seed.name} ${seed.brand} ${cleanVariant} ${seed.categoryName} ${seed.productType} ${seed.sizeLabel}`,
     ),
     categoryName: seed.categoryName.trim() || 'Umum',
     productType: seed.productType.trim(),
     brand: seed.brand.trim(),
+    variant: cleanVariant,
     sizeLabel: seed.sizeLabel.trim(),
     unit: seed.unit.trim() || 'pcs',
     verticalScope: seed.verticalScope || 'RETAIL_SEMBAKO',
@@ -182,6 +187,7 @@ export async function ensureMasterCatalogPostgresTables(): Promise<{
           category_name VARCHAR(120) NOT NULL,
           product_type VARCHAR(120) NOT NULL DEFAULT '',
           brand VARCHAR(120) NOT NULL DEFAULT '',
+          variant VARCHAR(120) NOT NULL DEFAULT '',
           size_label VARCHAR(80) NOT NULL DEFAULT '',
           unit VARCHAR(30) NOT NULL DEFAULT 'pcs',
           vertical_scope VARCHAR(40) NOT NULL DEFAULT 'RETAIL_SEMBAKO',
@@ -194,6 +200,9 @@ export async function ensureMasterCatalogPostgresTables(): Promise<{
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
       `);
+      await prisma.$executeRawUnsafe(
+        `ALTER TABLE master_catalog_products ADD COLUMN IF NOT EXISTS variant VARCHAR(120) NOT NULL DEFAULT '';`,
+      );
       await prisma.$executeRawUnsafe(
         `CREATE INDEX IF NOT EXISTS idx_master_catalog_category ON master_catalog_products (category_name);`,
       );
@@ -227,11 +236,15 @@ export async function ensureMasterCatalogPostgresTables(): Promise<{
           last_remote_page INTEGER NOT NULL DEFAULT 0,
           total_seeded_count INTEGER NOT NULL DEFAULT 0,
           total_remote_added INTEGER NOT NULL DEFAULT 0,
+          catalog_version INTEGER NOT NULL DEFAULT 1,
           last_status VARCHAR(40) NOT NULL DEFAULT 'READY',
           last_message TEXT NOT NULL DEFAULT '',
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
       `);
+      await prisma.$executeRawUnsafe(
+        `ALTER TABLE master_catalog_sync_state ADD COLUMN IF NOT EXISTS catalog_version INTEGER NOT NULL DEFAULT 1;`,
+      );
 
       return { ready: true, pgTrgmEnabled };
     } catch {
@@ -253,6 +266,7 @@ interface PgMasterRow {
   category_name: string;
   product_type: string;
   brand: string;
+  variant: string | null;
   size_label: string;
   unit: string;
   vertical_scope: string;
@@ -281,7 +295,13 @@ function pgRowToRecord(row: PgMasterRow): MasterCatalogRecord {
       : 'RETAIL_SEMBAKO'
   ) as MasterCatalogVerticalScope;
   const source = (
-    ['CURATED_ID', 'OPEN_FOOD_FACTS', 'CSV_IMPORT', 'MASTER_MANUAL'].includes(row.source)
+    [
+      'CURATED_ID',
+      'OPEN_FOOD_FACTS',
+      'CSV_IMPORT',
+      'MASTER_MANUAL',
+      'USER_CONTRIBUTED',
+    ].includes(row.source)
       ? row.source
       : 'CURATED_ID'
   ) as MasterCatalogSource;
@@ -295,6 +315,7 @@ function pgRowToRecord(row: PgMasterRow): MasterCatalogRecord {
     categoryName: String(row.category_name),
     productType: String(row.product_type || ''),
     brand: String(row.brand || ''),
+    variant: String(row.variant || ''),
     sizeLabel: String(row.size_label || ''),
     unit: String(row.unit || 'pcs'),
     verticalScope: scope,
@@ -345,34 +366,65 @@ export class MasterCatalogStore {
     const bundledSeeds = buildBundledMasterCatalogSeeds();
 
     if (parsed && Array.isArray(parsed.items) && parsed.items.length > 0) {
-      this.items = parsed.items;
+      this.items = parsed.items.map((item) => ({
+        ...item,
+        variant: typeof item.variant === 'string' ? item.variant : '',
+      }));
       this.syncState = {
         ...createDefaultSyncStatus(),
         ...(parsed.syncState || {}),
       };
       this.rebuildIndexes();
 
-      // Upgrade existing snapshots seamlessly with any newly bundled Indonesian SKUs
+      const needsVersionUpgrade = (parsed.version ?? 1) < MASTER_CATALOG_SNAPSHOT_VERSION;
       let newlyMerged = 0;
+      let upgradedCount = 0;
+
       for (const s of bundledSeeds) {
         const normKey = normalizeMasterBarcodeKey(s.barcode);
-        if (!normKey || this.barcodeIndex.has(normKey)) continue;
-        if (this.items.length >= MASTER_CATALOG_SCALE_TARGET) break;
-        const rec = seedToRecord(s, s.source);
-        this.items.push(rec);
-        this.idIndex.set(rec.id, rec);
-        this.exactBarcodeIndex.set(normalizeBarcodeCode(rec.barcode).toUpperCase(), rec);
-        this.barcodeIndex.set(normKey, rec);
-        newlyMerged += 1;
+        if (!normKey) continue;
+        const existing = this.barcodeIndex.get(normKey);
+        if (!existing) {
+          if (this.items.length >= MASTER_CATALOG_SCALE_TARGET) break;
+          const rec = seedToRecord(s, s.source);
+          this.items.push(rec);
+          this.idIndex.set(rec.id, rec);
+          this.exactBarcodeIndex.set(normalizeBarcodeCode(rec.barcode).toUpperCase(), rec);
+          this.barcodeIndex.set(normKey, rec);
+          newlyMerged += 1;
+        } else if (needsVersionUpgrade && !existing.isAdminEdited) {
+          const rec = seedToRecord(s, s.source);
+          const refreshed: MasterCatalogRecord = {
+            ...existing,
+            name: rec.name,
+            normalizedName: rec.normalizedName,
+            categoryName: rec.categoryName,
+            productType: rec.productType,
+            brand: rec.brand,
+            variant: rec.variant,
+            sizeLabel: rec.sizeLabel,
+            unit: rec.unit,
+            verticalScope: rec.verticalScope,
+            isTaxExempt: rec.isTaxExempt,
+            source: rec.source,
+            updatedAt: new Date().toISOString(),
+          };
+          const idx = this.items.indexOf(existing);
+          if (idx >= 0) this.items[idx] = refreshed;
+          this.idIndex.set(refreshed.id, refreshed);
+          this.exactBarcodeIndex.set(normalizeBarcodeCode(refreshed.barcode).toUpperCase(), refreshed);
+          this.barcodeIndex.set(normKey, refreshed);
+          upgradedCount += 1;
+        }
       }
-      if (newlyMerged > 0) {
+      if (newlyMerged > 0 || upgradedCount > 0 || needsVersionUpgrade) {
         const now = new Date().toISOString();
         this.syncState = {
           ...this.syncState,
           totalSeededCount: bundledSeeds.length,
           lastSyncAt: now,
           lastSyncSource: 'CURATED_ID+OPEN_FOOD_FACTS',
-          lastMessage: `Terpasang otomatis +${newlyMerged} produk Indonesia tambahan (total ${this.items.length.toLocaleString('id-ID')} produk terindeks).`,
+          lastMessage: `Terpasang otomatis +${newlyMerged} produk baru & ${upgradedCount} pembaruan lengkap (total ${this.items.length.toLocaleString('id-ID')} produk terindeks).`,
           updatedAt: now,
         };
         this.persistLocal();
@@ -418,7 +470,7 @@ export class MasterCatalogStore {
       fs.mkdirSync(dir, { recursive: true });
       const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}`;
       const payload: LocalMasterCatalogSnapshot = {
-        version: 1,
+        version: MASTER_CATALOG_SNAPSHOT_VERSION,
         syncState: this.syncState,
         items: this.items,
       };
@@ -484,7 +536,7 @@ export class MasterCatalogStore {
           const rows = await prisma.$queryRaw<PgMasterRow[]>(
             Prisma.sql`
               SELECT id::text, barcode, sku_ref, name, normalized_name, category_name,
-                     product_type, brand, size_label, unit, vertical_scope, item_type,
+                     product_type, brand, variant, size_label, unit, vertical_scope, item_type,
                      is_tax_exempt, source, is_admin_edited, created_at, updated_at
               FROM master_catalog_products
               WHERE barcode IN (${clean}, ${stripped}, ${zeroPadded13})
@@ -559,7 +611,7 @@ export class MasterCatalogStore {
             const rows = await prisma.$queryRaw<PgMasterRow[]>(
               Prisma.sql`
                 SELECT id::text, barcode, sku_ref, name, normalized_name, category_name,
-                       product_type, brand, size_label, unit, vertical_scope, item_type,
+                       product_type, brand, variant, size_label, unit, vertical_scope, item_type,
                        is_tax_exempt, source, is_admin_edited, created_at, updated_at
                 FROM master_catalog_products
                 ${whereSql}
@@ -720,13 +772,18 @@ export class MasterCatalogStore {
         prisma.$queryRaw<Array<{ total: bigint | number }>>(
           Prisma.sql`SELECT COUNT(*)::bigint AS total FROM master_catalog_products`,
         ),
-        prisma.$queryRaw<Array<{ total_seeded_count: number }>>(
-          Prisma.sql`SELECT total_seeded_count FROM master_catalog_sync_state WHERE id = 'master-catalog-default' LIMIT 1`,
+        prisma.$queryRaw<Array<{ total_seeded_count: number; catalog_version: number }>>(
+          Prisma.sql`SELECT total_seeded_count, COALESCE(catalog_version, 1) AS catalog_version FROM master_catalog_sync_state WHERE id = 'master-catalog-default' LIMIT 1`,
         ),
       ]);
       const pgTotal = Number(countRows[0]?.total || 0);
       const lastSeededCount = Number(syncRows[0]?.total_seeded_count || 0);
-      if (pgTotal < bundled.length || lastSeededCount < bundled.length) {
+      const pgCatalogVersion = Number(syncRows[0]?.catalog_version || 1);
+      if (
+        pgTotal < bundled.length ||
+        lastSeededCount < bundled.length ||
+        pgCatalogVersion < MASTER_CATALOG_SNAPSHOT_VERSION
+      ) {
         const records = bundled.map((s) => seedToRecord(s, s.source));
         await this.persistBatchToPostgres(records, { preserveAdminEdited: true });
         const msg = `Terpasang ${bundled.length.toLocaleString('id-ID')} produk ritel, ATK, obat bebas, kesehatan, rumah tangga, sembako & bahan baku ke Neon PostgreSQL.`;
@@ -734,16 +791,17 @@ export class MasterCatalogStore {
           Prisma.sql`
             INSERT INTO master_catalog_sync_state (
               id, last_sync_at, last_sync_source, last_remote_page,
-              total_seeded_count, total_remote_added, last_status, last_message, updated_at
+              total_seeded_count, total_remote_added, catalog_version, last_status, last_message, updated_at
             )
             VALUES (
               'master-catalog-default', NOW(), 'CURATED_ID+OPEN_FOOD_FACTS',
-              10, ${bundled.length}, 1000, 'SYNCED', ${msg}, NOW()
+              10, ${bundled.length}, 1000, ${MASTER_CATALOG_SNAPSHOT_VERSION}, 'SYNCED', ${msg}, NOW()
             )
             ON CONFLICT (id) DO UPDATE SET
               last_sync_at = NOW(),
               last_sync_source = EXCLUDED.last_sync_source,
               total_seeded_count = EXCLUDED.total_seeded_count,
+              catalog_version = EXCLUDED.catalog_version,
               last_status = EXCLUDED.last_status,
               last_message = EXCLUDED.last_message,
               updated_at = NOW()
@@ -786,7 +844,7 @@ export class MasterCatalogStore {
           (record) => Prisma.sql`(
             ${record.id}::uuid, ${record.barcode}, ${record.skuRef}, ${record.name},
             ${record.normalizedName}, ${record.categoryName}, ${record.productType},
-            ${record.brand}, ${record.sizeLabel}, ${record.unit}, ${record.verticalScope},
+            ${record.brand}, ${record.variant}, ${record.sizeLabel}, ${record.unit}, ${record.verticalScope},
             ${record.itemType}, ${record.isTaxExempt}, ${record.source}, ${record.isAdminEdited},
             NOW(), NOW()
           )`,
@@ -798,7 +856,7 @@ export class MasterCatalogStore {
           Prisma.sql`
             INSERT INTO master_catalog_products (
               id, barcode, sku_ref, name, normalized_name, category_name, product_type,
-              brand, size_label, unit, vertical_scope, item_type, is_tax_exempt,
+              brand, variant, size_label, unit, vertical_scope, item_type, is_tax_exempt,
               source, is_admin_edited, created_at, updated_at
             )
             VALUES ${valuesSql}
@@ -809,6 +867,7 @@ export class MasterCatalogStore {
               category_name = EXCLUDED.category_name,
               product_type = EXCLUDED.product_type,
               brand = EXCLUDED.brand,
+              variant = EXCLUDED.variant,
               size_label = EXCLUDED.size_label,
               unit = EXCLUDED.unit,
               vertical_scope = EXCLUDED.vertical_scope,
@@ -846,13 +905,13 @@ export class MasterCatalogStore {
         Prisma.sql`
           INSERT INTO master_catalog_products (
             id, barcode, sku_ref, name, normalized_name, category_name, product_type,
-            brand, size_label, unit, vertical_scope, item_type, is_tax_exempt,
+            brand, variant, size_label, unit, vertical_scope, item_type, is_tax_exempt,
             source, is_admin_edited, created_at, updated_at
           )
           VALUES (
             ${record.id}::uuid, ${record.barcode}, ${record.skuRef}, ${record.name},
             ${record.normalizedName}, ${record.categoryName}, ${record.productType},
-            ${record.brand}, ${record.sizeLabel}, ${record.unit}, ${record.verticalScope},
+            ${record.brand}, ${record.variant}, ${record.sizeLabel}, ${record.unit}, ${record.verticalScope},
             ${record.itemType}, ${record.isTaxExempt}, ${record.source}, ${record.isAdminEdited},
             NOW(), NOW()
           )
@@ -863,6 +922,7 @@ export class MasterCatalogStore {
             category_name = EXCLUDED.category_name,
             product_type = EXCLUDED.product_type,
             brand = EXCLUDED.brand,
+            variant = EXCLUDED.variant,
             size_label = EXCLUDED.size_label,
             unit = EXCLUDED.unit,
             vertical_scope = EXCLUDED.vertical_scope,
@@ -887,6 +947,7 @@ export class MasterCatalogStore {
     categoryName: string;
     productType?: string;
     brand?: string;
+    variant?: string;
     sizeLabel?: string;
     unit?: string;
     verticalScope?: MasterCatalogVerticalScope;
@@ -906,6 +967,7 @@ export class MasterCatalogStore {
     }
 
     const existing = input.id ? this.idIndex.get(input.id) : await this.lookupByBarcode(cleanBarcode);
+    const cleanVariant = (input.variant ?? '').trim();
     const now = new Date().toISOString();
 
     const record: MasterCatalogRecord = {
@@ -914,11 +976,12 @@ export class MasterCatalogStore {
       skuRef: (input.skuRef ?? existing?.skuRef ?? '').trim(),
       name: cleanName,
       normalizedName: normalizeMasterSearchText(
-        `${cleanName} ${input.brand ?? ''} ${input.categoryName} ${input.productType ?? ''} ${input.sizeLabel ?? ''}`,
+        `${cleanName} ${input.brand ?? ''} ${cleanVariant} ${input.categoryName} ${input.productType ?? ''} ${input.sizeLabel ?? ''}`,
       ),
       categoryName: input.categoryName.trim() || 'Umum',
       productType: (input.productType ?? '').trim(),
       brand: (input.brand ?? '').trim(),
+      variant: cleanVariant,
       sizeLabel: (input.sizeLabel ?? '').trim(),
       unit: (input.unit || 'pcs').trim(),
       verticalScope: input.verticalScope ?? existing?.verticalScope ?? 'RETAIL_SEMBAKO',
@@ -936,6 +999,96 @@ export class MasterCatalogStore {
 
     return {
       action: action === 'UPDATED' ? 'UPDATED' : 'INSERTED',
+      item: record,
+    };
+  }
+
+  async contributeFromUser(input: {
+    barcode: string;
+    name: string;
+    categoryName?: string;
+    productType?: string;
+    brand?: string;
+    variant?: string;
+    sizeLabel?: string;
+    unit?: string;
+    verticalScope?: MasterCatalogVerticalScope;
+    isTaxExempt?: boolean;
+  }): Promise<{ action: 'INSERTED' | 'ALREADY_EXISTS'; item: MasterCatalogRecord }> {
+    this.ensureLoaded();
+    const cleanBarcode = normalizeBarcodeCode(input.barcode);
+    if (!cleanBarcode || cleanBarcode.length < 6 || cleanBarcode.toUpperCase().startsWith('REF-')) {
+      throw new Error('Barcode kontribusi minimal 6 karakter dan bukan kode REF internal.');
+    }
+    const cleanName = input.name.trim();
+    if (cleanName.length < 2) {
+      throw new Error('Nama barang wajib diisi minimal 2 karakter.');
+    }
+
+    const existing = await this.lookupByBarcode(cleanBarcode);
+    if (existing) {
+      return {
+        action: 'ALREADY_EXISTS',
+        item: existing,
+      };
+    }
+
+    const categoryName = (input.categoryName || 'Umum').trim() || 'Umum';
+    const productType = (input.productType || '').trim();
+    const catLower = `${categoryName} ${productType}`.toLowerCase();
+    const inferredScope: MasterCatalogVerticalScope =
+      input.verticalScope ??
+      (/hewan|kucing|anjing|pet/.test(catLower)
+        ? 'PET_CARE'
+        : /obat|p3k|vitamin|kesehatan|suplemen/.test(catLower)
+        ? 'OBAT_KESEHATAN'
+        : /atk|alat tulis|kertas|pulpen/.test(catLower)
+        ? 'ATK_ALAT_TULIS'
+        : /kebersihan|laundry|deterjen|cuci/.test(catLower)
+        ? 'LAUNDRY_HOME'
+        : /bumbu|masakan|bahan pokok|beras|gula|minyak|tepung/.test(catLower)
+        ? 'BUMBU_POKOK'
+        : /rumah|dapur|elektronik|lampu|baterai/.test(catLower)
+        ? 'RUMAH_TANGGA'
+        : /bangunan|material|pipa|cat/.test(catLower)
+        ? 'BANGUNAN_UMUM'
+        : 'RETAIL_SEMBAKO');
+
+    const cleanVariant = (input.variant || '').trim();
+    const cleanBrand = (input.brand || '').trim();
+    const cleanSize = (input.sizeLabel || '').trim();
+    const cleanUnit = (input.unit || 'pcs').trim() || 'pcs';
+    const now = new Date().toISOString();
+
+    const record: MasterCatalogRecord = {
+      id: crypto.randomUUID(),
+      barcode: cleanBarcode,
+      skuRef: `USR-${cleanBarcode.slice(-6)}`,
+      name: cleanName.slice(0, 195),
+      normalizedName: normalizeMasterSearchText(
+        `${cleanName} ${cleanBrand} ${cleanVariant} ${categoryName} ${productType} ${cleanSize}`,
+      ),
+      categoryName,
+      productType,
+      brand: cleanBrand,
+      variant: cleanVariant,
+      sizeLabel: cleanSize,
+      unit: cleanUnit,
+      verticalScope: inferredScope,
+      itemType: 'RETAIL_GOODS',
+      isTaxExempt: Boolean(input.isTaxExempt),
+      source: 'USER_CONTRIBUTED',
+      isAdminEdited: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    this.upsertIntoLocalMemory(record, { preserveAdminEdited: true });
+    this.persistLocal();
+    await this.persistRecordToPostgres(record, { preserveAdminEdited: true });
+
+    return {
+      action: 'INSERTED',
       item: record,
     };
   }
@@ -973,6 +1126,7 @@ export class MasterCatalogStore {
       categoryName: string;
       productType?: string;
       brand?: string;
+      variant?: string;
       sizeLabel?: string;
       unit?: string;
       verticalScope?: MasterCatalogVerticalScope;
@@ -1009,6 +1163,7 @@ export class MasterCatalogStore {
           categoryName: row.categoryName || 'Umum',
           productType: row.productType || '',
           brand: row.brand || '',
+          variant: row.variant || '',
           sizeLabel: row.sizeLabel || '',
           unit: row.unit || 'pcs',
           verticalScope: row.verticalScope || 'RETAIL_SEMBAKO',
@@ -1160,6 +1315,7 @@ export class MasterCatalogStore {
                 categoryName: hint.categoryName,
                 productType: hint.productType,
                 brand: hint.brand,
+                variant: hint.variant || '',
                 sizeLabel: hint.sizeLabel,
                 unit: hint.unit,
                 verticalScope:

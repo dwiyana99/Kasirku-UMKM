@@ -9,6 +9,7 @@ import {
   getProductTypesForCategory,
   getSizesForSelection,
   getUnitsForSelection,
+  getVariantsForSelection,
   resolveAutoFilledProductName,
   shouldKeepNameAutoSyncAfterManualEdit,
   upgradeWorkspaceRetailPresetsIfNeeded,
@@ -49,14 +50,23 @@ test('Cascading taxonomy filters Kertas & ATK -> A4 / Folio -> Sinar Dunia -> 70
   assert.equal(a4Units[0].name, 'rim');
   assert.ok(a4Units.some((u) => u.name === 'dus'));
 
-  // 4. Suggested product name joins cleanly
+  // 4. Suggested product name joins cleanly starting from Brand when present
   assert.equal(
     buildSuggestedProductName({
       productType: 'A4',
       brand: 'Sinar Dunia (SiDU)',
       sizeLabel: '70 gsm',
     }),
-    'A4 Sinar Dunia (SiDU) 70 gsm'
+    'Sinar Dunia (SiDU) 70 gsm'
+  );
+  assert.equal(
+    buildSuggestedProductName({
+      productType: 'Permen & Es Krim',
+      brand: 'Kopiko',
+      variant: 'Coffee Candy',
+      sizeLabel: '5 gram',
+    }),
+    'Kopiko Coffee Candy 5 gram'
   );
 });
 
@@ -92,7 +102,7 @@ test('Auto-fill product naming updates live with taxonomy selections and strictl
     brand: 'Bimoli',
     sizeLabel: '2 liter',
   });
-  assert.equal(step2.nextName, 'Minyak Goreng Bimoli 2 liter');
+  assert.equal(step2.nextName, 'Bimoli 2 liter');
   assert.equal(step2.wasAutoUpdated, true);
 
   // 2. Manual rename detaches auto-sync so subsequent dropdown changes NEVER clobber user's name
@@ -110,7 +120,7 @@ test('Auto-fill product naming updates live with taxonomy selections and strictl
     sizeLabel: '1 liter',
   });
   assert.equal(afterDropdownChange.nextName, 'Minyak Goreng Bimoli 2 liter Pouch Hemat');
-  assert.equal(afterDropdownChange.suggestedName, 'Minyak Goreng Tropical 1 liter');
+  assert.equal(afterDropdownChange.suggestedName, 'Tropical 1 liter');
   assert.equal(afterDropdownChange.wasAutoUpdated, false);
 
   // 3. Clearing name input re-enables auto-sync
@@ -125,6 +135,30 @@ test('Auto-fill product naming updates live with taxonomy selections and strictl
     }),
     'Beras 5kg'
   );
+});
+
+test('Cascading getVariantsForSelection exposes Kopiko & Indomie variants accurately', () => {
+  const categories: Category[] = VERTICAL_TAXONOMY_PRESETS.WARUNG_SEMBAKO.commonCategories.map(
+    (name, idx) => ({
+      id: `cat-v-${idx + 1}`,
+      tenantId: 't-var',
+      name,
+      sortOrder: idx + 1,
+    })
+  );
+  const taxonomy = buildHierarchicalTaxonomyFromPresets('WARUNG_SEMBAKO', categories);
+  const catCamilan = categories.find((c) => c.name === 'Camilan & Biskuit')!;
+  const permenType = getProductTypesForCategory(taxonomy, catCamilan.id).find(
+    (t) => t.name === 'Permen & Es Krim'
+  )!;
+  const kopikoVariants = getVariantsForSelection(
+    taxonomy,
+    catCamilan.id,
+    permenType.id,
+    'Kopiko'
+  ).map((v) => v.name);
+  assert.ok(kopikoVariants.includes('Coffee Candy'));
+  assert.ok(kopikoVariants.includes('Cappuccino'));
 });
 
 test('Strict 0-AI contextual filtering prevents rim/gsm/karung leaking into Minyak Goreng and narrows by Brand', () => {

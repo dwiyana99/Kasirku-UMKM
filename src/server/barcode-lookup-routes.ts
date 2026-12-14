@@ -1,22 +1,26 @@
 /**
- * Server-side Barcode Metadata Proxy (`GET /api/barcode/lookup/:barcode`)
+ * Server-side Zero-AI Barcode Metadata Proxy (`GET /api/barcode/lookup/:barcode`)
  *
- * Queries Open Food Facts public product API v2 deterministically (0 AI tokens)
+ * Queries Open Food Facts, Open Beauty Facts, Open Products Facts, Open Pet Food Facts,
+ * UPCitemdb, and public Web/Google Search deterministically (0 AI tokens)
  * with strict numeric EAN/UPC validation (preventing SSRF/path injection),
  * in-memory TTL caching, and graceful offline fallback.
  */
 
 import type express from 'express';
-import type { RemoteBarcodeApiResponse } from '../lib/catalog/barcode-catalog-lookup.ts';
+import {
+  resolveBarcodeFromWebFallback,
+  type RemoteBarcodeLookupResult,
+} from '../lib/catalog/web-barcode-fallback.ts';
 
 interface CachedLookupEntry {
   expiresAt: number;
-  response: RemoteBarcodeApiResponse;
+  response: RemoteBarcodeLookupResult;
 }
 
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const NEGATIVE_CACHE_TTL_MS = 15 * 60 * 1000;
-const MAX_CACHE_ENTRIES = 500;
+const MAX_CACHE_ENTRIES = 1000;
 const lookupCache = new Map<string, CachedLookupEntry>();
 
 function pruneCacheIfNeeded() {
@@ -49,82 +53,19 @@ export function mountBarcodeLookupRoutes(app: express.Express): void {
     }
 
     try {
-      const apiUrl = `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(rawBarcode)}.json?fields=code,product_name,product_name_id,brands,quantity,categories_tags`;
-      const upstream = await fetch(apiUrl, {
-        method: 'GET',
-        headers: {
-          Accept: 'application/json',
-          'User-Agent': 'KasirAkunUMKM/1.0 (https://kasirakun.id)',
-        },
-        signal: AbortSignal.timeout(3500),
-      });
-
-      if (!upstream.ok) {
-        return res.status(200).json({
-          found: false,
-          barcode: rawBarcode,
-          source: 'NONE',
-        } satisfies RemoteBarcodeApiResponse);
-      }
-
-      const json = (await upstream.json()) as {
-        status?: number;
-        code?: string;
-        product?: {
-          code?: string;
-          product_name?: string;
-          product_name_id?: string;
-          brands?: string;
-          quantity?: string;
-          categories_tags?: string[];
-        };
-      };
-
-      const productName = String(
-        json?.product?.product_name_id || json?.product?.product_name || ''
-      ).trim();
-
-      if (json?.status !== 1 || !productName) {
-        const missPayload: RemoteBarcodeApiResponse = {
-          found: false,
-          barcode: rawBarcode,
-          source: 'NONE',
-        };
-        lookupCache.set(rawBarcode, {
-          expiresAt: now + NEGATIVE_CACHE_TTL_MS,
-          response: missPayload,
-        });
-        pruneCacheIfNeeded();
-        return res.status(200).json(missPayload);
-      }
-
-      const hitPayload: RemoteBarcodeApiResponse = {
-        found: true,
-        barcode: rawBarcode,
-        source: 'OPEN_FOOD_FACTS',
-        product: {
-          code: String(json.product?.code || rawBarcode),
-          productName,
-          brands: String(json.product?.brands || '').trim(),
-          quantity: String(json.product?.quantity || '').trim(),
-          categoriesTags: Array.isArray(json.product?.categories_tags)
-            ? json.product!.categories_tags.slice(0, 12).map(String)
-            : [],
-        },
-      };
-
+      const result = await resolveBarcodeFromWebFallback(rawBarcode);
       lookupCache.set(rawBarcode, {
-        expiresAt: now + CACHE_TTL_MS,
-        response: hitPayload,
+        expiresAt: now + (result.found ? CACHE_TTL_MS : NEGATIVE_CACHE_TTL_MS),
+        response: result,
       });
       pruneCacheIfNeeded();
-      return res.status(200).json(hitPayload);
+      return res.status(200).json(result);
     } catch {
       return res.status(200).json({
         found: false,
         barcode: rawBarcode,
         source: 'NONE',
-      } satisfies RemoteBarcodeApiResponse);
+      } satisfies RemoteBarcodeLookupResult);
     }
   });
 }

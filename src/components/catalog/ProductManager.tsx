@@ -66,6 +66,7 @@ export function ProductManager({
         p.sku.toLowerCase().includes(q) ||
         p.barcodeQr.toLowerCase().includes(q) ||
         (p.brand ?? '').toLowerCase().includes(q) ||
+        (p.variant ?? '').toLowerCase().includes(q) ||
         (p.productType ?? '').toLowerCase().includes(q)
     );
   }, [sellableProducts, searchQuery]);
@@ -83,7 +84,7 @@ export function ProductManager({
       csvHeader: 'Nama Produk',
       csvValue: (prod) => prod.name,
       render: (prod) => {
-        const specLine = [prod.productType, prod.brand, prod.sizeLabel]
+        const specLine = [prod.productType, prod.brand, prod.variant, prod.sizeLabel]
           .filter(Boolean)
           .join(' · ');
         const hasPhoto = isValidProductImageSource(prod.imageUrl);

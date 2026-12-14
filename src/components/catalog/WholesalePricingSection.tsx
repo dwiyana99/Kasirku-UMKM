@@ -18,6 +18,7 @@ interface WholesalePricingSectionProps {
   wholesaleUnitPrice: string;
   onChangeWholesaleUnitPrice: (val: string) => void;
   compact?: boolean;
+  disabled?: boolean;
 }
 
 /**
@@ -37,6 +38,7 @@ export function WholesalePricingSection({
   wholesaleUnitPrice,
   onChangeWholesaleUnitPrice,
   compact = false,
+  disabled = false,
 }: WholesalePricingSectionProps) {
   const unitLabel = unit.trim() || 'pcs';
   const unitPriceManualRef = useRef<boolean>(Boolean(wholesaleUnitPrice));
@@ -116,9 +118,10 @@ export function WholesalePricingSection({
           <button
             type="button"
             data-testid="sales-mode-retail-only"
+            disabled={disabled}
             aria-pressed={!enableWholesale}
             onClick={() => handleSelectMode(false)}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+            className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0 ${
               !enableWholesale
                 ? 'bg-white text-stone-900 shadow-xs'
                 : 'text-stone-600 hover:text-stone-900'
@@ -129,9 +132,10 @@ export function WholesalePricingSection({
           <button
             type="button"
             data-testid="sales-mode-wholesale"
+            disabled={disabled}
             aria-pressed={enableWholesale}
             onClick={() => handleSelectMode(true)}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+            className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0 ${
               enableWholesale
                 ? 'bg-emerald-600 text-white shadow-xs'
                 : 'text-stone-600 hover:text-stone-900'
@@ -157,11 +161,12 @@ export function WholesalePricingSection({
                 <button
                   type="button"
                   data-testid="wholesale-apply-suggestion-btn"
+                  disabled={disabled}
                   onClick={() => {
                     unitPriceManualRef.current = false;
                     onChangeWholesaleUnitPrice(unitSuggestion.suggestedUnitPrice);
                   }}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold font-mono tabular-nums text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-md whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold font-mono tabular-nums text-emerald-800 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 border border-emerald-200 rounded-md whitespace-nowrap shrink-0"
                 >
                   <Sparkles className="w-3 h-3 shrink-0" strokeWidth={1.75} />
                   <span>Pakai Saran: {formatRupiah(unitSuggestion.suggestedUnitPrice)}</span>
@@ -183,10 +188,11 @@ export function WholesalePricingSection({
                 type="number"
                 min="2"
                 step="1"
+                disabled={disabled}
                 value={wholesaleMinQty}
                 onChange={(e) => onChangeWholesaleMinQty(e.target.value)}
                 placeholder="mis. 10 atau 20"
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600"
+                className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600 disabled:bg-stone-100 disabled:cursor-not-allowed"
               />
             </div>
             <div>
@@ -202,6 +208,7 @@ export function WholesalePricingSection({
                 type="number"
                 min="1"
                 step="1"
+                disabled={disabled}
                 value={wholesaleUnitPrice}
                 onChange={(e) => {
                   unitPriceManualRef.current = true;
@@ -212,7 +219,7 @@ export function WholesalePricingSection({
                     ? `Saran ${formatRupiah(unitSuggestion.suggestedUnitPrice)}`
                     : 'Isi harga jual eceran dulu'
                 }
-                className={`w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border rounded-lg focus:outline-none ${
+                className={`w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border rounded-lg focus:outline-none disabled:bg-stone-100 disabled:cursor-not-allowed ${
                   unitEval.status === 'BELOW_OR_EQUAL_COST'
                     ? 'border-rose-300 bg-rose-50/40 focus:border-rose-500'
                     : unitEval.status === 'ABOVE_OR_EQUAL_RETAIL'

@@ -19,6 +19,7 @@ export interface CsvImportedProductDraft {
   stockQty: string;
   minStockAlert: string;
   isTaxExempt: boolean;
+  variant?: string;
 }
 
 export interface CsvImportParseResult {
@@ -38,6 +39,7 @@ const CSV_HEADERS = [
   'Stok',
   'Stok Minimum',
   'Bebas PPN (YA/TIDAK)',
+  'Varian',
 ] as const;
 
 function escapeCsvCell(value: string): string {
@@ -98,9 +100,9 @@ export function detectCsvDelimiter(headerLine: string): ',' | ';' {
 
 export function buildCatalogCsvTemplate(): string {
   const sampleRows = [
-    ['Beras Rojolele 5kg', 'BRS-001', '8991002100011', 'Bahan Pokok', 'karung', '78000', '68000', '20', '5', 'YA'],
-    ['Minyak Goreng 2L', 'MYK-002', '8991002100028', 'Bahan Pokok', 'pouch', '38500', '33000', '25', '6', 'YA'],
-    ['Teh Botol 350ml', 'MNM-003', '8991002100035', 'Minuman', 'botol', '5000', '3500', '48', '12', 'TIDAK'],
+    ['Beras Rojolele 5kg', 'BRS-001', '8991002100011', 'Bahan Pokok', 'karung', '78000', '68000', '20', '5', 'YA', 'Pulen'],
+    ['Minyak Goreng 2L', 'MYK-002', '8991002100028', 'Bahan Pokok', 'pouch', '38500', '33000', '25', '6', 'YA', 'Refill'],
+    ['Kopiko Coffee Candy 5 gram', 'PRG-003', '8996001321188', 'Camilan & Biskuit', 'pcs', '500', '350', '100', '20', 'TIDAK', 'Coffee Candy'],
   ];
   const lines = [
     CSV_HEADERS.map(escapeCsvCell).join(','),
@@ -126,6 +128,7 @@ export function exportCatalogToCsv(products: Product[], categories: Category[]):
       new Decimal(p.stockQty || '0').toDecimalPlaces(2).toString(),
       new Decimal(p.minStockAlert || '5').toDecimalPlaces(0).toString(),
       p.isTaxExempt ? 'YA' : 'TIDAK',
+      p.variant || '',
     ];
     lines.push(row.map(escapeCsvCell).join(','));
   }
@@ -165,6 +168,7 @@ export function parseCatalogCsv(csvText: string): CsvImportParseResult {
   const stockIdx = findCol(['stok', 'stock'], 7);
   const minIdx = findCol(['minimum', 'min'], 8);
   const exemptIdx = findCol(['bebas ppn', 'exempt', 'sembako'], 9);
+  const variantIdx = headers.findIndex((h) => h.includes('varian') || h.includes('variant'));
 
   const items: CsvImportedProductDraft[] = [];
   const errors: string[] = [];
@@ -185,6 +189,7 @@ export function parseCatalogCsv(csvText: string): CsvImportParseResult {
 
     const rawExempt = (cells[exemptIdx] || '').trim().toLowerCase();
     const isTaxExempt = rawExempt === 'ya' || rawExempt === 'true' || rawExempt === '1' || rawExempt === 'yes';
+    const rawVariant = variantIdx >= 0 ? (cells[variantIdx] || '').trim() : '';
 
     items.push({
       name: name.slice(0, 160),
@@ -197,6 +202,7 @@ export function parseCatalogCsv(csvText: string): CsvImportParseResult {
       stockQty: parseNumericField(cells[stockIdx], '0'),
       minStockAlert: parseNumericField(cells[minIdx], '5'),
       isTaxExempt,
+      ...(rawVariant ? { variant: rawVariant } : {}),
     });
   }
 

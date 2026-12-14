@@ -2,8 +2,9 @@
  * Master Product Catalog Hub & DB-First Lookup Routes
  *
  * - Authenticated tenant users & cashiers:
- *   GET /api/catalog/master/lookup/:barcode
- *   GET /api/catalog/master/search
+ *   GET  /api/catalog/master/lookup/:barcode
+ *   GET  /api/catalog/master/search
+ *   POST /api/catalog/master/contribute
  * - Master Admin only:
  *   GET    /api/master/catalog/stats
  *   GET    /api/master/catalog/items
@@ -39,6 +40,7 @@ const masterItemBodySchema = z.object({
   categoryName: z.string().trim().min(2, 'Kategori produk wajib diisi.').max(120),
   productType: z.string().trim().max(120).optional().default(''),
   brand: z.string().trim().max(120).optional().default(''),
+  variant: z.string().trim().max(120).optional().default(''),
   sizeLabel: z.string().trim().max(80).optional().default(''),
   unit: z.string().trim().max(30).optional().default('pcs'),
   verticalScope: z.enum(VERTICAL_SCOPE_ENUM).optional().default('RETAIL_SEMBAKO'),
@@ -54,6 +56,28 @@ const syncBodySchema = z.object({
 const bulkImportSchema = z.object({
   items: z.array(masterItemBodySchema).min(1).max(2000),
   source: z.enum(['CSV_IMPORT', 'CURATED_ID', 'MASTER_MANUAL']).optional().default('CSV_IMPORT'),
+});
+
+const contributeItemSchema = z.object({
+  barcode: z
+    .string()
+    .trim()
+    .min(6, 'Kode barcode minimal 6 karakter.')
+    .max(40, 'Kode barcode maksimal 40 karakter.')
+    .regex(/^[a-zA-Z0-9._-]{6,40}$/, 'Format barcode tidak valid.')
+    .refine(
+      (val) => !val.toUpperCase().startsWith('REF-'),
+      'Kode referensi internal tidak dapat dikontribusikan ke barcode global.',
+    ),
+  name: z.string().trim().min(2, 'Nama produk minimal 2 karakter.').max(200),
+  categoryName: z.string().trim().max(120).optional().default('Umum'),
+  productType: z.string().trim().max(120).optional().default(''),
+  brand: z.string().trim().max(120).optional().default(''),
+  variant: z.string().trim().max(120).optional().default(''),
+  sizeLabel: z.string().trim().max(80).optional().default(''),
+  unit: z.string().trim().max(30).optional().default('pcs'),
+  verticalScope: z.enum(VERTICAL_SCOPE_ENUM).optional(),
+  isTaxExempt: z.boolean().optional().default(false),
 });
 
 export interface MountMasterCatalogRoutesDeps {
@@ -134,6 +158,35 @@ export function mountMasterCatalogRoutes(
     const store = getMasterCatalogStore();
     const result = await store.search({ query, category, verticalScope, limit, offset });
     return res.status(200).json(result);
+  });
+
+  // User/POS Auto-Contribution: Persist newly added barcoded items to Master Catalog (non-destructive)
+  app.post('/api/catalog/master/contribute', async (req, res) => {
+    const session = await requireAuthSession(req, res);
+    if (!session) return;
+
+    const parsed = contributeItemSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return res.status(400).json({
+        ok: false,
+        error: parsed.error.issues[0]?.message || 'Data kontribusi barang tidak valid.',
+      });
+    }
+
+    try {
+      const store = getMasterCatalogStore();
+      const saved = await store.contributeFromUser(parsed.data);
+      return res.status(saved.action === 'INSERTED' ? 201 : 200).json({
+        ok: true,
+        action: saved.action,
+        item: saved.item,
+      });
+    } catch (err) {
+      return res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Gagal berkontribusi ke Katalog Pusat.',
+      });
+    }
   });
 
   // Master Admin Stats & Capacity

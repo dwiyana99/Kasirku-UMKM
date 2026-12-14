@@ -232,6 +232,7 @@ export function CatalogInventoryPage({
         }
         addProduct({
           categoryId,
+          variant: row.variant || undefined,
           sku: row.sku,
           barcodeQr: row.barcodeQr,
           name: row.name,

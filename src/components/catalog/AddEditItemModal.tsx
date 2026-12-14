@@ -32,6 +32,7 @@ import {
   getProductTypesForCategory,
   getSizesForSelection,
   getUnitsForSelection,
+  getVariantsForSelection,
   resolveAutoFilledProductName,
   shouldKeepNameAutoSyncAfterManualEdit,
 } from '../../lib/catalog/taxonomy-presets';
@@ -128,6 +129,7 @@ export function AddEditItemModal({
   const [categoryId, setCategoryId] = useState<string>(activeWorkspace.categories[0]?.id ?? '');
   const [productType, setProductType] = useState('');
   const [brand, setBrand] = useState('');
+  const [variant, setVariant] = useState('');
   const [sizeLabel, setSizeLabel] = useState('');
   const [customSizeAmount, setCustomSizeAmount] = useState('');
   const [customSizeUnit, setCustomSizeUnit] = useState('gram');
@@ -146,6 +148,15 @@ export function AddEditItemModal({
   const [masterSearchBusy, setMasterSearchBusy] = useState(false);
   const [masterSearchEmpty, setMasterSearchEmpty] = useState(false);
   const [unit, setUnit] = useState('pcs');
+
+  const isScanOrLookupLocked =
+    barcodeScannerOpen || barcodeLookupStatus === 'LOADING' || masterSearchBusy;
+
+  const handleSafeClose = () => {
+    lookupAbortRef.current?.abort();
+    setBarcodeScannerOpen(false);
+    onClose();
+  };
 
   const runMasterCatalogNameSearch = async (rawQ: string) => {
     const clean = rawQ.trim();
@@ -177,17 +188,25 @@ export function AddEditItemModal({
     if (mapped.categoryId) setCategoryId(mapped.categoryId);
     if (mapped.productType) setProductType(mapped.productType);
     if (mapped.brand) setBrand(mapped.brand);
+    setVariant(mapped.variant ?? '');
     if (mapped.sizeLabel) setSizeLabel(mapped.sizeLabel);
     if (mapped.unit) setUnit(mapped.unit);
-    setIsNameAutoSynced(false);
-    setName(mapped.name || hit.name);
+    const nextName = mapped.name || hit.name;
+    const expectedSuggested = buildSuggestedProductName({
+      productType: mapped.productType || hit.productType,
+      brand: mapped.brand || hit.brand,
+      variant: mapped.variant ?? hit.variant,
+      sizeLabel: mapped.sizeLabel || hit.sizeLabel,
+    });
+    setIsNameAutoSynced(Boolean(expectedSuggested && nextName.trim() === expectedSuggested));
+    setName(nextName);
     if (typeof mapped.isTaxExempt === 'boolean') {
       setIsTaxExempt(mapped.isTaxExempt);
     }
-    if (/^\d{6,14}$/.test(hit.barcode)) {
+    if (hit.barcode && !hit.barcode.startsWith('REF-')) {
       setHasBarcode(true);
       setBarcodeQr(hit.barcode);
-    } else {
+    } else if (!barcodeQr.trim()) {
       setHasBarcode(false);
       setBarcodeQr('');
     }
@@ -214,7 +233,9 @@ export function AddEditItemModal({
     lookupAbortRef.current = controller;
 
     setBarcodeLookupStatus('LOADING');
-    setBarcodeLookupMessage('Mencari data produk di Database Katalog Pusat...');
+    setBarcodeLookupMessage(
+      'Mencari data produk di Database Pusat & Web/Google (tanpa kuota AI)...'
+    );
     setDuplicateProduct(null);
 
     const resolved = await lookupBarcodeForAutofill({
@@ -240,10 +261,17 @@ export function AddEditItemModal({
       if (resolved.categoryId) setCategoryId(resolved.categoryId);
       if (resolved.productType) setProductType(resolved.productType);
       if (resolved.brand) setBrand(resolved.brand);
+      setVariant(resolved.variant ?? '');
       if (resolved.sizeLabel) setSizeLabel(resolved.sizeLabel);
       if (resolved.unit) setUnit(resolved.unit);
       if (resolved.name) {
-        setIsNameAutoSynced(false);
+        const expectedSuggested = buildSuggestedProductName({
+          productType: resolved.productType,
+          brand: resolved.brand,
+          variant: resolved.variant,
+          sizeLabel: resolved.sizeLabel,
+        });
+        setIsNameAutoSynced(Boolean(expectedSuggested && resolved.name.trim() === expectedSuggested));
         setName(resolved.name);
       }
       if (typeof resolved.isTaxExempt === 'boolean' && itemType === 'RETAIL_GOODS') {
@@ -257,7 +285,9 @@ export function AddEditItemModal({
           ? 'Katalog FMCG Indonesia'
           : resolved.source === 'LEARNED_STORE_CACHE'
           ? 'Riwayat Barcode Toko'
-          : 'Katalog Publik Open Food Facts';
+          : resolved.source === 'GOOGLE_WEB_SEARCH'
+          ? 'Pencarian Web/Google (Tanpa Kuota AI)'
+          : 'Katalog Produk Publik';
 
       setBarcodeLookupStatus('FOUND');
       setBarcodeLookupMessage(
@@ -272,7 +302,7 @@ export function AddEditItemModal({
 
     setBarcodeLookupStatus('NOT_FOUND');
     setBarcodeLookupMessage(
-      `Barcode ${clean} belum ada di Database Pusat. Silakan isi nama barang secara manual atau simpan tanpa barcode.`
+      `Barcode ${clean} belum ketemu di Database Pusat maupun pencarian Web/Google. Silakan input manual (otomatis disimpan ke Katalog Pusat saat disimpan).`
     );
   };
 
@@ -334,6 +364,7 @@ export function AddEditItemModal({
       setCategoryId(editingProduct.categoryId ?? '');
       setProductType(editingProduct.productType ?? '');
       setBrand(editingProduct.brand ?? '');
+      setVariant(editingProduct.variant ?? '');
       setSizeLabel(editingProduct.sizeLabel ?? '');
       setSku(editingProduct.sku);
       setHasBarcode(Boolean(editingProduct.barcodeQr?.trim()));
@@ -389,6 +420,7 @@ export function AddEditItemModal({
       setCategoryId(activeWorkspace.categories[0]?.id ?? '');
       setProductType('');
       setBrand('');
+      setVariant('');
       setSizeLabel('');
       setSku('');
       setBarcodeQr('');
@@ -425,6 +457,7 @@ export function AddEditItemModal({
       setCategoryId(activeWorkspace.categories[0]?.id ?? '');
       setProductType('');
       setBrand('');
+      setVariant('');
       setSizeLabel('');
       setSku('');
       setHasBarcode(true);
@@ -477,11 +510,11 @@ export function AddEditItemModal({
   }, [itemType, bomRows, activeWorkspace.products]);
 
   const suggestedName = useMemo(
-    () => buildSuggestedProductName({ productType, brand, sizeLabel }),
-    [productType, brand, sizeLabel]
+    () => buildSuggestedProductName({ productType, brand, variant, sizeLabel }),
+    [productType, brand, variant, sizeLabel]
   );
 
-  // Live auto-fill Nama Produk from selected Jenis, Merek & Ukuran while user hasn't manually renamed it
+  // Live auto-fill Nama Produk from selected Merek, Varian & Ukuran while user hasn't manually renamed it
   useEffect(() => {
     if (!open || !isNameAutoSynced) return;
     const resolved = resolveAutoFilledProductName({
@@ -489,12 +522,13 @@ export function AddEditItemModal({
       autoSynced: isNameAutoSynced,
       productType,
       brand,
+      variant,
       sizeLabel,
     });
     if (resolved.wasAutoUpdated) {
       setName(resolved.nextName);
     }
-  }, [open, isNameAutoSynced, productType, brand, sizeLabel, name]);
+  }, [open, isNameAutoSynced, productType, brand, variant, sizeLabel, name]);
 
   const handleManualNameChange = (nextVal: string) => {
     setName(nextVal);
@@ -507,7 +541,7 @@ export function AddEditItemModal({
     setIsNameAutoSynced(true);
   };
 
-  // Cascading / Nesting taxonomy derivation: Kategori -> Jenis -> Merek -> Ukuran -> Satuan
+  // Cascading / Nesting taxonomy derivation: Kategori -> Jenis -> Merek -> Varian -> Ukuran -> Satuan
   const cascadingTypeItems = useMemo(
     () => getProductTypesForCategory(taxonomy, categoryId || null),
     [taxonomy, categoryId]
@@ -524,6 +558,17 @@ export function AddEditItemModal({
   const cascadingBrandItems = useMemo(
     () => getBrandsForSelection(taxonomy, categoryId || null, selectedTypeObj?.id ?? null),
     [taxonomy, categoryId, selectedTypeObj]
+  );
+
+  const cascadingVariantItems = useMemo(
+    () =>
+      getVariantsForSelection(
+        taxonomy,
+        categoryId || null,
+        selectedTypeObj?.id ?? null,
+        brand || null
+      ),
+    [taxonomy, categoryId, selectedTypeObj, brand]
   );
 
   const cascadingSizeItems = useMemo(
@@ -567,25 +612,42 @@ export function AddEditItemModal({
 
   const typeOptions = useMemo(() => {
     const base = cascadingTypeItems.map((t) => t.name);
-    if (productType && !base.includes(productType)) base.unshift(productType);
+    if (productType && !base.some((b) => b.toLowerCase() === productType.trim().toLowerCase())) {
+      base.unshift(productType);
+    }
     return base;
   }, [cascadingTypeItems, productType]);
 
   const brandOptions = useMemo(() => {
     const base = cascadingBrandItems.map((b) => b.name);
-    if (brand && !base.includes(brand)) base.unshift(brand);
+    if (brand && !base.some((b) => b.toLowerCase() === brand.trim().toLowerCase())) {
+      base.unshift(brand);
+    }
     return base;
   }, [cascadingBrandItems, brand]);
 
+  const variantOptions = useMemo(() => {
+    const base = cascadingVariantItems.map((v) => v.name);
+    const cleanVariant = variant.trim();
+    if (cleanVariant && !base.some((v) => v.trim().toLowerCase() === cleanVariant.toLowerCase())) {
+      base.unshift(cleanVariant);
+    }
+    return base;
+  }, [cascadingVariantItems, variant]);
+
   const sizeOptions = useMemo(() => {
     const base = cascadingSizeItems.map((s) => s.label);
-    if (sizeLabel && !base.includes(sizeLabel)) base.unshift(sizeLabel);
+    if (sizeLabel && !base.some((s) => s.toLowerCase() === sizeLabel.trim().toLowerCase())) {
+      base.unshift(sizeLabel);
+    }
     return base;
   }, [cascadingSizeItems, sizeLabel]);
 
   const unitOptions = useMemo(() => {
     const base = cascadingUnitItems.map((u) => u.name);
-    if (unit && !base.includes(unit)) base.unshift(unit);
+    if (unit && !base.some((u) => u.toLowerCase() === unit.trim().toLowerCase())) {
+      base.unshift(unit);
+    }
     return base;
   }, [cascadingUnitItems, unit]);
 
@@ -598,6 +660,7 @@ export function AddEditItemModal({
     if (!matchedType) {
       setProductType('');
       setBrand('');
+      setVariant('');
       setSizeLabel('');
     } else {
       const nextBrands = getBrandsForSelection(
@@ -632,6 +695,21 @@ export function AddEditItemModal({
       : '';
     if (nextBrand !== brand) {
       setBrand('');
+    }
+    const nextVariants = getVariantsForSelection(
+      taxonomy,
+      categoryId || null,
+      matched?.id ?? null,
+      nextBrand || null
+    );
+    if (!nextTypeName) {
+      setVariant('');
+    } else if (
+      variant &&
+      cascadingVariantItems.some((v) => v.name.trim().toLowerCase() === variant.trim().toLowerCase()) &&
+      !nextVariants.some((v) => v.name.trim().toLowerCase() === variant.trim().toLowerCase())
+    ) {
+      setVariant('');
     }
     const nextSizes = getSizesForSelection(
       taxonomy,
@@ -671,6 +749,19 @@ export function AddEditItemModal({
 
   const handleBrandChange = (nextBrand: string) => {
     setBrand(nextBrand);
+    const nextVariants = getVariantsForSelection(
+      taxonomy,
+      categoryId || null,
+      selectedTypeObj?.id ?? null,
+      nextBrand || null
+    );
+    if (
+      variant &&
+      cascadingVariantItems.some((v) => v.name.trim().toLowerCase() === variant.trim().toLowerCase()) &&
+      !nextVariants.some((v) => v.name.trim().toLowerCase() === variant.trim().toLowerCase())
+    ) {
+      setVariant('');
+    }
     const nextSizes = getSizesForSelection(
       taxonomy,
       categoryId || null,
@@ -804,11 +895,12 @@ export function AddEditItemModal({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isScanOrLookupLocked) return;
     setLocalError(null);
 
     const effectiveName = name.trim() || suggestedName;
     if (!effectiveName) {
-      setLocalError('Nama produk / item wajib diisi (atau pilih Jenis + Merek + Ukuran).');
+      setLocalError('Nama produk / item wajib diisi (atau pilih Jenis + Merek + Varian + Ukuran).');
       return;
     }
     const sellDec = new Decimal(sellingPrice || '0');
@@ -854,6 +946,7 @@ export function AddEditItemModal({
       categoryId: categoryId || null,
       productType: productType.trim() || undefined,
       brand: brand.trim() || undefined,
+      variant: variant.trim() || undefined,
       sizeLabel: sizeLabel.trim() || undefined,
       sku: sku.trim() || `SKU-${Date.now().toString().slice(-4)}`,
       barcodeQr: isRetailType && !hasBarcode ? '' : barcodeQr.trim(),
@@ -864,7 +957,7 @@ export function AddEditItemModal({
           ? 'Menu siap saji.'
           : itemType === 'SERVICE_FREELANCE'
           ? 'Layanan profesional.'
-          : [productType, brand, sizeLabel].filter(Boolean).join(' · ') || 'Barang dagangan ritel.'),
+          : [productType, brand, variant, sizeLabel].filter(Boolean).join(' · ') || 'Barang dagangan ritel.'),
       // Warung Sembako omits product photo and stores purchase receipt proof instead
       imageUrl: isWarungSembako ? undefined : imageUrl.trim() || undefined,
       purchaseReceiptImageUrl: purchaseReceiptImageUrl.trim() || undefined,
@@ -918,7 +1011,7 @@ export function AddEditItemModal({
         }
       }
 
-      if (itemType === 'RETAIL_GOODS' && hasBarcode && barcodeQr.trim().length >= 8) {
+      if (itemType === 'RETAIL_GOODS' && hasBarcode && barcodeQr.trim().length >= 6) {
         const selectedCategoryName =
           activeWorkspace.categories.find((c) => c.id === payload.categoryId)?.name ?? '';
         saveLearnedBarcodeMapping({
@@ -927,9 +1020,11 @@ export function AddEditItemModal({
           categoryName: selectedCategoryName,
           productType: payload.productType,
           brand: payload.brand,
+          variant: payload.variant,
           sizeLabel: payload.sizeLabel,
           unit: payload.unit,
           isTaxExempt: payload.isTaxExempt,
+          authToken: session.token,
         });
       }
 
@@ -965,7 +1060,7 @@ export function AddEditItemModal({
   return (
     <ModalShell
       open={open}
-      onClose={onClose}
+      onClose={handleSafeClose}
       headerId="add-item-modal-header"
       title={
         editingProduct
@@ -976,7 +1071,7 @@ export function AddEditItemModal({
       }
       subtitle={
         isWarungSembako
-          ? 'Pilih kategori, jenis, merek, ukuran & satuan dari master. Unggah bukti nota pembelian bila ada.'
+          ? 'Pilih kategori, jenis, merek, varian, ukuran & satuan dari master. Unggah bukti nota pembelian bila ada.'
           : 'Kolom formulir otomatis menyesuaikan jenis item (Menu BOM vs Barang Ritel/Stok).'
       }
       testId="add-item-modal"
@@ -989,6 +1084,20 @@ export function AddEditItemModal({
             className="px-3.5 py-2.5 text-xs font-medium text-rose-800 bg-rose-50 border border-rose-200 rounded-lg"
           >
             {localError}
+          </div>
+        )}
+
+        {isScanOrLookupLocked && (
+          <div
+            data-testid="modal-scan-lock-banner"
+            className="flex items-center gap-2 px-3.5 py-2.5 text-xs font-medium text-amber-900 bg-amber-50 border border-amber-200 rounded-lg"
+          >
+            <Loader2 className="w-4 h-4 animate-spin text-amber-700 shrink-0" strokeWidth={1.75} />
+            <span>
+              {barcodeScannerOpen
+                ? 'Kamera pemindai barcode sedang aktif. Tombol dan form dikunci sementara hingga pemindaian selesai.'
+                : 'Sedang mencari data produk di Database Katalog Pusat. Tombol dan form dikunci sementara agar tidak terjadi kesalahan input.'}
+            </span>
           </div>
         )}
 
@@ -1006,7 +1115,7 @@ export function AddEditItemModal({
                 </span>
               </div>
               <span className="text-[11px] text-stone-500">
-                Nama, Kategori, Jenis, Merek &amp; Ukuran terisi otomatis bila tersedia
+                Nama, Kategori, Jenis, Merek, Varian &amp; Ukuran terisi otomatis bila tersedia
               </span>
             </div>
 
@@ -1015,6 +1124,7 @@ export function AddEditItemModal({
                 type="text"
                 data-testid="quick-barcode-lookup-input"
                 aria-label="Scan atau ketik kode barcode produk"
+                disabled={isScanOrLookupLocked}
                 value={barcodeQr}
                 onChange={(e) => setBarcodeQr(e.target.value)}
                 onKeyDown={(e) => {
@@ -1024,12 +1134,12 @@ export function AddEditItemModal({
                   }
                 }}
                 placeholder="Scan pakai scanner / kamera, atau ketik 899..."
-                className="flex-1 min-w-[180px] px-3 py-2 text-xs font-mono tabular-nums bg-white border border-stone-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+                className="flex-1 min-w-[180px] px-3 py-2 text-xs font-mono tabular-nums bg-white border border-stone-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600 disabled:bg-stone-100 disabled:opacity-60"
               />
               <button
                 type="button"
                 data-testid="quick-barcode-lookup-btn"
-                disabled={barcodeLookupStatus === 'LOADING' || !barcodeQr.trim()}
+                disabled={isScanOrLookupLocked || !barcodeQr.trim()}
                 onClick={() => void runBarcodeAutofill(barcodeQr)}
                 className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-stone-800 bg-white hover:bg-stone-100 disabled:opacity-50 border border-stone-300 rounded-lg shrink-0"
               >
@@ -1043,8 +1153,9 @@ export function AddEditItemModal({
               <button
                 type="button"
                 data-testid="quick-barcode-scan-camera-btn"
+                disabled={isScanOrLookupLocked}
                 onClick={() => setBarcodeScannerOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shrink-0"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-lg shrink-0"
               >
                 <Camera className="w-3.5 h-3.5" strokeWidth={1.75} />
                 <span>Scan Kamera</span>
@@ -1074,8 +1185,9 @@ export function AddEditItemModal({
                   <button
                     type="button"
                     data-testid="barcode-switch-to-edit-btn"
+                    disabled={isScanOrLookupLocked}
                     onClick={() => onSwitchToEditProduct(duplicateProduct)}
-                    className="px-2.5 py-1 text-[11px] font-semibold text-amber-950 bg-white hover:bg-amber-100 border border-amber-300 rounded-md shrink-0"
+                    className="px-2.5 py-1 text-[11px] font-semibold text-amber-950 bg-white hover:bg-amber-100 disabled:opacity-50 border border-amber-300 rounded-md shrink-0"
                   >
                     Edit Barang Ini
                   </button>
@@ -1099,6 +1211,7 @@ export function AddEditItemModal({
                   type="text"
                   data-testid="modal-master-catalog-search-input"
                   aria-label="Cari nama barang di Database Katalog Pusat"
+                  disabled={isScanOrLookupLocked}
                   value={masterSearchQuery}
                   onChange={(e) => setMasterSearchQuery(e.target.value)}
                   onKeyDown={(e) => {
@@ -1108,12 +1221,12 @@ export function AddEditItemModal({
                     }
                   }}
                   placeholder="Atau cari nama barang / bahan baku / bumbu di Katalog Pusat..."
-                  className="flex-1 min-w-[200px] px-3 py-1.5 text-xs bg-white border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600"
+                  className="flex-1 min-w-[200px] px-3 py-1.5 text-xs bg-white border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600 disabled:bg-stone-100 disabled:opacity-60"
                 />
                 <button
                   type="button"
                   data-testid="modal-master-catalog-search-btn"
-                  disabled={masterSearchBusy || !masterSearchQuery.trim()}
+                  disabled={isScanOrLookupLocked || !masterSearchQuery.trim()}
                   onClick={() => void runMasterCatalogNameSearch(masterSearchQuery)}
                   className="px-3 py-1.5 text-[11px] font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 border border-emerald-200 rounded-lg shrink-0"
                 >
@@ -1129,8 +1242,9 @@ export function AddEditItemModal({
                     <button
                       key={hit.id}
                       type="button"
+                      disabled={isScanOrLookupLocked}
                       onClick={() => applyMasterCatalogHitToForm(hit)}
-                      className="w-full px-3 py-2 text-left hover:bg-emerald-50 flex items-center justify-between gap-2 text-xs"
+                      className="w-full px-3 py-2 text-left hover:bg-emerald-50 disabled:opacity-50 flex items-center justify-between gap-2 text-xs"
                     >
                       <div className="min-w-0">
                         <p className="font-semibold text-stone-900 truncate">{hit.name}</p>
@@ -1162,9 +1276,10 @@ export function AddEditItemModal({
             </label>
             <select
               id="cat-item-type"
+              disabled={isScanOrLookupLocked}
               value={itemType}
               onChange={(e) => handleItemTypeChange(e.target.value as ItemType)}
-              className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600"
+              className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600 disabled:bg-stone-100 disabled:opacity-60"
             >
               {verticalCaps.supportsRawMaterialsAndBom && (
                 <option value="MENU_ITEM">Menu Masakan / Racikan (Potong Bahan)</option>
@@ -1184,11 +1299,12 @@ export function AddEditItemModal({
               {onGoToCategoriesTab && (
                 <button
                   type="button"
+                  disabled={isScanOrLookupLocked}
                   onClick={() => {
                     onClose();
                     onGoToCategoriesTab();
                   }}
-                  className="text-[11px] font-semibold text-emerald-700 hover:underline"
+                  className="text-[11px] font-semibold text-emerald-700 hover:underline disabled:opacity-50"
                 >
                   Atur Master →
                 </button>
@@ -1197,9 +1313,10 @@ export function AddEditItemModal({
             <select
               id="cat-category"
               data-testid="select-category"
+              disabled={isScanOrLookupLocked}
               value={categoryId}
               onChange={(e) => handleCategoryChange(e.target.value)}
-              className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600"
+              className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600 disabled:bg-stone-100 disabled:opacity-60"
             >
               <option value="">-- Pilih Kategori --</option>
               {activeWorkspace.categories.map((c) => (
@@ -1211,7 +1328,7 @@ export function AddEditItemModal({
           </div>
         </div>
 
-        {/* Structured Cascading Classification (Kategori -> Jenis -> Merek -> Ukuran/Berat -> Satuan) */}
+        {/* Structured Cascading Classification (Kategori -> Jenis -> Merek -> Varian -> Ukuran/Berat -> Satuan) */}
         <div
           data-testid="modal-taxonomy-selectors"
           className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3"
@@ -1219,18 +1336,19 @@ export function AddEditItemModal({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <p className="text-xs font-bold text-slate-800">
-                Spesifikasi Bertingkat (Kategori → Jenis → Merek → Ukuran/Berat → Satuan)
+                Spesifikasi Bertingkat (Kategori → Jenis → Merek → Varian → Ukuran/Berat → Satuan)
               </p>
               <p className="text-[11px] text-slate-500">
-                Pilihan otomatis tersaring sesuai Kategori, dan Nama Produk langsung terisi otomatis dari pilihan Anda (tetap bisa diubah manual).
+                Pilihan otomatis tersaring sesuai Kategori, dan Nama Produk langsung terisi otomatis dari Merek + Varian + Ukuran (tetap bisa diubah manual).
               </p>
             </div>
             {suggestedName && name.trim() !== suggestedName && (
               <button
                 type="button"
+                disabled={isScanOrLookupLocked}
                 onClick={handleApplySuggestedName}
                 data-testid="compose-suggested-name-btn"
-                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-md"
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 border border-emerald-200 rounded-md"
               >
                 <Sparkles className="w-3 h-3" strokeWidth={1.75} />
                 <span>Ikuti Pilihan: &ldquo;{suggestedName}&rdquo;</span>
@@ -1238,7 +1356,7 @@ export function AddEditItemModal({
             )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
             <div>
               <label htmlFor="cat-product-type" className="block text-[11px] font-semibold text-slate-700 mb-1">
                 1. Jenis ({typeOptions.length})
@@ -1246,9 +1364,10 @@ export function AddEditItemModal({
               <select
                 id="cat-product-type"
                 data-testid="select-product-type"
+                disabled={isScanOrLookupLocked}
                 value={productType}
                 onChange={(e) => handleProductTypeChange(e.target.value)}
-                className="w-full px-2.5 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600"
+                className="w-full px-2.5 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600 disabled:bg-stone-100 disabled:opacity-60"
               >
                 <option value="">
                   {typeOptions.length > 0 ? '-- Pilih Jenis --' : '-- Belum ada jenis di kategori ini --'}
@@ -1268,9 +1387,10 @@ export function AddEditItemModal({
               <select
                 id="cat-brand"
                 data-testid="select-brand"
+                disabled={isScanOrLookupLocked}
                 value={brand}
                 onChange={(e) => handleBrandChange(e.target.value)}
-                className="w-full px-2.5 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600"
+                className="w-full px-2.5 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600 disabled:bg-stone-100 disabled:opacity-60"
               >
                 <option value="">
                   {brandOptions.length > 0 ? '-- Tanpa Merek / Pilih Merek --' : '-- Tanpa Merek --'}
@@ -1284,15 +1404,37 @@ export function AddEditItemModal({
             </div>
 
             <div>
+              <label htmlFor="cat-variant" className="block text-[11px] font-semibold text-slate-700 mb-1">
+                3. Varian ({variantOptions.length})
+              </label>
+              <select
+                id="cat-variant"
+                data-testid="select-variant"
+                disabled={isScanOrLookupLocked}
+                value={variant}
+                onChange={(e) => setVariant(e.target.value)}
+                className="w-full px-2.5 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600 disabled:bg-stone-100 disabled:opacity-60"
+              >
+                <option value="">-- Tanpa / Pilih Varian --</option>
+                {variantOptions.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
               <label htmlFor="cat-size" className="block text-[11px] font-semibold text-slate-700 mb-1">
-                3. Ukuran / Berat
+                4. Ukuran / Berat
               </label>
               <select
                 id="cat-size"
                 data-testid="select-size"
+                disabled={isScanOrLookupLocked}
                 value={sizeLabel}
                 onChange={(e) => setSizeLabel(e.target.value)}
-                className="w-full px-2.5 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600"
+                className="w-full px-2.5 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600 disabled:bg-stone-100 disabled:opacity-60"
               >
                 <option value="">-- Pilih Ukuran --</option>
                 {sizeOptions.map((opt) => (
@@ -1305,14 +1447,15 @@ export function AddEditItemModal({
 
             <div>
               <label htmlFor="cat-unit" className="block text-[11px] font-semibold text-slate-700 mb-1">
-                4. Satuan Jual/Stok *
+                5. Satuan Jual *
               </label>
               <select
                 id="cat-unit"
                 data-testid="select-unit"
+                disabled={isScanOrLookupLocked}
                 value={unit}
                 onChange={(e) => setUnit(e.target.value)}
-                className="w-full px-2.5 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600"
+                className="w-full px-2.5 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600 disabled:bg-stone-100 disabled:opacity-60"
               >
                 {unitOptions.map((opt) => (
                   <option key={opt} value={opt}>
@@ -1323,47 +1466,70 @@ export function AddEditItemModal({
             </div>
           </div>
 
-          {/* Inline quick custom weight/volume composer (e.g. 500 + gram, 2 + liter, 75 + gsm) */}
-          <div className="pt-2 border-t border-slate-200/80 flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-medium text-slate-600">
-              Atau isi ukuran berat/volume cepat:
-            </span>
-            <input
-              type="number"
-              step="any"
-              min="0"
-              value={customSizeAmount}
-              onChange={(e) => setCustomSizeAmount(e.target.value)}
-              placeholder="Mis. 500"
-              aria-label="Angka ukuran berat atau volume"
-              className="w-32 px-2.5 py-1 text-xs font-mono bg-white border border-slate-200 rounded-md focus:outline-none focus:border-emerald-600"
-            />
-            <select
-              value={customSizeUnit}
-              onChange={(e) => setCustomSizeUnit(e.target.value)}
-              aria-label="Satuan berat atau volume"
-              data-testid="select-custom-size-unit"
-              className="px-2 py-1 text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:border-emerald-600"
-            >
-              {allowedMeasurementUnits.map((mu) => (
-                <option key={mu} value={mu}>
-                  {mu}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              onClick={applyCustomWeightSize}
-              disabled={!customSizeAmount.trim()}
-              className="px-2.5 py-1 text-[11px] font-semibold text-slate-800 bg-white hover:bg-slate-100 disabled:opacity-50 border border-slate-300 rounded-md"
-            >
-              Pakai Ukuran
-            </button>
-            {sizeLabel && (
-              <span className="text-[11px] font-mono text-emerald-700 font-semibold">
-                Terpilih: {sizeLabel}
+          {/* Inline quick custom variant & custom weight/volume composers */}
+          <div className="pt-2 border-t border-slate-200/80 grid grid-cols-1 lg:grid-cols-2 gap-2.5 items-center">
+            <div className="flex flex-wrap items-center gap-2">
+              <label
+                htmlFor="cat-custom-variant"
+                className="text-[11px] font-medium text-slate-600 shrink-0"
+              >
+                Ketik varian baru:
+              </label>
+              <input
+                id="cat-custom-variant"
+                data-testid="input-custom-variant"
+                type="text"
+                disabled={isScanOrLookupLocked}
+                value={variant}
+                onChange={(e) => setVariant(e.target.value)}
+                placeholder="Mis. Coffee Candy, Rendang, Jasmine..."
+                className="flex-1 min-w-[160px] px-2.5 py-1 text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:border-emerald-600 disabled:bg-stone-100 disabled:opacity-60"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[11px] font-medium text-slate-600">
+                Ukuran cepat:
               </span>
-            )}
+              <input
+                type="number"
+                step="any"
+                min="0"
+                disabled={isScanOrLookupLocked}
+                value={customSizeAmount}
+                onChange={(e) => setCustomSizeAmount(e.target.value)}
+                placeholder="Mis. 500"
+                aria-label="Angka ukuran berat atau volume"
+                className="w-24 px-2.5 py-1 text-xs font-mono bg-white border border-slate-200 rounded-md focus:outline-none focus:border-emerald-600 disabled:bg-stone-100 disabled:opacity-60"
+              />
+              <select
+                disabled={isScanOrLookupLocked}
+                value={customSizeUnit}
+                onChange={(e) => setCustomSizeUnit(e.target.value)}
+                aria-label="Satuan berat atau volume"
+                data-testid="select-custom-size-unit"
+                className="px-2 py-1 text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:border-emerald-600 disabled:bg-stone-100 disabled:opacity-60"
+              >
+                {allowedMeasurementUnits.map((mu) => (
+                  <option key={mu} value={mu}>
+                    {mu}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={applyCustomWeightSize}
+                disabled={isScanOrLookupLocked || !customSizeAmount.trim()}
+                className="px-2.5 py-1 text-[11px] font-semibold text-slate-800 bg-white hover:bg-slate-100 disabled:opacity-50 border border-slate-300 rounded-md"
+              >
+                Pakai Ukuran
+              </button>
+              {sizeLabel && (
+                <span className="text-[11px] font-mono text-emerald-700 font-semibold">
+                  {sizeLabel}
+                </span>
+              )}
+            </div>
           </div>
         </div>
 
@@ -1388,17 +1554,18 @@ export function AddEditItemModal({
               data-testid="cat-prod-name-input"
               type="text"
               required
+              disabled={isScanOrLookupLocked}
               value={name}
               onChange={(e) => handleManualNameChange(e.target.value)}
               placeholder={
                 suggestedName ||
                 (isRetailType
-                  ? 'Mis. Minyak Goreng Bimoli 2 L'
+                  ? 'Mis. Kopiko Coffee Candy 5 gram'
                   : isMenuType
                   ? 'Mis. Es Matcha Susu Spesial'
                   : 'Mis. Paket Desain Logo UMKM')
               }
-              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600"
+              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600 disabled:bg-stone-100 disabled:opacity-60"
             />
           </div>
 
@@ -1409,10 +1576,11 @@ export function AddEditItemModal({
             <input
               id="cat-prod-desc"
               type="text"
+              disabled={isScanOrLookupLocked}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Keterangan singkat yang tampil di kasir..."
-              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600"
+              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600 disabled:bg-stone-100 disabled:opacity-60"
             />
           </div>
         </div>
@@ -1434,11 +1602,12 @@ export function AddEditItemModal({
                 {onGoToBomTab && (
                   <button
                     type="button"
+                    disabled={isScanOrLookupLocked}
                     onClick={() => {
                       onClose();
                       onGoToBomTab();
                     }}
-                    className="text-[11px] font-semibold text-emerald-800 hover:underline"
+                    className="text-[11px] font-semibold text-emerald-800 hover:underline disabled:opacity-50"
                   >
                     Kelola Pustaka Resep →
                   </button>
@@ -1452,9 +1621,10 @@ export function AddEditItemModal({
               </label>
               <select
                 id="prod-bom-template"
+                disabled={isScanOrLookupLocked}
                 value={selectedTemplateId}
                 onChange={(e) => handleSelectBomTemplate(e.target.value)}
-                className="w-full px-3 py-2 text-xs bg-white border border-emerald-300 rounded-lg focus:outline-none focus:border-emerald-600"
+                className="w-full px-3 py-2 text-xs bg-white border border-emerald-300 rounded-lg focus:outline-none focus:border-emerald-600 disabled:bg-stone-100 disabled:opacity-60"
               >
                 <option value="">-- Racik bahan langsung di bawah atau HPP manual --</option>
                 {recipeTemplates.map((tpl) => {
@@ -1479,7 +1649,7 @@ export function AddEditItemModal({
                 </span>
                 <button
                   type="button"
-                  disabled={rawMaterials.length === 0}
+                  disabled={isScanOrLookupLocked || rawMaterials.length === 0}
                   onClick={addBomRow}
                   data-testid="modal-add-bom-ingredient-btn"
                   className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-emerald-900 bg-white hover:bg-emerald-100 border border-emerald-300 rounded-md disabled:opacity-50"
@@ -1497,11 +1667,12 @@ export function AddEditItemModal({
                       <div key={`${row.ingredientProductId}-${idx}`} className="flex items-center gap-2">
                         <select
                           aria-label={`Bahan baku baris ${idx + 1}`}
+                          disabled={isScanOrLookupLocked}
                           value={row.ingredientProductId}
                           onChange={(e) =>
                             updateBomRow(idx, { ingredientProductId: e.target.value })
                           }
-                          className="flex-1 px-2.5 py-1.5 text-xs bg-white border border-emerald-200 rounded-lg"
+                          className="flex-1 px-2.5 py-1.5 text-xs bg-white border border-emerald-200 rounded-lg disabled:bg-stone-100 disabled:opacity-60"
                         >
                           {rawMaterials.map((rm) => (
                             <option key={rm.id} value={rm.id}>
@@ -1514,20 +1685,22 @@ export function AddEditItemModal({
                           step="any"
                           min="0"
                           aria-label={`Takaran bahan baris ${idx + 1}`}
+                          disabled={isScanOrLookupLocked}
                           value={row.quantityRequired}
                           onChange={(e) =>
                             updateBomRow(idx, { quantityRequired: e.target.value })
                           }
-                          className="w-24 px-2.5 py-1.5 text-xs font-mono bg-white border border-emerald-200 rounded-lg"
+                          className="w-24 px-2.5 py-1.5 text-xs font-mono bg-white border border-emerald-200 rounded-lg disabled:bg-stone-100 disabled:opacity-60"
                         />
                         <span className="text-[11px] text-slate-600 w-10 truncate">
                           {raw?.unit || 'unit'}
                         </span>
                         <button
                           type="button"
+                          disabled={isScanOrLookupLocked}
                           onClick={() => removeBomRow(idx)}
                           aria-label={`Hapus bahan baris ${idx + 1}`}
-                          className="p-1.5 text-slate-400 hover:text-rose-600 rounded"
+                          className="p-1.5 text-slate-400 hover:text-rose-600 disabled:opacity-50 rounded"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -1560,6 +1733,7 @@ export function AddEditItemModal({
 
         {/* DYNAMIC SECTION B: Unified Cost -> Single Selling Price & Margin (%) Panel */}
         <UnifiedPricingSection
+          disabled={isScanOrLookupLocked}
           unit={unit}
           costPrice={bomMetrics ? new Decimal(bomMetrics.unitCost).toFixed(0) : costPriceAvg}
           onChangeCostPrice={setCostPriceAvg}
@@ -1582,6 +1756,7 @@ export function AddEditItemModal({
         {/* RETAIL_GOODS ONLY: Mode Penjualan Eceran Saja vs Eceran & Grosir (Saran Harga Cerdas) */}
         {isRetailType && (
           <WholesalePricingSection
+            disabled={isScanOrLookupLocked}
             unit={unit}
             costPrice={costPriceAvg}
             sellingPrice={sellingPrice}
@@ -1610,9 +1785,10 @@ export function AddEditItemModal({
                 step="any"
                 min="0"
                 required
+                disabled={isScanOrLookupLocked}
                 value={stockQty}
                 onChange={(e) => setStockQty(e.target.value)}
-                className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-lg"
+                className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-lg disabled:bg-stone-100 disabled:opacity-60"
               />
             </div>
             <div>
@@ -1624,9 +1800,10 @@ export function AddEditItemModal({
                 type="number"
                 step="any"
                 min="0"
+                disabled={isScanOrLookupLocked}
                 value={minStockAlert}
                 onChange={(e) => setMinStockAlert(e.target.value)}
-                className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-lg"
+                className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-lg disabled:bg-stone-100 disabled:opacity-60"
               />
             </div>
             <div>
@@ -1636,10 +1813,11 @@ export function AddEditItemModal({
               <input
                 id="cat-sku"
                 type="text"
+                disabled={isScanOrLookupLocked}
                 value={sku}
                 onChange={(e) => setSku(e.target.value)}
                 placeholder="Otomatis"
-                className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-lg"
+                className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-lg disabled:bg-stone-100 disabled:opacity-60"
               />
             </div>
             <div>
@@ -1651,13 +1829,14 @@ export function AddEditItemModal({
                   <input
                     type="checkbox"
                     data-testid="cat-no-barcode-checkbox"
+                    disabled={isScanOrLookupLocked}
                     checked={!hasBarcode}
                     onChange={(e) => {
                       const noBarcode = e.target.checked;
                       setHasBarcode(!noBarcode);
                       if (noBarcode) setBarcodeQr('');
                     }}
-                    className="rounded border-slate-300 text-emerald-600"
+                    className="rounded border-slate-300 text-emerald-600 disabled:opacity-60"
                   />
                   <span>Tanpa Barcode</span>
                 </label>
@@ -1672,6 +1851,7 @@ export function AddEditItemModal({
                     id="cat-barcode"
                     data-hid-scan-input="true"
                     type="text"
+                    disabled={isScanOrLookupLocked}
                     value={barcodeQr}
                     onChange={(e) => setBarcodeQr(e.target.value)}
                     onKeyDown={(e) => {
@@ -1681,12 +1861,12 @@ export function AddEditItemModal({
                       }
                     }}
                     placeholder="Scan / 899..."
-                    className="flex-1 min-w-0 px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-lg"
+                    className="flex-1 min-w-0 px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-lg disabled:bg-stone-100 disabled:opacity-60"
                   />
                   <button
                     type="button"
                     onClick={() => void runBarcodeAutofill(barcodeQr)}
-                    disabled={barcodeLookupStatus === 'LOADING' || !barcodeQr.trim()}
+                    disabled={isScanOrLookupLocked || !barcodeQr.trim()}
                     title="Cek data produk dari barcode"
                     aria-label="Cek data produk dari barcode"
                     className="px-2.5 py-2 text-xs font-semibold text-stone-700 bg-white hover:bg-stone-100 disabled:opacity-50 border border-stone-200 rounded-lg inline-flex items-center gap-1 shrink-0"
@@ -1697,10 +1877,11 @@ export function AddEditItemModal({
                   <button
                     type="button"
                     data-testid="catalog-scan-barcode-btn"
+                    disabled={isScanOrLookupLocked}
                     onClick={() => setBarcodeScannerOpen(true)}
                     title="Scan barcode kemasan pakai kamera HP"
                     aria-label="Scan barcode kemasan dengan kamera"
-                    className="px-2.5 py-2 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg inline-flex items-center gap-1 shrink-0"
+                    className="px-2.5 py-2 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 border border-emerald-200 rounded-lg inline-flex items-center gap-1 shrink-0"
                   >
                     <Camera className="w-3.5 h-3.5" strokeWidth={1.75} />
                     <span>Scan</span>
@@ -1718,10 +1899,11 @@ export function AddEditItemModal({
               <input
                 id="cat-sku"
                 type="text"
+                disabled={isScanOrLookupLocked}
                 value={sku}
                 onChange={(e) => setSku(e.target.value)}
                 placeholder="Otomatis"
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg"
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg disabled:bg-stone-100 disabled:opacity-60"
               />
             </div>
             <div>
@@ -1733,18 +1915,20 @@ export function AddEditItemModal({
                   id="cat-barcode-alt"
                   data-hid-scan-input="true"
                   type="text"
+                  disabled={isScanOrLookupLocked}
                   value={barcodeQr}
                   onChange={(e) => setBarcodeQr(e.target.value)}
                   placeholder="Scan / 899..."
-                  className="flex-1 min-w-0 px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg"
+                  className="flex-1 min-w-0 px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg disabled:bg-stone-100 disabled:opacity-60"
                 />
                 <button
                   type="button"
                   data-testid="catalog-scan-barcode-btn"
+                  disabled={isScanOrLookupLocked}
                   onClick={() => setBarcodeScannerOpen(true)}
                   title="Scan barcode pakai kamera HP"
                   aria-label="Scan barcode dengan kamera"
-                  className="px-2.5 py-2 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg inline-flex items-center gap-1 shrink-0"
+                  className="px-2.5 py-2 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 border border-emerald-200 rounded-lg inline-flex items-center gap-1 shrink-0"
                 >
                   <Camera className="w-3.5 h-3.5" strokeWidth={1.75} />
                   <span>Scan</span>
@@ -1784,10 +1968,11 @@ export function AddEditItemModal({
                 <input
                   id="item-receipt-number"
                   type="text"
+                  disabled={isScanOrLookupLocked}
                   value={purchaseReceiptNumber}
                   onChange={(e) => setPurchaseReceiptNumber(e.target.value)}
                   placeholder="Mis. INV-GROSIR-2026-01"
-                  className="w-full px-3 py-1.5 text-xs font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600"
+                  className="w-full px-3 py-1.5 text-xs font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600 disabled:bg-stone-100 disabled:opacity-60"
                 />
               </div>
               <div>
@@ -1800,10 +1985,11 @@ export function AddEditItemModal({
                 <input
                   id="item-supplier-name"
                   type="text"
+                  disabled={isScanOrLookupLocked}
                   value={supplierName}
                   onChange={(e) => setSupplierName(e.target.value)}
                   placeholder="Mis. Agen Sembako Jaya Makmur"
-                  className="w-full px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600"
+                  className="w-full px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600 disabled:bg-stone-100 disabled:opacity-60"
                 />
               </div>
             </div>
@@ -1828,15 +2014,16 @@ export function AddEditItemModal({
                   data-testid="sembako-receipt-file-input"
                   type="file"
                   accept="image/*"
+                  disabled={isScanOrLookupLocked}
                   onChange={(e) => void handleUploadReceiptImage(e)}
                   className="sr-only"
                 />
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    disabled={uploadingReceipt}
+                    disabled={isScanOrLookupLocked || uploadingReceipt}
                     onClick={() => receiptFileInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-950 bg-white hover:bg-amber-100 border border-amber-300 rounded-lg transition-colors"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-950 bg-white hover:bg-amber-100 disabled:opacity-50 border border-amber-300 rounded-lg transition-colors"
                   >
                     <Upload className="w-3.5 h-3.5" />
                     <span>
@@ -1848,8 +2035,9 @@ export function AddEditItemModal({
                   {purchaseReceiptImageUrl && (
                     <button
                       type="button"
+                      disabled={isScanOrLookupLocked}
                       onClick={() => setPurchaseReceiptImageUrl('')}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-rose-600 hover:bg-rose-50 rounded-lg"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-rose-600 hover:bg-rose-50 disabled:opacity-50 rounded-lg"
                     >
                       <X className="w-3.5 h-3.5" />
                       <span>Hapus Nota</span>
@@ -1889,15 +2077,16 @@ export function AddEditItemModal({
                   id="prod-image-file"
                   type="file"
                   accept="image/*"
+                  disabled={isScanOrLookupLocked}
                   onChange={(e) => void handleUploadProductImage(e)}
                   className="sr-only"
                 />
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    disabled={uploadingImage}
+                    disabled={isScanOrLookupLocked || uploadingImage}
                     onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-stone-800 bg-stone-100 hover:bg-stone-200 rounded-lg transition-colors"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-stone-800 bg-stone-100 hover:bg-stone-200 disabled:opacity-50 rounded-lg transition-colors"
                   >
                     <Upload className="w-3.5 h-3.5" />
                     <span>{uploadingImage ? 'Memproses foto...' : 'Unggah Foto dari Perangkat'}</span>
@@ -1905,8 +2094,9 @@ export function AddEditItemModal({
                   {imageUrl && (
                     <button
                       type="button"
+                      disabled={isScanOrLookupLocked}
                       onClick={() => setImageUrl('')}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-rose-600 hover:bg-rose-50 rounded-lg"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-rose-600 hover:bg-rose-50 disabled:opacity-50 rounded-lg"
                     >
                       <X className="w-3.5 h-3.5" />
                       <span>Hapus Foto</span>
@@ -1917,6 +2107,7 @@ export function AddEditItemModal({
                   id="cat-img-url"
                   type="text"
                   aria-label="Atau tempel tautan foto produk (opsional)"
+                  disabled={isScanOrLookupLocked}
                   value={imageUrl.startsWith('data:image/') ? '' : imageUrl}
                   onChange={(e) => setImageUrl(e.target.value)}
                   placeholder={
@@ -1924,7 +2115,7 @@ export function AddEditItemModal({
                       ? 'Foto produk berhasil dipasang'
                       : 'Atau tempel tautan foto (opsional)...'
                   }
-                  className="w-full px-2.5 py-1.5 text-xs border border-stone-200 rounded-lg"
+                  className="w-full px-2.5 py-1.5 text-xs border border-stone-200 rounded-lg disabled:bg-stone-100 disabled:opacity-60"
                 />
               </div>
             </div>
@@ -1937,9 +2128,10 @@ export function AddEditItemModal({
             <label className="inline-flex items-center gap-2 cursor-pointer">
               <input
                 type="checkbox"
+                disabled={isScanOrLookupLocked}
                 checked={isTaxExempt}
                 onChange={(e) => setIsTaxExempt(e.target.checked)}
-                className="rounded border-slate-300"
+                className="rounded border-slate-300 disabled:opacity-60"
               />
               <span>Bebas PPN Sembako (PP 49/2022)</span>
             </label>
@@ -1948,9 +2140,10 @@ export function AddEditItemModal({
             <label className="inline-flex items-center gap-2 cursor-pointer">
               <input
                 type="checkbox"
+                disabled={isScanOrLookupLocked}
                 checked={isLuxuryGoods}
                 onChange={(e) => setIsLuxuryGoods(e.target.checked)}
-                className="rounded border-slate-300"
+                className="rounded border-slate-300 disabled:opacity-60"
               />
               <span>Barang Mewah (PPN 12% Penuh)</span>
             </label>
@@ -1958,9 +2151,10 @@ export function AddEditItemModal({
           <label className="inline-flex items-center gap-2 cursor-pointer">
             <input
               type="checkbox"
+              disabled={isScanOrLookupLocked}
               checked={isAvailable}
               onChange={(e) => setIsAvailable(e.target.checked)}
-              className="rounded border-slate-300"
+              className="rounded border-slate-300 disabled:opacity-60"
             />
             <span>Tampil &amp; Aktif di Kasir POS</span>
           </label>
@@ -1986,6 +2180,7 @@ export function AddEditItemModal({
                       <input
                         id={`modal-cf-${cf.fieldKey}`}
                         type="checkbox"
+                        disabled={isScanOrLookupLocked}
                         checked={Boolean(customValues[cf.fieldKey])}
                         onChange={(e) =>
                           setCustomValues((prev) => ({
@@ -2000,6 +2195,7 @@ export function AddEditItemModal({
                     <input
                       id={`modal-cf-${cf.fieldKey}`}
                       type={cf.fieldType === 'NUMBER' ? 'number' : cf.fieldType === 'DATE' ? 'date' : 'text'}
+                      disabled={isScanOrLookupLocked}
                       value={String(customValues[cf.fieldKey] ?? '')}
                       onChange={(e) =>
                         setCustomValues((prev) => ({
@@ -2007,7 +2203,7 @@ export function AddEditItemModal({
                           [cf.fieldKey]: e.target.value,
                         }))
                       }
-                      className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg"
+                      className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg disabled:bg-stone-100 disabled:opacity-60"
                     />
                   )}
                 </div>
@@ -2020,7 +2216,7 @@ export function AddEditItemModal({
         <div className="pt-4 border-t border-slate-200 flex items-center justify-end gap-2.5">
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleSafeClose}
             data-testid="modal-cancel-item-btn"
             className="px-4 py-2 text-xs sm:text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-lg transition-colors"
           >
@@ -2029,7 +2225,8 @@ export function AddEditItemModal({
           <button
             type="submit"
             data-testid="modal-save-item-btn"
-            className="inline-flex items-center gap-2 px-5 py-2 text-xs sm:text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors"
+            disabled={isScanOrLookupLocked}
+            className="inline-flex items-center gap-2 px-5 py-2 text-xs sm:text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-lg transition-colors"
           >
             <Plus className="w-4 h-4" />
             <span>{editingProduct ? 'Simpan Perubahan' : 'Simpan ke Katalog'}</span>
@@ -2052,7 +2249,7 @@ export function AddEditItemModal({
               title: `Barcode ${code} terisi`,
               detail: editingProduct
                 ? 'Siap disimpan ke katalog barang.'
-                : 'Mencocokkan nama, kategori & merek secara otomatis.',
+                : 'Mencocokkan nama, kategori, merek & varian secara otomatis.',
             };
           }}
           onHardwareAutoSwitch={(code) => {

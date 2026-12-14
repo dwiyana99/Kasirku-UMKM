@@ -93,7 +93,16 @@ describe('Catalog Taxonomy Presets & Auto Name Builder', () => {
 
     assert.equal(
       buildSuggestedProductName({ productType: 'Minyak Goreng', brand: 'Bimoli', sizeLabel: '2 L' }),
-      'Minyak Goreng Bimoli 2 L'
+      'Bimoli 2 L'
+    );
+    assert.equal(
+      buildSuggestedProductName({
+        productType: 'Permen & Es Krim',
+        brand: 'Kopiko',
+        variant: 'Coffee Candy',
+        sizeLabel: '5 gram',
+      }),
+      'Kopiko Coffee Candy 5 gram'
     );
     assert.equal(
       buildSuggestedProductName({ productType: 'Telur Ayam', brand: 'Tanpa Merek / Curah', sizeLabel: '1 kg' }),

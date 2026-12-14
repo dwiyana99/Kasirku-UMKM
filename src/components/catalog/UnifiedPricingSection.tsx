@@ -34,6 +34,8 @@ interface UnifiedPricingSectionProps {
   sellInputId?: string;
   /** Compact density for QuickAddBarcodeProductModal */
   compact?: boolean;
+  /** True when parent form is temporarily locked (e.g., active barcode scan or lookup) */
+  disabled?: boolean;
   /** Optional plan context for expandable BASIC/PRO/EXPERT anti-loss operational simulator */
   planCode?: SubscriptionPlanCode;
   activeAddOns?: AddOnModuleCode[];
@@ -60,6 +62,7 @@ export function UnifiedPricingSection({
   onChangeSellingPrice,
   isRetailType = true,
   costLockedByBom = false,
+  disabled = false,
   costInputId = 'cat-cost',
   sellInputId = 'cat-price',
   compact = false,
@@ -172,11 +175,11 @@ export function UnifiedPricingSection({
           required={isRetailType && !costLockedByBom}
           min="0"
           step="any"
-          disabled={costLockedByBom}
+          disabled={disabled || costLockedByBom}
           value={costPrice}
           onChange={(e) => handleCostInputChange(e.target.value)}
           placeholder="mis. 22000"
-          className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-stone-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600 disabled:bg-stone-100 disabled:text-stone-600"
+          className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-stone-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600 disabled:bg-stone-100 disabled:text-stone-600 disabled:cursor-not-allowed"
         />
       </div>
 
@@ -194,9 +197,10 @@ export function UnifiedPricingSection({
           <select
             aria-label="Pembulatan harga jual"
             data-testid="unified-rounding-select"
+            disabled={disabled}
             value={roundingStep}
             onChange={(e) => handleRoundingChange(Number(e.target.value) as 0 | 100 | 500 | 1000)}
-            className="px-2 py-1 text-[11px] font-medium text-stone-700 bg-white border border-stone-200 rounded-md focus:outline-none focus:border-emerald-600"
+            className="px-2 py-1 text-[11px] font-medium text-stone-700 bg-white border border-stone-200 rounded-md focus:outline-none focus:border-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <option value={0}>Tanpa pembulatan</option>
             <option value={100}>Bulatkan Rp100</option>
@@ -216,9 +220,9 @@ export function UnifiedPricingSection({
                 type="button"
                 data-testid={`unified-margin-preset-${pct}`}
                 aria-pressed={isActive}
-                disabled={!hasValidCost}
+                disabled={disabled || !hasValidCost}
                 onClick={() => handleApplyPreset(pct)}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-mono font-semibold tabular-nums rounded-md border transition-colors disabled:opacity-40 whitespace-nowrap ${
+                className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-mono font-semibold tabular-nums rounded-md border transition-colors disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap ${
                   isActive
                     ? 'bg-emerald-600 text-white border-emerald-600'
                     : 'bg-white text-stone-700 border-stone-200 hover:bg-emerald-50 hover:border-emerald-300 hover:text-emerald-800'
@@ -249,8 +253,9 @@ export function UnifiedPricingSection({
               <button
                 type="button"
                 data-testid="unified-apply-suggestion-btn"
+                disabled={disabled}
                 onClick={() => handleApplyPreset(lastPresetMargin)}
-                className="inline-flex items-center gap-1 text-[11px] font-mono font-semibold tabular-nums text-emerald-700 hover:text-emerald-800 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1 text-[11px] font-mono font-semibold tabular-nums text-emerald-700 hover:text-emerald-800 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
               >
                 <Sparkles className="w-3 h-3 shrink-0" strokeWidth={1.75} />
                 <span>Pakai saran +{lastPresetMargin}% ({formatRupiah(recommendedRounded)})</span>
@@ -275,6 +280,7 @@ export function UnifiedPricingSection({
             required
             min="1"
             step="1"
+            disabled={disabled}
             value={sellingPrice}
             onChange={(e) => handleSellingInputChange(e.target.value)}
             placeholder={
@@ -282,7 +288,7 @@ export function UnifiedPricingSection({
                 ? `Saran ${formatRupiah(recommendedRounded)} atau ketik custom`
                 : 'Ketik harga jual atau pilih margin di atas'
             }
-            className={`w-full px-3 py-2 text-sm font-mono font-semibold tabular-nums bg-white border rounded-lg focus:outline-none focus:ring-2 ${
+            className={`w-full px-3 py-2 text-sm font-mono font-semibold tabular-nums bg-white border rounded-lg focus:outline-none focus:ring-2 disabled:bg-stone-100 disabled:text-stone-600 disabled:cursor-not-allowed ${
               evalResult.status === 'BELOW_COST'
                 ? 'border-rose-400 bg-rose-50/40 text-rose-900 focus:border-rose-500 focus:ring-rose-500/20'
                 : evalResult.status === 'EQUAL_COST'

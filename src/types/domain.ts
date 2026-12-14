@@ -698,9 +698,10 @@ export interface Product {
   name: string;
   description: string;
   imageUrl?: string;
-  productType?: string; // Jenis barang (e.g., Minyak Goreng, Gula Pasir, Beras)
-  brand?: string; // Merek (e.g., Bimoli, Gulaku, Rojolele)
-  sizeLabel?: string; // Ukuran / kemasan (e.g., 2 L, 1 kg, 5 kg)
+  productType?: string; // Jenis barang (e.g., Minyak Goreng, Gula Pasir, Permen & Es Krim)
+  brand?: string; // Merek (e.g., Bimoli, Gulaku, Kopiko)
+  variant?: string; // Varian / rasa / seri (e.g., Coffee Candy, Original, Cappuccino)
+  sizeLabel?: string; // Ukuran / kemasan (e.g., 2 L, 1 kg, 5 gram)
   purchaseReceiptImageUrl?: string; // Foto nota bukti pembelian awal (cross-check & pajak)
   purchaseReceiptNumber?: string;
   supplierName?: string;
@@ -940,6 +941,7 @@ export interface TaxonomyProductType {
   name: string;
   allowedMeasurementUnits?: string[];
   brandPacks?: Record<string, { sizes?: string[]; units?: string[] }>;
+  brandVariants?: Record<string, string[]>;
 }
 
 export interface TaxonomyBrand {
@@ -947,6 +949,14 @@ export interface TaxonomyBrand {
   categoryId: string;
   productTypeId: string | null;
   name: string;
+}
+
+export interface TaxonomyVariant {
+  id: string;
+  categoryId: string | null;
+  productTypeId: string | null;
+  name: string;
+  brandNames?: string[];
 }
 
 export interface TaxonomySize {
@@ -970,10 +980,12 @@ export interface CatalogTaxonomy {
   presetVersion?: number;
   productTypes: string[];
   brands: string[];
+  variants?: string[];
   sizes: string[];
   units: string[];
   productTypeItems?: TaxonomyProductType[];
   brandItems?: TaxonomyBrand[];
+  variantItems?: TaxonomyVariant[];
   sizeItems?: TaxonomySize[];
   unitItems?: TaxonomyUnit[];
 }

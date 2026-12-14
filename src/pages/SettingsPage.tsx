@@ -33,6 +33,7 @@ import {
   getProductTypesForCategory,
   getSizesForSelection,
   getUnitsForSelection,
+  getVariantsForSelection,
   resolveAutoFilledProductName,
   shouldKeepNameAutoSyncAfterManualEdit,
 } from '../lib/catalog/taxonomy-presets';
@@ -131,6 +132,7 @@ export function SettingsPage() {
   );
   const [prodType, setProdType] = useState('');
   const [prodBrand, setProdBrand] = useState('');
+  const [prodVariant, setProdVariant] = useState('');
   const [prodSize, setProdSize] = useState('');
   const [prodUnit, setProdUnit] = useState('pcs');
   const [prodName, setProdName] = useState('');
@@ -157,6 +159,24 @@ export function SettingsPage() {
     () => getBrandsForSelection(taxonomy, prodCategoryId || null, settingsSelectedTypeObj?.id ?? null),
     [taxonomy, prodCategoryId, settingsSelectedTypeObj]
   );
+  const settingsVariantItems = useMemo(
+    () =>
+      getVariantsForSelection(
+        taxonomy,
+        prodCategoryId || null,
+        settingsSelectedTypeObj?.id ?? null,
+        prodBrand || null
+      ),
+    [taxonomy, prodCategoryId, settingsSelectedTypeObj, prodBrand]
+  );
+  const settingsVariantOptions = useMemo(() => {
+    const base = settingsVariantItems.map((v) => v.name);
+    const clean = prodVariant.trim();
+    if (clean && !base.some((v) => v.trim().toLowerCase() === clean.toLowerCase())) {
+      base.unshift(clean);
+    }
+    return base;
+  }, [settingsVariantItems, prodVariant]);
   const settingsSizeItems = useMemo(
     () =>
       getSizesForSelection(
@@ -183,8 +203,14 @@ export function SettingsPage() {
     return base.length > 0 ? base : ['pcs'];
   }, [settingsUnitItems, prodUnit]);
   const settingsSuggestedName = useMemo(
-    () => buildSuggestedProductName({ productType: prodType, brand: prodBrand, sizeLabel: prodSize }),
-    [prodType, prodBrand, prodSize]
+    () =>
+      buildSuggestedProductName({
+        productType: prodType,
+        brand: prodBrand,
+        variant: prodVariant,
+        sizeLabel: prodSize,
+      }),
+    [prodType, prodBrand, prodVariant, prodSize]
   );
 
   useEffect(() => {
@@ -194,12 +220,13 @@ export function SettingsPage() {
       autoSynced: isProdNameAutoSynced,
       productType: prodType,
       brand: prodBrand,
+      variant: prodVariant,
       sizeLabel: prodSize,
     });
     if (resolved.wasAutoUpdated) {
       setProdName(resolved.nextName);
     }
-  }, [isProdNameAutoSynced, prodType, prodBrand, prodSize, prodName]);
+  }, [isProdNameAutoSynced, prodType, prodBrand, prodVariant, prodSize, prodName]);
 
   const flashNotice = (msg: string) => {
     setNotice(msg);
@@ -280,6 +307,7 @@ export function SettingsPage() {
       categoryId: prodCategoryId || activeWorkspace.categories[0]?.id || null,
       productType: prodType.trim() || undefined,
       brand: prodBrand.trim() || undefined,
+      variant: prodVariant.trim() || undefined,
       sizeLabel: prodSize.trim() || undefined,
       sku: prodSku.trim() || `SKU-${Date.now().toString().slice(-4)}`,
       barcodeQr: prodBarcode.trim() || `899${Date.now().toString().slice(-9)}`,
@@ -301,6 +329,7 @@ export function SettingsPage() {
     setIsProdNameAutoSynced(true);
     setProdType('');
     setProdBrand('');
+    setProdVariant('');
     setProdSize('');
     setProdSku('');
     setProdBarcode('');
@@ -855,6 +884,7 @@ export function SettingsPage() {
                                 setProdCategoryId(nextCat);
                                 setProdType('');
                                 setProdBrand('');
+                                setProdVariant('');
                                 setProdSize('');
                                 const nextUnits = getUnitsForSelection(taxonomy, nextCat || null, null);
                                 if (nextUnits.length > 0) {
@@ -885,6 +915,7 @@ export function SettingsPage() {
                                   (t) => t.name.trim().toLowerCase() === nextType.trim().toLowerCase()
                                 );
                                 setProdBrand('');
+                                setProdVariant('');
                                 const nextSizes = getSizesForSelection(
                                   taxonomy,
                                   prodCategoryId || null,
@@ -962,15 +993,46 @@ export function SettingsPage() {
                                   setProdUnit(nextUnits[0].name);
                                 }
                               }}
+                                className="w-full px-2 py-1.5 text-xs bg-white border border-stone-200 rounded-md"
+                              >
+                                <option value="">-- Pilih Merek --</option>
+                                {settingsBrandItems.map((b) => (
+                                  <option key={b.id} value={b.name}>
+                                    {b.name}
+                                  </option>
+                                ))}
+                              </select>
+                          </div>
+                          <div>
+                            <label htmlFor="p-variant" className="block text-[11px] font-medium text-stone-600 mb-1">
+                              Varian / Rasa
+                            </label>
+                            <select
+                              id="p-variant"
+                              value={prodVariant}
+                              onChange={(e) => setProdVariant(e.target.value)}
                               className="w-full px-2 py-1.5 text-xs bg-white border border-stone-200 rounded-md"
                             >
-                              <option value="">-- Pilih Merek --</option>
-                              {settingsBrandItems.map((b) => (
-                                <option key={b.id} value={b.name}>
-                                  {b.name}
+                              <option value="">-- Pilih / Ketik Varian --</option>
+                              {settingsVariantOptions.map((v) => (
+                                <option key={v} value={v}>
+                                  {v}
                                 </option>
                               ))}
                             </select>
+                          </div>
+                          <div>
+                            <label htmlFor="p-variant-custom" className="block text-[11px] font-medium text-stone-600 mb-1">
+                              Ketik Varian Baru
+                            </label>
+                            <input
+                              id="p-variant-custom"
+                              type="text"
+                              value={prodVariant}
+                              onChange={(e) => setProdVariant(e.target.value)}
+                              placeholder="Mis. Coffee Candy"
+                              className="w-full px-2 py-1.5 text-xs bg-white border border-stone-200 rounded-md"
+                            />
                           </div>
                           <div>
                             <label htmlFor="p-size" className="block text-[11px] font-medium text-stone-600 mb-1">

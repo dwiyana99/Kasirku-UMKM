@@ -177,4 +177,37 @@ describe('Deterministic Factory Barcode Lookup & Taxonomy Mapper', () => {
     assert.equal(entry.sizeLabel, '189 ml');
     assert.equal(entry.unit, 'kaleng');
   });
+
+  it('resolves Kopiko 8996001321188 with complete variant and brand-first name, and preserves unseen variants automatically', async () => {
+    const ws = getWarungWorkspace();
+    const kopiko = await lookupBarcodeForAutofill({
+      barcode: '8996001321188',
+      workspace: ws,
+    });
+    assert.equal(kopiko.found, true);
+    assert.equal(kopiko.brand, 'Kopiko');
+    assert.equal(kopiko.variant, 'Coffee Candy');
+    assert.equal(kopiko.sizeLabel, '5 gram');
+    assert.equal(kopiko.unit, 'pcs');
+    assert.equal(kopiko.name, 'Kopiko Coffee Candy 5 gram');
+
+    // Unseen custom variant not in preset options must be kept verbatim and included in auto-built name
+    const mappedCustom = mapBarcodeHintToWorkspaceTaxonomy(
+      {
+        barcode: '8996001321199',
+        name: 'Kopiko 5 gram',
+        categoryName: 'Camilan & Biskuit',
+        productType: 'Permen & Es Krim',
+        brand: 'Kopiko',
+        variant: 'Kopi Susu Gula Aren',
+        sizeLabel: '5 gram',
+        unit: 'pcs',
+        isTaxExempt: false,
+        source: 'OPEN_FOOD_FACTS',
+      },
+      ws
+    );
+    assert.equal(mappedCustom.variant, 'Kopi Susu Gula Aren');
+    assert.equal(mappedCustom.name, 'Kopiko Kopi Susu Gula Aren 5 gram');
+  });
 });

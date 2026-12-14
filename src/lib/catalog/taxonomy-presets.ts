@@ -17,14 +17,17 @@ import type {
   TaxonomyProductType,
   TaxonomySize,
   TaxonomyUnit,
+  TaxonomyVariant,
   TenantWorkspaceData,
 } from '../../types/domain.ts';
 
-export const CURRENT_TAXONOMY_PRESET_VERSION = 5;
+export const CURRENT_TAXONOMY_PRESET_VERSION = 6;
 
 export interface HierarchicalPresetType {
   name: string;
   brands: string[];
+  variants?: string[];
+  brandVariants?: Record<string, string[]>;
   sizes?: string[];
   units?: string[];
   allowedMeasurementUnits?: string[];
@@ -192,6 +195,13 @@ const INDOMARET_ALFAMART_RETAIL_GROUPS: HierarchicalPresetGroup[] = [
           'Migelas',
           'Samyang',
         ],
+        variants: ['Goreng Original', 'Goreng Rendang', 'Goreng Aceh', 'Ayam Bawang', 'Soto Mie', 'Kari Ayam', 'Ayam Geprek'],
+        brandVariants: {
+          Indomie: ['Goreng Original', 'Goreng Rendang', 'Goreng Aceh', 'Goreng Jumbo', 'Ayam Bawang', 'Soto Mie', 'Kari Ayam', 'Kaldu Ayam', 'Paket 5'],
+          'Mie Sedaap': ['Goreng', 'Goreng Korean Spicy', 'Soto', 'Ayam Bawang', 'Kari Spesial'],
+          Sarimi: ['Isi 2 Ayam Kecap', 'Isi 2 Ayam Bawang', 'Isi 2 Bakso Sapi'],
+          Supermi: ['Ayam Bawang', 'Rasa Ayam', 'Nutrimi Goreng'],
+        },
         sizes: ['70 gram', '85 gram', '129 gram (Jumbo)', '133 gram (Isi 2)', '1 Dus (40 pcs)', '1 Dus (24 pcs)'],
         units: ['pcs', 'pack', 'dus'],
         allowedMeasurementUnits: ['gram', 'pcs'],
@@ -230,6 +240,7 @@ const INDOMARET_ALFAMART_RETAIL_GROUPS: HierarchicalPresetGroup[] = [
       {
         name: 'Mie Cup',
         brands: ['Pop Mie', 'Pop Mie Mini', 'Mie Sedaap Cup', 'Indomie Cup', 'Nissin Cup'],
+        variants: ['Rasa Ayam', 'Rasa Bakso', 'Rasa Soto Ayam', 'Rasa Kari Ayam', 'Goreng Spesial', 'Pedes Dower'],
         sizes: ['38 gram (Mini)', '75 gram', '1 Dus (24 cup)'],
         units: ['cup', 'pcs', 'dus'],
         allowedMeasurementUnits: ['gram', 'pcs'],
@@ -296,6 +307,15 @@ const INDOMARET_ALFAMART_RETAIL_GROUPS: HierarchicalPresetGroup[] = [
           'Cap Panda Cincau',
           'Larutan Cap Badak',
         ],
+        variants: ['Original', 'Jasmine', 'Less Sugar', 'Apel', 'Blackcurrant', 'Stroberi', 'Kelapa Muda', 'Jeruk'],
+        brandVariants: {
+          'Teh Pucuk Harum': ['Jasmine', 'Less Sugar'],
+          'Teh Botol Sosro': ['Original', 'Less Sugar', 'Tawar'],
+          'Teh Gelas': ['Original', 'Big Cup'],
+          'Fruit Tea': ['Apel', 'Blackcurrant', 'Stroberi', 'Freeze'],
+          'Hydro Coco': ['Original'],
+          Floridina: ['Orange'],
+        },
         sizes: ['180 ml (Cup)', '200 ml', '250 ml', '350 ml', '450 ml', '500 ml', '1 liter', '1 Dus (24 cup)'],
         units: ['botol', 'cup', 'kotak', 'kaleng', 'dus', 'pcs'],
         allowedMeasurementUnits: ['ml', 'liter'],
@@ -379,6 +399,13 @@ const INDOMARET_ALFAMART_RETAIL_GROUPS: HierarchicalPresetGroup[] = [
           'Kopi Liong Bulan',
           'Kopi Gajah',
         ],
+        variants: ['Original', 'Special Mix', 'Kopi Susu', 'Cappuccino', 'Mocacinno', 'Vanilla Latte', 'White Koffie', 'Classic'],
+        brandVariants: {
+          'Kapal Api': ['Special', 'Special Mix', 'Kopi Susu', 'Grande White Coffee'],
+          'Good Day': ['Mocacinno', 'Cappuccino', 'Vanilla Latte', 'Chococinno', 'Caramel Macchiato'],
+          'Luwak White Koffie': ['Original', 'Less Sugar', 'Caramel'],
+          Torabika: ['Cappuccino', 'Creamy Latte', 'Duo'],
+        },
         sizes: ['6.5 gram', '20 gram (Sachet)', '25 gram (3-in-1)', '65 gram', '165 gram', '380 gram', '1 Renteng (10 pcs)'],
         units: ['sachet', 'renceng', 'pack', 'pcs', 'dus'],
         allowedMeasurementUnits: ['gram', 'pcs'],
@@ -434,6 +461,12 @@ const INDOMARET_ALFAMART_RETAIL_GROUPS: HierarchicalPresetGroup[] = [
           'Dancow Fortigro',
           'Tujuh Kurma',
         ],
+        variants: ['Full Cream', 'Cokelat', 'Stroberi', 'Low Fat', 'Susu Steril', 'Oat Barista', 'Oat Original', 'Kurma'],
+        brandVariants: {
+          'Bear Brand': ['Susu Steril'],
+          'Ultra Milk': ['Full Cream', 'Cokelat', 'Stroberi', 'Moka', 'Karamel', 'Low Fat High Calcium'],
+          Oatside: ['Oat Milk Barista', 'Oat Milk Chocolate', 'Oat Milk Coffee'],
+        },
         sizes: ['115 ml', '125 ml', '200 ml', '250 ml', '1 liter'],
         units: ['kotak', 'pcs', 'pack', 'dus'],
         allowedMeasurementUnits: ['ml', 'liter'],
@@ -607,9 +640,23 @@ const INDOMARET_ALFAMART_RETAIL_GROUPS: HierarchicalPresetGroup[] = [
       {
         name: 'Permen & Es Krim',
         brands: ['Kopiko', 'Relaxa', 'Kiss', 'Mentos', 'Yupi', 'Foxs', 'Milkita', 'Mintz', 'Walls', 'Aice', 'Campina', 'Glico Wings', 'Joyday'],
-        sizes: ['60 ml', '90 ml', '120 gram', '1 Toples / Pack'],
+        variants: ['Coffee Candy', 'Cappuccino', 'Blanca Twin', 'Creamy Caramelo', 'Barley Mint', 'Lemon Mint', 'Mint', 'Fruity', 'Cokelat', 'Vanilla'],
+        brandVariants: {
+          Kopiko: ['Coffee Candy', 'Cappuccino', 'Blanca Twin', 'Creamy Caramelo'],
+          Relaxa: ['Barley Mint', 'Lemon Mint', 'Grape Mint'],
+          Kiss: ['Barley Mint', 'Cherry Mint', 'Apple Peach'],
+          Mentos: ['Mint', 'Fruity', 'Rainbow'],
+          Yupi: ['Gummy Bear', 'Strawberry Kiss', 'Burger'],
+        },
+        sizes: ['5 gram', '60 ml', '90 ml', '120 gram', '175 gram', '1 Toples / Pack'],
         units: ['pcs', 'pack', 'toples', 'cup', 'stik', 'box', 'renceng'],
         allowedMeasurementUnits: ['ml', 'gram', 'pcs'],
+        brandPacks: {
+          Kopiko: {
+            sizes: ['5 gram', '120 gram', '175 gram', '1 Toples / Pack'],
+            units: ['pcs', 'pack', 'toples', 'renceng'],
+          },
+        },
       },
     ],
   },
@@ -911,6 +958,12 @@ const INDOMARET_ALFAMART_RETAIL_GROUPS: HierarchicalPresetGroup[] = [
       {
         name: 'Obat Masuk Angin, Flu & Batuk',
         brands: ['Tolak Angin', 'Antangin', 'Mixagrip', 'Ultraflu', 'Neozep', 'Komix', 'OBH Combi', 'Vicks', 'Woods', 'Antimo'],
+        variants: ['Cair Dewasa', 'Cair Anak', 'Bebas Gula', 'Flu & Batuk', 'Herbal Mint', 'Jeruk Nipis'],
+        brandVariants: {
+          'Tolak Angin': ['Cair Dewasa', 'Cair Anak', 'Bebas Gula', 'Flu'],
+          Antangin: ['JRG Cair', 'Habbatussauda', 'Junior'],
+          Komix: ['OBH', 'Jeruk Nipis', 'Peppermint', 'Jahe'],
+        },
         sizes: ['7 ml (Sachet)', '15 ml (Sachet)', '54 ml', '100 ml', '1 Strip (4 kaplet)', '1 Strip (10 tablet)', '1 Box (12 sachet)'],
         units: ['sachet', 'strip', 'botol', 'box', 'pcs'],
         allowedMeasurementUnits: ['ml', 'pcs'],
@@ -918,6 +971,7 @@ const INDOMARET_ALFAMART_RETAIL_GROUPS: HierarchicalPresetGroup[] = [
       {
         name: 'Antiseptik, Plester & P3K',
         brands: ['Betadine', 'Hansaplast', 'OneMed', 'OneMed / Husada', 'Rivanol'],
+        variants: ['Antiseptic Solution', 'Obat Kumur', 'Kain Elastis', 'Aqua Protect', 'Transparan'],
         sizes: ['15 ml', '30 ml', '100 ml', 'Isi 10 lembar', 'Isi 16 lembar', '50 gram'],
         units: ['botol', 'pack', 'box', 'roll', 'pcs'],
         allowedMeasurementUnits: ['ml', 'gram', 'pcs'],
@@ -925,6 +979,11 @@ const INDOMARET_ALFAMART_RETAIL_GROUPS: HierarchicalPresetGroup[] = [
       {
         name: 'Minyak Angin, Balsem & Koyo',
         brands: ['Minyak Kayu Putih Cap Lang', 'FreshCare', 'Safe Care', 'Vicks', 'Counterpain', 'Balsem Geliga', 'Salonpas Koyo', 'Koyo Cabe'],
+        variants: ['Citrus', 'Strong / Hot', 'Lavender', 'Green Tea', 'Kayu Putih', 'Original'],
+        brandVariants: {
+          FreshCare: ['Citrus', 'Strong / Hot', 'Lavender', 'Green Tea', 'Splash Fruity'],
+          'Salonpas Koyo': ['Original', 'Hot'],
+        },
         sizes: ['10 ml', '20 gram', '25 gram', '30 gram', '30 ml', '60 ml', '120 ml', 'Isi 10 lembar'],
         units: ['botol', 'jar', 'tube', 'pack', 'pcs'],
         allowedMeasurementUnits: ['ml', 'gram', 'pcs'],
@@ -1014,17 +1073,31 @@ const INDOMARET_ALFAMART_RETAIL_GROUPS: HierarchicalPresetGroup[] = [
         name: 'Rokok, Korek Api & Lilin',
         brands: [
           'Sampoerna Mild',
-          'Gudang Garam Surya',
-          'Djarum Super',
-          'LA Bold',
-          'Marlboro',
+          'Sampoerna Hijau',
+          'Sampoerna Avolution',
           'Dji Sam Soe',
+          'Marlboro',
+          'Gudang Garam Surya',
+          'Gudang Garam Filter',
+          'Gudang Garam Merah',
+          'Gudang Garam Signature',
+          'Djarum Super',
+          'Djarum 76',
+          'Djarum Coklat',
+          'Djarum Black',
+          'LA Bold',
+          'LA Lights',
+          'Clas Mild',
+          'Dunhill',
+          'Esse',
+          'Camel',
+          'WIN',
           'Korek Tokai',
           'Korek Cricket',
           'Lilin Putih',
         ],
-        sizes: ['12 batang', '16 batang', '20 batang', 'Satuan', '1 Pack (Isi 8/50)', '1 Slop (10 bungkus)'],
-        units: ['bungkus', 'slop', 'pcs', 'pack', 'box'],
+        sizes: ['12 batang', '16 batang', '20 batang', '50 batang (Kaleng)', 'Satuan', '1 Pack (Isi 8/50)', '1 Slop (10 bungkus)'],
+        units: ['bungkus', 'kaleng', 'slop', 'pcs', 'pack', 'box'],
         allowedMeasurementUnits: ['pcs'],
       },
     ],
@@ -3601,6 +3674,7 @@ export function findMatchingPresetGroup(
 export function syncFlatArraysFromItems(taxonomy: CatalogTaxonomy): CatalogTaxonomy {
   const ptItems = taxonomy.productTypeItems ?? [];
   const brItems = taxonomy.brandItems ?? [];
+  const vrItems = taxonomy.variantItems ?? [];
   const szItems = taxonomy.sizeItems ?? [];
   const unItems = taxonomy.unitItems ?? [];
 
@@ -3608,6 +3682,7 @@ export function syncFlatArraysFromItems(taxonomy: CatalogTaxonomy): CatalogTaxon
     ...taxonomy,
     productTypeItems: ptItems,
     brandItems: brItems,
+    variantItems: vrItems,
     sizeItems: szItems,
     unitItems: unItems,
     productTypes:
@@ -3618,6 +3693,10 @@ export function syncFlatArraysFromItems(taxonomy: CatalogTaxonomy): CatalogTaxon
       brItems.length > 0
         ? mergeUniqueTaxonomyValues([], brItems.map((i) => i.name))
         : taxonomy.brands,
+    variants:
+      vrItems.length > 0
+        ? mergeUniqueTaxonomyValues([], vrItems.map((i) => i.name))
+        : taxonomy.variants ?? [],
     sizes:
       szItems.length > 0
         ? mergeUniqueTaxonomyValues([], szItems.map((i) => i.label))
@@ -3634,11 +3713,12 @@ function appendPresetGroupRecords(params: {
   matchedCat: Category;
   productTypeItems: TaxonomyProductType[];
   brandItems: TaxonomyBrand[];
+  variantItems: TaxonomyVariant[];
   sizeItems: TaxonomySize[];
   unitItems: TaxonomyUnit[];
   seqBase: number;
 }): number {
-  const { group, matchedCat, productTypeItems, brandItems, sizeItems, unitItems } = params;
+  const { group, matchedCat, productTypeItems, brandItems, variantItems, sizeItems, unitItems } = params;
   let seq = params.seqBase;
 
   for (const typeDef of group.types) {
@@ -3657,6 +3737,7 @@ function appendPresetGroupRecords(params: {
           ? [...typeDef.allowedMeasurementUnits]
           : undefined,
         brandPacks: typeDef.brandPacks ? { ...typeDef.brandPacks } : undefined,
+        brandVariants: typeDef.brandVariants ? { ...typeDef.brandVariants } : undefined,
       };
       productTypeItems.push(existingType);
     } else {
@@ -3668,6 +3749,9 @@ function appendPresetGroupRecords(params: {
       }
       if (typeDef.brandPacks && !existingType.brandPacks) {
         existingType.brandPacks = { ...typeDef.brandPacks };
+      }
+      if (typeDef.brandVariants && !existingType.brandVariants) {
+        existingType.brandVariants = { ...typeDef.brandVariants };
       }
     }
 
@@ -3687,6 +3771,52 @@ function appendPresetGroupRecords(params: {
           productTypeId: typeId,
           name: brandName,
         });
+      }
+    }
+
+    const baseVariantSet = new Set((typeDef.variants ?? []).map((v) => v.trim().toLowerCase()));
+    const brandVariantMap = new Map<string, string[]>();
+    if (typeDef.brandVariants) {
+      for (const [bName, vList] of Object.entries(typeDef.brandVariants)) {
+        for (const vr of vList) {
+          const k = vr.trim().toLowerCase();
+          if (baseVariantSet.has(k)) continue;
+          const list = brandVariantMap.get(k) ?? [];
+          if (!list.includes(bName)) list.push(bName);
+          brandVariantMap.set(k, list);
+        }
+      }
+    }
+
+    const allVariantNames = mergeUniqueTaxonomyValues(
+      typeDef.variants ?? [],
+      Object.values(typeDef.brandVariants ?? {}).flatMap((vList) => vList)
+    );
+    for (const vrName of allVariantNames) {
+      const key = vrName.trim().toLowerCase();
+      const brandNamesForVariant = brandVariantMap.get(key);
+      const existingVr = variantItems.find(
+        (v) =>
+          v.categoryId === matchedCat.id &&
+          v.productTypeId === typeId &&
+          v.name.trim().toLowerCase() === key
+      );
+      if (!existingVr) {
+        variantItems.push({
+          id: `vr-${typeId}-${seq++}`,
+          categoryId: matchedCat.id,
+          productTypeId: typeId,
+          name: vrName,
+          brandNames:
+            brandNamesForVariant && brandNamesForVariant.length > 0
+              ? brandNamesForVariant
+              : undefined,
+        });
+      } else {
+        existingVr.brandNames =
+          brandNamesForVariant && brandNamesForVariant.length > 0
+            ? brandNamesForVariant
+            : undefined;
       }
     }
 
@@ -3784,6 +3914,7 @@ export function buildHierarchicalTaxonomyFromPresets(
   const preset = VERTICAL_TAXONOMY_PRESETS[vertical];
   const productTypeItems: TaxonomyProductType[] = [];
   const brandItems: TaxonomyBrand[] = [];
+  const variantItems: TaxonomyVariant[] = [];
   const sizeItems: TaxonomySize[] = [];
   const unitItems: TaxonomyUnit[] = [];
 
@@ -3818,6 +3949,7 @@ export function buildHierarchicalTaxonomyFromPresets(
       matchedCat: cat,
       productTypeItems,
       brandItems,
+      variantItems,
       sizeItems,
       unitItems,
       seqBase: seq,
@@ -3828,18 +3960,20 @@ export function buildHierarchicalTaxonomyFromPresets(
     presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
     productTypes: [...preset.defaultTaxonomy.productTypes],
     brands: [...preset.defaultTaxonomy.brands],
+    variants: [...(preset.defaultTaxonomy.variants ?? [])],
     sizes: [...preset.defaultTaxonomy.sizes],
     units: [...preset.defaultTaxonomy.units],
     productTypeItems,
     brandItems,
+    variantItems,
     sizeItems,
     unitItems,
   });
 }
 
 /**
- * Non-destructively merges v2 hierarchical presets into an existing taxonomy for a given category list,
- * preserving all user-created types, brands, sizes, and units.
+ * Non-destructively merges hierarchical presets into an existing taxonomy for a given category list,
+ * preserving all user-created types, brands, variants, sizes, and units.
  */
 export function mergePresetTaxonomyWithExisting(
   vertical: BusinessVertical,
@@ -3853,6 +3987,7 @@ export function mergePresetTaxonomyWithExisting(
 
   const productTypeItems: TaxonomyProductType[] = (existing.productTypeItems ?? []).map((i) => ({ ...i }));
   const brandItems: TaxonomyBrand[] = (existing.brandItems ?? []).map((i) => ({ ...i }));
+  const variantItems: TaxonomyVariant[] = (existing.variantItems ?? []).map((i) => ({ ...i }));
   const sizeItems: TaxonomySize[] = (existing.sizeItems ?? []).map((i) => ({ ...i }));
   const unitItems: TaxonomyUnit[] = (existing.unitItems ?? []).map((i) => ({ ...i }));
 
@@ -3886,7 +4021,12 @@ export function mergePresetTaxonomyWithExisting(
   });
 
   let seq =
-    productTypeItems.length + brandItems.length + sizeItems.length + unitItems.length + 100;
+    productTypeItems.length +
+    brandItems.length +
+    variantItems.length +
+    sizeItems.length +
+    unitItems.length +
+    100;
 
   for (const cat of categories) {
     if (typeof cat?.name !== 'string' || !cat.name.trim()) continue;
@@ -3897,6 +4037,7 @@ export function mergePresetTaxonomyWithExisting(
       matchedCat: cat,
       productTypeItems,
       brandItems,
+      variantItems,
       sizeItems,
       unitItems,
       seqBase: seq,
@@ -3907,17 +4048,19 @@ export function mergePresetTaxonomyWithExisting(
     presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
     productTypes: mergeUniqueTaxonomyValues(existing.productTypes ?? [], preset.defaultTaxonomy.productTypes),
     brands: mergeUniqueTaxonomyValues(existing.brands ?? [], preset.defaultTaxonomy.brands),
+    variants: mergeUniqueTaxonomyValues(existing.variants ?? [], preset.defaultTaxonomy.variants ?? []),
     sizes: mergeUniqueTaxonomyValues(existing.sizes ?? [], preset.defaultTaxonomy.sizes),
     units: mergeUniqueTaxonomyValues(existing.units ?? [], preset.defaultTaxonomy.units),
     productTypeItems,
     brandItems,
+    variantItems,
     sizeItems,
     unitItems,
   });
 }
 
 /**
- * Upgrades an existing or newly loaded retail workspace once (presetVersion < 2)
+ * Upgrades an existing or newly loaded retail workspace once (presetVersion < CURRENT_TAXONOMY_PRESET_VERSION)
  * so both legacy and new UMKM accounts get full Indomaret/Alfamart categories & hierarchical specs
  * without overwriting custom items or re-adding items the user deletes later.
  */
@@ -3985,6 +4128,7 @@ export function getEffectiveTaxonomy(
   const hasStructured =
     (ws.taxonomy.productTypeItems && ws.taxonomy.productTypeItems.length > 0) ||
     (ws.taxonomy.brandItems && ws.taxonomy.brandItems.length > 0) ||
+    (ws.taxonomy.variantItems && ws.taxonomy.variantItems.length > 0) ||
     (ws.taxonomy.sizeItems && ws.taxonomy.sizeItems.length > 0) ||
     (ws.taxonomy.unitItems && ws.taxonomy.unitItems.length > 0);
 
@@ -3994,6 +4138,7 @@ export function getEffectiveTaxonomy(
       presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
       productTypes: mergeUniqueTaxonomyValues(builtDefault.productTypes, ws.taxonomy.productTypes),
       brands: mergeUniqueTaxonomyValues(builtDefault.brands, ws.taxonomy.brands),
+      variants: mergeUniqueTaxonomyValues(builtDefault.variants ?? [], ws.taxonomy.variants ?? []),
       sizes: mergeUniqueTaxonomyValues(builtDefault.sizes, ws.taxonomy.sizes),
       units: mergeUniqueTaxonomyValues(builtDefault.units, ws.taxonomy.units),
     });
@@ -4007,10 +4152,12 @@ export function getEffectiveTaxonomy(
     presetVersion: ws.taxonomy.presetVersion,
     productTypes: ws.taxonomy.productTypes,
     brands: ws.taxonomy.brands,
+    variants: ws.taxonomy.variants ?? [],
     sizes: ws.taxonomy.sizes,
     units: ws.taxonomy.units,
     productTypeItems: ws.taxonomy.productTypeItems ?? [],
     brandItems: ws.taxonomy.brandItems ?? [],
+    variantItems: ws.taxonomy.variantItems ?? builtDefault.variantItems ?? [],
     sizeItems: ws.taxonomy.sizeItems ?? builtDefault.sizeItems ?? [],
     unitItems: ws.taxonomy.unitItems ?? builtDefault.unitItems ?? [],
   });
@@ -4320,21 +4467,123 @@ export function getUnitsForSelection(
   return dedupe(items);
 }
 
+/**
+ * Cascading Selector 2B: Varian / Rasa / Seri filtered by Category, Jenis & Merek.
+ */
+export function getVariantsForSelection(
+  taxonomy: CatalogTaxonomy,
+  categoryId: string | null | undefined,
+  productTypeId: string | null | undefined,
+  brandName?: string | null
+): TaxonomyVariant[] {
+  const items = taxonomy.variantItems ?? [];
+  const brandLower = brandName?.trim().toLowerCase() || '';
+
+  const dedupe = (list: TaxonomyVariant[]): TaxonomyVariant[] => {
+    const seen = new Set<string>();
+    const out: TaxonomyVariant[] = [];
+    for (const item of list) {
+      const key = item.name.trim().toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(item);
+      }
+    }
+    return out;
+  };
+
+  if (categoryId && productTypeId) {
+    const typeSpecific = items.filter(
+      (i) => i.categoryId === categoryId && i.productTypeId === productTypeId
+    );
+    const categoryWide = items.filter(
+      (i) => i.categoryId === categoryId && i.productTypeId === null
+    );
+
+    if (typeSpecific.length > 0) {
+      const matchedPt = (taxonomy.productTypeItems ?? []).find((t) => t.id === productTypeId);
+      const matchedBrandVariantsEntry =
+        brandLower && matchedPt?.brandVariants
+          ? Object.entries(matchedPt.brandVariants).find(
+              ([bKey]) => bKey.trim().toLowerCase() === brandLower
+            )
+          : undefined;
+      const explicitList = matchedBrandVariantsEntry?.[1];
+
+      let scoped = typeSpecific;
+      if (explicitList && explicitList.length > 0) {
+        const ordered: TaxonomyVariant[] = [];
+        for (const vName of explicitList) {
+          const found = typeSpecific.find(
+            (i) => i.name.trim().toLowerCase() === vName.trim().toLowerCase()
+          );
+          if (found) ordered.push(found);
+        }
+        if (ordered.length > 0) {
+          scoped = ordered;
+        }
+      } else if (brandLower) {
+        const brandExplicit = typeSpecific.filter((i) =>
+          i.brandNames?.some((bn) => bn.trim().toLowerCase() === brandLower)
+        );
+        if (brandExplicit.length > 0) {
+          scoped = brandExplicit;
+        } else {
+          const genericForType = typeSpecific.filter(
+            (i) => !i.brandNames || i.brandNames.length === 0
+          );
+          if (genericForType.length > 0) {
+            scoped = genericForType;
+          }
+        }
+      }
+      return dedupe([...scoped, ...categoryWide]);
+    }
+
+    if (categoryWide.length > 0) {
+      return dedupe(categoryWide);
+    }
+
+    return dedupe(items.filter((i) => i.categoryId === null));
+  }
+
+  if (categoryId) {
+    const catScoped = items.filter((i) => i.categoryId === categoryId);
+    if (catScoped.length > 0) {
+      return dedupe(catScoped);
+    }
+    return dedupe(items.filter((i) => i.categoryId === null));
+  }
+
+  return dedupe(items);
+}
+
+/**
+ * Composes automatic product name:
+ * - Starts with Merek (Brand) -> Varian -> Ukuran whenever a real Brand is present (e.g. "Kopiko Coffee Candy 5 gram", "Bimoli 2 liter").
+ * - Falls back to Jenis (ProductType) -> Varian -> Ukuran for unbranded / Tanpa Merek goods (e.g. "Telur Ayam 1 kg", "Donat & Kue Basah Rp2.000-an").
+ */
 export function buildSuggestedProductName(parts: {
   productType?: string;
   brand?: string;
+  variant?: string;
   sizeLabel?: string;
 }): string {
-  const rawTokens = [parts.productType, parts.brand, parts.sizeLabel]
-    .map((v) => (v ?? '').trim())
-    .filter((v) => {
-      if (!v) return false;
-      const lower = v.toLowerCase();
-      return !lower.startsWith('tanpa merek');
-    });
+  const cleanBrandRaw = (parts.brand ?? '').trim();
+  const cleanBrand =
+    cleanBrandRaw && !cleanBrandRaw.toLowerCase().startsWith('tanpa merek')
+      ? cleanBrandRaw
+      : '';
+  const cleanType = (parts.productType ?? '').trim();
+  const cleanVariant = (parts.variant ?? '').trim();
+  const cleanSize = (parts.sizeLabel ?? '').trim();
+
+  const rawTokens = cleanBrand
+    ? [cleanBrand, cleanVariant, cleanSize]
+    : [cleanType, cleanVariant, cleanSize];
 
   const result: string[] = [];
-  for (const token of rawTokens) {
+  for (const token of rawTokens.filter(Boolean)) {
     const normalized = token.toLowerCase().replace(/\s+/g, '');
     const alreadyCovered = result.some((prev) =>
       prev.toLowerCase().replace(/\s+/g, '').includes(normalized)
@@ -4347,7 +4596,7 @@ export function buildSuggestedProductName(parts: {
 }
 
 /**
- * Resolves live product name whenever cascading taxonomy selectors (Jenis, Merek, Ukuran) change.
+ * Resolves live product name whenever cascading taxonomy selectors (Jenis, Merek, Varian, Ukuran) change.
  * - While `autoSynced === true`, product name updates automatically from taxonomy choices.
  * - Once the user edits the name manually (`autoSynced === false`), dropdown changes never
  *   overwrite their custom rename unless they explicitly re-sync or clear the name field.
@@ -4357,6 +4606,7 @@ export function resolveAutoFilledProductName(params: {
   autoSynced: boolean;
   productType?: string;
   brand?: string;
+  variant?: string;
   sizeLabel?: string;
 }): {
   nextName: string;
@@ -4366,6 +4616,7 @@ export function resolveAutoFilledProductName(params: {
   const suggestedName = buildSuggestedProductName({
     productType: params.productType,
     brand: params.brand,
+    variant: params.variant,
     sizeLabel: params.sizeLabel,
   });
 

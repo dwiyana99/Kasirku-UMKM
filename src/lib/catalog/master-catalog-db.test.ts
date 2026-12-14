@@ -56,6 +56,15 @@ describe('MasterCatalogStore (50,000-Scale Indexed Master Catalog)', () => {
     assert.equal(zeroPrefixed.id, indomie.id);
     assert.equal(normalizeMasterBarcodeKey('008996001600146'), normalizeMasterBarcodeKey('8996001600146'));
 
+    // Kopiko 8996001321188 includes complete category, type, brand, variant, size & unit
+    const kopiko = await store.lookupByBarcode('8996001321188');
+    assert.ok(kopiko, 'Expected Kopiko EAN 8996001321188 in master catalog');
+    assert.equal(kopiko.brand, 'Kopiko');
+    assert.equal(kopiko.variant, 'Coffee Candy');
+    assert.equal(kopiko.sizeLabel, '5 gram');
+    assert.equal(kopiko.unit, 'pcs');
+    assert.equal(kopiko.name, 'Kopiko Coffee Candy 5 gram');
+
     // Multi-token search across ATK, Obat Bebas, Kesehatan, Rumah Tangga, Bumbu & Bahan Baku
     const bumbuHits = await store.search({ query: 'saori tiram', limit: 10 });
     assert.ok(bumbuHits.items.length >= 1, 'Expected Saori search hit');
@@ -100,6 +109,57 @@ describe('MasterCatalogStore (50,000-Scale Indexed Master Catalog)', () => {
 
     const mappedObatWarung = mapMasterCatalogHitToAutofill(obatHits.items[0], warungWs);
     assert.ok(mappedObatWarung.categoryId, 'Expected OTC medicine to map cleanly onto WARUNG_SEMBAKO');
+
+    // Verified Cigarette barcodes (Sampoerna, Gudang Garam, Djarum, Dji Sam Soe, Marlboro)
+    const sampoerna = await store.lookupByBarcode('8999909096004');
+    assert.ok(sampoerna, 'Expected Sampoerna A Mild 16 barcode 8999909096004');
+    assert.equal(sampoerna.categoryName, 'Gas, Galon & Obat Harian');
+    assert.equal(sampoerna.productType, 'Rokok, Korek Api & Lilin');
+    assert.equal(sampoerna.brand, 'Sampoerna Mild');
+    assert.equal(sampoerna.unit, 'bungkus');
+
+    const suryaKaleng = await store.lookupByBarcode('8998989110501');
+    assert.ok(suryaKaleng, 'Expected Gudang Garam Surya Kaleng 50 barcode');
+    assert.equal(suryaKaleng.categoryName, 'Gas, Galon & Obat Harian');
+    assert.equal(suryaKaleng.productType, 'Rokok, Korek Api & Lilin');
+    assert.equal(suryaKaleng.unit, 'kaleng');
+
+    const djarumSuper = await store.lookupByBarcode('8991906101026');
+    assert.ok(djarumSuper, 'Expected Djarum Super 16 barcode 8991906101026');
+    assert.equal(djarumSuper.brand, 'Djarum Super');
+
+    const djiSamSoeSp = await store.lookupByBarcode('8999909028999');
+    assert.ok(djiSamSoeSp);
+    assert.equal(djiSamSoeSp.productType, 'Rokok, Korek Api & Lilin');
+
+    // Verified ATK barcodes (SiDU, PaperOne, Standard AE7, Snowman, Joyko, Kenko)
+    const siduA4 = await store.lookupByBarcode('8991389291078');
+    assert.ok(siduA4, 'Expected SiDU A4 70gsm barcode 8991389291078');
+    assert.equal(siduA4.categoryName, 'Kertas & ATK');
+    assert.equal(siduA4.brand, 'Sinar Dunia (SiDU)');
+    assert.equal(siduA4.unit, 'rim');
+
+    const paperOne = await store.lookupByBarcode('8993242596955');
+    assert.ok(paperOne, 'Expected PaperOne A4 70gsm override');
+    assert.equal(paperOne.categoryName, 'Kertas & ATK');
+
+    const ae7 = await store.lookupByBarcode('8995026900804');
+    assert.ok(ae7, 'Expected Pulpen Standard AE7 barcode 8995026900804');
+    assert.equal(ae7.categoryName, 'Kertas & ATK');
+    assert.equal(ae7.brand, 'Standard');
+
+    const joykoCalc = await store.lookupByBarcode('8993988047407');
+    assert.ok(joykoCalc);
+    assert.equal(joykoCalc.categoryName, 'Kertas & ATK');
+
+    // Verified retail & OTC additions
+    const philipsLed = await store.lookupByBarcode('8718696822883');
+    assert.ok(philipsLed, 'Expected Philips LED 8W barcode');
+    assert.equal(philipsLed.categoryName, 'Elektronik Harian & Aksesoris HP');
+
+    const betadine = await store.lookupByBarcode('8992843100608');
+    assert.ok(betadine);
+    assert.equal(betadine.categoryName, 'Obat Bebas & P3K');
   });
 
   it('runs 1-click idempotent sync while preserving admin-edited products', async () => {
@@ -186,10 +246,11 @@ describe('MasterCatalogStore (50,000-Scale Indexed Master Catalog)', () => {
     const store = getMasterCatalogStore(tmpDir);
     await store.upsertItem({
       barcode: '8994444555661',
-      name: 'Kecap Manis Nusantara Botol 275ml',
+      name: 'Nusantara Rasa Kecap Manis Pedas 275ml',
       categoryName: 'Bumbu & Masakan',
       productType: 'Kecap Manis',
       brand: 'Nusantara Rasa',
+      variant: 'Manis Pedas',
       sizeLabel: '275ml',
       unit: 'botol',
       verticalScope: 'BUMBU_POKOK',
@@ -230,13 +291,15 @@ describe('MasterCatalogStore (50,000-Scale Indexed Master Catalog)', () => {
         product?: Parameters<typeof mapMasterCatalogHitToAutofill>[0];
       };
       assert.equal(hitJson.found, true);
-      assert.equal(hitJson.product?.name, 'Kecap Manis Nusantara Botol 275ml');
+      assert.equal(hitJson.product?.name, 'Nusantara Rasa Kecap Manis Pedas 275ml');
+      assert.equal(hitJson.product?.variant, 'Manis Pedas');
 
       const sampleWorkspace = createInitialWorkspaces()[0];
       const mapped = mapMasterCatalogHitToAutofill(hitJson.product!, sampleWorkspace);
       assert.equal(mapped.found, true);
       assert.equal(mapped.source, 'MASTER_CATALOG_DB');
-      assert.equal(mapped.name, 'Kecap Manis Nusantara Botol 275ml');
+      assert.equal(mapped.variant, 'Manis Pedas');
+      assert.equal(mapped.name, 'Nusantara Rasa Kecap Manis Pedas 275ml');
 
       // Unknown unbarcoded/new code falls back cleanly to manual entry without fabricating fake barcodes
       const unknown = await lookupBarcodeForAutofill({

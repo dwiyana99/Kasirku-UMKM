@@ -287,11 +287,6 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
     }
 
     setIsGoogleLoading(true);
-    const humanOk = await verifyHumanBeforeQuickAuth();
-    if (!humanOk) {
-      setIsGoogleLoading(false);
-      return;
-    }
 
     try {
       let inIframe = false;
@@ -370,18 +365,12 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
 
     setIsPasskeyLoading(true);
     try {
-      const humanOk = await verifyHumanBeforeQuickAuth();
-      if (!humanOk) {
-        return;
-      }
-
       // Omit targetTab so Passkey automatically matches Master Admin, Owner, or Staff credentials
       const res = await loginWithPasskey({
         identifier: identifier.trim() || undefined,
       });
       if (!res.ok) {
         setError(res.error || 'Verifikasi Passkey gagal.');
-        setCaptchaRefreshSignal((n) => n + 1);
         return;
       }
       navigate(res.defaultRoute || '/dashboard');

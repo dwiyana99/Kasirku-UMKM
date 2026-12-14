@@ -435,7 +435,7 @@ interface AppContextValue {
   updateOwnIdleTimeout: (
     idleTimeoutMinutes: number
   ) => Promise<{ ok: boolean; idleTimeoutMinutes?: number; error?: string }>;
-  logoutSession: () => Promise<void>;
+  logoutSession: (redirectTo?: string | null) => Promise<void>;
   completeCustomerOnboarding: (input: ProvisionOnboardedCustomerInput) => Promise<{
     customer: ManagedCustomerAccount;
     workspace: TenantWorkspaceData;
@@ -730,6 +730,15 @@ const GUEST_SESSION: AppSession = {
   fullName: 'Tamu Demo',
 };
 
+export const AUTH_SYNC_CHANNEL_NAME = 'kasirakun_auth_sync_v1';
+
+export function getAuthenticatedHomeRoute(session: AppSession): string {
+  if (session.role === 'MASTER_ADMIN') return '/master';
+  if (session.role === 'CUSTOMER') return '/dashboard';
+  if (session.role === 'STAFF') return getDefaultHomeRouteForSession(session);
+  return '/';
+}
+
 function clearOfflineLocalPersistence(): void {
   try {
     window.localStorage.removeItem(OFFLINE_WORKSPACES_LS_KEY);
@@ -825,6 +834,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     image?: string | null;
   } | null>(null);
   const [betterAuthError, setBetterAuthError] = useState<string | null>(null);
+  const justLoggedOutRef = useRef(false);
   const [syncStatus, setSyncStatus] = useState<'local' | 'saving' | 'synced'>('local');
   const [autoPrintQueue, setAutoPrintQueue] = useState<AutoPrintNotification[]>([]);
   const [regionalTaxRegistry, setRegionalTaxRegistry] = useState<RegionalTaxRule[]>(() => {
@@ -1477,9 +1487,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return { ok: false };
   }, []);
 
+  // Clear justLoggedOut guard once user actively authenticates again
+  useEffect(() => {
+    if (session.role !== 'GUEST') {
+      justLoggedOutRef.current = false;
+    }
+  }, [session.role]);
+
   // On mount when GUEST, exchange any Better Auth cookie session (e.g. returning from Google OAuth redirect)
   useEffect(() => {
-    if (session.role !== 'GUEST') return;
+    if (session.role !== 'GUEST' || justLoggedOutRef.current) return;
     let cancelled = false;
     void hydrateFromBetterAuthSession().then((res) => {
       if (cancelled || !res.ok) return;
@@ -2023,30 +2040,133 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [session.customerId, session.role, session.token]
   );
 
-  const logoutSession = useCallback(async () => {
-    // Clear private user workspaces & customer records from memory & sessionStorage on logout
-    setSession(GUEST_SESSION);
-    setOauthPendingUser(null);
-    setBetterAuthError(null);
-    setCustomers(createInitialCustomers());
-    setWorkspaces(createInitialWorkspaces());
-    setActiveTenantId('tenant-resto-pak-budi');
-    setSyncStatus('local');
-    try {
-      window.sessionStorage.removeItem(STORAGE_KEY);
-      window.sessionStorage.removeItem(CUSTOMERS_STORAGE_KEY);
-      window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
-      window.sessionStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY);
-      clearOfflineLocalPersistence();
-    } catch {
-      // ignore
+  const clearLocalSessionState = useCallback(
+    (redirectTo: string | null = '/login') => {
+      justLoggedOutRef.current = true;
+      try {
+        window.sessionStorage.removeItem(STORAGE_KEY);
+        window.sessionStorage.removeItem(CUSTOMERS_STORAGE_KEY);
+        window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
+        window.sessionStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY);
+        clearOfflineLocalPersistence();
+      } catch {
+        // ignore
+      }
+      // Switch route and reset session in the exact same React batch so no dashboard/loading screen ever flashes
+      if (redirectTo) {
+        navigate(redirectTo);
+      }
+      setSession(GUEST_SESSION);
+      setOauthPendingUser(null);
+      setBetterAuthError(null);
+      setCustomers(createInitialCustomers());
+      setWorkspaces(createInitialWorkspaces());
+      setActiveTenantId('tenant-resto-pak-budi');
+      setSyncStatus('local');
+    },
+    [navigate]
+  );
+
+  const logoutSession = useCallback(
+    async (redirectTo: string | null = '/login') => {
+      clearLocalSessionState(redirectTo);
+      try {
+        if (typeof BroadcastChannel !== 'undefined') {
+          const ch = new BroadcastChannel(AUTH_SYNC_CHANNEL_NAME);
+          ch.postMessage({ type: 'LOGOUT' });
+          ch.close();
+        }
+      } catch {
+        // ignore BroadcastChannel errors on unsupported environments
+      }
+      // Run Better Auth cookie sign-out in background so UI transitions immediately without blocking
+      void authClient.signOut().catch(() => {
+        // ignore if Better Auth is unconfigured
+      });
+    },
+    [clearLocalSessionState]
+  );
+
+  // Cross-tab browser single-session guard & instant logout sync across tabs
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== OFFLINE_SESSION_LS_KEY) return;
+      if (!event.newValue) {
+        // Another tab logged out an UMKM Owner/Staff account
+        if (session.role === 'CUSTOMER' || session.role === 'STAFF') {
+          clearLocalSessionState('/login');
+        }
+        return;
+      }
+      try {
+        const syncedSession = JSON.parse(event.newValue) as AppSession;
+        if (
+          syncedSession &&
+          (syncedSession.role === 'CUSTOMER' || syncedSession.role === 'STAFF')
+        ) {
+          const syncedWsRaw = window.localStorage.getItem(OFFLINE_WORKSPACES_LS_KEY);
+          const syncedCustRaw = window.localStorage.getItem(OFFLINE_CUSTOMERS_LS_KEY);
+          const syncedTenantId = window.localStorage.getItem(OFFLINE_ACTIVE_TENANT_LS_KEY);
+          if (syncedWsRaw) {
+            const parsedWs = JSON.parse(syncedWsRaw) as TenantWorkspaceData[];
+            if (Array.isArray(parsedWs) && parsedWs.length > 0) {
+              setWorkspaces(normalizeAndUpgradeWorkspaces(parsedWs));
+            }
+          }
+          if (syncedCustRaw) {
+            const parsedCust = JSON.parse(syncedCustRaw) as ManagedCustomerAccount[];
+            if (Array.isArray(parsedCust)) {
+              setCustomers(parsedCust);
+            }
+          }
+          if (syncedTenantId) {
+            setActiveTenantId(syncedTenantId);
+          }
+          justLoggedOutRef.current = false;
+          setSession(syncedSession);
+        }
+      } catch {
+        // ignore malformed storage sync payload
+      }
+    };
+
+    window.addEventListener('storage', onStorage);
+
+    let channel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        channel = new BroadcastChannel(AUTH_SYNC_CHANNEL_NAME);
+        channel.onmessage = (ev: MessageEvent) => {
+          const msg = ev.data as { type?: string } | null;
+          if (!msg?.type) return;
+          if (msg.type === 'LOGOUT') {
+            if (session.role !== 'GUEST') {
+              clearLocalSessionState('/login');
+            }
+          } else if (msg.type === 'PING_ACTIVE_SESSION') {
+            if (session.role === 'MASTER_ADMIN') {
+              channel?.postMessage({
+                type: 'ACTIVE_MASTER_SESSION',
+                email: session.email,
+                fullName: session.fullName,
+              });
+            }
+          } else if (msg.type === 'REQUEST_MASTER_LOGOUT') {
+            if (session.role === 'MASTER_ADMIN') {
+              void logoutSession('/login');
+            }
+          }
+        };
+      } catch {
+        channel = null;
+      }
     }
-    try {
-      await authClient.signOut();
-    } catch {
-      // ignore if Better Auth is unconfigured
-    }
-  }, []);
+
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      channel?.close();
+    };
+  }, [session.role, session.email, session.fullName, clearLocalSessionState, logoutSession]);
 
   const completeCustomerOnboarding: AppContextValue['completeCustomerOnboarding'] = useCallback(
     async (input) => {

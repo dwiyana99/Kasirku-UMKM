@@ -241,9 +241,8 @@ export function AppShell({
   const routeAllowedForStaff = canAccessRouteWithStaffPermissions(route, session);
   const isKioskFocus = isCashierKioskFocusSession(session, route);
 
-  const handleLogout = async () => {
-    await logoutSession();
-    navigate('/login');
+  const handleLogout = () => {
+    void logoutSession('/login');
   };
 
   const isSubRouteActive = (subPath: string): boolean => {

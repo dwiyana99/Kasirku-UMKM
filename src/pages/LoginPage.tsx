@@ -15,7 +15,7 @@ import {
   Store,
   User,
 } from 'lucide-react';
-import { useApp } from '../context/AppContext';
+import { AUTH_SYNC_CHANNEL_NAME, useApp } from '../context/AppContext';
 import {
   authClient,
   fetchAuthConfigStatus,
@@ -127,6 +127,10 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
     databaseConfigured: false,
     betterAuthReady: false,
   });
+  const [otherTabMasterSession, setOtherTabMasterSession] = useState<{
+    email: string;
+    fullName?: string;
+  } | null>(null);
 
   useEffect(() => {
     setMode(initialMode);
@@ -150,8 +154,30 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
     void detectPasskeyCapability().then((cap) => {
       if (active) setPasskeyCap(cap);
     });
+
+    let channel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        channel = new BroadcastChannel(AUTH_SYNC_CHANNEL_NAME);
+        channel.onmessage = (ev: MessageEvent) => {
+          if (!active) return;
+          const msg = ev.data as { type?: string; email?: string; fullName?: string } | null;
+          if (!msg?.type) return;
+          if (msg.type === 'ACTIVE_MASTER_SESSION' && msg.email) {
+            setOtherTabMasterSession({ email: msg.email, fullName: msg.fullName });
+          } else if (msg.type === 'LOGOUT') {
+            setOtherTabMasterSession(null);
+          }
+        };
+        channel.postMessage({ type: 'PING_ACTIVE_SESSION' });
+      } catch {
+        channel = null;
+      }
+    }
+
     return () => {
       active = false;
+      channel?.close();
     };
   }, []);
 
@@ -597,6 +623,48 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
       </header>
 
       <main className="flex-1 flex items-center justify-center px-4 py-6 sm:py-10">
+        {otherTabMasterSession ? (
+          <div className="w-full max-w-[430px] bg-white border border-stone-200 rounded-2xl shadow-sm p-6 sm:p-7 space-y-4">
+            <div className="space-y-1.5">
+              <h1 className="text-lg font-bold tracking-tight text-stone-900">
+                Sesi Aktif Terdeteksi di Tab Lain
+              </h1>
+              <p className="text-xs text-stone-600 leading-relaxed">
+                Akun <strong>{otherTabMasterSession.email}</strong> saat ini masih login di tab lain
+                browser ini. Keluar (logout) dari sesi tersebut terlebih dahulu sebelum masuk ke akun
+                lain.
+              </p>
+            </div>
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    if (typeof BroadcastChannel !== 'undefined') {
+                      const ch = new BroadcastChannel(AUTH_SYNC_CHANNEL_NAME);
+                      ch.postMessage({ type: 'REQUEST_MASTER_LOGOUT' });
+                      ch.close();
+                    }
+                  } catch {
+                    // ignore
+                  }
+                  setOtherTabMasterSession(null);
+                  setNotice('Sesi aktif di tab lain telah dikeluarkan. Silakan masuk kembali.');
+                }}
+                className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-xl transition-colors"
+              >
+                Keluar dari Sesi Aktif di Tab Lain
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/')}
+                className="w-full py-2.5 px-4 text-xs font-semibold text-stone-700 bg-stone-100 hover:bg-stone-200 rounded-xl transition-colors"
+              >
+                Kembali ke Beranda
+              </button>
+            </div>
+          </div>
+        ) : (
         <div className="w-full max-w-[430px] bg-white border border-stone-200 rounded-2xl shadow-sm p-6 sm:p-7 space-y-5">
           {/* Header */}
           <div className="space-y-1">
@@ -1117,6 +1185,7 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
             </div>
           )}
         </div>
+        )}
       </main>
     </div>
   );

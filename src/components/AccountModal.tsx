@@ -254,10 +254,9 @@ export function AccountModal({
     }
   };
 
-  const handleLogout = async () => {
+  const handleLogout = () => {
     onClose();
-    await logoutSession();
-    navigate('/login');
+    void logoutSession('/login');
   };
 
   return (

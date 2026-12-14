@@ -1,10 +1,11 @@
-import React, { Suspense, lazy, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useLayoutEffect, useState } from 'react';
 import { Loader2, ShieldAlert } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { IdleTimeoutGuard } from './components/IdleTimeoutGuard';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import { AppProvider, useApp } from './context/AppContext';
+import { AppProvider, getAuthenticatedHomeRoute, useApp } from './context/AppContext';
 import { LandingPage } from './pages/LandingPage';
+import { LoginPage } from './pages/LoginPage';
 import { AppShell } from './components/AppShell';
 
 // Route-level code splitting for faster initial page load without changing any workflow
@@ -16,7 +17,6 @@ const AccountingPage = lazy(() => import('./pages/AccountingPage').then((m) => (
 const TaxPage = lazy(() => import('./pages/TaxPage').then((m) => ({ default: m.TaxPage })));
 const TaxCompliancePage = lazy(() => import('./pages/TaxCompliancePage').then((m) => ({ default: m.TaxCompliancePage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
-const LoginPage = lazy(() => import('./pages/LoginPage').then((m) => ({ default: m.LoginPage })));
 const MasterConsolePage = lazy(() => import('./pages/MasterConsolePage').then((m) => ({ default: m.MasterConsolePage })));
 const OnboardingPage = lazy(() => import('./pages/OnboardingPage').then((m) => ({ default: m.OnboardingPage })));
 const CatalogInventoryPage = lazy(() => import('./pages/CatalogInventoryPage').then((m) => ({ default: m.CatalogInventoryPage })));
@@ -103,8 +103,21 @@ function MagicDemoAccessView({ magicToken }: { magicToken: string }) {
   );
 }
 
+function AuthenticatedLoginRedirect({ targetRoute }: { targetRoute: string }) {
+  const { navigate } = useApp();
+
+  useLayoutEffect(() => {
+    if (typeof window !== 'undefined' && window.location.pathname !== targetRoute) {
+      window.history.replaceState({}, '', targetRoute);
+    }
+    navigate(targetRoute);
+  }, [navigate, targetRoute]);
+
+  return null;
+}
+
 function AppRouter() {
-  const { route } = useApp();
+  const { route, session } = useApp();
 
   // Mode 1: Real-time Customer Facing Display: /customer-display/:branchId
   const customerDisplayMatch = route.match(/^\/customer-display\/([^/]+)\/?$/);
@@ -170,8 +183,14 @@ function AppRouter() {
       return <DemoHubPage />;
     case '/login':
     case '/master/login':
+      if (session.role !== 'GUEST') {
+        return <AuthenticatedLoginRedirect targetRoute={getAuthenticatedHomeRoute(session)} />;
+      }
       return <LoginPage initialMode="LOGIN" />;
     case '/register':
+      if (session.role !== 'GUEST') {
+        return <AuthenticatedLoginRedirect targetRoute={getAuthenticatedHomeRoute(session)} />;
+      }
       return <LoginPage initialMode="REGISTER" />;
     case '/master':
     case '/master-admin':

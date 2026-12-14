@@ -15,7 +15,7 @@ import {
  * - Menggunakan timestamp real-time sehingga tetap akurat walau tab browser sedang sleep/background
  */
 export function IdleTimeoutGuard() {
-  const { session, activeCustomer, activeWorkspace, logoutSession, navigate } = useApp();
+  const { session, activeCustomer, activeWorkspace, logoutSession } = useApp();
   const lastActivityRef = useRef<number>(Date.now());
   const lastMoveTickRef = useRef<number>(0);
   const loggingOutRef = useRef<boolean>(false);
@@ -65,9 +65,7 @@ export function IdleTimeoutGuard() {
       if (loggingOutRef.current) return;
       loggingOutRef.current = true;
       setWarningSecondsLeft(null);
-      void logoutSession().finally(() => {
-        navigate('/login?reason=idle_timeout');
-      });
+      void logoutSession('/login?reason=idle_timeout');
     };
 
     const recordActivity = () => {
@@ -135,7 +133,7 @@ export function IdleTimeoutGuard() {
       window.removeEventListener('mousemove', onMouseMove);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [effectiveTimeoutMinutes, logoutSession, navigate, session.role]);
+  }, [effectiveTimeoutMinutes, logoutSession, session.role]);
 
   if (warningSecondsLeft === null || session.role === 'GUEST' || effectiveTimeoutMinutes <= 0) {
     return null;
@@ -179,12 +177,8 @@ export function IdleTimeoutGuard() {
             <button
               type="button"
               onClick={() => {
-                const targetUrl =
-                  session.role === 'MASTER_ADMIN'
-                    ? '/master/login?reason=idle_timeout'
-                    : '/login?reason=idle_timeout';
                 setWarningSecondsLeft(null);
-                void logoutSession().finally(() => navigate(targetUrl));
+                void logoutSession('/login?reason=idle_timeout');
               }}
               className="inline-flex items-center gap-1.5 rounded-lg border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs font-semibold text-stone-700 transition-colors hover:bg-stone-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-stone-400 focus-visible:ring-offset-1"
             >

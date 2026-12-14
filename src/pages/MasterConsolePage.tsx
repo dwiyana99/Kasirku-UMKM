@@ -612,9 +612,8 @@ export function MasterConsolePage() {
         </button>
         <button
           type="button"
-          onClick={async () => {
-            await logoutSession();
-            navigate('/login');
+          onClick={() => {
+            void logoutSession('/login');
           }}
           data-testid="master-logout-btn"
           aria-label="Keluar Master Admin"

@@ -1556,6 +1556,7 @@ model MasterCatalogProduct {
   categoryName  String   @map("category_name") @db.VarChar(120)
   productType   String   @default("") @map("product_type") @db.VarChar(120)
   brand         String   @default("") @db.VarChar(120)
+  variant       String   @default("") @db.VarChar(120)
   sizeLabel     String   @default("") @map("size_label") @db.VarChar(80)
   unit          String   @default("pcs") @db.VarChar(30)
   verticalScope String   @default("RETAIL_UMKM") @map("vertical_scope") @db.VarChar(40)
@@ -1582,6 +1583,7 @@ model MasterCatalogSyncState {
   lastRemotePage      Int       @default(0) @map("last_remote_page")
   totalSeededCount    Int       @default(0) @map("total_seeded_count")
   totalRemoteAdded    Int       @default(0) @map("total_remote_added")
+  catalogVersion      Int       @default(1) @map("catalog_version")
   lastStatus          String    @default("READY") @map("last_status") @db.VarChar(40)
   lastMessage         String    @default("") @map("last_message") @db.Text
   updatedAt           DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()

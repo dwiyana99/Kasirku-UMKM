@@ -346,7 +346,8 @@ describe('Vercel Serverless Runtime Compatibility', () => {
       assert.equal(loginJson.role, 'MASTER_ADMIN');
       assert.ok(typeof loginJson.token === 'string' && loginJson.token.length > 10);
 
-      const demoResp = await fetch(`${baseUrl}/api/auth/login`, {
+      // Unified /api/auth/login must reject missing/invalid CAPTCHA with 400
+      const noCaptchaResp = await fetch(`${baseUrl}/api/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -354,10 +355,41 @@ describe('Vercel Serverless Runtime Compatibility', () => {
           password: 'Demo2026!',
         }),
       });
+      assert.equal(noCaptchaResp.status, 400);
+
+      // Valid CAPTCHA challenge works for both Customer and Master Admin on the single unified /api/auth/login endpoint
+      const { generateCodeCaptchaChallenge } = await import('./auth/captcha-service.ts');
+      const chCustomer = generateCodeCaptchaChallenge();
+      const demoResp = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: 'demo.sembako@kasirakun.id',
+          password: 'Demo2026!',
+          captchaChallengeToken: chCustomer.challengeToken,
+          captchaAnswer: chCustomer._codeForTestOnly,
+        }),
+      });
       assert.equal(demoResp.status, 200);
       const demoJson = (await demoResp.json()) as Record<string, unknown>;
       assert.equal(demoJson.authenticated, true);
       assert.equal(demoJson.role, 'CUSTOMER');
+
+      const chMaster = generateCodeCaptchaChallenge();
+      const unifiedMasterResp = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: 'master',
+          password: 'Master2026!',
+          captchaChallengeToken: chMaster.challengeToken,
+          captchaAnswer: chMaster._codeForTestOnly,
+        }),
+      });
+      assert.equal(unifiedMasterResp.status, 200);
+      const unifiedMasterJson = (await unifiedMasterResp.json()) as Record<string, unknown>;
+      assert.equal(unifiedMasterJson.authenticated, true);
+      assert.equal(unifiedMasterJson.role, 'MASTER_ADMIN');
     } finally {
       await new Promise<void>((resolve) => srv.close(() => resolve()));
       fs.rmSync(tempRoot, { recursive: true, force: true });
@@ -392,6 +424,8 @@ describe('Environment Mapping, Gateway Env Fallback & Neon Workspace Snapshot Sy
       'FONNTE_TOKEN',
       'GOOGLE_CLIENT_ID',
       'GOOGLE_CLIENT_SECRET',
+      'TURNSTILE_SITE_KEY',
+      'TURNSTILE_SECRET_KEY',
     ];
     assert.equal(STANDARD_ENV_CATALOG.length, expectedKeys.length);
     for (const key of expectedKeys) {
@@ -439,6 +473,8 @@ describe('Environment Mapping, Gateway Env Fallback & Neon Workspace Snapshot Sy
       'FONNTE_TOKEN=',
       'GOOGLE_CLIENT_ID=',
       'GOOGLE_CLIENT_SECRET=',
+      'TURNSTILE_SITE_KEY=',
+      'TURNSTILE_SECRET_KEY=',
     ]) {
       assert.ok(snippet.includes(token), `Missing ${token} in buildProductionEnvSnippet`);
     }

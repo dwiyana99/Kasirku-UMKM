@@ -165,7 +165,7 @@ export function AccountManagementPanel({
   const [infraStatus, setInfraStatus] = useState<AuthInfraStatus | null>(null);
   const [resettingSimId, setResettingSimId] = useState<string | null>(null);
 
-  const [scopeFilter, setScopeFilter] = useState<AccountScopeFilter>('ALL');
+  const [scopeFilter, setScopeFilter] = useState<AccountScopeFilter>('REAL');
   const [searchQuery, setSearchQuery] = useState('');
 
   // Multi-select Bulk Account Delete
@@ -178,7 +178,7 @@ export function AccountManagementPanel({
   const [passkeyLoading, setPasskeyLoading] = useState(true);
   const [passkeyError, setPasskeyError] = useState('');
   const [passkeyStorageMode, setPasskeyStorageMode] = useState<'POSTGRES_SYNCED' | 'LOCAL_ONLY'>('LOCAL_ONLY');
-  const [passkeyScopeFilter, setPasskeyScopeFilter] = useState<AccountScopeFilter>('ALL');
+  const [passkeyScopeFilter, setPasskeyScopeFilter] = useState<AccountScopeFilter>('REAL');
   const [selectedPasskeyIds, setSelectedPasskeyIds] = useState<string[]>([]);
   const [bulkDeletingPasskeys, setBulkDeletingPasskeys] = useState(false);
   const [confirmPasskeyBulkAction, setConfirmPasskeyBulkAction] = useState<

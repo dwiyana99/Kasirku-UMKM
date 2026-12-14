@@ -120,34 +120,7 @@ export const DEFAULT_SYSTEM_DEMO_CONFIG: SystemDemoConfig = {
   updatedAt: '2026-11-15T08:00:00.000Z',
 };
 
-export const INITIAL_DEMO_APPOINTMENTS: DemoAppointmentRequest[] = [
-  {
-    id: 'req-demo-001',
-    fullName: 'Hendra Wijaya',
-    businessName: 'Minimarket Berkah Sentosa',
-    vertical: 'WARUNG_SEMBAKO',
-    whatsappNumber: '0812-8877-6655',
-    email: 'hendra@berkahsentosa.id',
-    branchCount: 3,
-    preferredSchedule: '2026-11-22 10:00 WIB',
-    notes: 'Ingin coba alur transfer stok gudang pusat ke 2 cabang + harga grosir bertingkat.',
-    status: 'PENDING',
-    createdAt: '2026-11-18T09:15:00.000Z',
-  },
-  {
-    id: 'req-demo-002',
-    fullName: 'Ibu Ratna Sari',
-    businessName: 'Kost Eksekutif Melati',
-    vertical: 'KOST_KONTRAKAN',
-    whatsappNumber: '0813-5544-3322',
-    email: 'ratna@kostmelati.id',
-    branchCount: 1,
-    preferredSchedule: '2026-11-23 14:00 WIB',
-    notes: 'Punya 24 kamar kost, butuh pencatatan deposit penghuni & tagihan WA otomatis.',
-    status: 'PENDING',
-    createdAt: '2026-11-19T11:30:00.000Z',
-  },
-];
+export const INITIAL_DEMO_APPOINTMENTS: DemoAppointmentRequest[] = [];
 
 /**
  * Enriches the existing 4 base workspaces (Warung, Kedai, Resto, Freelance) with:

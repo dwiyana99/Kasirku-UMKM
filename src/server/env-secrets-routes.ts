@@ -328,6 +328,37 @@ export const STANDARD_ENV_CATALOG: EnvSecretCatalogItem[] = [
       'Simpan di Vercel Environment Variables sebagai GOOGLE_CLIENT_SECRET lalu Redeploy.',
     ],
   },
+  {
+    key: 'TURNSTILE_SITE_KEY',
+    label: 'Cloudflare Turnstile Site Key (Opsional Anti-Bot Login)',
+    category: 'SECURITY_CUSTOM',
+    serviceName: 'Cloudflare Turnstile',
+    isSecret: false,
+    placeholder: '0x4AAAAAAAxxxxxxxxxxxxxxxx',
+    description:
+      'Opsional: bila diisi bersama TURNSTILE_SECRET_KEY, halaman login otomatis memakai Cloudflare Turnstile. Bila kosong, otomatis memakai CAPTCHA kode acak bawaan tanpa konfigurasi.',
+    portalUrl: 'https://dash.cloudflare.com/?to=/:account/turnstile',
+    guideSteps: [
+      'Masuk ke Cloudflare Dashboard > menu Turnstile > klik Add Widget.',
+      'Tambahkan domain aplikasi Anda (misal nama-app.vercel.app dan localhost untuk uji coba), pilih mode Managed.',
+      'Salin Site Key lalu simpan sebagai TURNSTILE_SITE_KEY di Vercel atau Brankas Master Admin.',
+    ],
+  },
+  {
+    key: 'TURNSTILE_SECRET_KEY',
+    label: 'Cloudflare Turnstile Secret Key (Verifikasi Server)',
+    category: 'SECURITY_CUSTOM',
+    serviceName: 'Cloudflare Turnstile',
+    isSecret: true,
+    placeholder: '0x4AAAAAAAxxxxxxxxxxxxxxxxxxxxxxxx',
+    description:
+      'Secret Key pasangan TURNSTILE_SITE_KEY untuk memverifikasi token Cloudflare Turnstile secara aman di server sebelum proses login dijalankan.',
+    portalUrl: 'https://dash.cloudflare.com/?to=/:account/turnstile',
+    guideSteps: [
+      'Salin Secret Key tepat di bawah Site Key pada halaman widget Turnstile Cloudflare.',
+      'Simpan di Vercel Environment Variables sebagai TURNSTILE_SECRET_KEY (tidak pernah dikirim ke browser).',
+    ],
+  },
 ];
 
 const saveEnvSecretSchema = z.object({

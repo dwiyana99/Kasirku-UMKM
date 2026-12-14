@@ -73,6 +73,13 @@ import { mountPasskeyRoutes } from './src/server/passkey-routes.ts';
 import { createSubdomainRewriteMiddleware } from './src/middleware.ts';
 import { getRuntimeSecretHex } from './src/lib/security/runtime-secret.ts';
 import {
+  generateCodeCaptchaChallenge,
+  getTurnstileSiteKey,
+  isTurnstileConfigured,
+  issueHumanVerifiedTicket,
+  verifyHumanChallengePayload,
+} from './src/lib/auth/captcha-service.ts';
+import {
   decryptLocalVaultSecret,
   encryptLocalVaultSecret,
   maskSecretKey,
@@ -325,10 +332,11 @@ systemDemoConfig.visibleDemoVerticals = (
   Object.keys(systemDemoConfig.demoVisibility) as BusinessVertical[]
 ).filter((v) => systemDemoConfig.demoVisibility[v] !== false);
 
+const LEGACY_DUMMY_DEMO_REQUEST_IDS = new Set(['req-demo-001', 'req-demo-002']);
 let demoAppointmentRequests: DemoAppointmentRequest[] = loadJsonFile<DemoAppointmentRequest[]>(
   DEMO_REQUESTS_PATH,
   INITIAL_DEMO_APPOINTMENTS
-);
+).filter((reqItem) => !LEGACY_DUMMY_DEMO_REQUEST_IDS.has(reqItem.id));
 let aiUsageLogs: AiUsageLog[] = loadJsonFile<AiUsageLog[]>(AI_USAGE_PATH, []);
 const aiInsightCache = new Map<string, AiInsightCacheRecord>();
 const autoPaymentSessions = new Map<string, AutoPaymentSession>();
@@ -499,6 +507,10 @@ const passwordRecoveryManager = new PasswordRecoveryManager();
 const masterLoginSchema = z.object({
   email: z.string().trim().min(3, 'Masukkan email atau username Anda.').max(255),
   password: z.string().min(6, 'Kata sandi minimal 6 karakter.'),
+  captchaChallengeToken: z.string().max(1024).optional(),
+  captchaAnswer: z.string().max(32).optional(),
+  turnstileToken: z.string().max(4096).optional(),
+  humanTicket: z.string().max(1024).optional(),
 });
 
 const forgotPasswordRequestSchema = z.object({
@@ -568,6 +580,7 @@ export async function createExpressApp(
   const RATE_LIMITED_AUTH_PATHS = new Set([
     '/api/auth/master-login',
     '/api/auth/login',
+    '/api/auth/captcha/verify',
     '/api/auth/forgot-password',
     '/api/auth/reset-password-confirm',
     '/api/auth/recover-account',
@@ -824,6 +837,61 @@ export async function createExpressApp(
       databaseConfigured: authStatus.databaseConfigured,
       betterAuthReady: authStatus.betterAuthReady,
       storageConfigured: isS3StorageConfigured(),
+      turnstileConfigured: isTurnstileConfigured(process.env),
+      turnstileSiteKey: getTurnstileSiteKey(process.env),
+    });
+  });
+
+  // Human verification challenge generator (Cloudflare Turnstile when configured, simple random-code CAPTCHA by default)
+  app.get('/api/auth/captcha', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const codeChallenge = generateCodeCaptchaChallenge();
+    const turnstileEnabled = isTurnstileConfigured(process.env);
+    return res.status(200).json({
+      mode: turnstileEnabled ? 'turnstile' : 'code',
+      siteKey: turnstileEnabled ? getTurnstileSiteKey(process.env) : null,
+      challengeToken: codeChallenge.challengeToken,
+      svgDataUrl: codeChallenge.svgDataUrl,
+      expiresAt: codeChallenge.expiresAt,
+    });
+  });
+
+  // Pre-auth human verification check (used before Google OAuth / Passkey / Register)
+  app.post('/api/auth/captcha/verify', async (req, res) => {
+    const clientIp =
+      String(req.headers['x-forwarded-for'] || req.ip || req.socket.remoteAddress || '')
+        .split(',')[0]
+        .trim() || undefined;
+    const verification = await verifyHumanChallengePayload(
+      {
+        captchaChallengeToken:
+          typeof req.body?.captchaChallengeToken === 'string' ? req.body.captchaChallengeToken : undefined,
+        captchaAnswer: typeof req.body?.captchaAnswer === 'string' ? req.body.captchaAnswer : undefined,
+        turnstileToken: typeof req.body?.turnstileToken === 'string' ? req.body.turnstileToken : undefined,
+        humanTicket: typeof req.body?.humanTicket === 'string' ? req.body.humanTicket : undefined,
+      },
+      { remoteIp: clientIp }
+    );
+
+    if (!verification.ok) {
+      const replacement = generateCodeCaptchaChallenge();
+      return res.status(400).json({
+        ok: false,
+        error: verification.error || 'Verifikasi keamanan gagal.',
+        nextChallenge: {
+          challengeToken: replacement.challengeToken,
+          svgDataUrl: replacement.svgDataUrl,
+          expiresAt: replacement.expiresAt,
+        },
+      });
+    }
+
+    const issued = issueHumanVerifiedTicket(verification.mode === 'turnstile' ? 'turnstile' : 'code');
+    return res.status(200).json({
+      ok: true,
+      mode: verification.mode,
+      humanTicket: issued.ticket,
+      expiresAt: issued.expiresAt,
     });
   });
 
@@ -1242,14 +1310,131 @@ export async function createExpressApp(
     });
   });
 
-  // 0a-2. Customer / Simulation / Demo / Staff Login (Email OR Username, Strict Partition Isolation)
+  // 0a-2. Unified Role-Aware Login (Master Admin, Owner/Customer, Demo, and Staff in ONE endpoint)
   app.post('/api/auth/login', async (req, res) => {
     const parsed = masterLoginSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ error: 'Format email/username atau kata sandi tidak valid.' });
     }
+
+    const clientIp =
+      String(req.headers['x-forwarded-for'] || req.ip || req.socket.remoteAddress || '')
+        .split(',')[0]
+        .trim() || undefined;
+    const captchaCheck = await verifyHumanChallengePayload(
+      {
+        captchaChallengeToken: parsed.data.captchaChallengeToken,
+        captchaAnswer: parsed.data.captchaAnswer,
+        turnstileToken: parsed.data.turnstileToken,
+        humanTicket: parsed.data.humanTicket,
+      },
+      { remoteIp: clientIp }
+    );
+    if (!captchaCheck.ok) {
+      const replacement = generateCodeCaptchaChallenge();
+      return res.status(400).json({
+        error: captchaCheck.error || 'Verifikasi keamanan belum valid.',
+        captchaError: true,
+        nextChallenge: {
+          challengeToken: replacement.challengeToken,
+          svgDataUrl: replacement.svgDataUrl,
+          expiresAt: replacement.expiresAt,
+        },
+      });
+    }
+
     const identifierNorm = parsed.data.email.trim().toLowerCase().replace(/^@/, '');
     const password = parsed.data.password;
+
+    // 0. Check Master Admin accounts first (by username OR email, + PostgreSQL isSuperAdmin fallback)
+    const masterAcc = tenantDb.findMasterAccountByUsernameOrEmail(identifierNorm);
+    if (masterAcc) {
+      if (masterAcc.status !== 'ACTIVE') {
+        return res.status(403).json({
+          error: 'Akun Master Admin ini sedang ditangguhkan. Hubungi pengelola utama.',
+        });
+      }
+      if (!masterAcc.allowPasswordLogin) {
+        return res.status(403).json({
+          error: 'Login kata sandi dinonaktifkan untuk akun ini. Gunakan tombol Masuk dengan Google.',
+        });
+      }
+      const masterPasswordOk = await verifyAccountPassword(password, masterAcc.passwordHash);
+      if (masterPasswordOk) {
+        const resolvedMasterEmail = masterAcc.email.trim().toLowerCase();
+        tenantDb.upsertMasterAccount({
+          ...masterAcc,
+          lastLoginAt: new Date().toISOString(),
+        });
+        const token = signSessionToken({
+          role: 'MASTER_ADMIN',
+          accountScope: 'REAL',
+          ownerAccountId: masterAcc.id,
+          email: resolvedMasterEmail,
+          allowedTenantIds: [],
+          issuedAt: Date.now(),
+        });
+        return res.status(200).json({
+          authenticated: true,
+          role: 'MASTER_ADMIN',
+          accountScope: 'REAL',
+          email: resolvedMasterEmail,
+          username: masterAcc.username,
+          fullName: masterAcc.fullName,
+          phone: masterAcc.phone,
+          idleTimeoutMinutes: normalizeIdleTimeoutMinutes(
+            masterAcc.idleTimeoutMinutes,
+            DEFAULT_MASTER_IDLE_TIMEOUT_MINUTES,
+          ),
+          token,
+          customers: tenantDb.listCustomers().map(sanitizeCustomerForApi),
+          workspaces: tenantDb.listAllWorkspaces(),
+        });
+      }
+    } else if (identifierNorm.includes('@')) {
+      const prismaClient = getPrismaClient();
+      if (prismaClient) {
+        try {
+          const pgMaster = await prismaClient.user.findUnique({
+            where: { email: identifierNorm },
+            include: {
+              authAccounts: {
+                where: { providerId: 'credential' },
+                select: { password: true },
+              },
+            },
+          });
+          if (pgMaster?.isSuperAdmin && pgMaster.accountStatus === 'ACTIVE') {
+            const hash = pgMaster.authAccounts[0]?.password || pgMaster.passwordHash;
+            const pgMasterOk = await verifyAccountPassword(password, hash);
+            if (pgMasterOk) {
+              const token = signSessionToken({
+                role: 'MASTER_ADMIN',
+                accountScope: 'REAL',
+                ownerAccountId: pgMaster.id,
+                email: identifierNorm,
+                allowedTenantIds: [],
+                issuedAt: Date.now(),
+              });
+              return res.status(200).json({
+                authenticated: true,
+                role: 'MASTER_ADMIN',
+                accountScope: 'REAL',
+                email: identifierNorm,
+                fullName: pgMaster.fullName || pgMaster.name || 'Master Pemilik KasirAkun',
+                phone: pgMaster.phone || '',
+                idleTimeoutMinutes: DEFAULT_MASTER_IDLE_TIMEOUT_MINUTES,
+                token,
+                customers: tenantDb.listCustomers().map(sanitizeCustomerForApi),
+                workspaces: tenantDb.listAllWorkspaces(),
+              });
+            }
+          }
+        } catch {
+          // fall through to Customer / Staff check
+        }
+      }
+    }
 
     // 1. Check Customer / Simulation / Demo Owner accounts by email OR username
     const customer = tenantDb.findCustomerByUsernameOrEmail(identifierNorm);

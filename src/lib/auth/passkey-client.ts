@@ -263,8 +263,8 @@ export interface PasskeyLoginServerPayload {
   error?: string;
 }
 
-export async function authenticateWithPasskey(params: {
-  targetTab: PasskeyLoginTab;
+export async function authenticateWithPasskey(params?: {
+  targetTab?: PasskeyLoginTab;
   identifier?: string;
 }): Promise<{ ok: boolean; data?: PasskeyLoginServerPayload; error?: string }> {
   if (!browserSupportsWebAuthn()) {
@@ -279,8 +279,8 @@ export async function authenticateWithPasskey(params: {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        targetTab: params.targetTab,
-        identifier: params.identifier?.trim() || undefined,
+        ...(params?.targetTab ? { targetTab: params.targetTab } : {}),
+        identifier: params?.identifier?.trim() || undefined,
       }),
     });
     const optData = (await optRes.json().catch(() => ({}))) as {
@@ -302,7 +302,7 @@ export async function authenticateWithPasskey(params: {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         challengeId: optData.challengeId,
-        targetTab: params.targetTab,
+        ...(params?.targetTab ? { targetTab: params.targetTab } : {}),
         response: assertion,
       }),
     });

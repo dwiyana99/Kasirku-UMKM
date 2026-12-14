@@ -90,10 +90,11 @@ export function MasterLandingPagesPanel({
   const [tickets, setTickets] = useState<LandingPageAssistanceRequest[]>([]);
   const [allRows, setAllRows] = useState<MasterLandingRow[]>([]);
 
-  // Filters for ALL_UMKM
+  // Filters for ALL_UMKM (defaults to REAL accounts only)
   const [searchTerm, setSearchTerm] = useState('');
   const [addonFilter, setAddonFilter] = useState<'ALL' | 'ACTIVE' | 'INACTIVE'>('ALL');
   const [publishFilter, setPublishFilter] = useState<'ALL' | 'PUBLISHED' | 'DRAFT'>('ALL');
+  const [includeDemoRows] = useState(false);
 
   // Ticket Detail Drawer State
   const [selectedTicket, setSelectedTicket] = useState<LandingPageAssistanceRequest | null>(null);
@@ -158,6 +159,7 @@ export function MasterLandingPagesPanel({
   const filteredRows = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return allRows.filter((row) => {
+      if (!includeDemoRows && row.accountScope !== 'REAL') return false;
       if (addonFilter === 'ACTIVE' && !row.hasAddon) return false;
       if (addonFilter === 'INACTIVE' && row.hasAddon) return false;
       if (publishFilter === 'PUBLISHED' && !row.isPublished) return false;
@@ -173,7 +175,7 @@ export function MasterLandingPagesPanel({
       }
       return true;
     });
-  }, [allRows, searchTerm, addonFilter, publishFilter]);
+  }, [allRows, includeDemoRows, searchTerm, addonFilter, publishFilter]);
 
   const openTicketInspector = (ticket: LandingPageAssistanceRequest) => {
     setSelectedTicket(ticket);

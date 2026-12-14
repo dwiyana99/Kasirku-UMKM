@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -12,7 +12,6 @@ import {
   Loader2,
   Lock,
   Mail,
-  ShieldCheck,
   Store,
   User,
 } from 'lucide-react';
@@ -26,8 +25,14 @@ import {
   detectPasskeyCapability,
   type PasskeyCapability,
 } from '../lib/auth/passkey-client';
+import {
+  HumanVerificationField,
+  type HumanVerificationPayload,
+  type NextCaptchaChallenge,
+} from '../components/auth/HumanVerificationField';
 
 interface LoginPageProps {
+  /** Retained as optional prop for route backwards compatibility; login is now unified across all roles */
   initialTab?: 'CUSTOMER' | 'MASTER';
   initialMode?: 'LOGIN' | 'REGISTER';
 }
@@ -57,12 +62,8 @@ function GoogleLogoIcon() {
   );
 }
 
-export function LoginPage({
-  initialTab = 'CUSTOMER',
-  initialMode = 'LOGIN',
-}: LoginPageProps) {
+export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
   const {
-    loginAsMaster,
     loginAsCustomer,
     loginWithPasskey,
     hydrateFromBetterAuthSession,
@@ -70,16 +71,20 @@ export function LoginPage({
     navigate,
   } = useApp();
 
-  const [tab, setTab] = useState<'CUSTOMER' | 'MASTER'>(initialTab);
-  const [customerMode, setCustomerMode] = useState<'LOGIN' | 'REGISTER'>(initialMode);
+  const [mode, setMode] = useState<'LOGIN' | 'REGISTER'>(initialMode);
   const [recoveryView, setRecoveryView] = useState<RecoveryView>('NONE');
 
-  // Shared credentials state
+  // Unified credentials state (works for Master Admin, Owner, and Staff automatically)
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
-  // Registration state (unified Better Auth email sign-up -> onboarding)
+  // Human verification state (Random-code CAPTCHA or Cloudflare Turnstile)
+  const [humanPayload, setHumanPayload] = useState<HumanVerificationPayload>({ mode: 'code' });
+  const [captchaRefreshSignal, setCaptchaRefreshSignal] = useState(0);
+  const [externalChallenge, setExternalChallenge] = useState<NextCaptchaChallenge | null>(null);
+
+  // Registration state
   const [regName, setRegName] = useState('');
   const [regEmail, setRegEmail] = useState('');
   const [regPassword, setRegPassword] = useState('');
@@ -123,23 +128,19 @@ export function LoginPage({
     betterAuthReady: false,
   });
 
-  // Sync tab/mode with route changes & detect ?reason=idle_timeout
   useEffect(() => {
-    setTab(initialTab);
-    setCustomerMode(initialMode);
+    setMode(initialMode);
     setRecoveryView('NONE');
     setError(null);
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       if (params.get('reason') === 'idle_timeout') {
-        setNotice(
-          'Sesi Anda berakhir otomatis karena tidak ada aktivitas. Silakan masuk kembali.'
-        );
+        setNotice('Sesi Anda berakhir otomatis karena tidak ada aktivitas. Silakan masuk kembali.');
       } else {
         setNotice(null);
       }
     }
-  }, [initialTab, initialMode]);
+  }, [initialMode]);
 
   useEffect(() => {
     let active = true;
@@ -167,7 +168,12 @@ export function LoginPage({
       const payload = event.data as
         | { type?: string; handoffCode?: string; error?: string }
         | null;
-      if (!payload || payload.type !== 'KASIRAKUN_OAUTH_COMPLETE') return;
+      if (
+        !payload ||
+        (payload.type !== 'KASIRAKUN_OAUTH_SUCCESS' && payload.type !== 'KASIRAKUN_OAUTH_COMPLETE')
+      ) {
+        return;
+      }
       if (payload.error) {
         setIsGoogleLoading(false);
         setError(payload.error);
@@ -194,31 +200,73 @@ export function LoginPage({
     return () => window.removeEventListener('message', onMessage);
   }, [hydrateFromBetterAuthSession, navigate]);
 
-  const handleTabSwitch = (nextTab: 'CUSTOMER' | 'MASTER') => {
-    setTab(nextTab);
-    setCustomerMode('LOGIN');
-    setRecoveryView('NONE');
-    setError(null);
-    setRecMessage(null);
-    setIdentifier('');
-    setPassword('');
+  const handleHumanChange = useCallback((next: HumanVerificationPayload) => {
+    setHumanPayload(next);
+  }, []);
+
+  const verifyHumanBeforeQuickAuth = async (): Promise<boolean> => {
+    if (humanPayload.mode === 'turnstile') {
+      if (!humanPayload.turnstileToken) {
+        setError('Selesaikan verifikasi Cloudflare Turnstile terlebih dahulu.');
+        return false;
+      }
+    } else if (!humanPayload.captchaAnswer?.trim()) {
+      setError('Masukkan kode verifikasi keamanan terlebih dahulu sebelum melanjutkan.');
+      return false;
+    }
+
+    try {
+      const res = await fetch('/api/auth/captcha/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          captchaChallengeToken: humanPayload.captchaChallengeToken,
+          captchaAnswer: humanPayload.captchaAnswer,
+          turnstileToken: humanPayload.turnstileToken,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        nextChallenge?: NextCaptchaChallenge;
+      };
+      if (!res.ok || !data.ok) {
+        setError(data.error || 'Kode verifikasi keamanan tidak valid.');
+        if (data.nextChallenge) {
+          setExternalChallenge(data.nextChallenge);
+        } else {
+          setCaptchaRefreshSignal((n) => n + 1);
+        }
+        return false;
+      }
+      return true;
+    } catch {
+      setError('Gagal memverifikasi keamanan dengan server.');
+      return false;
+    }
   };
 
   /**
-   * Unified Google OAuth launcher shared by BOTH Pemilik/Staf and Master Admin tabs.
-   * Uses Better Auth social sign-in (`provider: 'google'`) matching the single
-   * Google Cloud Console Redirect URI: `{origin}/api/auth/callback/google`.
+   * Unified Google OAuth launcher.
+   * Better Auth + /api/auth/better-auth/exchange automatically detects whether the signed-in
+   * Google email belongs to Master Admin, Pemilik UMKM, Pegawai, or a brand-new user.
    */
-  const launchGoogleOAuth = async (targetRole: 'CUSTOMER' | 'MASTER') => {
+  const launchGoogleOAuth = async () => {
     setError(null);
     if (!authConfig.googleAuthConfigured || !authConfig.betterAuthReady) {
       setError(
-        'Login Google belum aktif di server ini. Gunakan email/username dan kata sandi, atau lengkapi konfigurasi Google OAuth di server.'
+        'Login Google belum aktif di server ini. Lengkapi GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, dan DATABASE_URL Neon, atau masuk dengan username/email & kata sandi.'
       );
       return;
     }
 
     setIsGoogleLoading(true);
+    const humanOk = await verifyHumanBeforeQuickAuth();
+    if (!humanOk) {
+      setIsGoogleLoading(false);
+      return;
+    }
+
     try {
       let inIframe = false;
       try {
@@ -229,8 +277,6 @@ export function LoginPage({
 
       const callbackURL = inIframe
         ? `${window.location.origin}/api/auth/oauth-popup-done`
-        : targetRole === 'MASTER'
-        ? `${window.location.origin}/master`
         : `${window.location.origin}/dashboard`;
 
       if (inIframe) {
@@ -243,12 +289,14 @@ export function LoginPage({
         if (res.error) {
           setIsGoogleLoading(false);
           setError(res.error.message || 'Gagal memulai login Google.');
+          setCaptchaRefreshSignal((n) => n + 1);
           return;
         }
         const authUrl = (res.data as { url?: string } | null)?.url;
         if (!authUrl) {
           setIsGoogleLoading(false);
           setError('URL otorisasi Google tidak tersedia dari server.');
+          setCaptchaRefreshSignal((n) => n + 1);
           return;
         }
         const popup = window.open(
@@ -278,10 +326,41 @@ export function LoginPage({
       if (res.error) {
         setIsGoogleLoading(false);
         setError(res.error.message || 'Gagal memulai login Google.');
+        setCaptchaRefreshSignal((n) => n + 1);
       }
     } catch {
       setIsGoogleLoading(false);
       setError('Gagal menghubungi layanan autentikasi Google.');
+      setCaptchaRefreshSignal((n) => n + 1);
+    }
+  };
+
+  const handlePasskeyLogin = async () => {
+    setError(null);
+    if (!passkeyCap.supported) {
+      setError(passkeyCap.reason || 'Browser ini belum mendukung Passkey / sidik jari.');
+      return;
+    }
+
+    setIsPasskeyLoading(true);
+    try {
+      const humanOk = await verifyHumanBeforeQuickAuth();
+      if (!humanOk) {
+        return;
+      }
+
+      // Omit targetTab so Passkey automatically matches Master Admin, Owner, or Staff credentials
+      const res = await loginWithPasskey({
+        identifier: identifier.trim() || undefined,
+      });
+      if (!res.ok) {
+        setError(res.error || 'Verifikasi Passkey gagal.');
+        setCaptchaRefreshSignal((n) => n + 1);
+        return;
+      }
+      navigate(res.defaultRoute || '/dashboard');
+    } finally {
+      setIsPasskeyLoading(false);
     }
   };
 
@@ -290,25 +369,34 @@ export function LoginPage({
     setError(null);
     const idTrim = identifier.trim();
     if (!idTrim || !password) {
-      setError('Masukkan email atau username beserta kata sandi.');
+      setError('Masukkan username atau email beserta kata sandi.');
+      return;
+    }
+
+    if (humanPayload.mode === 'turnstile') {
+      if (!humanPayload.turnstileToken) {
+        setError('Selesaikan verifikasi Cloudflare Turnstile terlebih dahulu.');
+        return;
+      }
+    } else if (!humanPayload.captchaAnswer?.trim()) {
+      setError('Masukkan kode verifikasi keamanan terlebih dahulu.');
       return;
     }
 
     setIsSubmitting(true);
     try {
-      if (tab === 'MASTER') {
-        const res = await loginAsMaster(idTrim, password);
-        if (!res.ok) {
-          setError(res.error || 'Email/username atau kata sandi Master Admin tidak cocok.');
-          return;
-        }
-        navigate('/master');
-        return;
-      }
-
-      const res = await loginAsCustomer(idTrim, password);
+      const res = await loginAsCustomer(idTrim, password, {
+        captchaChallengeToken: humanPayload.captchaChallengeToken,
+        captchaAnswer: humanPayload.captchaAnswer,
+        turnstileToken: humanPayload.turnstileToken,
+      });
       if (!res.ok) {
-        setError(res.error || 'Email/username atau kata sandi tidak cocok.');
+        setError(res.error || 'Username/email atau kata sandi tidak sesuai.');
+        if (res.nextChallenge) {
+          setExternalChallenge(res.nextChallenge);
+        } else {
+          setCaptchaRefreshSignal((n) => n + 1);
+        }
         return;
       }
       navigate(res.defaultRoute || '/dashboard');
@@ -335,6 +423,11 @@ export function LoginPage({
 
     setIsSubmitting(true);
     try {
+      const humanOk = await verifyHumanBeforeQuickAuth();
+      if (!humanOk) {
+        return;
+      }
+
       if (authConfig.betterAuthReady) {
         const signUpRes = await authClient.signUp.email({
           email: regEmail.trim().toLowerCase(),
@@ -346,6 +439,7 @@ export function LoginPage({
             signUpRes.error.message ||
               'Pendaftaran akun gagal. Pastikan email belum pernah terdaftar.'
           );
+          setCaptchaRefreshSignal((n) => n + 1);
           return;
         }
         await hydrateFromBetterAuthSession();
@@ -353,6 +447,7 @@ export function LoginPage({
       navigate('/onboarding?mode=real');
     } catch {
       setError('Gagal membuat akun baru. Silakan coba kembali.');
+      setCaptchaRefreshSignal((n) => n + 1);
     } finally {
       setIsSubmitting(false);
     }
@@ -429,6 +524,7 @@ export function LoginPage({
       setRecConfirmPassword('');
       setRecDevCode(null);
       setNotice(data.message || 'Kata sandi berhasil diperbarui. Silakan masuk.');
+      setCaptchaRefreshSignal((n) => n + 1);
     } catch {
       setError('Gagal memperbarui kata sandi.');
     } finally {
@@ -441,7 +537,7 @@ export function LoginPage({
     setError(null);
     setRecFoundAccounts([]);
     if (!recIdentifier.trim()) {
-      setError('Masukkan nomor HP, username, atau nama usaha Anda.');
+      setError('Masukkan nomor HP / WhatsApp terdaftar Anda.');
       return;
     }
     setIsSubmitting(true);
@@ -449,7 +545,10 @@ export function LoginPage({
       const res = await fetch('/api/auth/recover-account', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: recIdentifier.trim() }),
+        body: JSON.stringify({
+          phone: recIdentifier.trim(),
+          businessName: '',
+        }),
       });
       const data = (await res.json()) as {
         matches?: typeof recFoundAccounts;
@@ -461,7 +560,7 @@ export function LoginPage({
       }
       setRecFoundAccounts(data.matches ?? []);
       if (!data.matches || data.matches.length === 0) {
-        setError('Tidak ditemukan akun yang cocok dengan data tersebut.');
+        setError('Tidak ditemukan akun yang cocok dengan nomor tersebut.');
       }
     } catch {
       setError('Gagal mencari akun di server.');
@@ -470,655 +569,552 @@ export function LoginPage({
     }
   };
 
+  const busy = isSubmitting || isGoogleLoading || isPasskeyLoading;
+
   return (
     <div className="min-h-screen bg-[#FAFAF9] text-stone-900 flex flex-col">
-      {/* Minimal Header */}
-      <header className="w-full border-b border-stone-200 bg-white">
-        <div className="mx-auto flex h-14 max-w-5xl items-center justify-between px-4 sm:px-6">
-          <button
-            type="button"
-            onClick={() => navigate('/')}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-stone-600 transition-colors hover:text-stone-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 rounded-md px-1.5 py-1"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} />
-            Beranda
-          </button>
-
-          <button
-            type="button"
-            onClick={() => navigate('/')}
-            className="inline-flex items-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 rounded-md"
-          >
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-600 text-white">
-              <Store className="h-4 w-4" strokeWidth={1.75} />
-            </span>
-            <span className="text-sm font-bold tracking-tight text-stone-900">
-              KasirAkun <span className="font-medium text-stone-500">UMKM</span>
-            </span>
-          </button>
-
-          <div className="w-16" aria-hidden="true" />
-        </div>
+      {/* Minimal top bar */}
+      <header className="w-full max-w-5xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between">
+        <button
+          type="button"
+          onClick={() => navigate('/')}
+          className="inline-flex items-center gap-2 text-sm font-semibold text-stone-800 hover:text-emerald-700 transition-colors"
+        >
+          <span className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center">
+            <Store className="w-4 h-4" />
+          </span>
+          <span>KasirAkun</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => navigate('/')}
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-stone-500 hover:text-stone-900 transition-colors"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>Beranda</span>
+        </button>
       </header>
 
-      {/* Single-Column Centered Auth Card */}
-      <main className="flex flex-1 flex-col items-center justify-center px-4 py-10">
-        <div className="w-full max-w-[420px]">
-          <div className="rounded-xl border border-stone-200 bg-white p-6 sm:p-7">
-            {/* Heading */}
-            <div className="mb-5">
-              <h1 className="text-xl font-bold tracking-[-0.02em] text-stone-900">
-                {recoveryView === 'FORGOT_PASSWORD'
-                  ? 'Reset Kata Sandi'
-                  : recoveryView === 'FIND_ACCOUNT'
-                  ? 'Cari Akun Anda'
-                  : tab === 'MASTER'
-                  ? 'Masuk Master Admin'
-                  : customerMode === 'REGISTER'
-                  ? 'Buat Akun Usaha'
-                  : 'Masuk ke KasirAkun'}
-              </h1>
-              <p className="mt-1 text-xs text-stone-500">
-                {recoveryView === 'FORGOT_PASSWORD'
-                  ? 'Verifikasi dengan kode 6 digit untuk membuat sandi baru.'
-                  : recoveryView === 'FIND_ACCOUNT'
-                  ? 'Temukan email atau username terdaftar melalui nomor HP atau nama usaha.'
-                  : tab === 'MASTER'
-                  ? 'Akses konsol pengelolaan platform dan akun pelanggan.'
-                  : customerMode === 'REGISTER'
-                  ? 'Mulai daftar akun pemilik usaha baru.'
-                  : 'Masuk sebagai pemilik usaha atau pegawai.'}
-              </p>
+      <main className="flex-1 flex items-center justify-center px-4 py-6 sm:py-10">
+        <div className="w-full max-w-[430px] bg-white border border-stone-200 rounded-2xl shadow-sm p-6 sm:p-7 space-y-5">
+          {/* Header */}
+          <div className="space-y-1">
+            <h1 className="text-xl font-bold tracking-tight text-stone-900">
+              {recoveryView === 'FORGOT_PASSWORD'
+                ? 'Atur Ulang Kata Sandi'
+                : recoveryView === 'FIND_ACCOUNT'
+                ? 'Cari Akun Terdaftar'
+                : mode === 'REGISTER'
+                ? 'Buat Akun Usaha'
+                : 'Masuk ke KasirAkun'}
+            </h1>
+            <p className="text-xs text-stone-500 leading-relaxed">
+              {recoveryView === 'FORGOT_PASSWORD'
+                ? 'Masukkan username atau email akun Anda untuk menerima kode pemulihan.'
+                : recoveryView === 'FIND_ACCOUNT'
+                ? 'Masukkan nomor WhatsApp/HP terdaftar untuk mengecek username atau email akun Anda.'
+                : mode === 'REGISTER'
+                ? 'Mulai kelola kasir POS, stok, pembukuan, dan pajak dalam satu akun.'
+                : 'Masuk dengan username, Google, atau Passkey. Hak akses otomatis mengikuti peran akun Anda.'}
+            </p>
+          </div>
+
+          {/* Alerts */}
+          {notice && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800 flex items-start gap-2">
+              <Clock className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+              <span>{notice}</span>
             </div>
+          )}
+          {error && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+              <span>{error}</span>
+            </div>
+          )}
 
-            {/* Clean 2-Tab Switcher (hidden while inside Recovery view) */}
-            {recoveryView === 'NONE' && (
-              <div
-                role="tablist"
-                aria-label="Pilih tipe akun"
-                className="mb-5 grid grid-cols-2 rounded-lg border border-stone-200 bg-stone-50 p-1"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={tab === 'CUSTOMER'}
-                  onClick={() => handleTabSwitch('CUSTOMER')}
-                  className={`flex items-center justify-center gap-1.5 rounded-md py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 ${
-                    tab === 'CUSTOMER'
-                      ? 'bg-white text-stone-900 shadow-xs border border-stone-200'
-                      : 'text-stone-600 hover:text-stone-900'
-                  }`}
-                >
-                  <Store className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  Pemilik & Staf
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={tab === 'MASTER'}
-                  onClick={() => handleTabSwitch('MASTER')}
-                  className={`flex items-center justify-center gap-1.5 rounded-md py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 ${
-                    tab === 'MASTER'
-                      ? 'bg-white text-stone-900 shadow-xs border border-stone-200'
-                      : 'text-stone-600 hover:text-stone-900'
-                  }`}
-                >
-                  <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  Master Admin
-                </button>
-              </div>
-            )}
-
-            {/* Idle timeout / success notice */}
-            {notice && (
-              <div className="mb-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-800">
-                <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                <span>{notice}</span>
-              </div>
-            )}
-
-            {/* Error Alert */}
-            {error && (
-              <div
-                role="alert"
-                className="mb-4 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs text-rose-700"
-              >
-                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                <span>{error}</span>
-              </div>
-            )}
-
-            {/* ================= RECOVERY: FORGOT PASSWORD ================= */}
-            {recoveryView === 'FORGOT_PASSWORD' && (
-              <div className="space-y-4">
-                {recMessage && (
-                  <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs text-emerald-800">
-                    <div className="flex items-start gap-2">
-                      <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                      <div>
-                        <p>{recMessage}</p>
-                        {recDevCode && (
-                          <p className="mt-1 font-mono font-bold tabular-nums text-emerald-900">
-                            Kode Verifikasi: {recDevCode}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {recStep === 'REQUEST' ? (
-                  <form onSubmit={handleForgotPasswordRequest} className="space-y-3.5">
-                    <div>
-                      <label className="mb-1.5 block text-xs font-medium text-stone-700">
-                        Email atau Username
-                      </label>
+          {/* RECOVERY: FORGOT PASSWORD */}
+          {recoveryView === 'FORGOT_PASSWORD' && (
+            <div className="space-y-4">
+              {recStep === 'REQUEST' ? (
+                <form onSubmit={handleForgotPasswordRequest} className="space-y-3.5">
+                  <div>
+                    <label className="block text-xs font-medium text-stone-700 mb-1">
+                      Username atau Email
+                    </label>
+                    <div className="relative">
+                      <Mail className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
                         type="text"
                         value={recIdentifier}
                         onChange={(e) => setRecIdentifier(e.target.value)}
-                        placeholder="nama@usaha.com atau username"
-                        className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2.5 text-sm text-stone-900 placeholder:text-stone-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
+                        placeholder="contoh: budi atau budi@usaha.id"
+                        className="w-full pl-9 pr-3 py-2.5 text-sm bg-white border border-stone-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
                         required
                       />
                     </div>
-                    <button
-                      type="submit"
-                      disabled={isSubmitting}
-                      className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-700 disabled:opacity-60"
-                    >
-                      {isSubmitting ? (
-                        <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
-                      ) : (
-                        <KeyRound className="h-4 w-4" strokeWidth={1.75} />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="w-full py-2.5 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition-colors disabled:opacity-60 flex items-center justify-center gap-2"
+                  >
+                    {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
+                    <span>Kirim Kode Pemulihan</span>
+                  </button>
+                </form>
+              ) : (
+                <form onSubmit={handleResetPasswordConfirm} className="space-y-3.5">
+                  {recMessage && (
+                    <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800 space-y-1">
+                      <p className="font-medium">{recMessage}</p>
+                      {recMaskedTarget && (
+                        <p className="text-emerald-700">Akun tujuan: {recMaskedTarget}</p>
                       )}
-                      Kirim Kode Reset
-                    </button>
-                  </form>
-                ) : (
-                  <form onSubmit={handleResetPasswordConfirm} className="space-y-3.5">
-                    <p className="text-xs text-stone-600">
-                      Akun target: <span className="font-semibold text-stone-900">{recMaskedTarget}</span>
-                    </p>
-                    <div>
-                      <label className="mb-1.5 block text-xs font-medium text-stone-700">
-                        Kode 6 Digit
-                      </label>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        maxLength={6}
-                        value={recCode}
-                        onChange={(e) => setRecCode(e.target.value)}
-                        placeholder="000000"
-                        className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2.5 font-mono text-sm tracking-widest tabular-nums text-stone-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
-                        required
-                      />
+                      {recDevCode && (
+                        <p className="font-mono text-emerald-900">
+                          Kode pemulihan: <span className="font-bold">{recDevCode}</span>
+                        </p>
+                      )}
                     </div>
-                    <div>
-                      <label className="mb-1.5 block text-xs font-medium text-stone-700">
-                        Kata Sandi Baru
-                      </label>
-                      <input
-                        type="password"
-                        value={recNewPassword}
-                        onChange={(e) => setRecNewPassword(e.target.value)}
-                        placeholder="Minimal 6 karakter"
-                        className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2.5 text-sm text-stone-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
-                        required
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1.5 block text-xs font-medium text-stone-700">
-                        Ulangi Kata Sandi Baru
-                      </label>
-                      <input
-                        type="password"
-                        value={recConfirmPassword}
-                        onChange={(e) => setRecConfirmPassword(e.target.value)}
-                        placeholder="Ulangi kata sandi baru"
-                        className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2.5 text-sm text-stone-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
-                        required
-                      />
-                    </div>
-                    <button
-                      type="submit"
-                      disabled={isSubmitting}
-                      className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-700 disabled:opacity-60"
-                    >
-                      {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />}
-                      Simpan Kata Sandi Baru
-                    </button>
-                  </form>
-                )}
-
-                <div className="flex items-center justify-between pt-2 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRecoveryView('NONE');
-                      setRecStep('REQUEST');
-                      setError(null);
-                      setRecMessage(null);
-                    }}
-                    className="font-medium text-stone-600 hover:text-stone-900"
-                  >
-                    Kembali ke Login
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRecoveryView('FIND_ACCOUNT');
-                      setError(null);
-                      setRecMessage(null);
-                    }}
-                    className="font-medium text-emerald-700 hover:text-emerald-800"
-                  >
-                    Lupa email / username?
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* ================= RECOVERY: FIND ACCOUNT ================= */}
-            {recoveryView === 'FIND_ACCOUNT' && (
-              <div className="space-y-4">
-                <form onSubmit={handleFindAccount} className="space-y-3.5">
+                  )}
                   <div>
-                    <label className="mb-1.5 block text-xs font-medium text-stone-700">
-                      Nomor HP, Username, atau Nama Usaha
+                    <label className="block text-xs font-medium text-stone-700 mb-1">
+                      Kode 6 Digit
                     </label>
                     <input
                       type="text"
-                      value={recIdentifier}
-                      onChange={(e) => setRecIdentifier(e.target.value)}
-                      placeholder="Contoh: 081234567890"
-                      className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2.5 text-sm text-stone-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
+                      value={recCode}
+                      onChange={(e) => setRecCode(e.target.value)}
+                      placeholder="123456"
+                      className="w-full px-3 py-2.5 text-sm font-mono tracking-widest border border-stone-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-stone-700 mb-1">
+                      Kata Sandi Baru
+                    </label>
+                    <input
+                      type="password"
+                      value={recNewPassword}
+                      onChange={(e) => setRecNewPassword(e.target.value)}
+                      placeholder="Minimal 6 karakter"
+                      className="w-full px-3 py-2.5 text-sm border border-stone-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-stone-700 mb-1">
+                      Ulangi Kata Sandi Baru
+                    </label>
+                    <input
+                      type="password"
+                      value={recConfirmPassword}
+                      onChange={(e) => setRecConfirmPassword(e.target.value)}
+                      placeholder="Ketik ulang kata sandi baru"
+                      className="w-full px-3 py-2.5 text-sm border border-stone-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
                       required
                     />
                   </div>
                   <button
                     type="submit"
-                    disabled={isSubmitting}
-                    className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-700 disabled:opacity-60"
+                    disabled={busy}
+                    className="w-full py-2.5 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition-colors disabled:opacity-60 flex items-center justify-center gap-2"
                   >
-                    {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />}
-                    Cari Akun
+                    {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
+                    <span>Simpan Kata Sandi Baru</span>
                   </button>
                 </form>
+              )}
 
-                {recFoundAccounts.length > 0 && (
-                  <div className="divide-y divide-stone-200 rounded-lg border border-stone-200 bg-stone-50">
-                    {recFoundAccounts.map((acc, idx) => (
-                      <div key={idx} className="p-3 text-xs">
-                        <p className="font-semibold text-stone-900">
-                          {acc.fullName}{' '}
-                          <span className="font-normal text-stone-500">({acc.roleLabel})</span>
-                        </p>
-                        <p className="mt-0.5 font-mono text-stone-700">
-                          {acc.maskedEmail}
-                          {acc.maskedUsername ? ` · @${acc.maskedUsername}` : ''}
-                        </p>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                <div className="flex items-center justify-between pt-2 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRecoveryView('NONE');
-                      setError(null);
-                    }}
-                    className="font-medium text-stone-600 hover:text-stone-900"
-                  >
-                    Kembali ke Login
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRecoveryView('FORGOT_PASSWORD');
-                      setRecStep('REQUEST');
-                      setError(null);
-                    }}
-                    className="font-medium text-emerald-700 hover:text-emerald-800"
-                  >
-                    Reset kata sandi
-                  </button>
-                </div>
+              <div className="flex items-center justify-between pt-2 border-t border-stone-100 text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRecoveryView('NONE');
+                    setRecStep('REQUEST');
+                    setError(null);
+                  }}
+                  className="font-medium text-stone-600 hover:text-stone-900"
+                >
+                  Kembali ke halaman masuk
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRecoveryView('FIND_ACCOUNT');
+                    setError(null);
+                  }}
+                  className="font-medium text-emerald-700 hover:text-emerald-800"
+                >
+                  Lupa username/email?
+                </button>
               </div>
-            )}
+            </div>
+          )}
 
-            {/* ================= MAIN LOGIN / REGISTER FORM ================= */}
-            {recoveryView === 'NONE' && (
-              <div className="space-y-4">
-                {/* Unified Google OAuth Button (Identical across Customer & Master Admin) */}
-                <div className="space-y-2.5">
-                  <button
-                    type="button"
-                    disabled={isGoogleLoading || isPasskeyLoading}
-                    onClick={() => void launchGoogleOAuth(tab)}
-                    className="flex w-full items-center justify-center gap-2.5 rounded-lg border border-stone-300 bg-white px-4 py-2.5 text-sm font-semibold text-stone-800 transition-colors hover:bg-stone-50 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
-                  >
-                    {isGoogleLoading ? (
-                      <Loader2 className="h-4 w-4 animate-spin text-stone-600" strokeWidth={1.75} />
-                    ) : (
-                      <GoogleLogoIcon />
-                    )}
-                    <span>
-                      {customerMode === 'REGISTER' && tab === 'CUSTOMER'
-                        ? 'Daftar dengan Google'
-                        : 'Masuk dengan Google'}
-                    </span>
-                  </button>
+          {/* RECOVERY: FIND ACCOUNT */}
+          {recoveryView === 'FIND_ACCOUNT' && (
+            <div className="space-y-4">
+              <form onSubmit={handleFindAccount} className="space-y-3.5">
+                <div>
+                  <label className="block text-xs font-medium text-stone-700 mb-1">
+                    Nomor HP / WhatsApp Terdaftar
+                  </label>
+                  <input
+                    type="text"
+                    value={recIdentifier}
+                    onChange={(e) => setRecIdentifier(e.target.value)}
+                    placeholder="Contoh: 081234567890"
+                    className="w-full px-3 py-2.5 text-sm border border-stone-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+                    required
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="w-full py-2.5 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition-colors disabled:opacity-60 flex items-center justify-center gap-2"
+                >
+                  {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
+                  <span>Cari Akun</span>
+                </button>
+              </form>
 
-                  {!(tab === 'CUSTOMER' && customerMode === 'REGISTER') && (
-                    <div>
-                      <button
-                        type="button"
-                        data-testid="login-passkey-btn"
-                        disabled={isPasskeyLoading || isGoogleLoading || !passkeyCap.supported}
-                        onClick={async () => {
-                          setError(null);
-                          setNotice(null);
-                          setIsPasskeyLoading(true);
-                          try {
-                            const res = await loginWithPasskey({
-                              targetTab: tab,
-                              identifier: identifier.trim() || undefined,
-                            });
-                            if (!res.ok) {
-                              setError(res.error || 'Gagal masuk dengan Sidik Jari / Passkey.');
-                              return;
-                            }
-                            navigate(res.defaultRoute || (tab === 'MASTER' ? '/master' : '/dashboard'));
-                          } finally {
-                            setIsPasskeyLoading(false);
-                          }
-                        }}
-                        className="flex w-full items-center justify-center gap-2.5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-4 py-2.5 text-sm font-semibold text-emerald-900 transition-colors hover:bg-emerald-50 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
-                      >
-                        {isPasskeyLoading ? (
-                          <Loader2 className="h-4 w-4 animate-spin text-emerald-700" strokeWidth={1.75} />
-                        ) : (
-                          <Fingerprint className="h-4 w-4 text-emerald-700" strokeWidth={1.75} />
-                        )}
-                        <span>
-                          {isPasskeyLoading
-                            ? 'Menunggu verifikasi sidik jari...'
-                            : 'Masuk dengan Sidik Jari / Passkey'}
+              {recFoundAccounts.length > 0 && (
+                <div className="space-y-2">
+                  {recFoundAccounts.map((acc, idx) => (
+                    <div
+                      key={`${acc.maskedEmail}-${idx}`}
+                      className="rounded-lg border border-stone-200 bg-stone-50 p-3 text-xs space-y-1"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-stone-900">{acc.fullName}</span>
+                        <span className="text-[11px] text-emerald-700 font-medium">
+                          {acc.roleLabel}
                         </span>
-                      </button>
-                      {!passkeyCap.supported && passkeyCap.reason && (
-                        <p className="mt-1.5 text-[11px] text-stone-500">
-                          {passkeyCap.reason}
-                        </p>
-                      )}
-                      {passkeyCap.supported && passkeyCap.isCrossOriginIframe && (
-                        <p className="mt-1.5 text-[11px] text-stone-500">
-                          Tips: Jika sidik jari diblokir di mode embed, buka aplikasi di tab penuh atau PWA yang terpasang.
-                        </p>
+                      </div>
+                      <p className="text-stone-600">Email: {acc.maskedEmail}</p>
+                      {acc.maskedUsername && (
+                        <p className="text-stone-600">Username: @{acc.maskedUsername}</p>
                       )}
                     </div>
+                  ))}
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setRecoveryView('NONE');
+                  setError(null);
+                  setRecFoundAccounts([]);
+                }}
+                className="text-xs font-medium text-stone-600 hover:text-stone-900"
+              >
+                Kembali ke halaman masuk
+              </button>
+            </div>
+          )}
+
+          {/* MAIN UNIFIED LOGIN FORM */}
+          {recoveryView === 'NONE' && mode === 'LOGIN' && (
+            <div className="space-y-4">
+              <form onSubmit={handleManualLogin} className="space-y-3.5">
+                <div>
+                  <label
+                    htmlFor="login-identifier"
+                    className="block text-xs font-medium text-stone-700 mb-1"
+                  >
+                    Username atau Email
+                  </label>
+                  <div className="relative">
+                    <User className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      id="login-identifier"
+                      type="text"
+                      autoComplete="username"
+                      value={identifier}
+                      onChange={(e) => setIdentifier(e.target.value)}
+                      placeholder="username atau email@usaha.id"
+                      className="w-full pl-9 pr-3 py-2.5 text-sm bg-white border border-stone-200 rounded-lg text-stone-900 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+                      disabled={busy}
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label
+                      htmlFor="login-password"
+                      className="block text-xs font-medium text-stone-700"
+                    >
+                      Kata Sandi
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRecoveryView('FORGOT_PASSWORD');
+                        setRecStep('REQUEST');
+                        setRecIdentifier(identifier);
+                        setError(null);
+                      }}
+                      className="text-[11px] font-medium text-emerald-700 hover:text-emerald-800"
+                    >
+                      Lupa sandi?
+                    </button>
+                  </div>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      id="login-password"
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="current-password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Masukkan kata sandi"
+                      className="w-full pl-9 pr-10 py-2.5 text-sm bg-white border border-stone-200 rounded-lg text-stone-900 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+                      disabled={busy}
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-stone-400 hover:text-stone-700"
+                      aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Human verification (Simple Random-Code CAPTCHA or Cloudflare Turnstile) */}
+                <HumanVerificationField
+                  refreshSignal={captchaRefreshSignal}
+                  externalChallenge={externalChallenge}
+                  onChange={handleHumanChange}
+                  disabled={busy}
+                />
+
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="w-full py-2.5 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition-colors disabled:opacity-60 flex items-center justify-center gap-2"
+                >
+                  {isSubmitting ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Memeriksa akun...</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Masuk</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </>
                   )}
+                </button>
+              </form>
+
+              {/* Divider */}
+              <div className="relative flex items-center py-0.5">
+                <div className="flex-grow border-t border-stone-200" />
+                <span className="shrink-0 mx-3 text-[11px] font-medium text-stone-400">
+                  atau masuk cepat
+                </span>
+                <div className="flex-grow border-t border-stone-200" />
+              </div>
+
+              {/* Google & Passkey quick actions */}
+              <div className="grid grid-cols-1 gap-2.5">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void launchGoogleOAuth()}
+                  className="w-full py-2.5 px-4 rounded-lg border border-stone-200 bg-white hover:bg-stone-50 text-stone-800 text-sm font-medium transition-colors disabled:opacity-60 flex items-center justify-center gap-2.5"
+                >
+                  {isGoogleLoading ? (
+                    <Loader2 className="w-4 h-4 animate-spin text-stone-500" />
+                  ) : (
+                    <GoogleLogoIcon />
+                  )}
+                  <span>Masuk dengan Google</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={busy || !passkeyCap.supported}
+                  onClick={() => void handlePasskeyLogin()}
+                  className="w-full py-2.5 px-4 rounded-lg border border-stone-200 bg-white hover:bg-stone-50 text-stone-800 text-sm font-medium transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
+                  title={
+                    passkeyCap.supported
+                      ? 'Masuk menggunakan sidik jari, Face ID, atau Passkey perangkat'
+                      : passkeyCap.reason
+                  }
+                >
+                  {isPasskeyLoading ? (
+                    <Loader2 className="w-4 h-4 animate-spin text-emerald-600" />
+                  ) : (
+                    <Fingerprint className="w-4 h-4 text-emerald-600" />
+                  )}
+                  <span>Masuk dengan Passkey / Sidik Jari</span>
+                </button>
+              </div>
+
+              {/* Footer links */}
+              <div className="pt-3 border-t border-stone-100 flex flex-wrap items-center justify-between gap-2 text-xs text-stone-500">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('REGISTER');
+                    setError(null);
+                  }}
+                  className="font-semibold text-emerald-700 hover:text-emerald-800"
+                >
+                  Daftar akun baru
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('/demo')}
+                  className="font-medium text-stone-600 hover:text-stone-900"
+                >
+                  Coba Demo
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* REGISTER FORM */}
+          {recoveryView === 'NONE' && mode === 'REGISTER' && (
+            <div className="space-y-4">
+              <form onSubmit={handleRegisterSubmit} className="space-y-3">
+                <div>
+                  <label className="block text-xs font-medium text-stone-700 mb-1">
+                    Nama Lengkap
+                  </label>
+                  <div className="relative">
+                    <User className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={regName}
+                      onChange={(e) => setRegName(e.target.value)}
+                      placeholder="Nama pemilik usaha"
+                      className="w-full pl-9 pr-3 py-2.5 text-sm border border-stone-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+                      disabled={busy}
+                      required
+                    />
+                  </div>
                 </div>
-
-                <div className="relative flex items-center py-0.5">
-                  <div className="flex-grow border-t border-stone-200" />
-                  <span className="mx-3 text-[11px] font-medium text-stone-400">atau</span>
-                  <div className="flex-grow border-t border-stone-200" />
+                <div>
+                  <label className="block text-xs font-medium text-stone-700 mb-1">Email</label>
+                  <div className="relative">
+                    <Mail className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="email"
+                      value={regEmail}
+                      onChange={(e) => setRegEmail(e.target.value)}
+                      placeholder="nama@gmail.com"
+                      className="w-full pl-9 pr-3 py-2.5 text-sm border border-stone-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+                      disabled={busy}
+                      required
+                    />
+                  </div>
                 </div>
-
-                {tab === 'CUSTOMER' && customerMode === 'REGISTER' ? (
-                  <form onSubmit={handleRegisterSubmit} className="space-y-3.5">
-                    <div>
-                      <label className="mb-1.5 block text-xs font-medium text-stone-700">
-                        Nama Lengkap
-                      </label>
-                      <div className="relative">
-                        <User
-                          className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400"
-                          strokeWidth={1.75}
-                        />
-                        <input
-                          type="text"
-                          value={regName}
-                          onChange={(e) => setRegName(e.target.value)}
-                          placeholder="Nama pemilik usaha"
-                          className="w-full rounded-lg border border-stone-300 bg-white py-2.5 pl-9 pr-3 text-sm text-stone-900 placeholder:text-stone-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
-                          required
-                        />
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="mb-1.5 block text-xs font-medium text-stone-700">
-                        Email
-                      </label>
-                      <div className="relative">
-                        <Mail
-                          className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400"
-                          strokeWidth={1.75}
-                        />
-                        <input
-                          type="email"
-                          value={regEmail}
-                          onChange={(e) => setRegEmail(e.target.value)}
-                          placeholder="pemilik@usaha.com"
-                          className="w-full rounded-lg border border-stone-300 bg-white py-2.5 pl-9 pr-3 text-sm text-stone-900 placeholder:text-stone-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
-                          required
-                        />
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="mb-1.5 block text-xs font-medium text-stone-700">
-                        Kata Sandi
-                      </label>
-                      <div className="relative">
-                        <Lock
-                          className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400"
-                          strokeWidth={1.75}
-                        />
-                        <input
-                          type={showPassword ? 'text' : 'password'}
-                          value={regPassword}
-                          onChange={(e) => setRegPassword(e.target.value)}
-                          placeholder="Minimal 8 karakter"
-                          className="w-full rounded-lg border border-stone-300 bg-white py-2.5 pl-9 pr-10 text-sm text-stone-900 placeholder:text-stone-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
-                          required
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowPassword((p) => !p)}
-                          aria-label={showPassword ? 'Sembunyikan sandi' : 'Lihat sandi'}
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-stone-400 hover:text-stone-700"
-                        >
-                          {showPassword ? (
-                            <EyeOff className="h-4 w-4" strokeWidth={1.75} />
-                          ) : (
-                            <Eye className="h-4 w-4" strokeWidth={1.75} />
-                          )}
-                        </button>
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="mb-1.5 block text-xs font-medium text-stone-700">
-                        Ulangi Kata Sandi
-                      </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-xs font-medium text-stone-700 mb-1">
+                      Kata Sandi
+                    </label>
+                    <div className="relative">
+                      <KeyRound className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
-                        type={showPassword ? 'text' : 'password'}
-                        value={regConfirmPassword}
-                        onChange={(e) => setRegConfirmPassword(e.target.value)}
-                        placeholder="Ulangi kata sandi"
-                        className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2.5 text-sm text-stone-900 placeholder:text-stone-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
+                        type="password"
+                        value={regPassword}
+                        onChange={(e) => setRegPassword(e.target.value)}
+                        placeholder="Min. 8 karakter"
+                        className="w-full pl-9 pr-3 py-2.5 text-sm border border-stone-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+                        disabled={busy}
                         required
                       />
                     </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-stone-700 mb-1">
+                      Konfirmasi Sandi
+                    </label>
+                    <input
+                      type="password"
+                      value={regConfirmPassword}
+                      onChange={(e) => setRegConfirmPassword(e.target.value)}
+                      placeholder="Ulangi sandi"
+                      className="w-full px-3 py-2.5 text-sm border border-stone-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+                      disabled={busy}
+                      required
+                    />
+                  </div>
+                </div>
 
-                    <button
-                      type="submit"
-                      disabled={isSubmitting}
-                      className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-700 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-1"
-                    >
-                      {isSubmitting ? (
-                        <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
-                      ) : (
-                        <>
-                          Lanjut Pilih Paket
-                          <ArrowRight className="h-4 w-4" strokeWidth={1.75} />
-                        </>
-                      )}
-                    </button>
+                <HumanVerificationField
+                  refreshSignal={captchaRefreshSignal}
+                  externalChallenge={externalChallenge}
+                  onChange={handleHumanChange}
+                  disabled={busy}
+                />
 
-                    <p className="pt-1 text-center text-xs text-stone-500">
-                      Sudah punya akun?{' '}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCustomerMode('LOGIN');
-                          setError(null);
-                        }}
-                        className="font-semibold text-emerald-700 hover:text-emerald-800"
-                      >
-                        Masuk di sini
-                      </button>
-                    </p>
-                  </form>
-                ) : (
-                  <form onSubmit={handleManualLogin} className="space-y-3.5">
-                    <div>
-                      <label
-                        htmlFor="login-identifier"
-                        className="mb-1.5 block text-xs font-medium text-stone-700"
-                      >
-                        Email atau Username
-                      </label>
-                      <div className="relative">
-                        <Mail
-                          className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400"
-                          strokeWidth={1.75}
-                        />
-                        <input
-                          id="login-identifier"
-                          type="text"
-                          autoComplete="username"
-                          value={identifier}
-                          onChange={(e) => setIdentifier(e.target.value)}
-                          placeholder={
-                            tab === 'MASTER'
-                              ? 'master@kasirakun.id atau master'
-                              : 'email@usaha.com atau username'
-                          }
-                          className="w-full rounded-lg border border-stone-300 bg-white py-2.5 pl-9 pr-3 text-sm text-stone-900 placeholder:text-stone-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
-                          required
-                        />
-                      </div>
-                    </div>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="w-full py-2.5 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition-colors disabled:opacity-60 flex items-center justify-center gap-2"
+                >
+                  {isSubmitting ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Menyiapkan akun...</span>
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>Lanjut Setup Usaha</span>
+                    </>
+                  )}
+                </button>
+              </form>
 
-                    <div>
-                      <div className="mb-1.5 flex items-center justify-between">
-                        <label
-                          htmlFor="login-password"
-                          className="block text-xs font-medium text-stone-700"
-                        >
-                          Kata Sandi
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setRecoveryView('FORGOT_PASSWORD');
-                            setRecStep('REQUEST');
-                            setRecIdentifier(identifier);
-                            setError(null);
-                          }}
-                          className="text-xs font-medium text-emerald-700 hover:text-emerald-800"
-                        >
-                          Lupa sandi?
-                        </button>
-                      </div>
-                      <div className="relative">
-                        <Lock
-                          className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400"
-                          strokeWidth={1.75}
-                        />
-                        <input
-                          id="login-password"
-                          type={showPassword ? 'text' : 'password'}
-                          autoComplete="current-password"
-                          value={password}
-                          onChange={(e) => setPassword(e.target.value)}
-                          placeholder="Masukkan kata sandi"
-                          className="w-full rounded-lg border border-stone-300 bg-white py-2.5 pl-9 pr-10 text-sm text-stone-900 placeholder:text-stone-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
-                          required
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowPassword((p) => !p)}
-                          aria-label={showPassword ? 'Sembunyikan sandi' : 'Lihat sandi'}
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-stone-400 hover:text-stone-700"
-                        >
-                          {showPassword ? (
-                            <EyeOff className="h-4 w-4" strokeWidth={1.75} />
-                          ) : (
-                            <Eye className="h-4 w-4" strokeWidth={1.75} />
-                          )}
-                        </button>
-                      </div>
-                    </div>
-
-                    <button
-                      type="submit"
-                      disabled={isSubmitting}
-                      className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-700 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-1"
-                    >
-                      {isSubmitting ? (
-                        <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
-                      ) : (
-                        <>
-                          Masuk
-                          <ArrowRight className="h-4 w-4" strokeWidth={1.75} />
-                        </>
-                      )}
-                    </button>
-                  </form>
-                )}
+              <div className="relative flex items-center py-0.5">
+                <div className="flex-grow border-t border-stone-200" />
+                <span className="shrink-0 mx-3 text-[11px] font-medium text-stone-400">atau</span>
+                <div className="flex-grow border-t border-stone-200" />
               </div>
-            )}
-          </div>
 
-          {/* Compact Single-Line Footer Links */}
-          <div className="mt-5 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-xs text-stone-500">
-            <button
-              type="button"
-              onClick={() => navigate('/onboarding?mode=real')}
-              className="font-medium text-stone-700 transition-colors hover:text-emerald-700"
-            >
-              Daftar Akun
-            </button>
-            <span aria-hidden="true" className="text-stone-300">
-              ·
-            </span>
-            <button
-              type="button"
-              onClick={() => navigate('/onboarding?mode=simulation')}
-              className="font-semibold text-emerald-700 transition-colors hover:text-emerald-800"
-            >
-              Mulai Simulasi
-            </button>
-            <span aria-hidden="true" className="text-stone-300">
-              ·
-            </span>
-            <button
-              type="button"
-              onClick={() => navigate('/demo')}
-              className="font-medium text-stone-700 transition-colors hover:text-emerald-700"
-            >
-              Coba Demo
-            </button>
-          </div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void launchGoogleOAuth()}
+                className="w-full py-2.5 px-4 rounded-lg border border-stone-200 bg-white hover:bg-stone-50 text-stone-800 text-sm font-medium transition-colors disabled:opacity-60 flex items-center justify-center gap-2.5"
+              >
+                {isGoogleLoading ? (
+                  <Loader2 className="w-4 h-4 animate-spin text-stone-500" />
+                ) : (
+                  <GoogleLogoIcon />
+                )}
+                <span>Daftar dengan Google</span>
+              </button>
+
+              <div className="pt-3 border-t border-stone-100 text-center text-xs text-stone-500">
+                Sudah punya akun?{' '}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('LOGIN');
+                    setError(null);
+                  }}
+                  className="font-semibold text-emerald-700 hover:text-emerald-800"
+                >
+                  Masuk di sini
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </main>
     </div>

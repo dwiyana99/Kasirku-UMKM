@@ -65,12 +65,8 @@ export function IdleTimeoutGuard() {
       if (loggingOutRef.current) return;
       loggingOutRef.current = true;
       setWarningSecondsLeft(null);
-      const targetUrl =
-        session.role === 'MASTER_ADMIN'
-          ? '/master/login?reason=idle_timeout'
-          : '/login?reason=idle_timeout';
       void logoutSession().finally(() => {
-        navigate(targetUrl);
+        navigate('/login?reason=idle_timeout');
       });
     };
 
@@ -89,6 +85,15 @@ export function IdleTimeoutGuard() {
 
     const evaluateNow = () => {
       if (loggingOutRef.current) return;
+      // Never auto-logout an offline UMKM Owner/Cashier so POS continues uninterrupted without internet
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.onLine === false &&
+        session.role !== 'MASTER_ADMIN'
+      ) {
+        setWarningSecondsLeft((prev) => (prev !== null ? null : prev));
+        return;
+      }
       const result = evaluateIdleState({
         nowMs: Date.now(),
         lastActivityMs: lastActivityRef.current,

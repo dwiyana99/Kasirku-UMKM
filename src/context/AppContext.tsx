@@ -405,10 +405,23 @@ interface AppContextValue {
   loginAsMaster: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   loginAsCustomer: (
     email: string,
-    password: string
-  ) => Promise<{ ok: boolean; error?: string; customer?: ManagedCustomerAccount; defaultRoute?: string }>;
-  loginWithPasskey: (params: {
-    targetTab: PasskeyLoginTab;
+    password: string,
+    captcha?: {
+      captchaChallengeToken?: string;
+      captchaAnswer?: string;
+      turnstileToken?: string;
+      humanTicket?: string;
+    }
+  ) => Promise<{
+    ok: boolean;
+    error?: string;
+    role?: 'MASTER_ADMIN' | 'CUSTOMER' | 'STAFF';
+    customer?: ManagedCustomerAccount;
+    defaultRoute?: string;
+    nextChallenge?: { challengeToken: string; svgDataUrl: string; expiresAt: string };
+  }>;
+  loginWithPasskey: (params?: {
+    targetTab?: PasskeyLoginTab;
     identifier?: string;
   }) => Promise<{ ok: boolean; error?: string; defaultRoute?: string }>;
   impersonateCustomer: (customerId: string) => void;
@@ -705,11 +718,28 @@ const CUSTOMERS_STORAGE_KEY = 'kasirakun_umkm_customers_v2';
 const SESSION_STORAGE_KEY = 'kasirakun_umkm_session_v2';
 const ACTIVE_TENANT_STORAGE_KEY = 'kasirakun_umkm_active_tenant_v2';
 
+// Offline-resumable persistence keys for logged-in UMKM Owners & Staff (never used for MASTER_ADMIN)
+const OFFLINE_WORKSPACES_LS_KEY = 'kasirakun_offline_workspaces_v1';
+const OFFLINE_CUSTOMERS_LS_KEY = 'kasirakun_offline_customers_v1';
+const OFFLINE_SESSION_LS_KEY = 'kasirakun_offline_session_v1';
+const OFFLINE_ACTIVE_TENANT_LS_KEY = 'kasirakun_offline_active_tenant_v1';
+
 const GUEST_SESSION: AppSession = {
   role: 'GUEST',
   email: '',
   fullName: 'Tamu Demo',
 };
+
+function clearOfflineLocalPersistence(): void {
+  try {
+    window.localStorage.removeItem(OFFLINE_WORKSPACES_LS_KEY);
+    window.localStorage.removeItem(OFFLINE_CUSTOMERS_LS_KEY);
+    window.localStorage.removeItem(OFFLINE_SESSION_LS_KEY);
+    window.localStorage.removeItem(OFFLINE_ACTIVE_TENANT_LS_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function normalizeAndUpgradeWorkspaces(list: TenantWorkspaceData[]): TenantWorkspaceData[] {
   return list.map(upgradeWorkspaceRetailPresetsIfNeeded);
@@ -717,7 +747,9 @@ function normalizeAndUpgradeWorkspaces(list: TenantWorkspaceData[]): TenantWorks
 
 function loadInitialWorkspaces(): TenantWorkspaceData[] {
   try {
-    const raw = window.sessionStorage.getItem(STORAGE_KEY);
+    const raw =
+      window.sessionStorage.getItem(STORAGE_KEY) ||
+      window.localStorage.getItem(OFFLINE_WORKSPACES_LS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as TenantWorkspaceData[];
       if (Array.isArray(parsed) && parsed.length > 0) {
@@ -732,7 +764,9 @@ function loadInitialWorkspaces(): TenantWorkspaceData[] {
 
 function loadInitialCustomers(): ManagedCustomerAccount[] {
   try {
-    const raw = window.sessionStorage.getItem(CUSTOMERS_STORAGE_KEY);
+    const raw =
+      window.sessionStorage.getItem(CUSTOMERS_STORAGE_KEY) ||
+      window.localStorage.getItem(OFFLINE_CUSTOMERS_LS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as ManagedCustomerAccount[];
       if (Array.isArray(parsed) && parsed.length > 0) {
@@ -752,6 +786,14 @@ function loadInitialSession(): AppSession {
       const parsed = JSON.parse(raw) as AppSession;
       if (parsed && parsed.role) return parsed;
     }
+    // Restore logged-in UMKM Owner/Staff session across PWA/browser restarts (supports offline mode after first login)
+    const offlineRaw = window.localStorage.getItem(OFFLINE_SESSION_LS_KEY);
+    if (offlineRaw) {
+      const parsed = JSON.parse(offlineRaw) as AppSession;
+      if (parsed && (parsed.role === 'CUSTOMER' || parsed.role === 'STAFF')) {
+        return parsed;
+      }
+    }
   } catch {
     // fallback
   }
@@ -765,7 +807,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<AppSession>(loadInitialSession);
   const [activeTenantId, setActiveTenantId] = useState<string>(() => {
     try {
-      const savedId = window.sessionStorage.getItem(ACTIVE_TENANT_STORAGE_KEY);
+      const savedId =
+        window.sessionStorage.getItem(ACTIVE_TENANT_STORAGE_KEY) ||
+        window.localStorage.getItem(OFFLINE_ACTIVE_TENANT_LS_KEY);
       const initial = loadInitialWorkspaces();
       if (savedId && initial.some((w) => w.tenant.id === savedId)) {
         return savedId;
@@ -852,26 +896,41 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   }, []);
 
-  // Persist workspaces, managed customers, and active session for reload resilience
+  // Persist workspaces, managed customers, and active session for reload & offline PWA resilience
   useEffect(() => {
     try {
-      window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(workspaces));
+      const serialized = JSON.stringify(workspaces);
+      window.sessionStorage.setItem(STORAGE_KEY, serialized);
+      if (session.role === 'CUSTOMER' || session.role === 'STAFF') {
+        window.localStorage.setItem(OFFLINE_WORKSPACES_LS_KEY, serialized);
+      }
     } catch {
       // ignore quota errors
     }
-  }, [workspaces]);
+  }, [workspaces, session.role]);
 
   useEffect(() => {
     try {
-      window.sessionStorage.setItem(CUSTOMERS_STORAGE_KEY, JSON.stringify(customers));
+      const serialized = JSON.stringify(customers);
+      window.sessionStorage.setItem(CUSTOMERS_STORAGE_KEY, serialized);
+      if (session.role === 'CUSTOMER' || session.role === 'STAFF') {
+        window.localStorage.setItem(OFFLINE_CUSTOMERS_LS_KEY, serialized);
+      }
     } catch {
       // ignore quota errors
     }
-  }, [customers]);
+  }, [customers, session.role]);
 
   useEffect(() => {
     try {
-      window.sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+      const serialized = JSON.stringify(session);
+      window.sessionStorage.setItem(SESSION_STORAGE_KEY, serialized);
+      if (session.role === 'CUSTOMER' || session.role === 'STAFF') {
+        window.localStorage.setItem(OFFLINE_SESSION_LS_KEY, serialized);
+      } else {
+        // MASTER_ADMIN and GUEST never persist into offline localStorage
+        clearOfflineLocalPersistence();
+      }
     } catch {
       // ignore quota errors
     }
@@ -880,10 +939,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     try {
       window.sessionStorage.setItem(ACTIVE_TENANT_STORAGE_KEY, activeTenantId);
+      if (session.role === 'CUSTOMER' || session.role === 'STAFF') {
+        window.localStorage.setItem(OFFLINE_ACTIVE_TENANT_LS_KEY, activeTenantId);
+      }
     } catch {
       // ignore quota errors
     }
-  }, [activeTenantId]);
+  }, [activeTenantId, session.role]);
 
   // Track latest confirmed server workspaceVersion per tenant & serialize outgoing PUTs per tenant
   const latestVersionByTenantRef = useRef<Map<string, number>>(new Map());
@@ -1569,28 +1631,70 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const loginAsCustomer: AppContextValue['loginAsCustomer'] = useCallback(
-    async (email: string, password: string) => {
+    async (email: string, password: string, captcha) => {
       try {
         const res = await fetch('/api/auth/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: email.trim().toLowerCase(), password }),
+          body: JSON.stringify({
+            email: email.trim().toLowerCase(),
+            password,
+            ...(captcha?.captchaChallengeToken
+              ? { captchaChallengeToken: captcha.captchaChallengeToken }
+              : {}),
+            ...(captcha?.captchaAnswer ? { captchaAnswer: captcha.captchaAnswer } : {}),
+            ...(captcha?.turnstileToken ? { turnstileToken: captcha.turnstileToken } : {}),
+            ...(captcha?.humanTicket ? { humanTicket: captcha.humanTicket } : {}),
+          }),
         });
         const data = (await res.json()) as {
           authenticated?: boolean;
-          role?: 'CUSTOMER' | 'STAFF';
+          role?: 'MASTER_ADMIN' | 'CUSTOMER' | 'STAFF';
           accountScope?: AccountScope;
+          email?: string;
+          username?: string;
+          fullName?: string;
+          phone?: string;
           idleTimeoutMinutes?: number;
           token?: string;
+          customers?: ManagedCustomerAccount[];
           customer?: ManagedCustomerAccount;
           staff?: StaffAccount;
           ownerAccount?: ManagedCustomerAccount | null;
           workspaces?: TenantWorkspaceData[];
           error?: string;
+          nextChallenge?: { challengeToken: string; svgDataUrl: string; expiresAt: string };
         };
 
         if (!res.ok || !data.authenticated || !data.token) {
-          return { ok: false, error: data.error || 'Email atau kata sandi tidak sesuai.' };
+          return {
+            ok: false,
+            error: data.error || 'Username/email atau kata sandi tidak sesuai.',
+            nextChallenge: data.nextChallenge,
+          };
+        }
+
+        if (data.role === 'MASTER_ADMIN') {
+          if (Array.isArray(data.customers)) {
+            setCustomers(data.customers);
+          }
+          if (Array.isArray(data.workspaces) && data.workspaces.length > 0) {
+            const upgraded = normalizeAndUpgradeWorkspaces(data.workspaces);
+            setWorkspaces(upgraded);
+            setActiveTenantId(upgraded[0].tenant.id);
+          }
+          setSession({
+            role: 'MASTER_ADMIN',
+            accountScope: data.accountScope ?? 'REAL',
+            username: data.username,
+            email: data.email || email,
+            fullName: data.fullName || 'Master Pemilik KasirAkun',
+            phone: data.phone,
+            idleTimeoutMinutes: data.idleTimeoutMinutes ?? 30,
+            token: data.token,
+          });
+          setSyncStatus('synced');
+          return { ok: true, role: 'MASTER_ADMIN', defaultRoute: '/master' };
         }
 
         const isolatedWorkspaces = normalizeAndUpgradeWorkspaces(data.workspaces ?? []);
@@ -1614,7 +1718,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             token: data.token,
           });
           setSyncStatus('synced');
-          return { ok: true, customer: data.customer, defaultRoute: '/dashboard' };
+          return { ok: true, role: 'CUSTOMER', customer: data.customer, defaultRoute: '/dashboard' };
         }
 
         if (data.role === 'STAFF' && data.staff && isolatedWorkspaces.length > 0) {
@@ -1657,6 +1761,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
           return {
             ok: true,
+            role: 'STAFF',
             defaultRoute: getDefaultHomeRouteForSession(nextSession),
           };
         }
@@ -1670,8 +1775,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const loginWithPasskey: AppContextValue['loginWithPasskey'] = useCallback(
-    async ({ targetTab, identifier }) => {
-      const authRes = await authenticateWithPasskey({ targetTab, identifier });
+    async (params) => {
+      const authRes = await authenticateWithPasskey({
+        targetTab: params?.targetTab,
+        identifier: params?.identifier,
+      });
       if (!authRes.ok || !authRes.data || !authRes.data.token) {
         return { ok: false, error: authRes.error || 'Login dengan Passkey gagal.' };
       }
@@ -1928,6 +2036,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       window.sessionStorage.removeItem(STORAGE_KEY);
       window.sessionStorage.removeItem(CUSTOMERS_STORAGE_KEY);
       window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
+      window.sessionStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY);
+      clearOfflineLocalPersistence();
     } catch {
       // ignore
     }

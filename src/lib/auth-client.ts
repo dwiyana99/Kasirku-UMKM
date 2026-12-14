@@ -18,6 +18,8 @@ export interface AuthConfigStatusResponse {
   databaseConfigured: boolean;
   betterAuthReady: boolean;
   storageConfigured?: boolean;
+  turnstileConfigured?: boolean;
+  turnstileSiteKey?: string | null;
 }
 
 export async function fetchAuthConfigStatus(): Promise<AuthConfigStatusResponse> {

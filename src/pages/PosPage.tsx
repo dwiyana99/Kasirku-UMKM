@@ -71,11 +71,16 @@ import {
   buildQuickCashSuggestions,
   calculateCashChange,
   matchProductByBarcode,
+  normalizeBarcodeCode,
   playScannerBeep,
   resolveManualCartQty,
   upsertCartItemNewestFirst,
   verticalSupportsBarcodeScanner,
 } from '../lib/pos/barcode-scanner-engine';
+import {
+  lookupBarcodeForAutofill,
+  type ResolvedBarcodeAutofill,
+} from '../lib/catalog/barcode-catalog-lookup';
 import {
   computePosCartLineMetrics,
   createHeldCartSnapshot,
@@ -228,6 +233,11 @@ export function PosPage() {
   const [scanToast, setScanToast] = useState<string | null>(null);
   const [unknownScannedBarcode, setUnknownScannedBarcode] = useState<string | null>(null);
   const [quickAddBarcodeModalCode, setQuickAddBarcodeModalCode] = useState<string | null>(null);
+  const [precheckBarcodeLoading, setPrecheckBarcodeLoading] = useState<string | null>(null);
+  const [quickAddPrecheckedResult, setQuickAddPrecheckedResult] = useState<{
+    barcode: string;
+    resolved: ResolvedBarcodeAutofill;
+  } | null>(null);
   const [heldCarts, setHeldCarts] = useState<HeldPosCart[]>(() => loadHeldCarts(tenant.id));
   const [showHeldCartsPanel, setShowHeldCartsPanel] = useState(false);
   const [lastScannedProductId, setLastScannedProductId] = useState<string | null>(null);
@@ -266,6 +276,50 @@ export function PosPage() {
       }, durationMs);
     },
     []
+  );
+
+  // Pre-check Master Catalog DB FIRST when clicking "Tambah ke Katalog" from POS
+  const handleOpenQuickAddFromPos = useCallback(
+    async (rawCode: string) => {
+      const normalized = normalizeBarcodeCode(rawCode) || rawCode.trim();
+      if (!normalized) return;
+
+      setPrecheckBarcodeLoading(normalized);
+      setScanToast(`Mengecek barcode ${normalized} di Database Master Katalog...`);
+      try {
+        const resolved = await lookupBarcodeForAutofill({
+          barcode: normalized,
+          workspace: activeWorkspace,
+          authToken: session.token,
+        });
+
+        // If already registered in this store (e.g. matching leading-zero variant), add directly to cart
+        if (resolved.source === 'STORE_EXISTING' && resolved.existingStoreProduct) {
+          const existingProd = resolved.existingStoreProduct;
+          setCart((prev) => upsertCartItemNewestFirst(prev, existingProd, 1));
+          setLastScannedProductId(existingProd.id);
+          playScannerBeep('success');
+          showTimedToast(
+            `"${existingProd.name}" sudah ada di katalog toko — langsung ditambahkan ke keranjang.`,
+            3500
+          );
+          return;
+        }
+
+        setScanToast(null);
+        setUnknownScannedBarcode(null);
+        setQuickAddPrecheckedResult({ barcode: normalized, resolved });
+        setQuickAddBarcodeModalCode(normalized);
+      } catch {
+        setScanToast(null);
+        setUnknownScannedBarcode(null);
+        setQuickAddPrecheckedResult(null);
+        setQuickAddBarcodeModalCode(normalized);
+      } finally {
+        setPrecheckBarcodeLoading(null);
+      }
+    },
+    [activeWorkspace, session.token, showTimedToast]
   );
 
   useEffect(() => {
@@ -1383,16 +1437,24 @@ export function PosPage() {
               <button
                 type="button"
                 data-testid="pos-toast-quick-add-btn"
+                disabled={Boolean(precheckBarcodeLoading)}
                 onClick={() => {
                   const code = unknownScannedBarcode;
-                  setScanToast(null);
-                  setUnknownScannedBarcode(null);
-                  setQuickAddBarcodeModalCode(code);
+                  void handleOpenQuickAddFromPos(code);
                 }}
-                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-md shrink-0 whitespace-nowrap"
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-70 rounded-md shrink-0 whitespace-nowrap"
               >
-                <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
-                <span>Tambah ke Katalog</span>
+                {precheckBarcodeLoading === unknownScannedBarcode ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} />
+                    <span>Cek Database Master...</span>
+                  </>
+                ) : (
+                  <>
+                    <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    <span>Tambah ke Katalog</span>
+                  </>
+                )}
               </button>
             )}
           </div>
@@ -1625,14 +1687,24 @@ export function PosPage() {
                             <button
                               type="button"
                               data-testid="pos-empty-search-quick-add-btn"
+                              disabled={Boolean(precheckBarcodeLoading)}
                               onClick={() => {
                                 setSearchQuery('');
-                                setQuickAddBarcodeModalCode(raw);
+                                void handleOpenQuickAddFromPos(raw);
                               }}
-                              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg"
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-70 rounded-lg"
                             >
-                              <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
-                              <span>Tambah ke Katalog</span>
+                              {precheckBarcodeLoading ? (
+                                <>
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} />
+                                  <span>Mengecek Database Master...</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                  <span>Tambah ke Katalog</span>
+                                </>
+                              )}
                             </button>
                           ) : (
                             <button
@@ -1898,14 +1970,24 @@ export function PosPage() {
                         <button
                           type="button"
                           data-testid="pos-empty-search-quick-add-btn"
+                          disabled={Boolean(precheckBarcodeLoading)}
                           onClick={() => {
                             setSearchQuery('');
-                            setQuickAddBarcodeModalCode(raw);
+                            void handleOpenQuickAddFromPos(raw);
                           }}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg"
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-70 rounded-lg"
                         >
-                          <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
-                          <span>Tambah ke Katalog</span>
+                          {precheckBarcodeLoading ? (
+                            <>
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} />
+                              <span>Mengecek Database Master...</span>
+                            </>
+                          ) : (
+                            <>
+                              <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
+                              <span>Tambah ke Katalog</span>
+                            </>
+                          )}
                         </button>
                       ) : raw ? (
                         <button
@@ -3371,7 +3453,7 @@ export function PosPage() {
           onHardwareAutoSwitch={handleHardwareAutoSwitchFromCamera}
           onQuickAddUnknownBarcode={(code) => {
             setUnknownScannedBarcode(null);
-            setQuickAddBarcodeModalCode(code);
+            void handleOpenQuickAddFromPos(code);
           }}
           onClose={() => setScannerOpen(false)}
         />
@@ -3380,10 +3462,21 @@ export function PosPage() {
       <QuickAddBarcodeProductModal
         open={quickAddBarcodeModalCode !== null}
         initialBarcode={quickAddBarcodeModalCode ?? ''}
-        onClose={() => setQuickAddBarcodeModalCode(null)}
+        initialLookupResult={
+          quickAddPrecheckedResult &&
+          quickAddBarcodeModalCode &&
+          quickAddPrecheckedResult.barcode === quickAddBarcodeModalCode
+            ? quickAddPrecheckedResult.resolved
+            : null
+        }
+        onClose={() => {
+          setQuickAddBarcodeModalCode(null);
+          setQuickAddPrecheckedResult(null);
+        }}
         onCreated={(created) => {
           setCart((prev) => upsertCartItemNewestFirst(prev, created, 1));
           setLastScannedProductId(created.id);
+          setQuickAddPrecheckedResult(null);
           showTimedToast(
             `"${created.name}" (${formatRupiah(created.sellingPrice)}) disimpan ke katalog & langsung masuk keranjang.`,
             4000

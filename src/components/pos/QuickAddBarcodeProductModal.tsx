@@ -20,6 +20,7 @@ import {
   saveLearnedBarcodeMapping,
   searchMasterCatalogRemote,
   type MasterCatalogSearchHit,
+  type ResolvedBarcodeAutofill,
 } from '../../lib/catalog/barcode-catalog-lookup';
 import { evaluateWholesalePrice } from '../../lib/catalog/wholesale-pricing-engine';
 import { UnifiedPricingSection } from '../catalog/UnifiedPricingSection';
@@ -29,6 +30,7 @@ import type { Product } from '../../types/domain';
 interface QuickAddBarcodeProductModalProps {
   open: boolean;
   initialBarcode: string;
+  initialLookupResult?: ResolvedBarcodeAutofill | null;
   onClose: () => void;
   onCreated: (product: Product) => void;
 }
@@ -36,6 +38,7 @@ interface QuickAddBarcodeProductModalProps {
 export function QuickAddBarcodeProductModal({
   open,
   initialBarcode,
+  initialLookupResult = null,
   onClose,
   onCreated,
 }: QuickAddBarcodeProductModalProps) {
@@ -127,30 +130,7 @@ export function QuickAddBarcodeProductModal({
     setLookupMessage('Terisi dari Database Katalog Pusat. Tinggal isi Harga Beli & Harga Jual.');
   };
 
-  const runQuickBarcodeLookup = async (rawCode: string) => {
-    const clean = rawCode.trim();
-    if (clean.length < 4) {
-      setLookupStatus('NOT_FOUND');
-      setLookupMessage(null);
-      return;
-    }
-
-    lookupAbortRef.current?.abort();
-    const controller = new AbortController();
-    lookupAbortRef.current = controller;
-
-    setLookupStatus('LOADING');
-    setLookupMessage('Mencari data produk di Database Pusat & Web/Google (tanpa kuota AI)...');
-
-    const resolved = await lookupBarcodeForAutofill({
-      barcode: clean,
-      workspace: activeWorkspace,
-      authToken: session.token,
-      signal: controller.signal,
-    });
-
-    if (controller.signal.aborted) return;
-
+  const applyResolvedAutofill = (resolved: ResolvedBarcodeAutofill) => {
     if (resolved.found && resolved.source !== 'STORE_EXISTING') {
       if (resolved.categoryId) setCategoryId(resolved.categoryId);
       if (resolved.productType) setProductType(resolved.productType);
@@ -174,7 +154,11 @@ export function QuickAddBarcodeProductModal({
       setLookupStatus('FOUND');
       const foundBanner =
         resolved.source === 'MASTER_CATALOG_DB'
-          ? 'Ditemukan di Database Katalog Pusat. Tinggal isi Harga Beli & Harga Jual.'
+          ? 'Ditemukan di Database Master Katalog — form terisi otomatis. Tinggal isi Harga Beli, Harga Jual & Stok.'
+          : resolved.source === 'VERIFIED_ID_REGISTRY'
+          ? 'Ditemukan di Katalog FMCG Indonesia — form terisi otomatis. Tinggal isi Harga Beli, Harga Jual & Stok.'
+          : resolved.source === 'LEARNED_STORE_CACHE'
+          ? 'Ditemukan di Riwayat Barcode Toko — form terisi otomatis. Tinggal isi Harga Beli & Harga Jual.'
           : resolved.source === 'GOOGLE_WEB_SEARCH'
           ? 'Ditemukan lewat Pencarian Web/Google (Tanpa Kuota AI). Periksa data & isi Harga Beli / Jual.'
           : resolved.source === 'OPEN_FOOD_FACTS' ||
@@ -194,8 +178,38 @@ export function QuickAddBarcodeProductModal({
 
     setLookupStatus('NOT_FOUND');
     setLookupMessage(
-      'Belum ketemu di Database Pusat maupun pencarian Web/Google. Silakan input manual (otomatis disimpan ke Katalog Pusat untuk pemakaian berikutnya).'
+      'Barcode tidak ditemukan di Database Master maupun pencarian Web. Silakan lengkapi data barang manual (otomatis tersimpan ke Database Master saat disimpan).'
     );
+    window.setTimeout(() => {
+      nameInputRef.current?.focus({ preventScroll: true });
+    }, 60);
+  };
+
+  const runQuickBarcodeLookup = async (rawCode: string) => {
+    const clean = rawCode.trim();
+    if (clean.length < 4) {
+      setLookupStatus('NOT_FOUND');
+      setLookupMessage(null);
+      return;
+    }
+
+    lookupAbortRef.current?.abort();
+    const controller = new AbortController();
+    lookupAbortRef.current = controller;
+
+    setLookupStatus('LOADING');
+    setLookupMessage('Mengecek barcode di Database Master Katalog & Web/Google (tanpa kuota AI)...');
+
+    const resolved = await lookupBarcodeForAutofill({
+      barcode: clean,
+      workspace: activeWorkspace,
+      authToken: session.token,
+      signal: controller.signal,
+    });
+
+    if (controller.signal.aborted) return;
+
+    applyResolvedAutofill(resolved);
   };
 
   useEffect(() => {
@@ -225,7 +239,10 @@ export function QuickAddBarcodeProductModal({
     setMasterSearchQuery('');
     setMasterSearchHits([]);
     setError(null);
-    if (cleanInit.length >= 4) {
+
+    if (initialLookupResult && cleanInit.length >= 4) {
+      applyResolvedAutofill(initialLookupResult);
+    } else if (cleanInit.length >= 4) {
       void runQuickBarcodeLookup(cleanInit);
     } else {
       window.setTimeout(() => {
@@ -233,7 +250,7 @@ export function QuickAddBarcodeProductModal({
       }, 60);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, initialBarcode]);
+  }, [open, initialBarcode, initialLookupResult]);
 
   const cascadingTypeItems = useMemo(
     () => getProductTypesForCategory(taxonomy, categoryId || null),

@@ -255,10 +255,9 @@ export function AccountModal({
   };
 
   const handleLogout = async () => {
-    const dest = isMaster ? '/master/login' : '/login';
     onClose();
     await logoutSession();
-    navigate(dest);
+    navigate('/login');
   };
 
   return (

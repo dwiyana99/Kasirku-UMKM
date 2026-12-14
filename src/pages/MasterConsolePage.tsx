@@ -136,18 +136,34 @@ export function MasterConsolePage() {
   const [editMdrPct, setEditMdrPct] = useState('0.7');
   const [editServicePct, setEditServicePct] = useState('0');
 
-  const summary = useMemo(() => calculatePlatformMrrSummary(customers), [customers]);
+  const realCustomers = useMemo(
+    () => customers.filter((c) => c.accountScope === 'REAL' && !c.isDemoAccount),
+    [customers]
+  );
+
+  const realWorkspaces = useMemo(() => {
+    const demoTenantIds = new Set(
+      customers
+        .filter((c) => c.accountScope !== 'REAL' || c.isDemoAccount)
+        .flatMap((c) => c.tenantIds)
+    );
+    return workspaces.filter(
+      (w) => w.tenant.accountScope === 'REAL' && !demoTenantIds.has(w.tenant.id)
+    );
+  }, [workspaces, customers]);
+
+  const summary = useMemo(() => calculatePlatformMrrSummary(realCustomers), [realCustomers]);
 
   const filteredCustomers = useMemo(() => {
-    return customers.filter((c) => {
+    return realCustomers.filter((c) => {
       if (statusFilter !== 'ALL' && c.status !== statusFilter) return false;
       return true;
     });
-  }, [customers, statusFilter]);
+  }, [realCustomers, statusFilter]);
 
   const selectedCustomer = useMemo(
-    () => customers.find((c) => c.id === selectedCustomerId) ?? null,
-    [customers, selectedCustomerId]
+    () => realCustomers.find((c) => c.id === selectedCustomerId) ?? null,
+    [realCustomers, selectedCustomerId]
   );
 
   const openUserSettings = (cust: ManagedCustomerAccount) => {
@@ -237,10 +253,10 @@ export function MasterConsolePage() {
           </p>
           <button
             type="button"
-            onClick={() => navigate('/master/login')}
+            onClick={() => navigate('/login')}
             className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors"
           >
-            Ke Halaman Login Master
+            Ke Halaman Login
           </button>
         </div>
       </div>
@@ -369,7 +385,7 @@ export function MasterConsolePage() {
               <span className="truncate">Pelanggan &amp; Langganan</span>
             </span>
             <span className="text-[11px] font-mono tabular-nums text-stone-500">
-              {customers.length}
+              {realCustomers.length}
             </span>
           </button>
 
@@ -598,7 +614,7 @@ export function MasterConsolePage() {
           type="button"
           onClick={async () => {
             await logoutSession();
-            navigate('/master/login');
+            navigate('/login');
           }}
           data-testid="master-logout-btn"
           aria-label="Keluar Master Admin"
@@ -667,16 +683,16 @@ export function MasterConsolePage() {
           {masterTab === 'CUSTOMERS' && (
             <section className="bg-white border border-stone-200 rounded-xl grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-stone-200">
               <div className="p-5">
-                <p className="text-xs font-medium text-stone-500">Total MRR Langganan Aktif</p>
+                <p className="text-xs font-medium text-stone-500">Total MRR Langganan Real</p>
                 <p className="text-2xl font-bold font-mono tabular-nums text-emerald-700 mt-1.5">
                   {formatRupiah(summary.totalMrr)}
                 </p>
-                <p className="text-xs text-stone-500 mt-1">Pendapatan berulang bulanan</p>
+                <p className="text-xs text-stone-500 mt-1">Khusus pelanggan asli (tanpa data demo)</p>
               </div>
               <div className="p-5">
-                <p className="text-xs font-medium text-stone-500">Total User Terdaftar</p>
+                <p className="text-xs font-medium text-stone-500">Pelanggan Real Terdaftar</p>
                 <p className="text-2xl font-bold font-mono tabular-nums text-stone-900 mt-1.5">
-                  {customers.length}
+                  {realCustomers.length}
                 </p>
                 <p className="text-xs text-stone-500 mt-1">
                   {summary.activeCount} aktif/trial · {summary.suspendedCount} tangguh ·{' '}
@@ -684,19 +700,23 @@ export function MasterConsolePage() {
                 </p>
               </div>
               <div className="p-5">
-                <p className="text-xs font-medium text-stone-500">Total Unit Usaha UMKM</p>
+                <p className="text-xs font-medium text-stone-500">Unit Usaha UMKM Real</p>
                 <p className="text-2xl font-bold font-mono tabular-nums text-stone-900 mt-1.5">
-                  {workspaces.length}
+                  {realWorkspaces.length}
                 </p>
-                <p className="text-xs text-stone-500 mt-1">22 Bidang Usaha UMKM</p>
+                <p className="text-xs text-stone-500 mt-1">Workspace aktif milik pelanggan terdaftar</p>
               </div>
               <div className="p-5">
-                <p className="text-xs font-medium text-stone-500">22 Akun Demo Kategori Usaha</p>
-                <p className="text-sm font-bold font-mono text-stone-900 mt-2 truncate">
-                  Sandi: Demo2026!
+                <p className="text-xs font-medium text-stone-500">Menunggu Pembayaran / Trial</p>
+                <p className="text-2xl font-bold font-mono tabular-nums text-stone-900 mt-1.5">
+                  {
+                    realCustomers.filter(
+                      (c) => c.status === 'PENDING_PAYMENT' || c.status === 'TRIAL'
+                    ).length
+                  }
                 </p>
-                <p className="text-xs text-stone-500 mt-1.5">
-                  Retail · F&amp;B · Laundry · Rental · Homestay · Lapangan · Bimbel · dll.
+                <p className="text-xs text-stone-500 mt-1">
+                  Data real saja · akun demo dipisah di menu Kontrol Demo
                 </p>
               </div>
             </section>
@@ -778,7 +798,7 @@ export function MasterConsolePage() {
                       }`}
                     >
                       {st === 'ALL'
-                        ? `Semua (${customers.length})`
+                        ? `Semua Real (${realCustomers.length})`
                         : st === 'ACTIVE'
                         ? 'Aktif'
                         : st === 'TRIAL'

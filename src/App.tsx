@@ -169,11 +169,10 @@ function AppRouter() {
     case '/demo':
       return <DemoHubPage />;
     case '/login':
-      return <LoginPage initialTab="CUSTOMER" initialMode="LOGIN" />;
-    case '/register':
-      return <LoginPage initialTab="CUSTOMER" initialMode="REGISTER" />;
     case '/master/login':
-      return <LoginPage initialTab="MASTER" initialMode="LOGIN" />;
+      return <LoginPage initialMode="LOGIN" />;
+    case '/register':
+      return <LoginPage initialMode="REGISTER" />;
     case '/master':
     case '/master-admin':
       return <MasterConsolePage />;

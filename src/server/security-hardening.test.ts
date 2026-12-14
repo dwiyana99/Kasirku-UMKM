@@ -5,8 +5,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { createExpressApp } from '../../server.ts';
-import { verifySessionToken } from '../lib/db/tenant-db.ts';
 
 describe('Security Hardening & Regression Suite', () => {
   let tmpRoot: string;
@@ -15,11 +13,18 @@ describe('Security Hardening & Regression Suite', () => {
   let baseUrl: string;
   let masterToken: string;
   let demoToken: string;
+  let verifySessionTokenFn: (token: string | undefined | null) => unknown;
 
   before(async () => {
     tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'kasirakun-sec-test-'));
     prevDataRoot = process.env.KASIRAKUN_DATA_ROOT;
     process.env.KASIRAKUN_DATA_ROOT = tmpRoot;
+
+    const [{ createExpressApp }, { verifySessionToken }] = await Promise.all([
+      import('../../server.ts'),
+      import('../lib/db/tenant-db.ts'),
+    ]);
+    verifySessionTokenFn = verifySessionToken;
 
     const app = await createExpressApp({
       enableVite: false,
@@ -95,7 +100,7 @@ describe('Security Hardening & Regression Suite', () => {
       .digest('base64url');
     const forgedToken = `${payloadB64}.${forgedSig}`;
 
-    assert.equal(verifySessionToken(forgedToken), null);
+    assert.equal(verifySessionTokenFn(forgedToken), null);
 
     const res = await fetch(`${baseUrl}/api/master/catalog/stats`, {
       headers: { Authorization: `Bearer ${forgedToken}` },

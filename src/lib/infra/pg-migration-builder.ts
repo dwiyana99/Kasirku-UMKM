@@ -509,5 +509,9 @@ export function buildProductionEnvSnippet(config: InfraMigrationConfig): string 
     `# 6. Login Google — Better Auth Google OAuth (dwiyana99@gmail.com & User Baru)`,
     `GOOGLE_CLIENT_ID="<ISI_CLIENT_ID>.apps.googleusercontent.com"`,
     `GOOGLE_CLIENT_SECRET="GOCSPX-<ISI_CLIENT_SECRET>"`,
+    ``,
+    `# 7. Anti-Bot Login Cloudflare Turnstile (OPSIONAL — kosongkan untuk CAPTCHA kode acak bawaan)`,
+    `TURNSTILE_SITE_KEY=""`,
+    `TURNSTILE_SECRET_KEY=""`,
   ].join('\n');
 }

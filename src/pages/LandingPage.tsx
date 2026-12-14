@@ -1095,10 +1095,10 @@ export function LandingPage() {
               </button>
               <button
                 type="button"
-                onClick={() => navigate('/master/login')}
+                onClick={() => navigate('/login')}
                 className="hover:text-white transition-colors"
               >
-                Master Admin
+                Masuk Akun
               </button>
             </div>
           </div>

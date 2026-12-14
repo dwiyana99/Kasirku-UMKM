@@ -220,13 +220,6 @@ export function AppShell({
             </button>
             <button
               type="button"
-              onClick={() => navigate('/master/login')}
-              className="w-full py-2.5 px-4 text-sm font-medium text-stone-800 bg-stone-100 hover:bg-stone-200 rounded-lg transition-colors"
-            >
-              Masuk Portal Master Admin
-            </button>
-            <button
-              type="button"
               onClick={() => navigate('/')}
               className="w-full py-2 px-4 text-xs font-medium text-stone-500 hover:text-stone-900 transition-colors"
             >
@@ -249,9 +242,8 @@ export function AppShell({
   const isKioskFocus = isCashierKioskFocusSession(session, route);
 
   const handleLogout = async () => {
-    const dest = isMaster ? '/master/login' : '/login';
     await logoutSession();
-    navigate(dest);
+    navigate('/login');
   };
 
   const isSubRouteActive = (subPath: string): boolean => {

@@ -971,12 +971,56 @@ export async function createExpressApp(
         } catch (e) {}
         setTimeout(function () { window.close(); }, 250);
       } else {
-        window.location.replace(payload.error ? '/login?oauth_error=1' : '/dashboard');
+        window.location.replace(payload.error ? '/login?oauth_error=1' : '/login?oauth_callback=1');
       }
     })();
   </script>
 </body>
 </html>`);
+  });
+
+  // Helper to explicitly expire all Better Auth session cookies (both standard & __Secure- HTTPS variants)
+  // so logging out or switching into a manual/simulation/demo account can NEVER revive a stale Google session.
+  const clearBetterAuthCookies = (res: express.Response) => {
+    const cookieNames = [
+      'better-auth.session_token',
+      '__Secure-better-auth.session_token',
+      'better-auth.session_data',
+      '__Secure-better-auth.session_data',
+      'better-auth.dont_remember',
+      '__Secure-better-auth.dont_remember',
+    ];
+    for (const name of cookieNames) {
+      const isSecurePrefix = name.startsWith('__Secure-');
+      res.append(
+        'Set-Cookie',
+        `${name}=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Lax${
+          isSecurePrefix ? '; Secure' : ''
+        }`
+      );
+      if (!isSecurePrefix) {
+        res.append(
+          'Set-Cookie',
+          `${name}=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=None; Secure`
+        );
+      }
+    }
+  };
+
+  // Dedicated server-side logout endpoint: revokes Better Auth session in Neon PostgreSQL AND expires all cookies
+  app.post('/api/auth/force-logout', async (req, res) => {
+    const authInstance = getBetterAuthInstance(extractRequestOrigin(req));
+    if (authInstance) {
+      try {
+        await authInstance.api.signOut({
+          headers: fromNodeHeaders(req.headers),
+        });
+      } catch {
+        // Always expire browser cookies even if DB session was already gone
+      }
+    }
+    clearBetterAuthCookies(res);
+    return res.status(200).json({ ok: true, signedOut: true });
   });
 
   // Unified current session reader (Better Auth cookie OR existing HMAC Bearer token)
@@ -1309,6 +1353,7 @@ export async function createExpressApp(
       issuedAt: Date.now(),
     });
 
+    clearBetterAuthCookies(res);
     return res.status(200).json({
       authenticated: true,
       role: 'MASTER_ADMIN',
@@ -1408,6 +1453,7 @@ export async function createExpressApp(
           allowedTenantIds: [],
           issuedAt: Date.now(),
         });
+        clearBetterAuthCookies(res);
         return res.status(200).json({
           authenticated: true,
           role: 'MASTER_ADMIN',
@@ -1450,6 +1496,7 @@ export async function createExpressApp(
                 allowedTenantIds: [],
                 issuedAt: Date.now(),
               });
+              clearBetterAuthCookies(res);
               return res.status(200).json({
                 authenticated: true,
                 role: 'MASTER_ADMIN',
@@ -1509,6 +1556,7 @@ export async function createExpressApp(
           issuedAt: Date.now(),
         });
 
+        clearBetterAuthCookies(res);
         return res.status(200).json({
           authenticated: true,
           role: 'CUSTOMER',
@@ -1551,6 +1599,7 @@ export async function createExpressApp(
         issuedAt: Date.now(),
       });
 
+      clearBetterAuthCookies(res);
       return res.status(200).json({
         authenticated: true,
         role: 'STAFF',
@@ -3517,6 +3566,7 @@ export async function createExpressApp(
 
   // 1-Click Instant Demo Entry (Honors globalDemoMode, requireRegistrationForDemo, and User's Selected Plan + Add-Ons!)
   app.post('/api/auth/demo-instant', (req, res) => {
+    clearBetterAuthCookies(res);
     const effectiveMode = systemDemoConfig.globalDemoMode ?? systemDemoConfig.demoMode ?? 'PUBLIC_INSTANT';
     if (effectiveMode !== 'PUBLIC_INSTANT') {
       return res.status(403).json({
@@ -3718,6 +3768,7 @@ export async function createExpressApp(
       allowedTenantIds: customer.tenantIds,
       issuedAt: Date.now(),
     });
+    clearBetterAuthCookies(res);
     return res.status(200).json({
       authenticated: true,
       role: 'CUSTOMER',

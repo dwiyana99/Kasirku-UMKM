@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Decimal from 'decimal.js';
 import {
   ArrowUpRight,
@@ -37,7 +37,7 @@ import { WaFonnteGatewayPanel } from '../components/master/WaFonnteGatewayPanel'
 import { WaTemplatesPanel } from '../components/master/WaTemplatesPanel';
 import { PaymentAssistancePanel } from '../components/master/PaymentAssistancePanel';
 import { DataTable, type DataTableColumn } from '../components/ui/DataTable';
-import { useApp } from '../context/AppContext';
+import { getAuthenticatedHomeRoute, useApp } from '../context/AppContext';
 import { FEATURE_MODULES } from '../data/seedData';
 import { formatRupiah } from '../lib/pos/checkout-service';
 import {
@@ -238,8 +238,18 @@ export function MasterConsolePage() {
     setSaveFeedback(`Pengaturan akun ${editFullName} berhasil disimpan dan langsung aktif.`);
   };
 
+  // If an authenticated Customer/Staff somehow lands on /master (e.g. restored tab), route them directly to their own home
+  useEffect(() => {
+    if (session.role === 'CUSTOMER' || session.role === 'STAFF') {
+      navigate(getAuthenticatedHomeRoute(session), { replace: true });
+    }
+  }, [session, navigate]);
+
   // Master authentication guard
   if (session.role !== 'MASTER_ADMIN') {
+    if (session.role === 'CUSTOMER' || session.role === 'STAFF') {
+      return null;
+    }
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
         <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-4">

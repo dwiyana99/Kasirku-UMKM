@@ -299,6 +299,7 @@ export async function authenticateWithPasskey(params?: {
 
     const verifyRes = await fetch('/api/auth/passkey/login/verify', {
       method: 'POST',
+      credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         challengeId: optData.challengeId,

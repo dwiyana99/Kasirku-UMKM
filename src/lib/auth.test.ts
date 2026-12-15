@@ -688,12 +688,30 @@ describe('Environment Mapping, Gateway Env Fallback & Neon Workspace Snapshot Sy
       const html = await popupResp.text();
       assert.ok(html.includes('KASIRAKUN_OAUTH_SUCCESS'));
       assert.ok(html.includes('window.opener.postMessage'));
+      assert.ok(html.includes('/login?oauth_callback=1'));
 
       // Invalid/expired handoff code must be rejected with 401
       const badExchange = await fetch(`http://127.0.0.1:${port}/api/auth/better-auth/exchange`, {
         headers: { 'x-oauth-handoff': 'invalid-code-xyz' },
       });
       assert.equal(badExchange.status, 401);
+
+      // Dedicated force-logout endpoint must expire both standard and __Secure- Better Auth cookies
+      const logoutResp = await fetch(`http://127.0.0.1:${port}/api/auth/force-logout`, {
+        method: 'POST',
+      });
+      assert.equal(logoutResp.status, 200);
+      const logoutBody = (await logoutResp.json()) as { ok?: boolean; signedOut?: boolean };
+      assert.equal(logoutBody.ok, true);
+      assert.equal(logoutBody.signedOut, true);
+      const setCookies =
+        typeof logoutResp.headers.getSetCookie === 'function'
+          ? logoutResp.headers.getSetCookie()
+          : [logoutResp.headers.get('set-cookie') || ''];
+      const joinedCookies = setCookies.join('\n');
+      assert.ok(joinedCookies.includes('better-auth.session_token=;'));
+      assert.ok(joinedCookies.includes('__Secure-better-auth.session_token=;'));
+      assert.ok(joinedCookies.includes('Max-Age=0'));
     } finally {
       await new Promise<void>((resolve) => srv.close(() => resolve()));
       fs.rmSync(tempRoot, { recursive: true, force: true });

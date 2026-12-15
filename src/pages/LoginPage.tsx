@@ -132,14 +132,27 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
     fullName?: string;
   } | null>(null);
 
+  const [isOAuthCallbackPending, setIsOAuthCallbackPending] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('oauth_callback') === '1';
+  });
+
   useEffect(() => {
     setMode(initialMode);
     setRecoveryView('NONE');
     setError(null);
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
+      if (params.get('oauth_callback') === '1') {
+        setIsOAuthCallbackPending(true);
+      } else {
+        setIsOAuthCallbackPending(false);
+      }
       if (params.get('reason') === 'idle_timeout') {
         setNotice('Sesi Anda berakhir otomatis karena tidak ada aktivitas. Silakan masuk kembali.');
+      } else if (params.get('oauth_error') === '1') {
+        setError('Login dengan Google dibatalkan atau gagal. Silakan coba masuk kembali.');
+        setNotice(null);
       } else {
         setNotice(null);
       }
@@ -183,6 +196,7 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
 
   useEffect(() => {
     if (betterAuthError) {
+      setIsOAuthCallbackPending(false);
       setError(betterAuthError);
     }
   }, [betterAuthError]);
@@ -217,9 +231,9 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
         return;
       }
       if (res.needsOnboarding) {
-        navigate('/onboarding?mode=real&source=oauth');
+        navigate('/onboarding?mode=real&source=oauth', { replace: true });
       } else if (res.defaultRoute) {
-        navigate(res.defaultRoute);
+        navigate(res.defaultRoute, { replace: true });
       }
     };
     window.addEventListener('message', onMessage);
@@ -298,7 +312,7 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
 
       const callbackURL = inIframe
         ? `${window.location.origin}/api/auth/oauth-popup-done`
-        : `${window.location.origin}/dashboard`;
+        : `${window.location.origin}/login?oauth_callback=1`;
 
       if (inIframe) {
         const res = await authClient.signIn.social({
@@ -342,7 +356,7 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
       const res = await authClient.signIn.social({
         provider: 'google',
         callbackURL,
-        newUserCallbackURL: `${window.location.origin}/onboarding?mode=real&source=oauth`,
+        newUserCallbackURL: callbackURL,
       });
       if (res.error) {
         setIsGoogleLoading(false);
@@ -373,7 +387,7 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
         setError(res.error || 'Verifikasi Passkey gagal.');
         return;
       }
-      navigate(res.defaultRoute || '/dashboard');
+      // Navigation is already triggered atomically inside loginWithPasskey
     } finally {
       setIsPasskeyLoading(false);
     }
@@ -414,7 +428,7 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
         }
         return;
       }
-      navigate(res.defaultRoute || '/dashboard');
+      // Navigation is already triggered atomically inside loginAsCustomer
     } finally {
       setIsSubmitting(false);
     }
@@ -612,7 +626,17 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
       </header>
 
       <main className="flex-1 flex items-center justify-center px-4 py-6 sm:py-10">
-        {otherTabMasterSession ? (
+        {isOAuthCallbackPending ? (
+          <div className="w-full max-w-[430px] bg-white border border-stone-200 rounded-2xl shadow-sm p-8 text-center space-y-3">
+            <Loader2 className="w-7 h-7 text-emerald-600 animate-spin mx-auto" />
+            <h1 className="text-base font-bold text-stone-900">
+              Menyelesaikan Masuk dengan Google...
+            </h1>
+            <p className="text-xs text-stone-500 leading-relaxed">
+              Memverifikasi akun dan hak akses Anda agar langsung diarahkan ke menu utama.
+            </p>
+          </div>
+        ) : otherTabMasterSession ? (
           <div className="w-full max-w-[430px] bg-white border border-stone-200 rounded-2xl shadow-sm p-6 sm:p-7 space-y-4">
             <div className="space-y-1.5">
               <h1 className="text-lg font-bold tracking-tight text-stone-900">

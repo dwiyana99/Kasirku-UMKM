@@ -195,7 +195,7 @@ export interface MasterTenantSettingsPatch {
 
 interface AppContextValue {
   route: string;
-  navigate: (path: string) => void;
+  navigate: (path: string, options?: { replace?: boolean }) => void;
   workspaces: TenantWorkspaceData[];
   visibleWorkspaces: TenantWorkspaceData[];
   activeTenantId: string;
@@ -896,10 +896,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  const navigate = useCallback((path: string) => {
+  const navigate = useCallback((path: string, options?: { replace?: boolean }) => {
     const currentFull = `${window.location.pathname}${window.location.search}`;
     if (path !== currentFull) {
-      window.history.pushState({}, '', path);
+      if (options?.replace) {
+        window.history.replaceState({}, '', path);
+      } else {
+        window.history.pushState({}, '', path);
+      }
     }
     const cleanPathname = path.split('?')[0] || '/';
     setRoute(cleanPathname);
@@ -1404,6 +1408,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
 
     setOauthPendingUser(null);
+    justLoggedOutRef.current = false;
 
     if (exchanged.role === 'MASTER_ADMIN') {
       const custs = exchanged.customers as ManagedCustomerAccount[];
@@ -1494,34 +1499,31 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [session.role]);
 
-  // On mount when GUEST, exchange any Better Auth cookie session (e.g. returning from Google OAuth redirect)
+  // ONLY exchange a Better Auth cookie session automatically when explicitly returning from a Google OAuth redirect (?oauth_callback=1).
+  // Never auto-revive stale Better Auth cookies on normal /login, /, or post-logout reloads (prevents simulation logout jumping back into Master Admin).
   useEffect(() => {
     if (session.role !== 'GUEST' || justLoggedOutRef.current) return;
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('oauth_callback') !== '1') return;
+
     let cancelled = false;
     void hydrateFromBetterAuthSession().then((res) => {
-      if (cancelled || !res.ok) return;
-      const currentPath = typeof window !== 'undefined' ? window.location.pathname : '/';
-      const isPublicCustomerRoute =
-        currentPath.startsWith('/order/') ||
-        currentPath.startsWith('/toko/') ||
-        currentPath.startsWith('/customer-display/');
-      if (isPublicCustomerRoute) return;
+      if (cancelled) return;
+      if (!res.ok) {
+        // Strip oauth_callback=1 so the login form renders cleanly without re-triggering
+        window.history.replaceState({}, '', '/login');
+        if (!res.error) {
+          setBetterAuthError('Sesi Google tidak ditemukan atau sudah berakhir. Silakan coba masuk lagi.');
+        }
+        return;
+      }
       if (res.needsOnboarding) {
-        if (currentPath !== '/onboarding') {
-          navigate('/onboarding?mode=real&source=oauth');
-        }
-      } else if (res.defaultRoute === '/master') {
-        if (currentPath !== '/master') {
-          navigate('/master');
-        }
-      } else if (
-        res.defaultRoute &&
-        (currentPath === '/login' ||
-          currentPath === '/register' ||
-          currentPath === '/master/login' ||
-          currentPath === '/onboarding')
-      ) {
-        navigate(res.defaultRoute);
+        navigate('/onboarding?mode=real&source=oauth', { replace: true });
+      } else if (res.defaultRoute) {
+        navigate(res.defaultRoute, { replace: true });
+      } else {
+        navigate('/dashboard', { replace: true });
       }
     });
     return () => {
@@ -1592,6 +1594,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try {
         const res = await fetch('/api/auth/master-login', {
           method: 'POST',
+          credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ email, password }),
         });
@@ -1628,6 +1631,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setWorkspaces(upgraded);
           setActiveTenantId(upgraded[0].tenant.id);
         }
+        justLoggedOutRef.current = false;
         setSession({
           role: 'MASTER_ADMIN',
           accountScope: data.accountScope ?? 'REAL',
@@ -1639,12 +1643,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           token: data.token,
         });
         setSyncStatus('synced');
+        navigate('/master', { replace: true });
         return { ok: true };
       } catch {
         return { ok: false, error: 'Gagal menghubungi server autentikasi.' };
       }
     },
-    []
+    [navigate]
   );
 
   const loginAsCustomer: AppContextValue['loginAsCustomer'] = useCallback(
@@ -1652,6 +1657,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try {
         const res = await fetch('/api/auth/login', {
           method: 'POST',
+          credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             email: email.trim().toLowerCase(),
@@ -1700,6 +1706,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             setWorkspaces(upgraded);
             setActiveTenantId(upgraded[0].tenant.id);
           }
+          justLoggedOutRef.current = false;
           setSession({
             role: 'MASTER_ADMIN',
             accountScope: data.accountScope ?? 'REAL',
@@ -1711,6 +1718,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             token: data.token,
           });
           setSyncStatus('synced');
+          navigate('/master', { replace: true });
           return { ok: true, role: 'MASTER_ADMIN', defaultRoute: '/master' };
         }
 
@@ -1723,6 +1731,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             setWorkspaces(isolatedWorkspaces);
             setActiveTenantId(data.customer.primaryTenantId || isolatedWorkspaces[0].tenant.id);
           }
+          justLoggedOutRef.current = false;
           setSession({
             role: 'CUSTOMER',
             accountScope: data.accountScope ?? data.customer.accountScope ?? 'REAL',
@@ -1735,6 +1744,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             token: data.token,
           });
           setSyncStatus('synced');
+          navigate('/dashboard', { replace: true });
           return { ok: true, role: 'CUSTOMER', customer: data.customer, defaultRoute: '/dashboard' };
         }
 
@@ -1773,13 +1783,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             idleTimeoutMinutes: data.idleTimeoutMinutes ?? data.staff.idleTimeoutMinutes ?? 0,
             token: data.token,
           };
+          const staffHome = getDefaultHomeRouteForSession(nextSession);
+          justLoggedOutRef.current = false;
           setSession(nextSession);
+          navigate(staffHome, { replace: true });
           void syncWorkspaceToServer(data.token, updatedStaffWs);
 
           return {
             ok: true,
             role: 'STAFF',
-            defaultRoute: getDefaultHomeRouteForSession(nextSession),
+            defaultRoute: staffHome,
           };
         }
 
@@ -1788,7 +1801,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, error: 'Gagal terhubung ke server database autentikasi.' };
       }
     },
-    [syncWorkspaceToServer]
+    [navigate, syncWorkspaceToServer]
   );
 
   const loginWithPasskey: AppContextValue['loginWithPasskey'] = useCallback(
@@ -1811,6 +1824,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setWorkspaces(upgraded);
           setActiveTenantId(upgraded[0].tenant.id);
         }
+        justLoggedOutRef.current = false;
         setSession({
           role: 'MASTER_ADMIN',
           accountScope: data.accountScope ?? 'REAL',
@@ -1822,6 +1836,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           token: data.token,
         });
         setSyncStatus('synced');
+        navigate('/master', { replace: true });
         return { ok: true, defaultRoute: '/master' };
       }
 
@@ -1833,6 +1848,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setWorkspaces(isolatedWorkspaces);
           setActiveTenantId(data.customer.primaryTenantId || isolatedWorkspaces[0].tenant.id);
         }
+        justLoggedOutRef.current = false;
         setSession({
           role: 'CUSTOMER',
           accountScope: data.accountScope ?? data.customer.accountScope ?? 'REAL',
@@ -1845,6 +1861,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           token: data.token,
         });
         setSyncStatus('synced');
+        navigate('/dashboard', { replace: true });
         return { ok: true, defaultRoute: '/dashboard' };
       }
 
@@ -1883,18 +1900,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           idleTimeoutMinutes: data.idleTimeoutMinutes ?? data.staff.idleTimeoutMinutes ?? 0,
           token: data.token,
         };
+        const staffHome = getDefaultHomeRouteForSession(nextSession);
+        justLoggedOutRef.current = false;
         setSession(nextSession);
+        navigate(staffHome, { replace: true });
         void syncWorkspaceToServer(data.token, updatedStaffWs);
 
         return {
           ok: true,
-          defaultRoute: getDefaultHomeRouteForSession(nextSession),
+          defaultRoute: staffHome,
         };
       }
 
       return { ok: false, error: 'Gagal memuat sesi akun dari Passkey.' };
     },
-    [syncWorkspaceToServer]
+    [navigate, syncWorkspaceToServer]
   );
 
   const impersonateCustomer = useCallback(
@@ -2052,9 +2072,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       } catch {
         // ignore
       }
-      // Switch route and reset session in the exact same React batch so no dashboard/loading screen ever flashes
+      // Switch route (replace history entry so browser Back never snaps back into protected page)
+      // and reset session in the exact same React batch so no dashboard/loading screen ever flashes
       if (redirectTo) {
-        navigate(redirectTo);
+        navigate(redirectTo, { replace: true });
       }
       setSession(GUEST_SESSION);
       setOauthPendingUser(null);
@@ -2079,7 +2100,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       } catch {
         // ignore BroadcastChannel errors on unsupported environments
       }
-      // Run Better Auth cookie sign-out in background so UI transitions immediately without blocking
+      // Unconditionally revoke Better Auth DB session AND force-expire all cookie variants (including __Secure-)
+      // with keepalive: true so even an immediate reload or tab close completes server-side logout cleanly
+      void fetch('/api/auth/force-logout', {
+        method: 'POST',
+        credentials: 'include',
+        keepalive: true,
+      }).catch(() => {
+        // ignore offline network error
+      });
       void authClient.signOut().catch(() => {
         // ignore if Better Auth is unconfigured
       });
@@ -4589,6 +4618,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try {
         const res = await fetch('/api/auth/demo-instant', {
           method: 'POST',
+          credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             vertical,
@@ -4631,12 +4661,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         } catch {
           // ignore storage quota errors
         }
+        justLoggedOutRef.current = false;
         setCustomers([data.customer]);
         setWorkspaces(upgradedDemoWorkspaces);
         setActiveTenantId(upgradedDemoWorkspaces[0].tenant.id);
         setSession(nextSession);
         setSyncStatus('synced');
-        navigate('/dashboard');
+        navigate('/dashboard', { replace: true });
         return { ok: true };
       } catch {
         return { ok: false, error: 'Gagal terhubung ke server demo.' };
@@ -4648,7 +4679,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const enterMagicDemo: AppContextValue['enterMagicDemo'] = useCallback(
     async (magicToken) => {
       try {
-        const res = await fetch(`/api/auth/magic-demo/${encodeURIComponent(magicToken)}`);
+        const res = await fetch(`/api/auth/magic-demo/${encodeURIComponent(magicToken)}`, {
+          credentials: 'include',
+        });
         const data = (await res.json()) as {
           authenticated?: boolean;
           token?: string;

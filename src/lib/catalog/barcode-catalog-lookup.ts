@@ -21,6 +21,12 @@ import {
   getUnitsForSelection,
   getVariantsForSelection,
 } from './taxonomy-presets.ts';
+import {
+  getLocalMasterCatalogMetaFast,
+  lookupLocalMasterCatalogByBarcode,
+  queuePendingMasterContribution,
+  searchLocalMasterCatalog,
+} from '../offline/local-master-catalog.ts';
 
 import type {
   RemoteBarcodeLookupResult,
@@ -1228,6 +1234,17 @@ export function getLearnedBarcodeHint(rawBarcode: string): BarcodeTaxonomyHint |
   return null;
 }
 
+export const ACTIVE_SYNC_MODE_STORAGE_KEY = 'kasirakun_active_sync_mode_v1';
+
+export function isDailyScheduledSyncModeActive(): boolean {
+  if (typeof window === 'undefined' || !window.localStorage) return false;
+  try {
+    return window.localStorage.getItem(ACTIVE_SYNC_MODE_STORAGE_KEY) === 'DAILY_SCHEDULED';
+  } catch {
+    return false;
+  }
+}
+
 export function contributeProductToMasterCatalog(params: {
   barcode: string;
   name: string;
@@ -1240,9 +1257,28 @@ export function contributeProductToMasterCatalog(params: {
   isTaxExempt?: boolean;
   authToken?: string | null;
 }): void {
-  if (typeof fetch !== 'function') return;
+  if (typeof fetch !== 'function' && typeof window === 'undefined') return;
   const clean = normalizeBarcodeCode(params.barcode);
   if (clean.length < 6 || clean.toUpperCase().startsWith('REF-') || !params.name.trim()) return;
+
+  const payload = {
+    barcode: clean,
+    name: params.name.trim(),
+    categoryName: (params.categoryName || 'Umum').trim() || 'Umum',
+    productType: (params.productType || '').trim(),
+    brand: (params.brand || '').trim(),
+    variant: (params.variant || '').trim(),
+    sizeLabel: (params.sizeLabel || '').trim(),
+    unit: (params.unit || 'pcs').trim() || 'pcs',
+    isTaxExempt: Boolean(params.isTaxExempt),
+  };
+
+  // In DAILY_SCHEDULED (Hemat Neon) mode or when offline, queue locally for batch sync at backup hour
+  const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+  if (isOffline || isDailyScheduledSyncModeActive()) {
+    void queuePendingMasterContribution(payload);
+    return;
+  }
 
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -1255,19 +1291,9 @@ export function contributeProductToMasterCatalog(params: {
   void fetch('/api/catalog/master/contribute', {
     method: 'POST',
     headers,
-    body: JSON.stringify({
-      barcode: clean,
-      name: params.name.trim(),
-      categoryName: (params.categoryName || 'Umum').trim() || 'Umum',
-      productType: (params.productType || '').trim(),
-      brand: (params.brand || '').trim(),
-      variant: (params.variant || '').trim(),
-      sizeLabel: (params.sizeLabel || '').trim(),
-      unit: (params.unit || 'pcs').trim() || 'pcs',
-      isTaxExempt: Boolean(params.isTaxExempt),
-    }),
+    body: JSON.stringify(payload),
   }).catch(() => {
-    // Offline or unauthenticated demo — local cache already preserved
+    void queuePendingMasterContribution(payload);
   });
 }
 
@@ -1522,9 +1548,22 @@ export async function searchMasterCatalogRemote(params: {
   limit?: number;
   signal?: AbortSignal;
 }): Promise<MasterCatalogSearchHit[]> {
-  if (typeof fetch !== 'function') return [];
   const q = params.query.trim();
   if (!q) return [];
+
+  // Prefer local IndexedDB Master Catalog bundle when synced (0 Neon CU-hours)
+  const localMeta = getLocalMasterCatalogMetaFast();
+  if (localMeta.totalItems > 0) {
+    const localHits = await searchLocalMasterCatalog({
+      query: q,
+      limit: params.limit ?? 12,
+    });
+    if (localHits.length > 0 || isDailyScheduledSyncModeActive() || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+      return localHits;
+    }
+  }
+
+  if (typeof fetch !== 'function') return [];
   try {
     const qs = new URLSearchParams({
       q,
@@ -1571,7 +1610,8 @@ export function mapMasterCatalogHitToAutofill(
 /**
  * Full DB-first lookup entry point used by AddEditItemModal and QuickAddBarcodeProductModal.
  * Tier 0: Store duplicate check
- * Tier 1: Indexed Master Catalog Database (50,000-product scale)
+ * Tier 0B: Local IndexedDB Master Catalog bundle cache (0ms, 0 Neon queries)
+ * Tier 1: Remote Master Catalog Database (only when online & not cached locally)
  * Tier 1.5: Verified built-in ID registry & learned store cache
  * Tier 2: Live Open Food Facts proxy
  */
@@ -1609,8 +1649,19 @@ export async function lookupBarcodeForAutofill(params: {
     };
   }
 
+  // Tier 0B: Local IndexedDB Master Catalog cache (0ms, zero Neon CU-hour load)
+  const localCatalogHit = await lookupLocalMasterCatalogByBarcode(clean);
+  if (localCatalogHit) {
+    return mapMasterCatalogHitToAutofill(localCatalogHit, params.workspace);
+  }
+
+  // In DAILY_SCHEDULED mode when bundle is already cached locally, skip per-scan remote DB hit
+  const skipRemoteDbLookup =
+    isDailyScheduledSyncModeActive() && getLocalMasterCatalogMetaFast().totalItems > 0;
+
   // Tier 1: Master Catalog Database Lookup (when authToken provided or browser fetch available)
   if (
+    !skipRemoteDbLookup &&
     typeof fetch === 'function' &&
     (params.authToken || typeof window !== 'undefined') &&
     /^[a-zA-Z0-9._-]{4,40}$/.test(clean)

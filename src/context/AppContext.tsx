@@ -63,6 +63,7 @@ import type {
   VerticalOperationsState,
   WhatsappChannelPreference,
   WithholdingTaxType,
+  WorkspaceSyncPolicy,
 } from '../types/domain';
 import {
   createInitialCustomers,
@@ -102,6 +103,16 @@ import {
   buildIndexedDbOfflineTransaction,
   syncPendingOfflineTransactions,
 } from '../lib/offline/offline-sync-engine';
+import {
+  normalizeWorkspaceSyncPolicy,
+  shouldRunDailyBackupNow,
+} from '../lib/offline/daily-backup-scheduler';
+import {
+  flushPendingMasterContributions,
+  listPendingMasterContributions,
+  syncLocalMasterCatalogBundleIfNeeded,
+} from '../lib/offline/local-master-catalog';
+import { ACTIVE_SYNC_MODE_STORAGE_KEY } from '../lib/catalog/barcode-catalog-lookup';
 import { calculateWithholdingTax } from '../lib/tax/indonesia-tax-engine';
 import {
   DEFAULT_INDONESIA_REGIONAL_TAXES,
@@ -709,6 +720,23 @@ interface AppContextValue {
     contractId: string,
     status: DigitalContractRecord['status']
   ) => void;
+  // Local-First Neon CU-Hour Saving & Daily Backup Scheduler
+  updateWorkspaceSyncPolicy: (patch: Partial<WorkspaceSyncPolicy>) => void;
+  triggerManualBackupNow: (options?: { refreshMasterCatalog?: boolean }) => Promise<{
+    ok: boolean;
+    syncedOrders: number;
+    syncedSnapshots: number;
+    syncedMasterItems: number;
+    masterBundleTotal: number;
+    syncedAt: string;
+    error?: string | null;
+  }>;
+  syncMasterCatalogLocalNow: () => Promise<{
+    ok: boolean;
+    upToDate: boolean;
+    totalItems: number;
+    revision: string | null;
+  }>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -977,14 +1005,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [workspaces]);
 
-  // Persist workspace changes to backend ACID API (with Idempotency-Key, Optimistic Concurrency Control & IndexedDB offline fallback)
+  // Persist workspace changes to backend ACID API (with Idempotency-Key, Optimistic Concurrency Control & IndexedDB offline/local-first gating)
   const syncWorkspaceToServer = useCallback(
-    async (token: string | undefined, ws: TenantWorkspaceData) => {
+    async (
+      token: string | undefined,
+      ws: TenantWorkspaceData,
+      options?: { forceImmediate?: boolean; preferLocalOnConflict?: boolean }
+    ) => {
       const tenantId = ws.tenant.id;
       const offline = typeof navigator !== 'undefined' && !navigator.onLine;
-      if (offline || !token) {
-        if (offline) {
-          await savePendingWorkspaceSnapshot(tenantId, ws);
+      const syncMode = ws.tenant.settings?.syncPolicy?.mode ?? 'REALTIME';
+      const deferForDailyBackup = syncMode === 'DAILY_SCHEDULED' && !options?.forceImmediate;
+
+      if (offline || !token || deferForDailyBackup) {
+        if (offline || deferForDailyBackup) {
+          await savePendingWorkspaceSnapshot(tenantId, ws, { incrementTxCount: true });
         }
         setSyncStatus('local');
         return false;
@@ -1065,6 +1100,44 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                     : serverWs.tenant.workspaceVersion ?? 0;
                 if (serverVer > 0) {
                   latestVersionByTenantRef.current.set(tenantId, serverVer);
+                }
+                if (options?.preferLocalOnConflict && serverVer > 0) {
+                  const retryIdemp = `${idempotencyKey}-r1`;
+                  const retryWs: TenantWorkspaceData = {
+                    ...ws,
+                    tenant: { ...ws.tenant, workspaceVersion: serverVer },
+                  };
+                  const retryRes = await fetch(`/api/db/workspace/${encodeURIComponent(tenantId)}`, {
+                    method: 'PUT',
+                    headers: {
+                      'Content-Type': 'application/json',
+                      Authorization: `Bearer ${token}`,
+                      'Idempotency-Key': retryIdemp,
+                      'x-workspace-version': String(serverVer),
+                    },
+                    body: JSON.stringify({
+                      workspace: retryWs,
+                      expectedVersion: serverVer,
+                      idempotencyKey: retryIdemp,
+                    }),
+                  });
+                  if (retryRes.ok) {
+                    const retryData = (await retryRes.json().catch(() => ({}))) as {
+                      workspaceVersion?: number;
+                      workspace?: TenantWorkspaceData;
+                    };
+                    const retryVer =
+                      typeof retryData.workspaceVersion === 'number'
+                        ? retryData.workspaceVersion
+                        : retryData.workspace?.tenant?.workspaceVersion;
+                    if (typeof retryVer === 'number' && Number.isFinite(retryVer)) {
+                      latestVersionByTenantRef.current.set(tenantId, retryVer);
+                    }
+                    await deletePendingWorkspaceSnapshot(tenantId);
+                    removeOfflineTransactionsForTenant(tenantId);
+                    setSyncStatus('synced');
+                    return true;
+                  }
                 }
                 setWorkspaces((prev) =>
                   prev.map((item) => (item.tenant.id === tenantId ? serverWs : item)),
@@ -1156,6 +1229,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               });
               const data = (await res.json().catch(() => ({}))) as {
                 ok?: boolean;
+                workspaceVersion?: number;
                 syncedIds?: string[];
                 duplicateIds?: string[];
                 failedItems?: Array<{ clientTxId: string; error: string }>;
@@ -1168,6 +1242,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                   duplicateIds: [],
                   error: data.error || `Server menolak sinkronisasi (HTTP ${res.status})`,
                 };
+              }
+              if (
+                typeof data.workspaceVersion === 'number' &&
+                Number.isFinite(data.workspaceVersion) &&
+                data.workspaceVersion > 0
+              ) {
+                latestVersionByTenantRef.current.set(tenantId, data.workspaceVersion);
               }
               return {
                 ok: Boolean(data.ok),
@@ -1193,13 +1274,58 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      // 2. Sync full workspace snapshots (stock quantities, settings, etc.)
+      // 2. Flush queued Master Catalog barcode contributions in 1 batch
+      const contribRes = await flushPendingMasterContributions(token);
+
+      // 3. Sync full workspace snapshots (stock quantities, settings, etc.)
       let snapSyncedCount = 0;
       let snapLastError: string | null = null;
+      const backupStampIso = new Date().toISOString();
       for (const snap of pendingSnapshots) {
-        const ok = await syncWorkspaceToServer(token, snap.workspace);
+        const latestKnownVer =
+          latestVersionByTenantRef.current.get(snap.workspace.tenant.id) ??
+          snap.workspace.tenant.workspaceVersion;
+        const wsWithBackupStamp: TenantWorkspaceData = {
+          ...snap.workspace,
+          tenant: {
+            ...snap.workspace.tenant,
+            ...(typeof latestKnownVer === 'number' && latestKnownVer > 0
+              ? { workspaceVersion: latestKnownVer }
+              : {}),
+            settings: {
+              ...snap.workspace.tenant.settings,
+              syncPolicy: {
+                ...normalizeWorkspaceSyncPolicy(snap.workspace.tenant.settings?.syncPolicy),
+                lastAutoBackupAt: backupStampIso,
+              },
+            },
+          },
+        };
+        const ok = await syncWorkspaceToServer(token, wsWithBackupStamp, {
+          forceImmediate: true,
+          preferLocalOnConflict: true,
+        });
         if (ok) {
           snapSyncedCount += 1;
+          setWorkspaces((prev) =>
+            prev.map((w) =>
+              w.tenant.id === snap.workspace.tenant.id
+                ? {
+                    ...w,
+                    tenant: {
+                      ...w.tenant,
+                      settings: {
+                        ...w.tenant.settings,
+                        syncPolicy: {
+                          ...normalizeWorkspaceSyncPolicy(w.tenant.settings?.syncPolicy),
+                          lastAutoBackupAt: backupStampIso,
+                        },
+                      },
+                    },
+                  }
+                : w
+            )
+          );
         } else {
           snapLastError = `Sebagian data lokal (${snap.workspace.tenant.name}) belum tersinkron. Klik coba lagi.`;
         }
@@ -1209,8 +1335,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         statuses: ['PENDING', 'FAILED'],
       });
       const remainingSnaps = await listPendingWorkspaceSnapshots();
-      const remainingCount = Math.max(remainingTxs.length, remainingSnaps.length);
-      const totalSynced = Math.max(txSyncedCount, snapSyncedCount);
+      const remainingContrib = await listPendingMasterContributions();
+      const remainingCount = Math.max(
+        remainingTxs.length,
+        remainingSnaps.length,
+        remainingContrib.length
+      );
+      const totalSynced = Math.max(
+        txSyncedCount,
+        snapSyncedCount,
+        contribRes.flushedCount
+      );
 
       if (remainingCount === 0 && totalSynced > 0) {
         publishOfflineSyncStatus({
@@ -1247,13 +1382,102 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [session.role, session.token, syncWorkspaceToServer]
   );
 
+  // Also check pending master contributions inside replay guard
+  const masterBundleFetchedForTokenRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!session.token || session.role === 'GUEST') {
+      masterBundleFetchedForTokenRef.current = null;
+      return;
+    }
+    const currentWs = workspaces.find((w) => w.tenant.id === activeTenantId) ?? workspaces[0];
+    const policy = normalizeWorkspaceSyncPolicy(currentWs?.tenant.settings?.syncPolicy);
+    if (!policy.syncMasterCatalogOnLogin) return;
+    if (masterBundleFetchedForTokenRef.current === session.token) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+
+    masterBundleFetchedForTokenRef.current = session.token;
+    void syncLocalMasterCatalogBundleIfNeeded({ authToken: session.token }).then((res) => {
+      if (res.ok && res.revision && !res.upToDate && currentWs) {
+        setWorkspaces((prev) =>
+          prev.map((w) =>
+            w.tenant.id === currentWs.tenant.id
+              ? {
+                  ...w,
+                  tenant: {
+                    ...w.tenant,
+                    settings: {
+                      ...w.tenant.settings,
+                      syncPolicy: {
+                        ...normalizeWorkspaceSyncPolicy(w.tenant.settings?.syncPolicy),
+                        lastMasterCatalogRevision: res.revision,
+                        lastMasterCatalogSyncAt: new Date().toISOString(),
+                      },
+                    },
+                  },
+                }
+              : w
+          )
+        );
+      }
+    });
+  }, [activeTenantId, session.role, session.token, workspaces]);
+
+  const activeSyncPolicyForEffect = useMemo(() => {
+    const ws = workspaces.find((w) => w.tenant.id === activeTenantId) ?? workspaces[0];
+    return normalizeWorkspaceSyncPolicy(ws?.tenant.settings?.syncPolicy);
+  }, [activeTenantId, workspaces]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    try {
+      window.localStorage.setItem(ACTIVE_SYNC_MODE_STORAGE_KEY, activeSyncPolicyForEffect.mode);
+    } catch {
+      // ignore storage errors
+    }
+  }, [activeSyncPolicyForEffect.mode]);
+
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
-    const handleAutoSync = () => {
-      void replayPendingOfflineSnapshots({ forceIgnoreBackoff: false });
-    };
+    const isDailyMode = activeSyncPolicyForEffect.mode === 'DAILY_SCHEDULED';
+
     const handleManualSync = () => {
       void replayPendingOfflineSnapshots({ forceIgnoreBackoff: true });
+    };
+    window.addEventListener('kasirakun-trigger-offline-sync', handleManualSync);
+
+    if (isDailyMode) {
+      // Local-First Daily Backup Mode:
+      // ZERO polling/network chatter on online/visibility/15s!
+      // Only check local clock once every 60s and wake Neon strictly at scheduled backup hour.
+      const dailyIntervalId = window.setInterval(() => {
+        if (!navigator.onLine) return;
+        void (async () => {
+          const [txs, snaps, contribs] = await Promise.all([
+            listOfflineTransactionRecords({ statuses: ['PENDING', 'FAILED'] }),
+            listPendingWorkspaceSnapshots(),
+            listPendingMasterContributions(),
+          ]);
+          const hasPending = txs.length > 0 || snaps.length > 0 || contribs.length > 0;
+          if (
+            shouldRunDailyBackupNow({
+              policy: activeSyncPolicyForEffect,
+              now: new Date(),
+              hasPendingChanges: hasPending,
+            })
+          ) {
+            await replayPendingOfflineSnapshots({ forceIgnoreBackoff: true });
+          }
+        })();
+      }, 60_000);
+
+      return () => {
+        window.removeEventListener('kasirakun-trigger-offline-sync', handleManualSync);
+        window.clearInterval(dailyIntervalId);
+      };
+    }
+
+    const handleAutoSync = () => {
+      void replayPendingOfflineSnapshots({ forceIgnoreBackoff: false });
     };
     const handleVisibility = () => {
       if (document.visibilityState === 'visible' && navigator.onLine) {
@@ -1261,16 +1485,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
     };
 
-    // Initial check when session mounts online (e.g., user refreshed after regaining internet)
     if (navigator.onLine) {
       void replayPendingOfflineSnapshots({ forceIgnoreBackoff: false });
     }
 
     window.addEventListener('online', handleAutoSync);
-    window.addEventListener('kasirakun-trigger-offline-sync', handleManualSync);
     document.addEventListener('visibilitychange', handleVisibility);
 
-    // Periodic stability retry every 15s when online with pending IndexedDB queue
+    // Real-time mode: periodic stability retry every 15s when online with pending IndexedDB queue
     const intervalId = window.setInterval(() => {
       if (navigator.onLine) {
         void replayPendingOfflineSnapshots({ forceIgnoreBackoff: false });
@@ -1283,7 +1505,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       document.removeEventListener('visibilitychange', handleVisibility);
       window.clearInterval(intervalId);
     };
-  }, [replayPendingOfflineSnapshots]);
+  }, [activeSyncPolicyForEffect, replayPendingOfflineSnapshots]);
 
   const syncCustomerToServer = useCallback(
     async (token: string | undefined, cust: ManagedCustomerAccount) => {
@@ -2516,7 +2738,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         };
       });
 
-      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      const shouldBufferTxLocally =
+        (typeof navigator !== 'undefined' && !navigator.onLine) ||
+        ws.tenant.settings?.syncPolicy?.mode === 'DAILY_SCHEDULED';
+      if (shouldBufferTxLocally) {
         enqueueOfflineTransaction({
           source: 'POS_CASHIER',
           tenantId: ws.tenant.id,
@@ -6542,6 +6767,139 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     deleteTenantContractTemplate,
     createDigitalContract,
     updateDigitalContractStatus,
+    updateWorkspaceSyncPolicy: (patch: Partial<WorkspaceSyncPolicy>) => {
+      const targetWs = activeWorkspace;
+      const nextPolicy = normalizeWorkspaceSyncPolicy({
+        ...targetWs.tenant.settings?.syncPolicy,
+        ...patch,
+      });
+      if (typeof window !== 'undefined' && window.localStorage) {
+        try {
+          window.localStorage.setItem(ACTIVE_SYNC_MODE_STORAGE_KEY, nextPolicy.mode);
+        } catch {
+          // ignore
+        }
+      }
+      const nextWs: TenantWorkspaceData = {
+        ...targetWs,
+        tenant: {
+          ...targetWs.tenant,
+          settings: {
+            ...targetWs.tenant.settings,
+            syncPolicy: nextPolicy,
+          },
+        },
+      };
+      setWorkspaces((prev) =>
+        prev.map((w) => (w.tenant.id === targetWs.tenant.id ? nextWs : w))
+      );
+      if (session.token) {
+        void syncWorkspaceToServer(session.token, nextWs, { forceImmediate: true });
+      }
+    },
+    triggerManualBackupNow: async (options?: { refreshMasterCatalog?: boolean }) => {
+      const nowIso = new Date().toISOString();
+      if (!session.token) {
+        return {
+          ok: false,
+          syncedOrders: 0,
+          syncedSnapshots: 0,
+          syncedMasterItems: 0,
+          masterBundleTotal: 0,
+          syncedAt: nowIso,
+          error: 'Masuk terlebih dahulu untuk membackup ke database.',
+        };
+      }
+      const [beforeTxs, beforeSnaps, beforeContrib] = await Promise.all([
+        listOfflineTransactionRecords({ statuses: ['PENDING', 'FAILED'] }),
+        listPendingWorkspaceSnapshots(),
+        listPendingMasterContributions(),
+      ]);
+
+      await replayPendingOfflineSnapshots({ forceIgnoreBackoff: true });
+
+      // Ensure active workspace's lastAutoBackupAt is persisted even if zero prior pending snapshots existed
+      const freshPolicy = normalizeWorkspaceSyncPolicy({
+        ...activeWorkspace.tenant.settings?.syncPolicy,
+        lastAutoBackupAt: nowIso,
+      });
+      const updatedActiveWs: TenantWorkspaceData = {
+        ...activeWorkspace,
+        tenant: {
+          ...activeWorkspace.tenant,
+          settings: {
+            ...activeWorkspace.tenant.settings,
+            syncPolicy: freshPolicy,
+          },
+        },
+      };
+      setWorkspaces((prev) =>
+        prev.map((w) => (w.tenant.id === activeWorkspace.tenant.id ? updatedActiveWs : w))
+      );
+      const syncedActive = await syncWorkspaceToServer(session.token, updatedActiveWs, {
+        forceImmediate: true,
+      });
+
+      let bundleTotal = 0;
+      if (options?.refreshMasterCatalog !== false) {
+        const bundleRes = await syncLocalMasterCatalogBundleIfNeeded({
+          authToken: session.token,
+        });
+        bundleTotal = bundleRes.totalItems;
+      }
+
+      const [afterTxs, afterSnaps, afterContrib] = await Promise.all([
+        listOfflineTransactionRecords({ statuses: ['PENDING', 'FAILED'] }),
+        listPendingWorkspaceSnapshots(),
+        listPendingMasterContributions(),
+      ]);
+
+      const remaining = afterTxs.length + afterSnaps.length + afterContrib.length;
+      return {
+        ok: remaining === 0 && syncedActive,
+        syncedOrders: Math.max(0, beforeTxs.length - afterTxs.length),
+        syncedSnapshots: Math.max(syncedActive ? 1 : 0, beforeSnaps.length - afterSnaps.length),
+        syncedMasterItems: Math.max(0, beforeContrib.length - afterContrib.length),
+        masterBundleTotal: bundleTotal,
+        syncedAt: nowIso,
+        error: remaining > 0 ? 'Sebagian antrean lokal gagal disinkronkan. Coba lagi saat koneksi stabil.' : null,
+      };
+    },
+    syncMasterCatalogLocalNow: async () => {
+      if (!session.token) {
+        return { ok: false, upToDate: false, totalItems: 0, revision: null };
+      }
+      const res = await syncLocalMasterCatalogBundleIfNeeded({
+        authToken: session.token,
+        force: true,
+      });
+      if (res.ok && res.revision) {
+        const nowIso = new Date().toISOString();
+        const updatedWs: TenantWorkspaceData = {
+          ...activeWorkspace,
+          tenant: {
+            ...activeWorkspace.tenant,
+            settings: {
+              ...activeWorkspace.tenant.settings,
+              syncPolicy: {
+                ...normalizeWorkspaceSyncPolicy(activeWorkspace.tenant.settings?.syncPolicy),
+                lastMasterCatalogRevision: res.revision,
+                lastMasterCatalogSyncAt: nowIso,
+              },
+            },
+          },
+        };
+        setWorkspaces((prev) =>
+          prev.map((w) => (w.tenant.id === activeWorkspace.tenant.id ? updatedWs : w))
+        );
+      }
+      return {
+        ok: res.ok,
+        upToDate: res.upToDate,
+        totalItems: res.totalItems,
+        revision: res.revision,
+      };
+    },
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

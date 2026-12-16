@@ -20,19 +20,30 @@
  */
 
 import { DEFAULT_CHART_OF_ACCOUNTS } from '../../prisma/seed.ts';
-import { buildJournalEntry } from '../lib/accounting/journal-engine.ts';
 import { buildHierarchicalTaxonomyFromPresets } from '../lib/catalog/taxonomy-presets.ts';
 import { ensureBranchStocksForTenant } from '../lib/inventory/multi-branch-engine.ts';
 import { buildDefaultTenantRegionalTax } from '../lib/tax/regional-tax-indonesia.ts';
 import { getVerticalMeta } from '../lib/verticals/vertical-registry.ts';
+import {
+  applyDemoDepreciation,
+  buildDemoExpensesBatch,
+  buildReconciledOpeningJournal,
+  computePhysicalInventoryValuation,
+  getDemoDateContext,
+  runTimestampedCheckoutChain,
+  syncCrmCustomersWithOrders,
+} from './demoRealismBuilder.ts';
 import type {
   Account,
   Branch,
   BusinessVertical,
   Category,
   CrmCustomer,
+  FixedAsset,
   ManagedCustomerAccount,
+  PaymentMethod,
   Product,
+  ProductRecipe,
   Tenant,
   TenantWorkspaceData,
   VerticalOperationsState,
@@ -57,8 +68,17 @@ interface SeedVerticalSpec {
   slug: string;
   address: string;
   businessWa: string;
-  openingCash: string;
+  openingKas: string;
+  openingBank: string;
   priorTurnover: string;
+  fixedAsset: {
+    code: string;
+    name: string;
+    cost: string;
+    salvage: string;
+    usefulLifeMonths: number;
+    accumDepr: string;
+  };
   categories: string[];
   products: Array<{
     sku: string;
@@ -74,6 +94,25 @@ interface SeedVerticalSpec {
     stock: string;
     description: string;
   }>;
+  recipes?: Array<{
+    menuProductIdx: number;
+    ingredientProductIdx: number;
+    quantityRequired: string;
+  }>;
+  orderTemplates: Array<{
+    daysAgo: number;
+    hour?: number;
+    paymentMethod: PaymentMethod;
+    customerName: string;
+    items: Array<{ productIdx: number; qty: number }>;
+  }>;
+  expenseTemplates: Array<{
+    daysAgo: number;
+    accountCode: string;
+    paymentCode: '1101' | '1102';
+    description: string;
+    amount: string;
+  }>;
   customers: Array<{ name: string; phone: string; totalSpend: string; notes: string }>;
   verticalOps: VerticalOperationsState;
 }
@@ -86,8 +125,17 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
     slug: 'konveksi-butik-nusantara',
     address: 'Jl. Laweyan Batik No. 28, Surakarta',
     businessWa: '081228101100',
-    openingCash: '65000000.0000',
+    openingKas: '9000000.0000',
+    openingBank: '56000000.0000',
     priorTurnover: '185000000.0000',
+    fixedAsset: {
+      code: 'FA-MFG-001',
+      name: '4 Mesin Jahit High-Speed Juki, Obras & Meja Potong',
+      cost: '36000000.0000',
+      salvage: '4000000.0000',
+      usefulLifeMonths: 60,
+      accumDepr: '4800000.0000',
+    },
     categories: ['Produk Jadi Konveksi / Mebel', 'Bahan Baku Kain & Kayu', 'Aksesoris & Finishing', 'Pesanan Custom'],
     products: [
       {
@@ -101,7 +149,7 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
         unit: 'pcs',
         price: '185000.0000',
         cost: '100000.0000',
-        stock: '24.0000',
+        stock: '48.0000',
         description: 'Diproduksi dari kain linen premium (1,5m kain + ongkos jahit).',
       },
       {
@@ -115,7 +163,7 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
         unit: 'pcs',
         price: '165000.0000',
         cost: '92000.0000',
-        stock: '36.0000',
+        stock: '70.0000',
         description: 'Seragam kerja bahan Nagata Drill bordir logo komputer.',
       },
       {
@@ -129,7 +177,7 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
         unit: 'unit',
         price: '1450000.0000',
         cost: '890000.0000',
-        stock: '5.0000',
+        stock: '14.0000',
         description: 'Produksi bengkel sendiri dari kayu jati kering oven + finishing natural.',
       },
       {
@@ -173,6 +221,75 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
         cost: '32000.0000',
         stock: '45.0000',
         description: 'Aksesoris jahit kualitas ekspor.',
+      },
+    ],
+    orderTemplates: [
+      {
+        daysAgo: 12,
+        hour: 10,
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Butik Anggun Solo',
+        items: [
+          { productIdx: 0, qty: 12 },
+          { productIdx: 1, qty: 15 },
+        ],
+      },
+      {
+        daysAgo: 10,
+        hour: 15,
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Kopi Senja Interior',
+        items: [{ productIdx: 2, qty: 3 }],
+      },
+      {
+        daysAgo: 7,
+        hour: 11,
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'PT Tekstil Solo Jaya',
+        items: [
+          { productIdx: 0, qty: 10 },
+          { productIdx: 1, qty: 18 },
+        ],
+      },
+      {
+        daysAgo: 4,
+        hour: 14,
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Butik Anggun Solo',
+        items: [
+          { productIdx: 0, qty: 8 },
+          { productIdx: 1, qty: 12 },
+        ],
+      },
+      {
+        daysAgo: 2,
+        hour: 16,
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Kopi Senja Interior',
+        items: [{ productIdx: 2, qty: 3 }],
+      },
+      {
+        daysAgo: 0,
+        hour: 13,
+        paymentMethod: 'CASH',
+        customerName: 'Kopi Senja Interior',
+        items: [{ productIdx: 2, qty: 2 }],
+      },
+    ],
+    expenseTemplates: [
+      {
+        daysAgo: 10,
+        accountCode: '6101',
+        paymentCode: '1102',
+        description: 'Upah Penjahit & Tukang Finishing Konveksi/Mebel',
+        amount: '3800000.0000',
+      },
+      {
+        daysAgo: 4,
+        accountCode: '6102',
+        paymentCode: '1101',
+        description: 'Listrik Workshop, Benang Jahit & Packing Pengiriman',
+        amount: '950000.0000',
       },
     ],
     customers: [
@@ -231,8 +348,17 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
     slug: 'laundry-kilat-bersih',
     address: 'Jl. Margonda Raya No. 112, Depok',
     businessWa: '081288001234',
-    openingCash: '18500000.0000',
+    openingKas: '4500000.0000',
+    openingBank: '14000000.0000',
     priorTurnover: '94000000.0000',
+    fixedAsset: {
+      code: 'FA-LND-001',
+      name: '2 Unit Mesin Cuci Front Load LG & Pengering Gas + Setrika Uap Boiler',
+      cost: '28000000.0000',
+      salvage: '3000000.0000',
+      usefulLifeMonths: 48,
+      accumDepr: '4687500.0000',
+    },
     categories: ['Cuci Kiloan', 'Cuci Satuan & Dry Clean', 'Express & Kilat', 'Parfum & Deterjen'],
     products: [
       {
@@ -302,8 +428,88 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
         unit: 'jerigen',
         price: '65000.0000',
         cost: '48000.0000',
-        stock: '14.0000',
+        stock: '30.0000',
         description: 'Stok bahan cuci operasional harian.',
+      },
+    ],
+    orderTemplates: [
+      {
+        daysAgo: 12,
+        hour: 9,
+        paymentMethod: 'CASH',
+        customerName: 'Kak Nadia Putri',
+        items: [
+          { productIdx: 0, qty: 45 },
+          { productIdx: 3, qty: 6 },
+        ],
+      },
+      {
+        daysAgo: 10,
+        hour: 14,
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Kost Melati Depok (Rekap Mingguan)',
+        items: [
+          { productIdx: 0, qty: 65 },
+          { productIdx: 2, qty: 24 },
+          { productIdx: 3, qty: 8 },
+        ],
+      },
+      {
+        daysAgo: 8,
+        hour: 15,
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Mas Fajar Pratama',
+        items: [
+          { productIdx: 2, qty: 32 },
+          { productIdx: 1, qty: 25 },
+        ],
+      },
+      {
+        daysAgo: 5,
+        hour: 13,
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Hotel Syariah Margonda (Linen & Handuk)',
+        items: [
+          { productIdx: 0, qty: 70 },
+          { productIdx: 3, qty: 10 },
+          { productIdx: 4, qty: 4 },
+        ],
+      },
+      {
+        daysAgo: 3,
+        hour: 11,
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Kak Nadia Putri',
+        items: [
+          { productIdx: 0, qty: 42 },
+          { productIdx: 4, qty: 3 },
+        ],
+      },
+      {
+        daysAgo: 0,
+        hour: 10,
+        paymentMethod: 'CASH',
+        customerName: 'Mas Fajar Pratama',
+        items: [
+          { productIdx: 2, qty: 22 },
+          { productIdx: 3, qty: 5 },
+        ],
+      },
+    ],
+    expenseTemplates: [
+      {
+        daysAgo: 9,
+        accountCode: '6102',
+        paymentCode: '1102',
+        description: 'Listrik Mesin Cuci, Gas Elpiji Boiler & Air PDAM Laundry',
+        amount: '980000.0000',
+      },
+      {
+        daysAgo: 2,
+        accountCode: '6103',
+        paymentCode: '1101',
+        description: 'Plastik Laundry, Parfum Sakura Fresh & Gaji Operator',
+        amount: '1250000.0000',
       },
     ],
     customers: [
@@ -359,8 +565,17 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
     slug: 'kilau-steam-kendaraan',
     address: 'Jl. Soekarno Hatta No. 89, Malang',
     businessWa: '081234500988',
-    openingCash: '22000000.0000',
+    openingKas: '5000000.0000',
+    openingBank: '17000000.0000',
     priorTurnover: '112000000.0000',
+    fixedAsset: {
+      code: 'FA-CW-001',
+      name: '2 Unit Hidrolik Cuci Mobil Single-Post, Kompresor & Jet Cleaner',
+      cost: '38000000.0000',
+      salvage: '4000000.0000',
+      usefulLifeMonths: 60,
+      accumDepr: '5100000.0000',
+    },
     categories: ['Cuci Motor', 'Cuci Mobil', 'Detailing & Salon Mobil', 'Aksesoris & Parfum'],
     products: [
       {
@@ -416,8 +631,86 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
         unit: 'pcs',
         price: '25000.0000',
         cost: '12000.0000',
-        stock: '30.0000',
+        stock: '60.0000',
         description: 'Pengharum kabin mobil aroma kopi.',
+      },
+    ],
+    orderTemplates: [
+      {
+        daysAgo: 12,
+        hour: 10,
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Pak Anton Wijaya',
+        items: [
+          { productIdx: 1, qty: 12 },
+          { productIdx: 3, qty: 8 },
+        ],
+      },
+      {
+        daysAgo: 10,
+        hour: 13,
+        paymentMethod: 'CASH',
+        customerName: 'Komunitas Motor Matic Malang',
+        items: [
+          { productIdx: 0, qty: 28 },
+          { productIdx: 1, qty: 8 },
+        ],
+      },
+      {
+        daysAgo: 7,
+        hour: 14,
+        paymentMethod: 'CASH',
+        customerName: 'Mas Dani',
+        items: [
+          { productIdx: 0, qty: 24 },
+          { productIdx: 1, qty: 14 },
+        ],
+      },
+      {
+        daysAgo: 5,
+        hour: 11,
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Armada Travel Malang-Surabaya',
+        items: [
+          { productIdx: 2, qty: 4 },
+          { productIdx: 1, qty: 10 },
+        ],
+      },
+      {
+        daysAgo: 3,
+        hour: 11,
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Pak Anton Wijaya',
+        items: [
+          { productIdx: 2, qty: 3 },
+          { productIdx: 3, qty: 6 },
+        ],
+      },
+      {
+        daysAgo: 0,
+        hour: 9,
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Mas Dani',
+        items: [
+          { productIdx: 0, qty: 15 },
+          { productIdx: 1, qty: 8 },
+        ],
+      },
+    ],
+    expenseTemplates: [
+      {
+        daysAgo: 9,
+        accountCode: '6101',
+        paymentCode: '1101',
+        description: 'Komisi & Uang Harian Operator Cuci Steam (Bang Udin & Eko)',
+        amount: '1400000.0000',
+      },
+      {
+        daysAgo: 3,
+        accountCode: '6102',
+        paymentCode: '1102',
+        description: 'Listrik Pompa Jet Cleaner, Snow Foam Shampoo & Air',
+        amount: '820000.0000',
       },
     ],
     customers: [
@@ -467,8 +760,17 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
     slug: 'gentleman-cuts-barbershop',
     address: 'Jl. Senopati No. 31, Jakarta Selatan',
     businessWa: '081211998800',
-    openingCash: '31000000.0000',
+    openingKas: '6000000.0000',
+    openingBank: '25000000.0000',
     priorTurnover: '168000000.0000',
+    fixedAsset: {
+      code: 'FA-BRBS-001',
+      name: '3 Unit Kursi Barber Klasik, Cermin LED & Alat Cukur Wahl',
+      cost: '32000000.0000',
+      salvage: '3500000.0000',
+      usefulLifeMonths: 48,
+      accumDepr: '4750000.0000',
+    },
     categories: ['Potong Rambut Pria', 'Shaving & Grooming', 'Produk Pomade & Haircare'],
     products: [
       {
@@ -510,7 +812,7 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
         unit: 'jar',
         price: '95000.0000',
         cost: '55000.0000',
-        stock: '22.0000',
+        stock: '48.0000',
         description: 'Pomade natural matte hold kuat mudah dibilas.',
       },
       {
@@ -524,8 +826,81 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
         unit: 'botol',
         price: '85000.0000',
         cost: '49000.0000',
-        stock: '16.0000',
+        stock: '36.0000',
         description: 'Menyegarkan kulit kepala dan memperkuat akar rambut.',
+      },
+    ],
+    orderTemplates: [
+      {
+        daysAgo: 12,
+        hour: 16,
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Bro Kevin Pratama',
+        items: [
+          { productIdx: 0, qty: 18 },
+          { productIdx: 1, qty: 8 },
+          { productIdx: 2, qty: 5 },
+        ],
+      },
+      {
+        daysAgo: 9,
+        hour: 14,
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Tim Karyawan Kantor SCBD',
+        items: [
+          { productIdx: 0, qty: 24 },
+          { productIdx: 1, qty: 10 },
+          { productIdx: 3, qty: 4 },
+        ],
+      },
+      {
+        daysAgo: 7,
+        hour: 18,
+        paymentMethod: 'CASH',
+        customerName: 'Mas Bagas',
+        items: [
+          { productIdx: 0, qty: 20 },
+          { productIdx: 1, qty: 9 },
+          { productIdx: 2, qty: 4 },
+        ],
+      },
+      {
+        daysAgo: 3,
+        hour: 15,
+        paymentMethod: 'EWALLET_GOPAY',
+        customerName: 'Bro Kevin Pratama',
+        items: [
+          { productIdx: 0, qty: 16 },
+          { productIdx: 3, qty: 5 },
+        ],
+      },
+      {
+        daysAgo: 0,
+        hour: 12,
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Pak Hendra Wijaya',
+        items: [
+          { productIdx: 0, qty: 12 },
+          { productIdx: 1, qty: 6 },
+          { productIdx: 2, qty: 3 },
+          { productIdx: 3, qty: 2 },
+        ],
+      },
+    ],
+    expenseTemplates: [
+      {
+        daysAgo: 10,
+        accountCode: '6104',
+        paymentCode: '1102',
+        description: 'Sewa Tempat Kios Barbershop Senopati (Termin Tengah Bulan)',
+        amount: '2100000.0000',
+      },
+      {
+        daysAgo: 2,
+        accountCode: '6101',
+        paymentCode: '1102',
+        description: 'Gaji & Komisi Kapster Mas Bagus',
+        amount: '2200000.0000',
       },
     ],
     customers: [
@@ -559,8 +934,17 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
     slug: 'cantika-hair-nail-salon',
     address: 'Jl. Dharmahusada Indah No. 19, Surabaya',
     businessWa: '081355660011',
-    openingCash: '44000000.0000',
+    openingKas: '8000000.0000',
+    openingBank: '36000000.0000',
     priorTurnover: '245000000.0000',
+    fixedAsset: {
+      code: 'FA-SLN-001',
+      name: '4 Station Salon, Hair Steamer, Washbak & Meja Nail Art UV LED',
+      cost: '48000000.0000',
+      salvage: '5000000.0000',
+      usefulLifeMonths: 60,
+      accumDepr: '6450000.0000',
+    },
     categories: ['Potong & Blow Wanita', 'Smoothing & Rebonding', 'Nail Art & Mani-Pedi', 'Hair Coloring & Treatment', 'Serum & Haircare'],
     products: [
       {
@@ -616,8 +1000,76 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
         unit: 'botol',
         price: '125000.0000',
         cost: '72000.0000',
-        stock: '18.0000',
+        stock: '40.0000',
         description: 'Serum pelindung panas catok & pelembut rambut.',
+      },
+    ],
+    orderTemplates: [
+      {
+        daysAgo: 12,
+        hour: 11,
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Sis Jessica Tan',
+        items: [
+          { productIdx: 2, qty: 8 },
+          { productIdx: 3, qty: 4 },
+        ],
+      },
+      {
+        daysAgo: 10,
+        hour: 14,
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Komunitas Bridesmaid Surabaya',
+        items: [
+          { productIdx: 1, qty: 5 },
+          { productIdx: 0, qty: 8 },
+        ],
+      },
+      {
+        daysAgo: 8,
+        hour: 13,
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Ibu Melani',
+        items: [
+          { productIdx: 1, qty: 4 },
+          { productIdx: 0, qty: 6 },
+        ],
+      },
+      {
+        daysAgo: 4,
+        hour: 15,
+        paymentMethod: 'EWALLET_GOPAY',
+        customerName: 'Sis Jessica Tan',
+        items: [
+          { productIdx: 0, qty: 7 },
+          { productIdx: 2, qty: 6 },
+        ],
+      },
+      {
+        daysAgo: 0,
+        hour: 11,
+        paymentMethod: 'CASH',
+        customerName: 'Ibu Melani',
+        items: [
+          { productIdx: 1, qty: 4 },
+          { productIdx: 3, qty: 4 },
+        ],
+      },
+    ],
+    expenseTemplates: [
+      {
+        daysAgo: 9,
+        accountCode: '6104',
+        paymentCode: '1102',
+        description: 'Sewa Studio Salon Cantika Dharmahusada (Termin Tengah Bulan)',
+        amount: '2500000.0000',
+      },
+      {
+        daysAgo: 2,
+        accountCode: '6101',
+        paymentCode: '1102',
+        description: 'Gaji & Komisi Stylist (Mba Vina & Mba Clara)',
+        amount: '2600000.0000',
       },
     ],
     customers: [
@@ -667,8 +1119,17 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
     slug: 'tirta-serenity-spa',
     address: 'Jl. Bypass Ngurah Rai No. 77, Denpasar',
     businessWa: '081236004455',
-    openingCash: '52000000.0000',
+    openingKas: '9000000.0000',
+    openingBank: '43000000.0000',
     priorTurnover: '310000000.0000',
+    fixedAsset: {
+      code: 'FA-SPA-001',
+      name: '5 Bed Massage Kayu Jati, Bathtub Terrazzo & Aromatherapy Diffuser',
+      cost: '62000000.0000',
+      salvage: '7000000.0000',
+      usefulLifeMonths: 60,
+      accumDepr: '8250000.0000',
+    },
     categories: ['Pijat & Refleksi', 'Body Scrub & Lulur', 'Paket Couple & VIP SPA', 'Essential Oil & Herbal'],
     products: [
       {
@@ -724,8 +1185,76 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
         unit: 'botol',
         price: '110000.0000',
         cost: '52000.0000',
-        stock: '25.0000',
+        stock: '45.0000',
         description: 'Minyak aromaterapi murni untuk diffuser rumah.',
+      },
+    ],
+    orderTemplates: [
+      {
+        daysAgo: 12,
+        hour: 14,
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Ibu Sarah Amanda',
+        items: [
+          { productIdx: 2, qty: 6 },
+          { productIdx: 3, qty: 5 },
+        ],
+      },
+      {
+        daysAgo: 9,
+        hour: 15,
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Tamu Resort Nusa Dua (Couple Spa)',
+        items: [
+          { productIdx: 0, qty: 8 },
+          { productIdx: 2, qty: 4 },
+        ],
+      },
+      {
+        daysAgo: 7,
+        hour: 16,
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Tamu Villa Sanur (Mrs. Elena)',
+        items: [
+          { productIdx: 0, qty: 6 },
+          { productIdx: 1, qty: 8 },
+        ],
+      },
+      {
+        daysAgo: 3,
+        hour: 17,
+        paymentMethod: 'CASH',
+        customerName: 'Ibu Sarah Amanda',
+        items: [
+          { productIdx: 0, qty: 6 },
+          { productIdx: 3, qty: 4 },
+        ],
+      },
+      {
+        daysAgo: 0,
+        hour: 13,
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Bapak Putu Mahendra',
+        items: [
+          { productIdx: 1, qty: 6 },
+          { productIdx: 2, qty: 4 },
+        ],
+      },
+    ],
+    expenseTemplates: [
+      {
+        daysAgo: 8,
+        accountCode: '6101',
+        paymentCode: '1102',
+        description: 'Gaji & Komisi Terapis Spa (Ni Made & Staf)',
+        amount: '3900000.0000',
+      },
+      {
+        daysAgo: 2,
+        accountCode: '6102',
+        paymentCode: '1101',
+        description: 'Listrik Water Heater, Linen Handuk & Minyak Herbal',
+        amount: '1350000.0000',
       },
     ],
     customers: [
@@ -759,8 +1288,17 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
     slug: 'distro-footwear-urban',
     address: 'Jl. Trunojoyo No. 22, Bandung',
     businessWa: '081220445566',
-    openingCash: '58000000.0000',
+    openingKas: '10000000.0000',
+    openingBank: '48000000.0000',
     priorTurnover: '275000000.0000',
+    fixedAsset: {
+      code: 'FA-FSH-001',
+      name: 'Display Rak Besi Industrial, Fitting Room & Komputer Kasir',
+      cost: '34000000.0000',
+      salvage: '4000000.0000',
+      usefulLifeMonths: 60,
+      accumDepr: '4500000.0000',
+    },
     categories: ['Atasan & Distro', 'Celana & Bawahan', 'Sepatu & Sneakers', 'Hijab & Busana Muslim', 'Tas & Aksesoris', 'Pakaian Dalam & Kaos Kaki'],
     products: [
       {
@@ -774,7 +1312,7 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
         unit: 'pasang',
         price: '349000.0000',
         cost: '215000.0000',
-        stock: '14.0000',
+        stock: '36.0000',
         description: 'Sepatu sneakers harian sol karet vulcanized — Warna Hitam Size 42.',
       },
       {
@@ -788,7 +1326,7 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
         unit: 'pasang',
         price: '425000.0000',
         cost: '285000.0000',
-        stock: '9.0000',
+        stock: '28.0000',
         description: 'Sepatu sneakers kanvas klasik — Warna Putih Size 40.',
       },
       {
@@ -802,7 +1340,7 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
         unit: 'pcs',
         price: '145000.0000',
         cost: '78000.0000',
-        stock: '35.0000',
+        stock: '90.0000',
         description: 'Kaos distro cotton combed 24s jadi siap jual.',
       },
       {
@@ -816,7 +1354,7 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
         unit: 'pcs',
         price: '289000.0000',
         cost: '168000.0000',
-        stock: '22.0000',
+        stock: '55.0000',
         description: 'Celana chino katun stretch nyaman untuk harian dan kantor.',
       },
       {
@@ -830,7 +1368,7 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
         unit: 'pcs',
         price: '55000.0000',
         cost: '29000.0000',
-        stock: '60.0000',
+        stock: '140.0000',
         description: 'Hijab segi empat voal lembut mudah dibentuk.',
       },
       {
@@ -844,8 +1382,90 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
         unit: 'pcs',
         price: '395000.0000',
         cost: '245000.0000',
-        stock: '12.0000',
+        stock: '30.0000',
         description: 'Tas ransel harian dengan kompartemen laptop 14 inci.',
+      },
+    ],
+    orderTemplates: [
+      {
+        daysAgo: 12,
+        hour: 13,
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Raka Putra',
+        items: [
+          { productIdx: 0, qty: 6 },
+          { productIdx: 2, qty: 12 },
+        ],
+      },
+      {
+        daysAgo: 10,
+        hour: 14,
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Reseller Hijab Cimahi',
+        items: [
+          { productIdx: 4, qty: 40 },
+          { productIdx: 5, qty: 6 },
+        ],
+      },
+      {
+        daysAgo: 8,
+        hour: 16,
+        paymentMethod: 'EWALLET_GOPAY',
+        customerName: 'Siti Aminah',
+        items: [
+          { productIdx: 1, qty: 5 },
+          { productIdx: 4, qty: 15 },
+          { productIdx: 5, qty: 4 },
+        ],
+      },
+      {
+        daysAgo: 5,
+        hour: 19,
+        paymentMethod: 'CASH',
+        customerName: 'Raka Putra',
+        items: [
+          { productIdx: 3, qty: 8 },
+          { productIdx: 2, qty: 14 },
+        ],
+      },
+      {
+        daysAgo: 2,
+        hour: 17,
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Bintang Pratama',
+        items: [
+          { productIdx: 0, qty: 5 },
+          { productIdx: 3, qty: 6 },
+          { productIdx: 2, qty: 10 },
+        ],
+      },
+      {
+        daysAgo: 0,
+        hour: 11,
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Bintang Pratama',
+        items: [
+          { productIdx: 0, qty: 4 },
+          { productIdx: 1, qty: 4 },
+          { productIdx: 4, qty: 10 },
+          { productIdx: 5, qty: 3 },
+        ],
+      },
+    ],
+    expenseTemplates: [
+      {
+        daysAgo: 10,
+        accountCode: '6104',
+        paymentCode: '1102',
+        description: 'Sewa Ruko Distro Trunojoyo Bandung (Termin Tengah Bulan)',
+        amount: '2400000.0000',
+      },
+      {
+        daysAgo: 3,
+        accountCode: '6101',
+        paymentCode: '1102',
+        description: 'Gaji SPG Toko & Admin Marketplace',
+        amount: '2500000.0000',
       },
     ],
     customers: [
@@ -860,8 +1480,17 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
     slug: 'tb-karya-mandiri',
     address: 'Jl. Majapahit Km. 6, Semarang',
     businessWa: '081225778899',
-    openingCash: '125000000.0000',
+    openingKas: '18000000.0000',
+    openingBank: '107000000.0000',
     priorTurnover: '890000000.0000',
+    fixedAsset: {
+      code: 'FA-TB-001',
+      name: '1 Unit Truk Engkel Colt Diesel & Rak Gudang Besi Berat',
+      cost: '165000000.0000',
+      salvage: '25000000.0000',
+      usefulLifeMonths: 84,
+      accumDepr: '20000000.0000',
+    },
     categories: ['Semen, Pasir & Bata', 'Cat & Pelapis', 'Besi, Baja Ringan & Kayu', 'Pipa, Keramik & Sanitasi', 'Alat Pertukangan & Listrik'],
     products: [
       {
@@ -949,6 +1578,80 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
         description: 'Paku besi kuat untuk konstruksi kayu dan bekisting.',
       },
     ],
+    orderTemplates: [
+      {
+        daysAgo: 12,
+        hour: 9,
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Mandor Pak Slamet (Proyek Cluster A)',
+        items: [
+          { productIdx: 0, qty: 80 },
+          { productIdx: 1, qty: 45 },
+          { productIdx: 2, qty: 4 },
+        ],
+      },
+      {
+        daysAgo: 9,
+        hour: 13,
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'CV Bangun Sejahtera',
+        items: [
+          { productIdx: 0, qty: 65 },
+          { productIdx: 2, qty: 5 },
+          { productIdx: 4, qty: 22 },
+        ],
+      },
+      {
+        daysAgo: 7,
+        hour: 11,
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Proyek Renovasi Kantor Tembalang',
+        items: [
+          { productIdx: 1, qty: 40 },
+          { productIdx: 3, qty: 48 },
+          { productIdx: 4, qty: 18 },
+        ],
+      },
+      {
+        daysAgo: 4,
+        hour: 14,
+        paymentMethod: 'CASH',
+        customerName: 'Bapak Heri Susanto',
+        items: [
+          { productIdx: 0, qty: 35 },
+          { productIdx: 3, qty: 30 },
+          { productIdx: 5, qty: 24 },
+        ],
+      },
+      {
+        daysAgo: 0,
+        hour: 10,
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Mandor Pak Slamet (Proyek Cluster A)',
+        items: [
+          { productIdx: 0, qty: 40 },
+          { productIdx: 1, qty: 30 },
+          { productIdx: 2, qty: 3 },
+          { productIdx: 4, qty: 14 },
+        ],
+      },
+    ],
+    expenseTemplates: [
+      {
+        daysAgo: 9,
+        accountCode: '6101',
+        paymentCode: '1102',
+        description: 'Gaji Sopir Truk Engkel, Kenek Bongkar Muat & Kasir',
+        amount: '5800000.0000',
+      },
+      {
+        daysAgo: 3,
+        accountCode: '6103',
+        paymentCode: '1101',
+        description: 'Solar Truk Pengiriman Material & Pemeliharaan Gudang',
+        amount: '1650000.0000',
+      },
+    ],
     customers: [
       { name: 'Mandor Pak Slamet (Proyek Cluster A)', phone: '081325001199', totalSpend: '28400000.0000', notes: 'Tempo 14 hari proyek perumahan' },
     ],
@@ -978,8 +1681,17 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
     slug: 'dapur-kue-catering-melati',
     address: 'Jl. Riau No. 64, Bandung',
     businessWa: '081221889900',
-    openingCash: '34000000.0000',
+    openingKas: '7000000.0000',
+    openingBank: '27000000.0000',
     priorTurnover: '172000000.0000',
+    fixedAsset: {
+      code: 'FA-BKR-001',
+      name: 'Oven Deck 2 Tingkat Gas, Planetary Mixer 20L & Chiller Kue',
+      cost: '52000000.0000',
+      salvage: '6000000.0000',
+      usefulLifeMonths: 60,
+      accumDepr: '6900000.0000',
+    },
     categories: ['Roti & Pastry Harian', 'Kue Ulang Tahun (Pre-Order)', 'Nasi Box & Catering', 'Hampers & Parcel', 'Bahan Baku Kue'],
     products: [
       {
@@ -993,7 +1705,7 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
         unit: 'box',
         price: '78000.0000',
         cost: '36000.0000',
-        stock: '18.0000',
+        stock: '60.0000',
         description: 'Dipanggang segar setiap pagi dengan mentega pilihan.',
       },
       {
@@ -1007,7 +1719,7 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
         unit: 'loyang',
         price: '360000.0000',
         cost: '155000.0000',
-        stock: '6.0000',
+        stock: '20.0000',
         description: 'Kue ulang tahun coklat premium free tulisan & lilin.',
       },
       {
@@ -1021,7 +1733,7 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
         unit: 'box',
         price: '32000.0000',
         cost: '17500.0000',
-        stock: '50.0000',
+        stock: '180.0000',
         description: 'Minimum PO 20 box untuk acara kantor/pengajian.',
       },
       {
@@ -1035,7 +1747,7 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
         unit: 'paket',
         price: '285000.0000',
         cost: '142000.0000',
-        stock: '15.0000',
+        stock: '45.0000',
         description: 'Nastar Wijsman, Kastengel, Putri Salju + pita & kartu ucapan.',
       },
       {
@@ -1049,8 +1761,105 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
         unit: 'kaleng',
         price: '0.0000',
         cost: '520000.0000',
-        stock: '10.0000',
+        stock: '30.0000',
         description: 'Bahan utama kue kering premium.',
+      },
+      {
+        sku: 'RAW-FLR-02',
+        name: 'Paket Tepung Protein, Cokelat Couverture & Lauk Catering',
+        productType: 'Mentega, Tepung, Cokelat & Kemasan',
+        brand: 'Kitchen Pantry',
+        sizeLabel: '1 Kg',
+        categoryIdx: 4,
+        itemType: 'RAW_MATERIAL',
+        unit: 'kg',
+        price: '0.0000',
+        cost: '64000.0000',
+        stock: '240.0000',
+        description: 'Stok tepung kue, cokelat couverture, beras & bumbu dapur.',
+      },
+    ],
+    recipes: [
+      // Croissant Box (sell 78k): 0.04 kaleng Wijsman (20,800) + 0.25 kg Tepung/Cokelat (16,000) = 36,800
+      { menuProductIdx: 0, ingredientProductIdx: 4, quantityRequired: '0.0400' },
+      { menuProductIdx: 0, ingredientProductIdx: 5, quantityRequired: '0.2500' },
+      // Birthday Cake 20cm (sell 360k): 0.15 kaleng Wijsman (78,000) + 1.20 kg Bahan (76,800) = 154,800
+      { menuProductIdx: 1, ingredientProductIdx: 4, quantityRequired: '0.1500' },
+      { menuProductIdx: 1, ingredientProductIdx: 5, quantityRequired: '1.2000' },
+      // Nasi Kotak Ayam Bakar (sell 32k): 0.01 kaleng (5,200) + 0.20 kg Bahan (12,800) = 18,000
+      { menuProductIdx: 2, ingredientProductIdx: 4, quantityRequired: '0.0100' },
+      { menuProductIdx: 2, ingredientProductIdx: 5, quantityRequired: '0.2000' },
+      // Hampers Kue Kering 3 Jar (sell 285k): 0.18 kaleng Wijsman (93,600) + 0.75 kg Bahan (48,000) = 141,600
+      { menuProductIdx: 3, ingredientProductIdx: 4, quantityRequired: '0.1800' },
+      { menuProductIdx: 3, ingredientProductIdx: 5, quantityRequired: '0.7500' },
+    ],
+    orderTemplates: [
+      {
+        daysAgo: 12,
+        hour: 9,
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Ibu Maya Sari',
+        items: [
+          { productIdx: 2, qty: 65 },
+          { productIdx: 0, qty: 10 },
+        ],
+      },
+      {
+        daysAgo: 9,
+        hour: 13,
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Kak Rini',
+        items: [
+          { productIdx: 1, qty: 4 },
+          { productIdx: 3, qty: 8 },
+        ],
+      },
+      {
+        daysAgo: 6,
+        hour: 10,
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Bank Mandiri Regional Bandung (Snack Rapat)',
+        items: [
+          { productIdx: 0, qty: 14 },
+          { productIdx: 2, qty: 50 },
+        ],
+      },
+      {
+        daysAgo: 3,
+        hour: 11,
+        paymentMethod: 'CASH',
+        customerName: 'Ibu Maya Sari',
+        items: [
+          { productIdx: 0, qty: 8 },
+          { productIdx: 1, qty: 3 },
+          { productIdx: 3, qty: 4 },
+        ],
+      },
+      {
+        daysAgo: 0,
+        hour: 10,
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'PT Maju Bersama',
+        items: [
+          { productIdx: 2, qty: 40 },
+          { productIdx: 3, qty: 6 },
+        ],
+      },
+    ],
+    expenseTemplates: [
+      {
+        daysAgo: 9,
+        accountCode: '6101',
+        paymentCode: '1102',
+        description: 'Gaji Baker Pastry & Tenaga Masak Dapur Melati',
+        amount: '3600000.0000',
+      },
+      {
+        daysAgo: 2,
+        accountCode: '6102',
+        paymentCode: '1101',
+        description: 'Gas Oven Elpiji 12Kg, Listrik Chiller & Box Kemasan Kue',
+        amount: '1120000.0000',
       },
     ],
     customers: [
@@ -1104,10 +1913,127 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
     slug: 'nusantara-trans-rental',
     address: 'Jl. Sunset Road No. 108, Denpasar, Bali',
     businessWa: '081238881122',
-    openingCash: '85000000.0000',
+    openingKas: '12000000.0000',
+    openingBank: '73000000.0000',
     priorTurnover: '340000000.0000',
+    fixedAsset: {
+      code: 'FA-RNT-001',
+      name: 'Armada Operasional Toyota Avanza Veloz 2024 & Honda PCX 160',
+      cost: '325000000.0000',
+      salvage: '95000000.0000',
+      usefulLifeMonths: 60,
+      accumDepr: '34500000.0000',
+    },
     categories: ['Sewa Mobil', 'Sewa Motor'],
-    products: [],
+    products: [
+      {
+        sku: 'RNT-VLZ-DAY',
+        name: 'Sewa Toyota Avanza Veloz 2024 AT (Lepas Kunci / Hari)',
+        productType: 'MPV / Family Car',
+        brand: 'Toyota',
+        sizeLabel: '24 Jam',
+        categoryIdx: 0,
+        itemType: 'SERVICE_FREELANCE',
+        unit: 'hari',
+        price: '350000.0000',
+        cost: '0.0000',
+        stock: '0.0000',
+        description: 'Unit terawat, asuransi All Risk & kamera mundur.',
+      },
+      {
+        sku: 'RNT-PCX-DAY',
+        name: 'Sewa Honda PCX 160 ABS + 2 Helm SNI (Harian)',
+        productType: 'Motor Matic',
+        brand: 'Honda',
+        sizeLabel: '24 Jam',
+        categoryIdx: 1,
+        itemType: 'SERVICE_FREELANCE',
+        unit: 'hari',
+        price: '120000.0000',
+        cost: '0.0000',
+        stock: '0.0000',
+        description: 'Sudah termasuk 2 helm SNI dan jas hujan.',
+      },
+      {
+        sku: 'RNT-ZNX-DAY',
+        name: 'Sewa Toyota Innova Zenix Hybrid (Harian)',
+        productType: 'MPV Premium / Hybrid',
+        brand: 'Toyota',
+        sizeLabel: '24 Jam',
+        categoryIdx: 0,
+        itemType: 'SERVICE_FREELANCE',
+        unit: 'hari',
+        price: '650000.0000',
+        cost: '0.0000',
+        stock: '0.0000',
+        description: 'Armada hybrid irit BBM untuk keluarga atau eksekutif.',
+      },
+    ],
+    orderTemplates: [
+      {
+        daysAgo: 12,
+        hour: 10,
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Andi Saputra',
+        items: [
+          { productIdx: 0, qty: 5 },
+          { productIdx: 1, qty: 6 },
+        ],
+      },
+      {
+        daysAgo: 10,
+        hour: 11,
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Event Organizer Bali Summit',
+        items: [
+          { productIdx: 2, qty: 5 },
+          { productIdx: 0, qty: 4 },
+        ],
+      },
+      {
+        daysAgo: 8,
+        hour: 9,
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Tamu Hotel Kuta (David Lee)',
+        items: [{ productIdx: 1, qty: 10 }],
+      },
+      {
+        daysAgo: 4,
+        hour: 11,
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'PT Tour Bali Sejahtera',
+        items: [
+          { productIdx: 2, qty: 5 },
+          { productIdx: 0, qty: 3 },
+        ],
+      },
+      {
+        daysAgo: 0,
+        hour: 8,
+        paymentMethod: 'CASH',
+        customerName: 'Andi Saputra',
+        items: [
+          { productIdx: 0, qty: 4 },
+          { productIdx: 1, qty: 4 },
+        ],
+      },
+    ],
+    expenseTemplates: [
+      {
+        daysAgo: 9,
+        accountCode: '6103',
+        paymentCode: '1102',
+        description: 'Servis Berkala Armada, Ganti Oli & Premi Asuransi Kendaraan',
+        amount: '2250000.0000',
+      },
+      {
+        daysAgo: 3,
+        accountCode: '6101',
+        paymentCode: '1101',
+        description: 'Gaji Staf Antar-Jemput Unit & Cuci Armada',
+        amount: '1850000.0000',
+      },
+    ],
     customers: [
       { name: 'Andi Saputra', phone: '081234567890', totalSpend: '1400000.0000', notes: 'NIK terverifikasi, penyewa rutin' },
     ],
@@ -1187,8 +2113,17 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
     slug: 'arena-sport-badminton-padel',
     address: 'Jl. BSD Boulevard Utara No. 15, Tangerang Selatan',
     businessWa: '081280991122',
-    openingCash: '48000000.0000',
+    openingKas: '8000000.0000',
+    openingBank: '40000000.0000',
     priorTurnover: '260000000.0000',
+    fixedAsset: {
+      code: 'FA-GOR-001',
+      name: 'Karpet Lantai Badminton Standar BWF, Rumput Futsal & Lampu Sorot LED',
+      cost: '145000000.0000',
+      salvage: '15000000.0000',
+      usefulLifeMonths: 60,
+      accumDepr: '19500000.0000',
+    },
     categories: ['Minuman & Kantin', 'Shuttlecock & Sewa Alat'],
     products: [
       {
@@ -1202,7 +2137,7 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
         unit: 'slop',
         price: '115000.0000',
         cost: '82000.0000',
-        stock: '42.0000',
+        stock: '90.0000',
         description: 'Shuttlecock speed 78 standar turnamen.',
       },
       {
@@ -1230,8 +2165,95 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
         unit: 'botol',
         price: '10000.0000',
         cost: '6200.0000',
-        stock: '120.0000',
+        stock: '260.0000',
         description: 'Minuman elektrolit dingin kantin arena.',
+      },
+      {
+        sku: 'SPT-CRT-01',
+        name: 'Sewa Lapangan Badminton / Padel (Per Jam)',
+        productType: 'Sewa Lapangan & Turnamen',
+        brand: 'Arena Sport BSD',
+        sizeLabel: '1 Jam',
+        categoryIdx: 1,
+        itemType: 'SERVICE_FREELANCE',
+        unit: 'jam',
+        price: '160000.0000',
+        cost: '0.0000',
+        stock: '0.0000',
+        description: 'Tarif rata-rata sewa lapangan karpet badminton, futsal & padel per jam.',
+      },
+    ],
+    orderTemplates: [
+      {
+        daysAgo: 12,
+        hour: 19,
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'PB Garuda Club',
+        items: [
+          { productIdx: 3, qty: 12 },
+          { productIdx: 0, qty: 10 },
+          { productIdx: 2, qty: 40 },
+        ],
+      },
+      {
+        daysAgo: 10,
+        hour: 20,
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Turnamen Internal Bank BSD',
+        items: [
+          { productIdx: 3, qty: 16 },
+          { productIdx: 1, qty: 10 },
+          { productIdx: 2, qty: 50 },
+        ],
+      },
+      {
+        daysAgo: 8,
+        hour: 20,
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Komunitas Padel BSD',
+        items: [
+          { productIdx: 3, qty: 10 },
+          { productIdx: 1, qty: 8 },
+          { productIdx: 2, qty: 30 },
+        ],
+      },
+      {
+        daysAgo: 4,
+        hour: 18,
+        paymentMethod: 'CASH',
+        customerName: 'PB Garuda Club',
+        items: [
+          { productIdx: 3, qty: 8 },
+          { productIdx: 0, qty: 8 },
+          { productIdx: 2, qty: 24 },
+        ],
+      },
+      {
+        daysAgo: 0,
+        hour: 17,
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Komunitas Padel BSD',
+        items: [
+          { productIdx: 3, qty: 6 },
+          { productIdx: 1, qty: 4 },
+          { productIdx: 0, qty: 4 },
+        ],
+      },
+    ],
+    expenseTemplates: [
+      {
+        daysAgo: 9,
+        accountCode: '6102',
+        paymentCode: '1102',
+        description: 'Listrik Lampu Sorot GOR & Exhaust Fan Lapangan',
+        amount: '1850000.0000',
+      },
+      {
+        daysAgo: 3,
+        accountCode: '6101',
+        paymentCode: '1102',
+        description: 'Gaji Penjaga GOR & Petugas Kebersihan Lapangan',
+        amount: '2100000.0000',
       },
     ],
     customers: [
@@ -1291,8 +2313,17 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
     slug: 'paws-whiskers-petcare',
     address: 'Jl. Bintaro Utama Sektor 5, Tangerang Selatan',
     businessWa: '081290007788',
-    openingCash: '37000000.0000',
+    openingKas: '6000000.0000',
+    openingBank: '31000000.0000',
     priorTurnover: '195000000.0000',
+    fixedAsset: {
+      code: 'FA-PET-001',
+      name: 'Meja Grooming Hidrolik, Blower Pet Dryer & 8 Kandang Pet Hotel Kaca',
+      cost: '38000000.0000',
+      salvage: '4000000.0000',
+      usefulLifeMonths: 60,
+      accumDepr: '5100000.0000',
+    },
     categories: ['Makanan Kucing', 'Makanan Anjing', 'Pasir, Vitamin & Kebersihan', 'Layanan Grooming & Pet Hotel', 'Aksesoris & Kandang'],
     products: [
       {
@@ -1306,7 +2337,7 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
         unit: 'pack',
         price: '315000.0000',
         cost: '258000.0000',
-        stock: '18.0000',
+        stock: '50.0000',
         description: 'Dry food kucing dewasa untuk kesehatan bulu.',
       },
       {
@@ -1320,7 +2351,7 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
         unit: 'pouch',
         price: '9500.0000',
         cost: '6800.0000',
-        stock: '96.0000',
+        stock: '240.0000',
         description: 'Makanan basah kucing rasa tuna.',
       },
       {
@@ -1334,7 +2365,7 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
         unit: 'pack',
         price: '92000.0000',
         cost: '71000.0000',
-        stock: '22.0000',
+        stock: '60.0000',
         description: 'Dry food anjing dewasa nutrisi lengkap.',
       },
       {
@@ -1348,7 +2379,7 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
         unit: 'pack',
         price: '68000.0000',
         cost: '47000.0000',
-        stock: '35.0000',
+        stock: '90.0000',
         description: 'Pasir tofu gumpal cepat & bisa disiram toilet.',
       },
       {
@@ -1364,6 +2395,79 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
         cost: '28000.0000',
         stock: '999.0000',
         description: 'Mandi obat jamur, potong kuku, bersihkan telinga & blow dry.',
+      },
+    ],
+    orderTemplates: [
+      {
+        daysAgo: 12,
+        hour: 11,
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Mba Tasya',
+        items: [
+          { productIdx: 0, qty: 10 },
+          { productIdx: 1, qty: 48 },
+          { productIdx: 4, qty: 16 },
+        ],
+      },
+      {
+        daysAgo: 10,
+        hour: 15,
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Komunitas Pecinta Kucing Bintaro',
+        items: [
+          { productIdx: 0, qty: 12 },
+          { productIdx: 3, qty: 24 },
+          { productIdx: 4, qty: 20 },
+        ],
+      },
+      {
+        daysAgo: 8,
+        hour: 14,
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Pak Daniel',
+        items: [
+          { productIdx: 2, qty: 16 },
+          { productIdx: 3, qty: 20 },
+          { productIdx: 4, qty: 12 },
+        ],
+      },
+      {
+        daysAgo: 4,
+        hour: 16,
+        paymentMethod: 'CASH',
+        customerName: 'Mba Tasya',
+        items: [
+          { productIdx: 1, qty: 60 },
+          { productIdx: 3, qty: 16 },
+          { productIdx: 4, qty: 14 },
+        ],
+      },
+      {
+        daysAgo: 0,
+        hour: 10,
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Pak Daniel',
+        items: [
+          { productIdx: 0, qty: 6 },
+          { productIdx: 2, qty: 10 },
+          { productIdx: 4, qty: 10 },
+        ],
+      },
+    ],
+    expenseTemplates: [
+      {
+        daysAgo: 10,
+        accountCode: '6104',
+        paymentCode: '1102',
+        description: 'Sewa Ruko Pet Shop & Ruang Pet Hotel Bintaro',
+        amount: '3200000.0000',
+      },
+      {
+        daysAgo: 3,
+        accountCode: '6101',
+        paymentCode: '1102',
+        description: 'Gaji Groomer & Penjaga Pet Hotel',
+        amount: '2400000.0000',
       },
     ],
     customers: [
@@ -1420,8 +2524,17 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
     slug: 'akademi-cerdas-fit',
     address: 'Jl. Kaliurang Km. 5,5, Yogyakarta',
     businessWa: '081227778800',
-    openingCash: '39000000.0000',
+    openingKas: '7000000.0000',
+    openingBank: '32000000.0000',
     priorTurnover: '188000000.0000',
+    fixedAsset: {
+      code: 'FA-AKD-001',
+      name: 'Meja Kursi Kelas, Proyektor Epson & Peralatan Gym/Matras Studio',
+      cost: '68000000.0000',
+      salvage: '8000000.0000',
+      usefulLifeMonths: 60,
+      accumDepr: '9000000.0000',
+    },
     categories: ['Program Bimbel & Kursus', 'Membership Gym / Studio', 'Daycare Anak', 'Modul & Perlengkapan'],
     products: [
       {
@@ -1465,6 +2578,55 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
         cost: '480000.0000',
         stock: '999.0000',
         description: 'Pengasuhan anak harian + makan siang & laporan harian.',
+      },
+    ],
+    orderTemplates: [
+      {
+        daysAgo: 12,
+        hour: 10,
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Aulia Rahman (Wali: Ibu Sari)',
+        items: [{ productIdx: 0, qty: 2 }],
+      },
+      {
+        daysAgo: 8,
+        hour: 14,
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Dinda Permata',
+        items: [{ productIdx: 1, qty: 3 }],
+      },
+      {
+        daysAgo: 4,
+        hour: 9,
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Kenzo Pratama (Ibu Lisa)',
+        items: [{ productIdx: 2, qty: 2 }],
+      },
+      {
+        daysAgo: 0,
+        hour: 11,
+        paymentMethod: 'CASH',
+        customerName: 'Dinda Permata',
+        items: [
+          { productIdx: 0, qty: 1 },
+          { productIdx: 1, qty: 2 },
+        ],
+      },
+    ],
+    expenseTemplates: [
+      {
+        daysAgo: 9,
+        accountCode: '6101',
+        paymentCode: '1102',
+        description: 'Honorarium Pengajar Bimbel (Kak Bima) & Coach Pilates',
+        amount: '3200000.0000',
+      },
+      {
+        daysAgo: 2,
+        accountCode: '6102',
+        paymentCode: '1101',
+        description: 'Listrik AC Ruang Kelas, Modul Soal & Snack Daycare',
+        amount: '1150000.0000',
       },
     ],
     customers: [
@@ -1586,10 +2748,108 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
     slug: 'villa-sawah-tenang-ubud',
     address: 'Jl. Raya Sanggingan No. 18, Ubud, Gianyar, Bali',
     businessWa: '081239990044',
-    openingCash: '115000000.0000',
+    openingKas: '12000000.0000',
+    openingBank: '103000000.0000',
     priorTurnover: '420000000.0000',
+    fixedAsset: {
+      code: 'FA-VLA-001',
+      name: '3 Unit Bangunan Villa & Cabin Ubud beserta Kolam Renang Private',
+      cost: '680000000.0000',
+      salvage: '180000000.0000',
+      usefulLifeMonths: 240,
+      accumDepr: '20833333.0000',
+    },
     categories: ['Villa Private Pool', 'Kamar Homestay'],
-    products: [],
+    products: [
+      {
+        sku: 'VLA-LTS-NGT',
+        name: 'Menginap Villa Lotus 1BR Private Pool (Per Malam)',
+        productType: 'Private Pool Villa',
+        brand: 'Villa Sawah Tenang',
+        sizeLabel: '1 Malam',
+        categoryIdx: 0,
+        itemType: 'SERVICE_FREELANCE',
+        unit: 'malam',
+        price: '1200000.0000',
+        cost: '0.0000',
+        stock: '0.0000',
+        description: 'Villa private pool view sawah + sarapan pagi untuk 2 orang.',
+      },
+      {
+        sku: 'VLA-DLX-NGT',
+        name: 'Menginap Kamar Deluxe Sawah View 02 (Per Malam)',
+        productType: 'Kamar Homestay',
+        brand: 'Villa Sawah Tenang',
+        sizeLabel: '1 Malam',
+        categoryIdx: 1,
+        itemType: 'SERVICE_FREELANCE',
+        unit: 'malam',
+        price: '480000.0000',
+        cost: '0.0000',
+        stock: '0.0000',
+        description: 'Kamar nyaman dengan balkon pemandangan sawah terasering.',
+      },
+      {
+        sku: 'VLA-CBN-NGT',
+        name: 'Menginap Wooden Cabin Retreat 03 (Per Malam)',
+        productType: 'Wooden Cabin',
+        brand: 'Villa Sawah Tenang',
+        sizeLabel: '1 Malam',
+        categoryIdx: 1,
+        itemType: 'SERVICE_FREELANCE',
+        unit: 'malam',
+        price: '750000.0000',
+        cost: '0.0000',
+        stock: '0.0000',
+        description: 'Kabin kayu estetik cocok untuk staycation Ubud.',
+      },
+    ],
+    orderTemplates: [
+      {
+        daysAgo: 12,
+        hour: 14,
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Michael Chen',
+        items: [{ productIdx: 0, qty: 3 }],
+      },
+      {
+        daysAgo: 8,
+        hour: 15,
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Keluarga Hendra',
+        items: [{ productIdx: 1, qty: 2 }],
+      },
+      {
+        daysAgo: 4,
+        hour: 13,
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Sarah & Mark (Airbnb)',
+        items: [{ productIdx: 2, qty: 2 }],
+      },
+      {
+        daysAgo: 0,
+        hour: 10,
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Michael Chen',
+        items: [{ productIdx: 0, qty: 2 }],
+      },
+    ],
+    expenseTemplates: [
+      {
+        daysAgo: 9,
+        accountCode: '6101',
+        paymentCode: '1102',
+        description: 'Gaji Housekeeping, Tukang Kebun & Kolam Renang Villa',
+        amount: '3400000.0000',
+      },
+      {
+        daysAgo: 2,
+        accountCode: '6102',
+        paymentCode: '1101',
+        description: 'Listrik AC Villa, Laundry Linen & Bahan Sarapan Tamu',
+        amount: '1450000.0000',
+      },
+    ],
     customers: [
       { name: 'Michael Chen', phone: '081239112233', totalSpend: '3960000.0000', notes: 'Tamu Airbnb, request sarapan vegetarian' },
     ],
@@ -1675,10 +2935,97 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
     slug: 'garasi-aman-residence',
     address: 'Jl. Tebet Barat Dalam No. 52, Jakarta Selatan',
     businessWa: '081281112299',
-    openingCash: '28000000.0000',
+    openingKas: '5000000.0000',
+    openingBank: '23000000.0000',
     priorTurnover: '84000000.0000',
+    fixedAsset: {
+      code: 'FA-GRS-001',
+      name: 'Kanopi Baja Ringan, Pagar Otomatis & 4 Kamera CCTV 24 Jam',
+      cost: '75000000.0000',
+      salvage: '10000000.0000',
+      usefulLifeMonths: 120,
+      accumDepr: '5416666.0000',
+    },
     categories: ['Slot Garasi Mobil'],
-    products: [],
+    products: [
+      {
+        sku: 'GRS-IND-BLN',
+        name: 'Sewa Slot Garasi Tertutup Indoor (Bulanan)',
+        productType: 'Garasi Tertutup Indoor',
+        brand: 'Garasi Aman Residence',
+        sizeLabel: '1 Bulan',
+        categoryIdx: 0,
+        itemType: 'SERVICE_FREELANCE',
+        unit: 'bulan',
+        price: '600000.0000',
+        cost: '0.0000',
+        stock: '0.0000',
+        description: 'Slot garasi mobil indoor akses remote & CCTV 24 jam.',
+      },
+      {
+        sku: 'GRS-KNP-BLN',
+        name: 'Sewa Slot Garasi Kanopi (Bulanan)',
+        productType: 'Garasi Kanopi',
+        brand: 'Garasi Aman Residence',
+        sizeLabel: '1 Bulan',
+        categoryIdx: 0,
+        itemType: 'SERVICE_FREELANCE',
+        unit: 'bulan',
+        price: '450000.0000',
+        cost: '0.0000',
+        stock: '0.0000',
+        description: 'Slot parkir mobil beratap kanopi baja ringan.',
+      },
+    ],
+    orderTemplates: [
+      {
+        daysAgo: 12,
+        hour: 9,
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Pak Denny Kurniawan',
+        items: [{ productIdx: 0, qty: 1 }],
+      },
+      {
+        daysAgo: 8,
+        hour: 11,
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Ibu Ratna Dewi',
+        items: [{ productIdx: 0, qty: 1 }],
+      },
+      {
+        daysAgo: 4,
+        hour: 14,
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Bapak Arif Budiman',
+        items: [{ productIdx: 1, qty: 2 }],
+      },
+      {
+        daysAgo: 0,
+        hour: 10,
+        paymentMethod: 'CASH',
+        customerName: 'Pak Denny Kurniawan',
+        items: [
+          { productIdx: 0, qty: 1 },
+          { productIdx: 1, qty: 1 },
+        ],
+      },
+    ],
+    expenseTemplates: [
+      {
+        daysAgo: 8,
+        accountCode: '6102',
+        paymentCode: '1102',
+        description: 'Listrik Lampu Garasi, Internet CCTV & Token Pagar Otomatis',
+        amount: '480000.0000',
+      },
+      {
+        daysAgo: 2,
+        accountCode: '6103',
+        paymentCode: '1101',
+        description: 'Jasa Kebersihan Area Garasi & Perawatan Pintu Gerbang',
+        amount: '350000.0000',
+      },
+    ],
     customers: [
       { name: 'Pak Denny Kurniawan', phone: '081281119900', totalSpend: '3600000.0000', notes: 'Honda Civic B 1922 RFD · Slot G-01' },
     ],
@@ -1734,11 +3081,26 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
 ];
 
 export function createNewVerticalDemoWorkspaces(): TenantWorkspaceData[] {
-  const now = '2026-11-21T08:00:00.000Z';
+  const dateCtx = getDemoDateContext();
+  const now = dateCtx.timestampDaysAgo(0, 8, 30);
 
   return NEW_VERTICAL_SPECS.map((spec) => {
     const meta = getVerticalMeta(spec.vertical);
     const accounts = makeAccounts(spec.tenantId);
+
+    const branch: Branch = {
+      id: `${spec.tenantId}-br-main`,
+      tenantId: spec.tenantId,
+      code: 'MAIN-01',
+      name: `${meta.demoBusinessName} (Pusat)`,
+      branchType: 'OUTLET',
+      address: spec.address,
+      phone: spec.businessWa,
+      nitku22: '0912345678901234000001',
+      isDefault: true,
+      isActive: true,
+      createdAt: dateCtx.openingDate + 'T08:00:00.000Z',
+    };
 
     const tenant: Tenant = {
       id: spec.tenantId,
@@ -1766,7 +3128,7 @@ export function createNewVerticalDemoWorkspaces(): TenantWorkspaceData[] {
         businessWhatsappNumber: spec.businessWa,
         regionalTax: buildDefaultTenantRegionalTax(spec.vertical, meta.demoRegionCode),
       },
-      createdAt: '2026-02-01T00:00:00.000Z',
+      createdAt: dateCtx.openingDate + 'T08:00:00.000Z',
     };
 
     const categories: Category[] = spec.categories.map((name, idx) => ({
@@ -1776,7 +3138,7 @@ export function createNewVerticalDemoWorkspaces(): TenantWorkspaceData[] {
       sortOrder: idx + 1,
     }));
 
-    const products: Product[] = spec.products.map((p, idx) => ({
+    const initialProducts: Product[] = spec.products.map((p, idx) => ({
       id: `${spec.tenantId}-prod-${idx + 1}`,
       tenantId: spec.tenantId,
       categoryId: categories[p.categoryIdx]?.id ?? categories[0]?.id ?? null,
@@ -1800,69 +3162,132 @@ export function createNewVerticalDemoWorkspaces(): TenantWorkspaceData[] {
       createdAt: now,
     }));
 
-    const openingJournal = buildJournalEntry({
+    const recipes: ProductRecipe[] = (spec.recipes ?? []).map((r, idx) => ({
+      id: `${spec.tenantId}-rec-${idx + 1}`,
+      tenantId: spec.tenantId,
+      menuProductId: initialProducts[r.menuProductIdx].id,
+      ingredientProductId: initialProducts[r.ingredientProductIdx].id,
+      quantityRequired: r.quantityRequired,
+    }));
+
+    const openingAssets: FixedAsset[] = [
+      {
+        id: `${spec.tenantId}-fa-1`,
+        tenantId: spec.tenantId,
+        assetCode: spec.fixedAsset.code,
+        name: spec.fixedAsset.name,
+        acquisitionDate: '2026-03-01',
+        acquisitionCost: spec.fixedAsset.cost,
+        salvageValue: spec.fixedAsset.salvage,
+        usefulLifeMonths: spec.fixedAsset.usefulLifeMonths,
+        depreciationMethod: 'STRAIGHT_LINE',
+        accumulatedDepreciation: spec.fixedAsset.accumDepr,
+        assetAccountId: accounts.find((a) => a.code === '1201')!.id,
+        accumDeprAccountId: accounts.find((a) => a.code === '1202')!.id,
+        deprExpenseAccountId: accounts.find((a) => a.code === '6106')!.id,
+        status: 'ACTIVE',
+      },
+    ];
+
+    const openingInventory1105 = computePhysicalInventoryValuation(initialProducts);
+    const openingJournal = buildReconciledOpeningJournal({
       id: `${spec.tenantId}-je-open`,
       tenantId: spec.tenantId,
-      entryNumber: `JE-OPEN-${spec.slug.slice(0, 6).toUpperCase()}`,
-      entryDate: '2026-11-01',
-      sourceModule: 'OPENING',
-      sourceId: null,
-      description: `Saldo Awal Kas & Modal Usaha ${meta.demoBusinessName}`,
       accounts,
-      draftLines: [
-        { accountCode: '1101', debit: spec.openingCash, credit: '0' },
-        { accountCode: '3101', debit: '0', credit: spec.openingCash },
-      ],
+      entryDate: dateCtx.openingDate,
+      description: `Saldo Awal Kas, Bank, Persediaan & Aset ${meta.demoBusinessName}`,
+      openingKas: spec.openingKas,
+      openingBank: spec.openingBank,
+      openingInventory1105,
+      fixedAssets: openingAssets,
     });
 
-    const branch: Branch = {
-      id: `${spec.tenantId}-br-main`,
-      tenantId: spec.tenantId,
-      code: 'MAIN-01',
-      name: `${meta.demoBusinessName} (Pusat)`,
-      branchType: 'OUTLET',
-      address: spec.address,
-      phone: spec.businessWa,
-      nitku22: tenant.nitku22,
-      isDefault: true,
-      isActive: true,
-      createdAt: '2026-02-01T00:00:00.000Z',
-    };
+    const salesRes = runTimestampedCheckoutChain({
+      tenant,
+      initialProducts,
+      recipes,
+      accounts,
+      journalSeqStart: 2,
+      dateCtx,
+      orderNumberPrefix: spec.slug.slice(0, 3).toUpperCase(),
+      specs: spec.orderTemplates.map((ot) => ({
+        daysAgo: ot.daysAgo,
+        hour: ot.hour ?? 10,
+        minute: 15,
+        cart: ot.items.map((it) => ({
+          productId: initialProducts[it.productIdx].id,
+          qty: it.qty,
+        })),
+        orderSource: 'POS_CASHIER',
+        paymentMethod: ot.paymentMethod,
+        customerName: ot.customerName,
+      })),
+    });
 
-    const crmCustomers: CrmCustomer[] = spec.customers.map((c, idx) => ({
-      id: `${spec.tenantId}-crm-${idx + 1}`,
+    const expensesRes = buildDemoExpensesBatch({
       tenantId: spec.tenantId,
-      name: c.name,
-      phoneWa: c.phone,
-      totalSpend: c.totalSpend,
-      receivableBalance: '0.0000',
-      loyaltyPoints: 0,
-      notes: c.notes,
-      createdAt: '2026-10-01T08:00:00.000Z',
-    }));
+      accounts,
+      journalSeqStart: salesRes.nextJournalSeq,
+      dateCtx,
+      specs: spec.expenseTemplates.map((et, idx) => ({
+        id: `${spec.tenantId}-exp-${idx + 1}`,
+        daysAgo: et.daysAgo,
+        expenseAccountCode: et.accountCode,
+        paymentAccountCode: et.paymentCode,
+        description: et.description,
+        amount: et.amount,
+      })),
+    });
+
+    const deprRes = applyDemoDepreciation({
+      tenantId: spec.tenantId,
+      assets: openingAssets,
+      accounts,
+      entryDate: dateCtx.todayDate,
+      journalSeqStart: expensesRes.nextJournalSeq,
+    });
+
+    const journalEntries = [openingJournal, ...salesRes.journalEntries, ...expensesRes.journalEntries];
+    if (deprRes.journalEntry) journalEntries.push(deprRes.journalEntry);
+
+    const orders = salesRes.orders.map((o) => ({ ...o, branchId: branch.id }));
+    const crmCustomers: CrmCustomer[] = syncCrmCustomersWithOrders(
+      spec.customers.map((c, idx) => ({
+        id: `${spec.tenantId}-crm-${idx + 1}`,
+        tenantId: spec.tenantId,
+        name: c.name,
+        phoneWa: c.phone,
+        totalSpend: '0.0000',
+        receivableBalance: '0.0000',
+        loyaltyPoints: 0,
+        notes: c.notes,
+        createdAt: dateCtx.openingDate + 'T08:00:00.000Z',
+      })),
+      orders
+    );
 
     const workspace: TenantWorkspaceData = {
       tenant,
       accounts,
       categories,
       taxonomy: buildHierarchicalTaxonomyFromPresets(spec.vertical, categories),
-      products,
-      recipes: [],
-      inventoryMovements: [],
+      products: salesRes.updatedProducts,
+      recipes,
+      inventoryMovements: salesRes.inventoryMovements,
       purchaseOrders: [],
       tables: [],
-      orders: [],
-      expenses: [],
-      fixedAssets: [],
+      orders,
+      expenses: expensesRes.expenses,
+      fixedAssets: deprRes.updatedAssets,
       customFields: [],
-      journalEntries: [openingJournal],
+      journalEntries,
       staffAccounts: [],
       activityLogs: [],
       branches: [branch],
       branchStocks: ensureBranchStocksForTenant({
         tenantId: spec.tenantId,
         branches: [branch],
-        products,
+        products: salesRes.updatedProducts,
         existingStocks: [],
       }),
       stockTransfers: [],

@@ -33,7 +33,10 @@ import { DailyClosingModal } from '../components/pos/DailyClosingModal';
 import { resolveCashierShiftModeEnabled } from '../lib/pos/shift-reconciliation';
 import { OwnerWaReminderModal } from '../components/whatsapp/OwnerWaReminderModal';
 import { useApp } from '../context/AppContext';
-import { generateThreeTierFinancialReport } from '../lib/accounting/journal-engine';
+import {
+  computeCashReconciliationBreakdown,
+  generateThreeTierFinancialReport,
+} from '../lib/accounting/journal-engine';
 import { calculatePPhCompliance } from '../lib/tax/indonesia-tax-engine';
 import { formatRupiah } from '../lib/pos/checkout-service';
 import { detectAntiFraudAnomalies } from '../lib/pos/advanced-pos-engine';
@@ -191,6 +194,11 @@ export function DashboardPage() {
         activeWorkspace.fixedAssets
       ),
     [activeWorkspace.accounts, filteredJournals, filteredOrders, filteredExpenses, activeWorkspace.fixedAssets]
+  );
+
+  const cashRecon = useMemo(
+    () => computeCashReconciliationBreakdown(filteredJournals),
+    [filteredJournals]
   );
 
   const taxSummary = useMemo(
@@ -826,9 +834,19 @@ export function DashboardPage() {
               <p className="text-2xl font-bold font-mono tabular-nums text-stone-900 mt-1.5">
                 {formatRupiah(report.tier1.grossSales)}
               </p>
-              <p className="text-xs text-stone-500 mt-2">
-                {filteredOrders.filter((o) => o.paymentStatus === 'PAID').length} transaksi lunas
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2 mt-2">
+                <p className="text-xs text-stone-500">
+                  {filteredOrders.filter((o) => o.paymentStatus === 'PAID').length} transaksi lunas
+                </p>
+                <button
+                  type="button"
+                  data-testid="dashboard-view-sales-breakdown"
+                  onClick={() => navigate('/transactions')}
+                  className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 hover:underline whitespace-nowrap"
+                >
+                  Lihat rincian →
+                </button>
+              </div>
             </div>
 
             <div className="p-5">
@@ -851,9 +869,27 @@ export function DashboardPage() {
               <p className="text-2xl font-bold font-mono tabular-nums text-stone-900 mt-1.5">
                 {formatRupiah(report.tier3.endingCashBalance)}
               </p>
-              <p className="text-xs text-stone-500 mt-2">
-                {report.tier2.isEquationBalanced ? 'Catatan keuangan seimbang' : 'Perlu cek catatan'}
-              </p>
+              <div className="mt-2 space-y-1.5">
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-stone-500 font-mono tabular-nums leading-relaxed">
+                  <span>Kas {formatRupiah(cashRecon.endingKas)}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>Bank {formatRupiah(cashRecon.endingBank)}</span>
+                  {new Decimal(cashRecon.endingQris).gt(0) && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>QRIS {formatRupiah(cashRecon.endingQris)}</span>
+                    </>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  data-testid="dashboard-view-cash-origin"
+                  onClick={() => navigate('/accounting')}
+                  className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 hover:underline"
+                >
+                  Asal saldo →
+                </button>
+              </div>
             </div>
 
             <div className="p-5">

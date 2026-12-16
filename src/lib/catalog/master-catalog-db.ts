@@ -1093,6 +1093,225 @@ export class MasterCatalogStore {
     };
   }
 
+  async exportBundle(sinceRevision?: string | null): Promise<{
+    ok: boolean;
+    upToDate: boolean;
+    revision: string;
+    totalItems: number;
+    items: Array<{
+      id: string;
+      barcode: string;
+      skuRef: string;
+      name: string;
+      categoryName: string;
+      productType: string;
+      brand: string;
+      variant: string;
+      sizeLabel: string;
+      unit: string;
+      verticalScope: MasterCatalogVerticalScope;
+      itemType: 'RETAIL_GOODS' | 'RAW_MATERIAL';
+      isTaxExempt: boolean;
+    }>;
+  }> {
+    this.ensureLoaded();
+    const cleanSince = String(sinceRevision || '').trim();
+    const pgStatus = await ensureMasterCatalogPostgresTables();
+
+    if (pgStatus.ready) {
+      await this.ensurePostgresBundledSeeded();
+      const prisma = getPrismaClient();
+      if (prisma) {
+        try {
+          const metaRows = await prisma.$queryRaw<
+            Array<{ total: bigint | number; latest_at: Date | string | null }>
+          >(
+            Prisma.sql`SELECT COUNT(*)::bigint AS total, MAX(updated_at) AS latest_at FROM master_catalog_products`,
+          );
+          const total = Number(metaRows[0]?.total || 0);
+          const latestIso = metaRows[0]?.latest_at
+            ? metaRows[0].latest_at instanceof Date
+              ? metaRows[0].latest_at.toISOString()
+              : String(metaRows[0].latest_at)
+            : this.syncState.updatedAt;
+          const revision = `${MASTER_CATALOG_SNAPSHOT_VERSION}:${total}:${latestIso}`;
+          if (cleanSince && cleanSince === revision) {
+            return { ok: true, upToDate: true, revision, totalItems: total, items: [] };
+          }
+
+          if (total > 0) {
+            const rows = await prisma.$queryRaw<PgMasterRow[]>(
+              Prisma.sql`
+                SELECT id::text, barcode, sku_ref, name, normalized_name, category_name,
+                       product_type, brand, variant, size_label, unit, vertical_scope, item_type,
+                       is_tax_exempt, source, is_admin_edited, created_at, updated_at
+                FROM master_catalog_products
+                ORDER BY updated_at DESC, name ASC
+              `,
+            );
+            const mapped = rows.map((row) => {
+              const rec = pgRowToRecord(row);
+              return {
+                id: rec.id,
+                barcode: rec.barcode,
+                skuRef: rec.skuRef,
+                name: rec.name,
+                categoryName: rec.categoryName,
+                productType: rec.productType,
+                brand: rec.brand,
+                variant: rec.variant,
+                sizeLabel: rec.sizeLabel,
+                unit: rec.unit,
+                verticalScope: rec.verticalScope,
+                itemType: rec.itemType,
+                isTaxExempt: rec.isTaxExempt,
+              };
+            });
+            return {
+              ok: true,
+              upToDate: false,
+              revision,
+              totalItems: mapped.length,
+              items: mapped,
+            };
+          }
+        } catch {
+          // Fall back to local memory bundle
+        }
+      }
+    }
+
+    const revision = `${MASTER_CATALOG_SNAPSHOT_VERSION}:${this.items.length}:${this.syncState.updatedAt}`;
+    if (cleanSince && cleanSince === revision) {
+      return {
+        ok: true,
+        upToDate: true,
+        revision,
+        totalItems: this.items.length,
+        items: [],
+      };
+    }
+
+    const items = this.items.map((rec) => ({
+      id: rec.id,
+      barcode: rec.barcode,
+      skuRef: rec.skuRef,
+      name: rec.name,
+      categoryName: rec.categoryName,
+      productType: rec.productType,
+      brand: rec.brand,
+      variant: rec.variant,
+      sizeLabel: rec.sizeLabel,
+      unit: rec.unit,
+      verticalScope: rec.verticalScope,
+      itemType: rec.itemType,
+      isTaxExempt: rec.isTaxExempt,
+    }));
+
+    return {
+      ok: true,
+      upToDate: false,
+      revision,
+      totalItems: items.length,
+      items,
+    };
+  }
+
+  async contributeBatch(
+    rows: Array<{
+      barcode: string;
+      name: string;
+      categoryName?: string;
+      productType?: string;
+      brand?: string;
+      variant?: string;
+      sizeLabel?: string;
+      unit?: string;
+      verticalScope?: MasterCatalogVerticalScope;
+      isTaxExempt?: boolean;
+    }>,
+  ): Promise<{ inserted: number; skipped: number }> {
+    this.ensureLoaded();
+    let inserted = 0;
+    let skipped = 0;
+    const pgBatch: MasterCatalogRecord[] = [];
+    const now = new Date().toISOString();
+
+    for (const input of rows) {
+      const cleanBarcode = normalizeBarcodeCode(input.barcode || '');
+      const cleanName = (input.name || '').trim();
+      if (cleanBarcode.length < 6 || cleanBarcode.toUpperCase().startsWith('REF-') || !cleanName) {
+        skipped += 1;
+        continue;
+      }
+      const key = normalizeMasterBarcodeKey(cleanBarcode);
+      if (this.barcodeIndex.has(key) || this.items.length >= MASTER_CATALOG_SCALE_TARGET) {
+        skipped += 1;
+        continue;
+      }
+
+      const categoryName = (input.categoryName || 'Umum').trim() || 'Umum';
+      const productType = (input.productType || '').trim();
+      const inferredScope: MasterCatalogVerticalScope =
+        input.verticalScope ??
+        (categoryName.toLowerCase().includes('obat') || categoryName.toLowerCase().includes('kesehatan')
+          ? 'OBAT_KESEHATAN'
+          : categoryName.toLowerCase().includes('atk') || categoryName.toLowerCase().includes('kertas')
+          ? 'ATK_ALAT_TULIS'
+          : categoryName.toLowerCase().includes('bangunan')
+          ? 'BANGUNAN_UMUM'
+          : categoryName.toLowerCase().includes('hewan') || categoryName.toLowerCase().includes('pet')
+          ? 'PET_CARE'
+          : categoryName.toLowerCase().includes('dapur') || categoryName.toLowerCase().includes('bahan')
+          ? 'FNB_BAHAN_BAKU'
+          : 'RETAIL_SEMBAKO');
+
+      const cleanVariant = (input.variant || '').trim();
+      const cleanBrand = (input.brand || '').trim();
+      const cleanSize = (input.sizeLabel || '').trim();
+      const cleanUnit = (input.unit || 'pcs').trim() || 'pcs';
+
+      const record: MasterCatalogRecord = {
+        id: crypto.randomUUID(),
+        barcode: cleanBarcode,
+        skuRef: `USR-${cleanBarcode.slice(-6)}`,
+        name: cleanName.slice(0, 195),
+        normalizedName: normalizeMasterSearchText(
+          `${cleanName} ${cleanBrand} ${cleanVariant} ${categoryName} ${productType} ${cleanSize}`,
+        ),
+        categoryName,
+        productType,
+        brand: cleanBrand,
+        variant: cleanVariant,
+        sizeLabel: cleanSize,
+        unit: cleanUnit,
+        verticalScope: inferredScope,
+        itemType: 'RETAIL_GOODS',
+        isTaxExempt: Boolean(input.isTaxExempt),
+        source: 'USER_CONTRIBUTED',
+        isAdminEdited: false,
+        createdAt: now,
+        updatedAt: now,
+      };
+      this.upsertIntoLocalMemory(record, { preserveAdminEdited: true });
+      pgBatch.push(record);
+      inserted += 1;
+    }
+
+    if (inserted > 0) {
+      this.syncState = {
+        ...this.syncState,
+        updatedAt: now,
+      };
+      this.persistLocal();
+      if (pgBatch.length > 0) {
+        await this.persistBatchToPostgres(pgBatch, { preserveAdminEdited: true });
+      }
+    }
+
+    return { inserted, skipped };
+  }
+
   async deleteItem(id: string): Promise<boolean> {
     this.ensureLoaded();
     const exists = this.idIndex.has(id);

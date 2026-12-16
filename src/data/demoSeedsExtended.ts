@@ -9,11 +9,26 @@
  * 6. Agro Ternak Mandiri (PETERNAKAN_PERTANIAN): Ayam Broiler Batch #4 & Padi Blok B, Pemakaian Pakan/Pupuk WIP (1109), Panen & HPP/Kg (1110)
  */
 
+import Decimal from 'decimal.js';
 import { DEFAULT_CHART_OF_ACCOUNTS } from '../../prisma/seed.ts';
-import { buildJournalEntry } from '../lib/accounting/journal-engine.ts';
 import { buildHierarchicalTaxonomyFromPresets } from '../lib/catalog/taxonomy-presets.ts';
-import { ensureBranchStocksForTenant } from '../lib/inventory/multi-branch-engine.ts';
-import { processOrderCheckout } from '../lib/pos/checkout-service.ts';
+import {
+  approveStockOpnameSession,
+  ensureBranchStocksForTenant,
+  receivePurchaseOrderWithLandedCost,
+  receiveStockTransfer,
+  recordSupplierDebtPayment,
+  shipStockTransfer,
+} from '../lib/inventory/multi-branch-engine.ts';
+import {
+  applyDemoDepreciation,
+  buildDemoExpensesBatch,
+  buildReconciledOpeningJournal,
+  computePhysicalInventoryValuation,
+  getDemoDateContext,
+  runTimestampedCheckoutChain,
+  syncCrmCustomersWithOrders,
+} from './demoRealismBuilder.ts';
 import {
   calculateBoardingInvoice,
   createBoardingDepositJournal,
@@ -29,11 +44,14 @@ import type {
   BoardingRoom,
   BoardingTenant,
   Branch,
+  BranchStock,
   CashierShift,
   Category,
   CrmCustomer,
   DemoAppointmentRequest,
+  FixedAsset,
   ManagedCustomerAccount,
+  Order,
   PriceTier,
   Product,
   Promotion,
@@ -117,18 +135,91 @@ export const DEFAULT_SYSTEM_DEMO_CONFIG: SystemDemoConfig = {
     'SEWA_GARASI',
     'PETERNAKAN_PERTANIAN',
   ],
-  updatedAt: '2026-11-15T08:00:00.000Z',
+  updatedAt: '2026-12-01T08:00:00.000Z',
 };
 
 export const INITIAL_DEMO_APPOINTMENTS: DemoAppointmentRequest[] = [];
 
 /**
+ * Distributes post-sale product stock cleanly across outlets & warehouses so
+ * SUM(branchStocks.stockQty) === product.stockQty exactly.
+ */
+function distributeStockAcrossBranches(params: {
+  tenantId: string;
+  branches: Branch[];
+  products: Product[];
+  ratios: number[];
+  lowStockProductId?: string;
+  lowStockOverride?: number;
+  now: string;
+}): BranchStock[] {
+  const result: BranchStock[] = [];
+  for (const prod of params.products) {
+    if (prod.itemType === 'SERVICE_FREELANCE' || prod.itemType === 'MENU_ITEM') continue;
+    const total = Math.max(0, Math.round(Number(prod.stockQty || '0')));
+    let remaining = total;
+    params.branches.forEach((br, bIdx) => {
+      const isLast = bIdx === params.branches.length - 1;
+      let qty: number;
+      if (isLast) {
+        qty = Math.max(0, remaining);
+      } else if (params.lowStockProductId === prod.id && bIdx === 1 && params.lowStockOverride !== undefined) {
+        qty = Math.min(remaining, params.lowStockOverride);
+      } else {
+        qty = Math.min(remaining, Math.round(total * (params.ratios[bIdx] ?? 0)));
+      }
+      remaining -= qty;
+      result.push({
+        id: `bs-${br.id}-${prod.id}`,
+        tenantId: params.tenantId,
+        branchId: br.id,
+        productId: prod.id,
+        stockQty: `${qty.toFixed(4)}`,
+        minStockAlert: bIdx === 0 ? prod.minStockAlert : '8.0000',
+        sellingPriceOverride: null,
+        movingAvgCost: prod.costPriceAvg,
+        updatedAt: params.now,
+      });
+    });
+  }
+  return result;
+}
+
+/**
+ * Syncs product `stockQty` and weighted-average `costPriceAvg` directly from `branchStocks`.
+ */
+function syncProductsFromBranchStocks(products: Product[], branchStocks: BranchStock[]): Product[] {
+  return products.map((prod) => {
+    if (prod.itemType === 'SERVICE_FREELANCE' || prod.itemType === 'MENU_ITEM') return prod;
+    const rows = branchStocks.filter((bs) => bs.productId === prod.id);
+    if (!rows.length) return prod;
+    let totalQty = new Decimal(0);
+    let totalVal = new Decimal(0);
+    for (const r of rows) {
+      const q = new Decimal(r.stockQty || '0');
+      const c = new Decimal(r.movingAvgCost || prod.costPriceAvg || '0');
+      totalQty = totalQty.plus(q);
+      totalVal = totalVal.plus(q.times(c));
+    }
+    const nextAvg = totalQty.gt(0)
+      ? totalVal.div(totalQty).toDecimalPlaces(4, Decimal.ROUND_HALF_UP)
+      : new Decimal(prod.costPriceAvg || '0');
+    return {
+      ...prod,
+      stockQty: totalQty.toFixed(4),
+      costPriceAvg: nextAvg.toFixed(4),
+    };
+  });
+}
+
+/**
  * Enriches the existing 4 base workspaces (Warung, Kedai, Resto, Freelance) with:
  * - Updated realistic demo branding & Multi-Branch setup (Warung Makmur Jaya: 2 Cabang + 1 Gudang Pusat)
- * - BranchStock matrix, StockTransfer history, Suppliers, POs, Blind Opname, Shifts, Promos, PriceTiers, CRM
+ * - Balanced PO, StockTransfer, Blind Opname, Shifts, Promos, PriceTiers & synced CRM
  */
 export function enrichBaseWorkspaces(baseWorkspaces: TenantWorkspaceData[]): TenantWorkspaceData[] {
-  const now = '2026-11-19T08:00:00.000Z';
+  const dateCtx = getDemoDateContext();
+  const now = dateCtx.timestampDaysAgo(0, 8, 30);
 
   return baseWorkspaces.map((ws) => {
     const tId = ws.tenant.id;
@@ -162,7 +253,7 @@ export function enrichBaseWorkspaces(baseWorkspaces: TenantWorkspaceData[]): Ten
           nitku22: '3275011508880002000001',
           isDefault: true,
           isActive: true,
-          createdAt: '2026-10-01T08:00:00.000Z',
+          createdAt: dateCtx.openingDate + 'T08:00:00.000Z',
         },
         {
           id: `${tId}-br-cab1`,
@@ -175,7 +266,7 @@ export function enrichBaseWorkspaces(baseWorkspaces: TenantWorkspaceData[]): Ten
           nitku22: '3275011508880002000002',
           isDefault: false,
           isActive: true,
-          createdAt: '2026-10-01T08:00:00.000Z',
+          createdAt: dateCtx.openingDate + 'T08:00:00.000Z',
         },
         {
           id: `${tId}-br-cab2`,
@@ -188,85 +279,19 @@ export function enrichBaseWorkspaces(baseWorkspaces: TenantWorkspaceData[]): Ten
           nitku22: '3275011508880002000003',
           isDefault: false,
           isActive: true,
-          createdAt: '2026-10-15T08:00:00.000Z',
+          createdAt: dateCtx.openingDate + 'T08:00:00.000Z',
         },
       ];
 
-      const retailProducts = ws.products.filter((p) => p.itemType === 'RETAIL_GOODS');
-      const baseStocks = ensureBranchStocksForTenant({
+      let branchStocks = distributeStockAcrossBranches({
         tenantId: tId,
         branches,
         products: ws.products,
-        existingStocks: [],
-      }).map((bs, idx) => {
-        if (bs.branchId === `${tId}-br-wh`) {
-          return { ...bs, stockQty: '85.0000', minStockAlert: '20.0000' };
-        }
-        if (bs.branchId === `${tId}-br-cab1`) {
-          // Make first item intentionally low so Matrix red alert highlights clearly
-          return { ...bs, stockQty: idx % 3 === 0 ? '4.0000' : '24.0000', minStockAlert: '10.0000' };
-        }
-        return { ...bs, stockQty: idx % 2 === 0 ? '6.0000' : '18.0000', minStockAlert: '8.0000' };
+        ratios: [0.6, 0.25, 0.15],
+        lowStockProductId: 'prod-w-beras',
+        lowStockOverride: 6,
+        now,
       });
-
-      const p0 = retailProducts[0];
-      const p1 = retailProducts[1] ?? p0;
-
-      const stockTransfers: StockTransfer[] = p0
-        ? [
-            {
-              id: 'trf-w-001',
-              tenantId: tId,
-              transferNumber: 'TRF-20261116-0001',
-              sourceBranchId: `${tId}-br-wh`,
-              destinationBranchId: `${tId}-br-cab1`,
-              status: 'RECEIVED',
-              requestedBy: 'Siti (Kepala Toko Cabang 1)',
-              notes: 'Restok rutin akhir pekan',
-              shippedAt: '2026-11-16T08:30:00.000Z',
-              receivedAt: '2026-11-16T11:15:00.000Z',
-              items: [
-                {
-                  id: 'trfi-w-1',
-                  productId: p0.id,
-                  productNameSnapshot: p0.name,
-                  unit: p0.unit,
-                  requestedQty: '15.0000',
-                  shippedQty: '15.0000',
-                  receivedQty: '15.0000',
-                  damagedQty: '0.0000',
-                  unitCostAtShip: p0.costPriceAvg,
-                },
-              ],
-              createdAt: '2026-11-16T07:45:00.000Z',
-            },
-            {
-              id: 'trf-w-002',
-              tenantId: tId,
-              transferNumber: 'TRF-20261119-0002',
-              sourceBranchId: `${tId}-br-wh`,
-              destinationBranchId: `${tId}-br-cab2`,
-              status: 'IN_TRANSIT',
-              requestedBy: 'Bambang (Cabang Timur)',
-              notes: 'Sedang dikirim armada pick-up B 9123 KLA',
-              shippedAt: '2026-11-19T06:45:00.000Z',
-              items: [
-                {
-                  id: 'trfi-w-2',
-                  productId: p1.id,
-                  productNameSnapshot: p1.name,
-                  unit: p1.unit,
-                  requestedQty: '12.0000',
-                  shippedQty: '12.0000',
-                  receivedQty: '0.0000',
-                  damagedQty: '0.0000',
-                  unitCostAtShip: p1.costPriceAvg,
-                },
-              ],
-              createdAt: '2026-11-19T06:00:00.000Z',
-            },
-          ]
-        : [];
 
       const suppliers: Supplier[] = [
         {
@@ -277,7 +302,7 @@ export function enrichBaseWorkspaces(baseWorkspaces: TenantWorkspaceData[]): Ten
           address: 'Kawasan Industri Jababeka, Cikarang',
           defaultTermDays: 14,
           notes: 'Pengiriman setiap Selasa & Jumat',
-          createdAt: '2026-10-01T08:00:00.000Z',
+          createdAt: dateCtx.openingDate + 'T08:00:00.000Z',
         },
         {
           id: 'sup-w-2',
@@ -287,53 +312,209 @@ export function enrichBaseWorkspaces(baseWorkspaces: TenantWorkspaceData[]): Ten
           address: 'Pasar Induk Cipinang, Jakarta Timur',
           defaultTermDays: 7,
           notes: 'Pemasok beras Rojolele & Pandan Wangi',
-          createdAt: '2026-10-01T08:00:00.000Z',
+          createdAt: dateCtx.openingDate + 'T08:00:00.000Z',
         },
       ];
 
-      const purchaseOrders: PurchaseOrder[] = p0
-        ? [
-            ...(ws.purchaseOrders ?? []),
-            {
-              id: 'po-w-tempo-1',
-              tenantId: tId,
-              branchId: `${tId}-br-wh`,
-              supplierId: 'sup-w-1',
-              poNumber: 'PO-20261114-001',
-              supplierName: 'PT Indomarco Adi Prima (Distributor Sembako)',
-              status: 'RECEIVED',
-              paymentType: 'TEMPO_HUTANG',
-              dueDate: '2026-11-28',
-              landedCostShipping: '150000.0000',
-              totalEstimatedCost: '4150000.0000',
-              amountPaid: '1500000.0000',
-              receivedAt: '2026-11-14T14:00:00.000Z',
-              notes: 'Tempo 14 hari — cicilan pertama via Transfer BCA',
-              items: [
-                {
-                  productId: p0.id,
-                  productName: p0.name,
-                  unit: p0.unit,
-                  orderedQty: '50.0000',
-                  receivedQty: '50.0000',
-                  unitCostEstimate: '80000.0000',
-                  lineTotal: '4150000.0000',
-                },
-              ],
-              debtPayments: [
-                {
-                  id: 'dp-w-1',
-                  paidAt: '2026-11-17T10:00:00.000Z',
-                  amount: '1500000.0000',
-                  paymentAccountCode: '1102',
-                  notes: 'Pembayaran parsial tahap 1',
-                },
-              ],
-              createdAt: '2026-11-14T09:00:00.000Z',
-            },
-          ]
-        : ws.purchaseOrders ?? [];
+      const pBeras = ws.products.find((p) => p.id === 'prod-w-beras') ?? ws.products[0];
+      const pMinyak = ws.products.find((p) => p.id === 'prod-w-minyak') ?? ws.products[1] ?? pBeras;
+      const pGula = ws.products.find((p) => p.id === 'prod-w-gula') ?? ws.products[2] ?? pBeras;
 
+      let seq = ws.journalEntries.length + 10;
+      const extraJournals = [];
+
+      // 1) Real Supplier PO receiving (28 karung Beras @ Rp62.000 + Rp140.000 ongkir = Rp1.876.000) + Debt Payment Rp1.000.000
+      const poDraft: PurchaseOrder = {
+        id: 'po-w-tempo-1',
+        tenantId: tId,
+        branchId: `${tId}-br-wh`,
+        supplierId: 'sup-w-2',
+        poNumber: `PO-${dateCtx.dateDaysAgo(5).replace(/-/g, '')}-001`,
+        supplierName: 'CV Sumber Pangan Nusantara',
+        status: 'DRAFT',
+        paymentType: 'TEMPO_HUTANG',
+        dueDate: dateCtx.dateDaysAgo(-9),
+        landedCostShipping: '140000.0000',
+        totalEstimatedCost: '1876000.0000',
+        amountPaid: '0.0000',
+        notes: 'Kulakan beras tempo 14 hari + cicilan tahap 1 via Bank',
+        items: [
+          {
+            productId: pBeras.id,
+            productName: pBeras.name,
+            unit: pBeras.unit,
+            orderedQty: '28.0000',
+            receivedQty: '0.0000',
+            unitCostEstimate: pBeras.costPriceAvg,
+            lineTotal: '1736000.0000',
+          },
+        ],
+        createdAt: dateCtx.timestampDaysAgo(5, 9, 0),
+      };
+
+      const poRecv = receivePurchaseOrderWithLandedCost({
+        tenantId: tId,
+        po: poDraft,
+        branchId: `${tId}-br-wh`,
+        landedCostShipping: '140000.0000',
+        paymentType: 'TEMPO_HUTANG',
+        paymentAccountCode: '1102',
+        branchStocks,
+        accounts: mergedAccounts,
+        entrySeq: seq++,
+        receiveDate: dateCtx.dateDaysAgo(5),
+      });
+      branchStocks = poRecv.updatedBranchStocks;
+      extraJournals.push(poRecv.journalEntry);
+
+      const poPay = recordSupplierDebtPayment({
+        tenantId: tId,
+        po: poRecv.updatedPo,
+        payAmount: '1000000.0000',
+        paymentAccountCode: '1102',
+        notes: 'Pembayaran parsial tahap 1 via transfer bank',
+        accounts: mergedAccounts,
+        entrySeq: seq++,
+        payDate: dateCtx.dateDaysAgo(2),
+      });
+      extraJournals.push(poPay.journalEntry);
+      const purchaseOrders: PurchaseOrder[] = [...(ws.purchaseOrders ?? []), poPay.updatedPo];
+
+      // 2) Real Inter-Branch Stock Transfers: TRF-001 (RECEIVED) & TRF-002 (IN_TRANSIT -> creates 1108)
+      const trf1Ship = shipStockTransfer({
+        tenantId: tId,
+        transfer: {
+          id: 'trf-w-001',
+          tenantId: tId,
+          transferNumber: `TRF-${dateCtx.dateDaysAgo(3).replace(/-/g, '')}-0001`,
+          sourceBranchId: `${tId}-br-wh`,
+          destinationBranchId: `${tId}-br-cab1`,
+          status: 'REQUESTED',
+          requestedBy: 'Siti (Kepala Toko Cabang 1)',
+          notes: 'Restok minyak goreng cabang Pasar Baru',
+          items: [
+            {
+              id: 'trfi-w-1',
+              productId: pMinyak.id,
+              productNameSnapshot: pMinyak.name,
+              unit: pMinyak.unit,
+              requestedQty: '15.0000',
+              shippedQty: '0.0000',
+              receivedQty: '0.0000',
+              damagedQty: '0.0000',
+              unitCostAtShip: pMinyak.costPriceAvg,
+            },
+          ],
+          createdAt: dateCtx.timestampDaysAgo(3, 8, 0),
+        },
+        sourceBranchName: 'Gudang Pusat Makmur',
+        destinationBranchName: 'Toko Cabang Utama (Pasar Baru)',
+        branchStocks,
+        accounts: mergedAccounts,
+        entrySeq: seq++,
+        shipDate: dateCtx.dateDaysAgo(3),
+      });
+      branchStocks = trf1Ship.updatedBranchStocks;
+      extraJournals.push(trf1Ship.journalEntry);
+
+      const trf1Recv = receiveStockTransfer({
+        tenantId: tId,
+        transfer: trf1Ship.updatedTransfer,
+        destinationBranchName: 'Toko Cabang Utama (Pasar Baru)',
+        receivedQuantities: {
+          [pMinyak.id]: { receivedQty: '15.0000', damagedQty: '0.0000' },
+        },
+        branchStocks,
+        accounts: mergedAccounts,
+        entrySeq: seq++,
+        receiveDate: dateCtx.dateDaysAgo(3),
+      });
+      branchStocks = trf1Recv.updatedBranchStocks;
+      extraJournals.push(trf1Recv.journalEntry);
+
+      const trf2Ship = shipStockTransfer({
+        tenantId: tId,
+        transfer: {
+          id: 'trf-w-002',
+          tenantId: tId,
+          transferNumber: `TRF-${dateCtx.todayDate.replace(/-/g, '')}-0002`,
+          sourceBranchId: `${tId}-br-wh`,
+          destinationBranchId: `${tId}-br-cab2`,
+          status: 'REQUESTED',
+          requestedBy: 'Bambang (Cabang Timur)',
+          notes: 'Sedang dikirim armada pick-up B 9123 KLA',
+          items: [
+            {
+              id: 'trfi-w-2',
+              productId: pMinyak.id,
+              productNameSnapshot: pMinyak.name,
+              unit: pMinyak.unit,
+              requestedQty: '10.0000',
+              shippedQty: '0.0000',
+              receivedQty: '0.0000',
+              damagedQty: '0.0000',
+              unitCostAtShip: pMinyak.costPriceAvg,
+            },
+          ],
+          createdAt: dateCtx.timestampDaysAgo(0, 7, 15),
+        },
+        sourceBranchName: 'Gudang Pusat Makmur',
+        destinationBranchName: 'Toko Cabang Timur (Harapan Indah)',
+        branchStocks,
+        accounts: mergedAccounts,
+        entrySeq: seq++,
+        shipDate: dateCtx.todayDate,
+      });
+      branchStocks = trf2Ship.updatedBranchStocks;
+      extraJournals.push(trf2Ship.journalEntry);
+      const stockTransfers: StockTransfer[] = [trf1Recv.updatedTransfer, trf2Ship.updatedTransfer];
+
+      // 3) Real Blind-Count Stock Opname Session on CAB-01 Gula (-2 kg variance -> Dr 6108 / Cr 1105)
+      const cab1GulaRow = branchStocks.find(
+        (bs) => bs.branchId === `${tId}-br-cab1` && bs.productId === pGula.id
+      );
+      const cab1GulaSysQty = Number(cab1GulaRow?.stockQty || '18');
+      const cab1GulaPhysQty = Math.max(0, cab1GulaSysQty - 2);
+      const opnameApproval = approveStockOpnameSession({
+        tenantId: tId,
+        session: {
+          id: 'opn-w-1',
+          tenantId: tId,
+          branchId: `${tId}-br-cab1`,
+          sessionNumber: `SO-${dateCtx.dateDaysAgo(1).replace(/-/g, '')}-0001`,
+          isBlindCount: true,
+          status: 'IN_PROGRESS',
+          createdBy: 'Hendra Wijaya (Gudang & SO)',
+          totalVarianceValue: '0.0000',
+          items: [
+            {
+              id: 'opni-w-1',
+              productId: pGula.id,
+              productNameSnapshot: pGula.name,
+              unit: pGula.unit,
+              systemQtySnapshot: `${cab1GulaSysQty.toFixed(4)}`,
+              physicalQty: `${cab1GulaPhysQty.toFixed(4)}`,
+              varianceQty: '0.0000',
+              unitCostSnapshot: pGula.costPriceAvg,
+              varianceValue: '0.0000',
+            },
+          ],
+          createdAt: dateCtx.timestampDaysAgo(1, 16, 30),
+        },
+        branchName: 'Toko Cabang Utama (Pasar Baru)',
+        approvedBy: 'Hj. Siti Aminah',
+        branchStocks,
+        accounts: mergedAccounts,
+        entrySeq: seq++,
+        approveDate: dateCtx.dateDaysAgo(1),
+      });
+      branchStocks = opnameApproval.updatedBranchStocks;
+      if (opnameApproval.journalEntry) extraJournals.push(opnameApproval.journalEntry);
+      const stockOpnameSessions: StockOpnameSession[] = [opnameApproval.updatedSession];
+
+      const syncedProducts = syncProductsFromBranchStocks(ws.products, branchStocks);
+
+      const retailProducts = syncedProducts.filter((p) => p.itemType === 'RETAIL_GOODS');
       const wholesaleSeedTargets = retailProducts.filter(
         (p) => p.id === 'prod-w-minyak' || p.id === 'prod-w-gula' || p.id === 'prod-w-mie'
       );
@@ -392,7 +573,7 @@ export function enrichBaseWorkspaces(baseWorkspaces: TenantWorkspaceData[]): Ten
           discountValue: '5.0000',
           minPurchase: '250000.0000',
           isActive: true,
-          createdAt: '2026-11-01T00:00:00.000Z',
+          createdAt: dateCtx.openingDate + 'T00:00:00.000Z',
         },
         {
           id: 'promo-w-2',
@@ -402,48 +583,60 @@ export function enrichBaseWorkspaces(baseWorkspaces: TenantWorkspaceData[]): Ten
           discountValue: '10000.0000',
           minPurchase: '150000.0000',
           isActive: true,
-          createdAt: '2026-11-05T00:00:00.000Z',
+          createdAt: dateCtx.openingDate + 'T00:00:00.000Z',
         },
       ];
 
-      const crmCustomers: CrmCustomer[] = [
-        {
-          id: 'crm-w-1',
-          tenantId: tId,
-          name: 'Ibu Warteg Bahari',
-          phoneWa: '0812-3311-9001',
-          email: 'wartegbahari@gmail.com',
-          totalSpend: '6450000.0000',
-          loyaltyPoints: 645,
-          receivableBalance: '850000.0000',
-          notes: 'Langganan beras & minyak goreng tiap Senin (tempo 7 hari)',
-          createdAt: '2026-10-05T08:00:00.000Z',
-        },
-        {
-          id: 'crm-w-2',
-          tenantId: tId,
-          name: 'Pak Joko Catering',
-          phoneWa: '0813-8822-4411',
-          totalSpend: '4200000.0000',
-          loyaltyPoints: 420,
-          receivableBalance: '0.0000',
-          notes: 'Beli gula & tepung harga grosir',
-          createdAt: '2026-10-12T08:00:00.000Z',
-        },
-      ];
+      const crmCustomers = syncCrmCustomersWithOrders(
+        [
+          {
+            id: 'crm-w-1',
+            tenantId: tId,
+            name: 'Ibu Warteg Bahari',
+            phoneWa: '0812-3311-9001',
+            email: 'wartegbahari@gmail.com',
+            totalSpend: '0.0000',
+            loyaltyPoints: 150,
+            receivableBalance: '850000.0000',
+            notes: 'Langganan beras & minyak goreng tiap Senin (tempo 7 hari)',
+            createdAt: dateCtx.openingDate + 'T08:00:00.000Z',
+          },
+          {
+            id: 'crm-w-2',
+            tenantId: tId,
+            name: 'Pak Joko Catering',
+            phoneWa: '0813-8822-4411',
+            totalSpend: '0.0000',
+            loyaltyPoints: 95,
+            receivableBalance: '0.0000',
+            notes: 'Beli gula & telur harga grosir',
+            createdAt: dateCtx.openingDate + 'T08:00:00.000Z',
+          },
+        ],
+        ws.orders
+      );
+
+      const day2CashOrderTotal = ws.orders
+        .filter((o) => o.createdAt.slice(0, 10) === dateCtx.dateDaysAgo(2) && o.payment?.paymentMethod === 'CASH')
+        .reduce((s, o) => s.plus(new Decimal(o.grandTotal)), new Decimal(0));
+      const todayCashOrderTotal = ws.orders
+        .filter((o) => o.createdAt.slice(0, 10) === dateCtx.dateDaysAgo(0) && o.payment?.paymentMethod === 'CASH')
+        .reduce((s, o) => s.plus(new Decimal(o.grandTotal)), new Decimal(0));
+      const sh1Expected = new Decimal('500000.0000').plus(day2CashOrderTotal).toFixed(4);
+      const sh2Expected = new Decimal('500000.0000').plus(todayCashOrderTotal).toFixed(4);
 
       const cashierShifts: CashierShift[] = [
         {
           id: 'sh-w-1',
           tenantId: tId,
           branchId: `${tId}-br-cab1`,
-          cashierName: 'Sari Kasir',
-          cashierEmail: 'kasir.warung@kasirakun.id',
-          openedAt: '2026-11-17T07:00:00.000Z',
-          closedAt: '2026-11-17T16:00:00.000Z',
+          cashierName: 'Rina Lestari (Kasir)',
+          cashierEmail: 'kasir.sembako@kasirakun.id',
+          openedAt: dateCtx.timestampDaysAgo(2, 7, 0),
+          closedAt: dateCtx.timestampDaysAgo(2, 16, 30),
           openingCash: '500000.0000',
-          expectedCash: '2850000.0000',
-          actualClosingCash: '2850000.0000',
+          expectedCash: sh1Expected,
+          actualClosingCash: sh1Expected,
           cashVariance: '0.0000',
           status: 'CLOSED',
         },
@@ -451,50 +644,19 @@ export function enrichBaseWorkspaces(baseWorkspaces: TenantWorkspaceData[]): Ten
           id: 'sh-w-2',
           tenantId: tId,
           branchId: `${tId}-br-cab1`,
-          cashierName: 'Sari Kasir',
-          cashierEmail: 'kasir.warung@kasirakun.id',
-          openedAt: '2026-11-18T07:00:00.000Z',
-          closedAt: '2026-11-18T16:00:00.000Z',
+          cashierName: 'Rina Lestari (Kasir)',
+          cashierEmail: 'kasir.sembako@kasirakun.id',
+          openedAt: dateCtx.timestampDaysAgo(0, 7, 0),
+          closedAt: dateCtx.timestampDaysAgo(0, 16, 30),
           openingCash: '500000.0000',
-          expectedCash: '3120000.0000',
-          actualClosingCash: '3120000.0000',
+          expectedCash: sh2Expected,
+          actualClosingCash: sh2Expected,
           cashVariance: '0.0000',
           status: 'CLOSED',
         },
       ];
 
       const auditLogs: AuditLog[] = [];
-
-      const stockOpnameSessions: StockOpnameSession[] = p0
-        ? [
-            {
-              id: 'opn-w-1',
-              tenantId: tId,
-              branchId: `${tId}-br-cab1`,
-              sessionNumber: 'SO-20261115-0001',
-              isBlindCount: true,
-              status: 'APPROVED',
-              createdBy: 'Petugas SO',
-              approvedBy: 'Hj. Siti Aminah',
-              approvedAt: '2026-11-15T18:00:00.000Z',
-              totalVarianceValue: '-72000.0000',
-              items: [
-                {
-                  id: 'opni-w-1',
-                  productId: p0.id,
-                  productNameSnapshot: p0.name,
-                  unit: p0.unit,
-                  systemQtySnapshot: '25.0000',
-                  physicalQty: '24.0000',
-                  varianceQty: '-1.0000',
-                  unitCostSnapshot: '72000.0000',
-                  varianceValue: '-72000.0000',
-                },
-              ],
-              createdAt: '2026-11-15T16:30:00.000Z',
-            },
-          ]
-        : [];
 
       return {
         ...ws,
@@ -505,8 +667,9 @@ export function enrichBaseWorkspaces(baseWorkspaces: TenantWorkspaceData[]): Ten
           activeAddOns: ['ADDON_EXTRA_BRANCH'],
         },
         accounts: mergedAccounts,
+        products: syncedProducts,
         branches,
-        branchStocks: baseStocks,
+        branchStocks,
         stockTransfers,
         suppliers,
         purchaseOrders,
@@ -516,6 +679,7 @@ export function enrichBaseWorkspaces(baseWorkspaces: TenantWorkspaceData[]): Ten
         promotions,
         priceTiers,
         crmCustomers,
+        journalEntries: [...ws.journalEntries, ...extraJournals],
         orders: ws.orders.map((o, idx) => ({
           ...o,
           branchId: idx % 2 === 0 ? `${tId}-br-cab1` : `${tId}-br-cab2`,
@@ -591,18 +755,21 @@ export function enrichBaseWorkspaces(baseWorkspaces: TenantWorkspaceData[]): Ten
           ]
         : [];
 
-    const crmCustomers: CrmCustomer[] = [
-      {
-        id: `crm-${tId}-1`,
-        tenantId: tId,
-        name: vertical === 'FREELANCE' ? 'PT Kopi Maju Bersama' : 'Dimas Pratama (Member VIP)',
-        phoneWa: '0812-7766-5544',
-        totalSpend: vertical === 'FREELANCE' ? '18500000.0000' : '1450000.0000',
-        loyaltyPoints: 185,
-        receivableBalance: '0.0000',
-        createdAt: now,
-      },
-    ];
+    const crmCustomers: CrmCustomer[] = syncCrmCustomersWithOrders(
+      [
+        {
+          id: `crm-${tId}-1`,
+          tenantId: tId,
+          name: vertical === 'FREELANCE' ? 'PT Kopi Maju Bersama' : 'Dimas Pratama (Member VIP)',
+          phoneWa: '0812-7766-5544',
+          totalSpend: '0.0000',
+          loyaltyPoints: 185,
+          receivableBalance: '0.0000',
+          createdAt: now,
+        },
+      ],
+      ws.orders
+    );
 
     return {
       ...ws,
@@ -650,7 +817,8 @@ export function createDemoKostWorkspace(): {
   const tenantId = 'tenant-kost-griya-nyaman';
   const customerId = 'cust-kost-griya';
   const accounts = makeAccounts(tenantId);
-  const now = '2026-11-19T08:00:00.000Z';
+  const dateCtx = getDemoDateContext();
+  const now = dateCtx.timestampDaysAgo(0, 8, 30);
 
   const branch: Branch = {
     id: `${tenantId}-br-hq`,
@@ -732,7 +900,7 @@ export function createDemoKostWorkspace(): {
     const d = new Date(todayDate.getFullYear(), todayDate.getMonth(), todayDate.getDate() + offsetDays);
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   };
-  const currentPeriodYm = `${todayDate.getFullYear()}-${String(todayDate.getMonth() + 1).padStart(2, '0')}`;
+  const currentPeriodYm = dateCtx.monthPrefix;
 
   const tenantProfiles: Array<{
     room: string;
@@ -741,14 +909,16 @@ export function createDemoKostWorkspace(): {
     wa: string;
     dep: string;
     paid: boolean;
+    paidDaysAgo?: number;
+    newDepositThisMonth?: boolean;
     cycle: 'BULANAN' | 'TAHUNAN';
     checkIn: string;
     dueOffsetDays: number;
     addOns?: Array<{ id: string; name: string; monthlyFee: string }>;
   }> = [
-    { room: '101', name: 'Nadia Larasati', nik: '3174015506960001', wa: '0812-1010-2001', dep: '1000000.0000', paid: true, cycle: 'BULANAN', checkIn: '2026-09-01', dueOffsetDays: 14 },
-    { room: '102', name: 'Reza Mahendra', nik: '3174021208940002', wa: '0812-1010-2002', dep: '1000000.0000', paid: true, cycle: 'BULANAN', checkIn: '2026-08-15', dueOffsetDays: 4 },
-    { room: '103', name: 'Ayu Wulandari', nik: '3273016403970003', wa: '0813-1010-2003', dep: '1000000.0000', paid: true, cycle: 'TAHUNAN', checkIn: '2026-06-01', dueOffsetDays: 190 },
+    { room: '101', name: 'Nadia Larasati', nik: '3174015506960001', wa: '0812-1010-2001', dep: '1000000.0000', paid: true, paidDaysAgo: 12, cycle: 'BULANAN', checkIn: '2026-09-01', dueOffsetDays: 14 },
+    { room: '102', name: 'Reza Mahendra', nik: '3174021208940002', wa: '0812-1010-2002', dep: '1000000.0000', paid: true, paidDaysAgo: 10, cycle: 'BULANAN', checkIn: '2026-08-15', dueOffsetDays: 4 },
+    { room: '103', name: 'Ayu Wulandari', nik: '3273016403970003', wa: '0813-1010-2003', dep: '1000000.0000', paid: true, paidDaysAgo: 8, cycle: 'TAHUNAN', checkIn: '2026-06-01', dueOffsetDays: 190 },
     {
       room: '104',
       name: 'Fajar Nugroho',
@@ -761,8 +931,8 @@ export function createDemoKostWorkspace(): {
       dueOffsetDays: -3,
       addOns: [{ id: 'addon-104-parkir', name: 'Parkir Mobil', monthlyFee: '150000.0000' }],
     },
-    { room: '105', name: 'Bagus Setiawan', nik: '3374011805980005', wa: '0812-1010-2005', dep: '750000.0000', paid: true, cycle: 'BULANAN', checkIn: '2026-10-01', dueOffsetDays: 18 },
-    { room: '201', name: 'Clarissa Tan', nik: '3173014809950006', wa: '0811-1010-2006', dep: '1500000.0000', paid: true, cycle: 'TAHUNAN', checkIn: '2026-07-10', dueOffsetDays: 229 },
+    { room: '105', name: 'Bagus Setiawan', nik: '3374011805980005', wa: '0812-1010-2005', dep: '750000.0000', paid: true, paidDaysAgo: 6, newDepositThisMonth: true, cycle: 'BULANAN', checkIn: dateCtx.dateDaysAgo(10), dueOffsetDays: 18 },
+    { room: '201', name: 'Clarissa Tan', nik: '3173014809950006', wa: '0811-1010-2006', dep: '1500000.0000', paid: true, paidDaysAgo: 4, cycle: 'TAHUNAN', checkIn: '2026-07-10', dueOffsetDays: 229 },
     {
       room: '202',
       name: 'Kevin Pratama',
@@ -770,13 +940,15 @@ export function createDemoKostWorkspace(): {
       wa: '0812-1010-2007',
       dep: '1500000.0000',
       paid: true,
+      paidDaysAgo: 2,
+      newDepositThisMonth: true,
       cycle: 'BULANAN',
-      checkIn: '2026-09-12',
+      checkIn: dateCtx.dateDaysAgo(8),
       dueOffsetDays: 2,
       addOns: [{ id: 'addon-202-laundry', name: 'Laundry Bulanan', monthlyFee: '120000.0000' }],
     },
     { room: '203', name: 'Dina Oktaviani', nik: '3275015110960008', wa: '0813-1010-2008', dep: '1500000.0000', paid: false, cycle: 'BULANAN', checkIn: '2026-09-01', dueOffsetDays: 0 },
-    { room: '205', name: 'dr. Hendry Gunawan', nik: '3174011402900009', wa: '0811-1010-2009', dep: '2000000.0000', paid: true, cycle: 'TAHUNAN', checkIn: '2026-05-01', dueOffsetDays: 159 },
+    { room: '205', name: 'dr. Hendry Gunawan', nik: '3174011402900009', wa: '0811-1010-2009', dep: '2000000.0000', paid: true, paidDaysAgo: 0, cycle: 'TAHUNAN', checkIn: '2026-05-01', dueOffsetDays: 159 },
   ];
 
   const boardingTenants: BoardingTenant[] = tenantProfiles.map((tp, i) => {
@@ -800,45 +972,84 @@ export function createDemoKostWorkspace(): {
     };
   });
 
+  const kostOpeningAssets = [
+    {
+      id: 'fa-kst-1',
+      tenantId,
+      assetCode: 'FA-KST-001',
+      name: '12 Unit AC Daikin Inverter + Water Heater',
+      acquisitionDate: '2026-01-15',
+      acquisitionCost: '72000000.0000',
+      salvageValue: '6000000.0000',
+      usefulLifeMonths: 60,
+      depreciationMethod: 'STRAIGHT_LINE' as const,
+      accumulatedDepreciation: '11000000.0000',
+      assetAccountId: accounts.find((a) => a.code === '1201')!.id,
+      accumDeprAccountId: accounts.find((a) => a.code === '1202')!.id,
+      deprExpenseAccountId: accounts.find((a) => a.code === '6106')!.id,
+      status: 'ACTIVE' as const,
+    },
+    {
+      id: 'fa-kst-2',
+      tenantId,
+      assetCode: 'FA-KST-002',
+      name: 'Bangunan Kost Griya Nyaman (12 Kamar & Furnitur)',
+      acquisitionDate: '2026-01-01',
+      acquisitionCost: '378000000.0000',
+      salvageValue: '78000000.0000',
+      usefulLifeMonths: 240,
+      depreciationMethod: 'STRAIGHT_LINE' as const,
+      accumulatedDepreciation: '12500000.0000',
+      assetAccountId: accounts.find((a) => a.code === '1201')!.id,
+      accumDeprAccountId: accounts.find((a) => a.code === '1202')!.id,
+      deprExpenseAccountId: accounts.find((a) => a.code === '6106')!.id,
+      status: 'ACTIVE' as const,
+    },
+  ];
+
+  // 7 existing tenants checked in before active month -> deposit in opening 2106 (Rp9.000.000)
+  // 2 newest tenants (Bagus Rp750rb & Kevin Rp1.5jt) pay deposit this month -> total 2106 = Rp11.250.000 exact
+  const priorDepositsTotal = tenantProfiles
+    .filter((tp) => !tp.newDepositThisMonth)
+    .reduce((sum, tp) => sum.plus(new Decimal(tp.dep)), new Decimal(0))
+    .toFixed(4);
+
   const journalEntries = [
-    buildJournalEntry({
+    buildReconciledOpeningJournal({
       id: `je-open-${tenantId}`,
       tenantId,
-      branchId: branch.id,
-      entryNumber: 'OPN-20261001-0001',
-      entryDate: '2026-10-01',
-      sourceModule: 'OPENING',
-      sourceId: null,
-      description: 'Saldo Awal Kas, Bank & Bangunan Kost Griya Nyaman',
       accounts,
-      draftLines: [
-        { accountCode: '1101', debit: '12000000.0000', credit: '0' },
-        { accountCode: '1102', debit: '68000000.0000', credit: '0' },
-        { accountCode: '1201', debit: '450000000.0000', credit: '0' },
-        { accountCode: '3101', debit: '0', credit: '530000000.0000' },
-      ],
+      entryDate: dateCtx.openingDate,
+      description: `Saldo Awal Neraca ${dateCtx.monthPrefix} — Kost Griya Nyaman`,
+      openingKas: '12000000.0000',
+      openingBank: '68000000.0000',
+      openingInventory1105: '0.0000',
+      fixedAssets: kostOpeningAssets,
+      openingDeposit2106: priorDepositsTotal,
     }),
   ];
 
   let seq = 2;
   const boardingInvoices: BoardingInvoice[] = [];
+  const mirroredOrders: Order[] = [];
 
   for (const tp of tenantProfiles) {
     const bt = boardingTenants.find((t) => t.id === `bten-${tp.room}`)!;
     const room = boardingRooms.find((r) => r.id === `room-kst-${tp.room}`)!;
 
-    // Deposit MUST be liability 2106
-    const depJe = createBoardingDepositJournal({
-      tenantId,
-      branchId: branch.id,
-      boardingTenant: bt,
-      roomNumber: room.roomNumber,
-      paymentAccountCode: '1102',
-      accounts,
-      entrySeq: seq++,
-      entryDate: '2026-10-02',
-    });
-    if (depJe) journalEntries.push(depJe);
+    if (tp.newDepositThisMonth) {
+      const depJe = createBoardingDepositJournal({
+        tenantId,
+        branchId: branch.id,
+        boardingTenant: bt,
+        roomNumber: room.roomNumber,
+        paymentAccountCode: '1102',
+        accounts,
+        entrySeq: seq++,
+        entryDate: tp.checkIn,
+      });
+      if (depJe) journalEntries.push(depJe);
+    }
 
     const roomMonthlyRate = room.monthlyRate ?? room.monthlyPrice ?? '1500000.0000';
     const roomYearlyRate = room.yearlyRate ?? room.annualPrice ?? String(Number(roomMonthlyRate) * 11) + '.0000';
@@ -856,8 +1067,12 @@ export function createDemoKostWorkspace(): {
       lateFee,
     });
 
+    const paidDaysAgo = tp.paidDaysAgo ?? 2;
+    const paidAtIso = tp.paid ? dateCtx.timestampDaysAgo(paidDaysAgo, 10, 30) : null;
+    const paidDateStr = tp.paid ? dateCtx.dateDaysAgo(paidDaysAgo) : '';
+
     const inv: BoardingInvoice = {
-      id: `binv-202611-${tp.room}`,
+      id: `binv-${dateCtx.monthPrefix.replace('-', '')}-${tp.room}`,
       tenantId,
       branchId: branch.id,
       roomId: room.id,
@@ -872,12 +1087,12 @@ export function createDemoKostWorkspace(): {
       totalAmount: calc.totalAmount,
       pph42Amount: calc.pph42Amount,
       paymentStatus: tp.paid ? 'PAID' : tp.dueOffsetDays < 0 ? 'OVERDUE' : 'UNPAID',
-      paidAt: tp.paid ? '2026-11-04T09:30:00.000Z' : null,
-      createdAt: '2026-11-01T08:00:00.000Z',
+      paidAt: paidAtIso,
+      createdAt: dateCtx.openingDate + 'T08:00:00.000Z',
     };
     boardingInvoices.push(inv);
 
-    if (tp.paid) {
+    if (tp.paid && paidAtIso) {
       journalEntries.push(
         createBoardingRentPaymentJournal({
           tenantId,
@@ -888,11 +1103,103 @@ export function createDemoKostWorkspace(): {
           paymentAccountCode: '1102',
           accounts,
           entrySeq: seq++,
-          entryDate: '2026-11-04',
+          entryDate: paidDateStr,
         })
       );
+
+      // Mirror paid BoardingInvoice as Order DTO for Transaction History & Dashboard traceability (no duplicate journal!)
+      const orderNum = `KST-${paidDateStr.replace(/-/g, '')}-${tp.room}`;
+      mirroredOrders.push({
+        id: `ord-${inv.id}`,
+        tenantId,
+        branchId: branch.id,
+        orderNumber: orderNum,
+        orderSource: 'FREELANCE_INVOICE',
+        orderMode: 'TAKEAWAY',
+        tableId: null,
+        customerName: bt.fullName,
+        subtotal: calc.subtotalRentAndAddOns,
+        discountAmount: '0.0000',
+        serviceCharge: '0.0000',
+        taxType: 'NONE',
+        dppNilaiLain: '0.0000',
+        taxAmount: calc.regionalTaxAmount,
+        grandTotal: calc.totalAmount,
+        totalCogs: '0.0000',
+        paymentStatus: 'PAID',
+        kitchenStatus: 'SERVED',
+        isReceiptPrinted: true,
+        items: [
+          {
+            id: `oi-${inv.id}`,
+            orderId: `ord-${inv.id}`,
+            productId: 'prod-kst-sewa',
+            itemNameSnapshot: `Sewa Kamar ${room.roomNumber} (${room.roomType}) · ${tp.cycle === 'TAHUNAN' ? 'Tahunan' : 'Bulanan'}`,
+            qty: '1.0000',
+            unitPrice: calc.subtotalRentAndAddOns,
+            unitCogs: '0.0000',
+          },
+        ],
+        payment: {
+          id: `pay-${inv.id}`,
+          tenantId,
+          orderId: `ord-${inv.id}`,
+          paymentMethod: 'BANK_TRANSFER',
+          amountPaid: calc.totalAmount,
+          mdrFee: '0.0000',
+          gatewayRefId: `BCA-KST-${tp.room}`,
+          paidAt: paidAtIso,
+        },
+        customAttributes: {},
+        createdAt: paidAtIso,
+      });
     }
   }
+
+  mirroredOrders.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  const kostExpensesRes = buildDemoExpensesBatch({
+    tenantId,
+    accounts,
+    journalSeqStart: seq,
+    dateCtx,
+    specs: [
+      {
+        id: 'exp-kst-1',
+        daysAgo: 7,
+        expenseAccountCode: '6102',
+        paymentAccountCode: '1102',
+        description: 'Tagihan Listrik PLN & Internet Biznet Gedung Kost',
+        amount: '3450000.0000',
+      },
+      {
+        id: 'exp-kst-2',
+        daysAgo: 5,
+        expenseAccountCode: '6101',
+        paymentAccountCode: '1102',
+        description: 'Gaji Penjaga Kost & Petugas Kebersihan',
+        amount: '2800000.0000',
+      },
+      {
+        id: 'exp-kst-3',
+        daysAgo: 2,
+        expenseAccountCode: '6103',
+        paymentAccountCode: '1101',
+        description: 'Servis AC Rutin, Token Air & Perlengkapan Kebersihan',
+        amount: '950000.0000',
+      },
+    ],
+  });
+  journalEntries.push(...kostExpensesRes.journalEntries);
+
+  const kostDeprRes = applyDemoDepreciation({
+    tenantId,
+    assets: kostOpeningAssets,
+    accounts,
+    entryDate: dateCtx.todayDate,
+    journalSeqStart: kostExpensesRes.nextJournalSeq,
+  });
+  if (kostDeprRes.journalEntry) journalEntries.push(kostDeprRes.journalEntry);
 
   const categories: Category[] = [
     { id: 'cat-kst-1', tenantId, name: 'Sewa Kamar', sortOrder: 1 },
@@ -930,43 +1237,9 @@ export function createDemoKostWorkspace(): {
     inventoryMovements: [],
     purchaseOrders: [],
     tables: [],
-    orders: [],
-    expenses: [
-      {
-        id: 'exp-kst-1',
-        tenantId,
-        branchId: branch.id,
-        expenseDate: '2026-11-10',
-        expenseAccountId: accounts.find((a) => a.code === '6102')?.id ?? `${tenantId}-acc-6102`,
-        expenseAccountCode: '6102',
-        paymentAccountId: accounts.find((a) => a.code === '1102')?.id ?? `${tenantId}-acc-1102`,
-        paymentAccountCode: '1102',
-        description: 'Tagihan Listrik PLN & Internet Biznet Gedung Kost',
-        amount: '3450000.0000',
-        withholdingTaxType: 'NONE',
-        withholdingTaxAmount: '0.0000',
-        customAttributes: {},
-        createdAt: '2026-11-10T10:00:00.000Z',
-      },
-    ],
-    fixedAssets: [
-      {
-        id: 'fa-kst-1',
-        tenantId,
-        assetCode: 'FA-KST-001',
-        name: '12 Unit AC Daikin Inverter + Water Heater',
-        acquisitionDate: '2026-01-15',
-        acquisitionCost: '72000000.0000',
-        salvageValue: '6000000.0000',
-        usefulLifeMonths: 60,
-        depreciationMethod: 'STRAIGHT_LINE',
-        accumulatedDepreciation: '11000000.0000',
-        assetAccountId: accounts.find((a) => a.code === '1201')!.id,
-        accumDeprAccountId: accounts.find((a) => a.code === '1202')!.id,
-        deprExpenseAccountId: accounts.find((a) => a.code === '6106')!.id,
-        status: 'ACTIVE',
-      },
-    ],
+    orders: mirroredOrders,
+    expenses: kostExpensesRes.expenses,
+    fixedAssets: kostDeprRes.updatedAssets,
     customFields: [],
     journalEntries,
     branches: [branch],
@@ -1005,9 +1278,9 @@ export function createDemoKostWorkspace(): {
     isDemoAccount: true,
     demoVertical: 'KOST_KONTRAKAN',
     onboardingCompleted: true,
-    lastInvoiceNumber: 'SUB-20261101-6005',
-    lastPaidAt: '2026-11-01T08:00:00.000Z',
-    validUntil: '2026-12-01T08:00:00.000Z',
+    lastInvoiceNumber: 'SUB-20261201-6005',
+    lastPaidAt: '2026-12-01T08:00:00.000Z',
+    validUntil: '2027-01-01T08:00:00.000Z',
     adminNotes: 'Demo Kost Griya Nyaman: 12 kamar, deposit kewajiban (2106), tagihan WA & PPh 4(2) 10%.',
     createdAt: '2026-10-01T08:00:00.000Z',
   };
@@ -1026,7 +1299,8 @@ export function createDemoAgroWorkspace(): {
   const tenantId = 'tenant-agro-ternak-mandiri';
   const customerId = 'cust-agro-mandiri';
   const accounts = makeAccounts(tenantId);
-  const now = '2026-11-19T08:00:00.000Z';
+  const dateCtx = getDemoDateContext();
+  const now = dateCtx.timestampDaysAgo(0, 8, 30);
 
   const branch: Branch = {
     id: `${tenantId}-br-hq`,
@@ -1074,7 +1348,8 @@ export function createDemoAgroWorkspace(): {
     { id: 'cat-agr-pupuk', tenantId, name: 'Pupuk & Nutrisi', sortOrder: 3 },
   ];
 
-  const prodPakan: Product = {
+  // Opening raw materials BEFORE Batch #3, Batch #4 & Padi usages
+  let prodPakan: Product = {
     id: 'prod-agr-pakan',
     tenantId,
     categoryId: 'cat-agr-pakan',
@@ -1086,16 +1361,16 @@ export function createDemoAgroWorkspace(): {
     unit: 'sak',
     sellingPrice: '0.0000',
     costPriceAvg: '410000.0000',
-    stockQty: '45.0000',
+    stockQty: '130.0000',
     minStockAlert: '15.0000',
     isLuxuryGoods: false,
     isTaxExempt: true,
     isAvailable: false,
     customAttributes: {},
-    createdAt: '2026-10-01T08:00:00.000Z',
+    createdAt: dateCtx.openingDate + 'T08:00:00.000Z',
   };
 
-  const prodPupuk: Product = {
+  let prodPupuk: Product = {
     id: 'prod-agr-pupuk',
     tenantId,
     categoryId: 'cat-agr-pupuk',
@@ -1107,15 +1382,37 @@ export function createDemoAgroWorkspace(): {
     unit: 'karung',
     sellingPrice: '0.0000',
     costPriceAvg: '285000.0000',
-    stockQty: '30.0000',
+    stockQty: '50.0000',
     minStockAlert: '10.0000',
     isLuxuryGoods: false,
     isTaxExempt: true,
     isAvailable: false,
     customAttributes: {},
-    createdAt: '2026-10-01T08:00:00.000Z',
+    createdAt: dateCtx.openingDate + 'T08:00:00.000Z',
   };
 
+  let prodDoc: Product = {
+    id: 'prod-agr-doc',
+    tenantId,
+    categoryId: 'cat-agr-pakan',
+    sku: 'BBT-DOC-A',
+    barcodeQr: 'AGR-DOC-01',
+    name: 'Bibit DOC Ayam Broiler Grade A',
+    description: 'Day Old Chick (DOC) vaksin awal siap tebar kandang',
+    itemType: 'RAW_MATERIAL',
+    unit: 'ekor',
+    sellingPrice: '0.0000',
+    costPriceAvg: '7500.0000',
+    stockQty: '2500.0000',
+    minStockAlert: '250.0000',
+    isLuxuryGoods: false,
+    isTaxExempt: true,
+    isAvailable: false,
+    customAttributes: {},
+    createdAt: dateCtx.openingDate + 'T08:00:00.000Z',
+  };
+
+  // Opening harvest goods (Ayam harvested in Batch #3 -> starts at 0; Gabah carryover 1,600 kg in 1110)
   let prodAyamPanen: Product = {
     id: 'prod-agr-ayam',
     tenantId,
@@ -1127,14 +1424,14 @@ export function createDemoAgroWorkspace(): {
     itemType: 'RETAIL_GOODS',
     unit: 'kg',
     sellingPrice: '27500.0000',
-    costPriceAvg: '19800.0000',
-    stockQty: '120.0000',
+    costPriceAvg: '20000.0000',
+    stockQty: '0.0000',
     minStockAlert: '50.0000',
     isLuxuryGoods: false,
     isTaxExempt: true,
     isAvailable: true,
     customAttributes: {},
-    createdAt: '2026-10-01T08:00:00.000Z',
+    createdAt: dateCtx.openingDate + 'T08:00:00.000Z',
   };
 
   const prodGabah: Product = {
@@ -1149,43 +1446,83 @@ export function createDemoAgroWorkspace(): {
     unit: 'kg',
     sellingPrice: '7200.0000',
     costPriceAvg: '4500.0000',
-    stockQty: '1200.0000',
+    stockQty: '1600.0000',
     minStockAlert: '200.0000',
     isLuxuryGoods: false,
     isTaxExempt: true,
     isAvailable: true,
     customAttributes: {},
-    createdAt: '2026-10-01T08:00:00.000Z',
+    createdAt: dateCtx.openingDate + 'T08:00:00.000Z',
   };
 
+  const agroOpeningAssets = [
+    {
+      id: 'fa-agr-1',
+      tenantId,
+      assetCode: 'FA-AGR-001',
+      name: 'Kandang Ayam Semi Closed House & Pompa Irigasi',
+      acquisitionDate: '2026-01-20',
+      acquisitionCost: '60000000.0000',
+      salvageValue: '6000000.0000',
+      usefulLifeMonths: 60,
+      depreciationMethod: 'STRAIGHT_LINE' as const,
+      accumulatedDepreciation: '9000000.0000',
+      assetAccountId: accounts.find((a) => a.code === '1201')!.id,
+      accumDeprAccountId: accounts.find((a) => a.code === '1202')!.id,
+      deprExpenseAccountId: accounts.find((a) => a.code === '6106')!.id,
+      status: 'ACTIVE' as const,
+    },
+    {
+      id: 'fa-agr-2',
+      tenantId,
+      assetCode: 'FA-AGR-002',
+      name: 'Mesin Pencacah Pakan, Timbangan & Genset Farm',
+      acquisitionDate: '2026-03-01',
+      acquisitionCost: '24000000.0000',
+      salvageValue: '2400000.0000',
+      usefulLifeMonths: 48,
+      depreciationMethod: 'STRAIGHT_LINE' as const,
+      accumulatedDepreciation: '3600000.0000',
+      assetAccountId: accounts.find((a) => a.code === '1201')!.id,
+      accumDeprAccountId: accounts.find((a) => a.code === '1202')!.id,
+      deprExpenseAccountId: accounts.find((a) => a.code === '6106')!.id,
+      status: 'ACTIVE' as const,
+    },
+  ];
+
+  // Opening 1105 = Pakan (130*410k) + Pupuk (50*285k) + DOC (2500*7.5k) = Rp86.300.000
+  // Opening 1110 = Gabah (1600*4.5k) = Rp7.200.000
+  const openingRaw1105 = computePhysicalInventoryValuation([prodPakan, prodPupuk, prodDoc]);
+  const openingHarvest1110 = computePhysicalInventoryValuation([prodGabah]);
+
   const journalEntries = [
-    buildJournalEntry({
+    buildReconciledOpeningJournal({
       id: `je-open-${tenantId}`,
       tenantId,
-      branchId: branch.id,
-      entryNumber: 'OPN-20261001-0001',
-      entryDate: '2026-10-01',
-      sourceModule: 'OPENING',
-      sourceId: null,
-      description: 'Saldo Awal Kas, Persediaan Pakan/Pupuk & Modal Agro Ternak Mandiri',
       accounts,
-      draftLines: [
-        { accountCode: '1101', debit: '25000000.0000', credit: '0' },
-        { accountCode: '1102', debit: '85000000.0000', credit: '0' },
-        { accountCode: '1105', debit: '65000000.0000', credit: '0' },
-        { accountCode: '3101', debit: '0', credit: '175000000.0000' },
-      ],
+      entryDate: dateCtx.openingDate,
+      description: `Saldo Awal Neraca ${dateCtx.monthPrefix} — Agro Ternak Mandiri`,
+      openingKas: '25000000.0000',
+      openingBank: '85000000.0000',
+      openingInventory1105: openingRaw1105,
+      openingAgroHarvest1110: openingHarvest1110,
+      fixedAssets: agroOpeningAssets,
     }),
   ];
 
-  // Batch 1 (HARVESTED): Ayam Broiler Batch #3 -> demonstrates completed Harvest & exact HPP/Kg
+  const deductRaw = (prod: Product, usedQty: string): Product => ({
+    ...prod,
+    stockQty: Decimal.max(0, new Decimal(prod.stockQty).minus(new Decimal(usedQty))).toFixed(4),
+  });
+
+  // Batch 1 (HARVESTED): Ayam Broiler Batch #3 -> Total cost Rp33.500.000 / 1.675 kg = Rp20.000/kg EXACT
   let batch3: AgroBatch = {
     id: 'agro-batch-3',
     tenantId,
     branchId: branch.id,
     name: 'Ayam Broiler Batch #3 (Kandang A)',
     agroType: 'TERNAK',
-    startDate: '2026-10-05',
+    startDate: dateCtx.dateDaysAgo(13),
     initialQty: '1000.0000',
     mortalityQty: '35.0000',
     unit: 'ekor',
@@ -1193,7 +1530,7 @@ export function createDemoAgroWorkspace(): {
     accumulatedCost: '0.0000',
     usages: [],
     harvests: [],
-    createdAt: '2026-10-05T07:00:00.000Z',
+    createdAt: dateCtx.timestampDaysAgo(13, 7, 0),
   };
 
   const u3a = recordAgroBatchUsage({
@@ -1201,15 +1538,17 @@ export function createDemoAgroWorkspace(): {
     branchId: branch.id,
     batch: batch3,
     usageCategory: 'BIBIT',
+    productId: prodDoc.id,
     description: 'DOC Ayam Broiler Grade A (1.000 ekor)',
     qtyUsed: '1000',
     unit: 'ekor',
     unitCost: '7500',
-    usageDate: '2026-10-05',
+    usageDate: dateCtx.dateDaysAgo(12),
     accounts,
     entrySeq: 2,
   });
   batch3 = u3a.updatedBatch;
+  prodDoc = deductRaw(prodDoc, '1000');
   journalEntries.push(u3a.journalEntry);
 
   const u3b = recordAgroBatchUsage({
@@ -1222,11 +1561,12 @@ export function createDemoAgroWorkspace(): {
     qtyUsed: '55',
     unit: 'sak',
     unitCost: '410000',
-    usageDate: '2026-10-20',
+    usageDate: dateCtx.dateDaysAgo(11),
     accounts,
     entrySeq: 3,
   });
   batch3 = u3b.updatedBatch;
+  prodPakan = deductRaw(prodPakan, '55');
   journalEntries.push(u3b.journalEntry);
 
   const u3c = recordAgroBatchUsage({
@@ -1238,7 +1578,7 @@ export function createDemoAgroWorkspace(): {
     qtyUsed: '1',
     unit: 'paket',
     unitCost: '3450000',
-    usageDate: '2026-11-01',
+    usageDate: dateCtx.dateDaysAgo(10),
     accounts,
     entrySeq: 4,
   });
@@ -1250,9 +1590,9 @@ export function createDemoAgroWorkspace(): {
     branchId: branch.id,
     batch: batch3,
     targetProduct: prodAyamPanen,
-    netHarvestQty: '1750',
+    netHarvestQty: '1675',
     unit: 'kg',
-    harvestDate: '2026-11-10',
+    harvestDate: dateCtx.dateDaysAgo(9),
     accounts,
     entrySeq: 5,
   });
@@ -1260,14 +1600,14 @@ export function createDemoAgroWorkspace(): {
   prodAyamPanen = harvest3.updatedProduct;
   journalEntries.push(harvest3.journalEntry);
 
-  // Batch 2 (ACTIVE): Ayam Broiler Batch #4 (in progress)
+  // Batch 2 (ACTIVE): Ayam Broiler Batch #4 (in progress -> WIP 1109)
   let batch4: AgroBatch = {
     id: 'agro-batch-4',
     tenantId,
     branchId: branch.id,
     name: 'Ayam Broiler Batch #4 (Kandang B)',
     agroType: 'TERNAK',
-    startDate: '2026-11-05',
+    startDate: dateCtx.dateDaysAgo(7),
     initialQty: '1200.0000',
     mortalityQty: '18.0000',
     unit: 'ekor',
@@ -1275,7 +1615,7 @@ export function createDemoAgroWorkspace(): {
     accumulatedCost: '0.0000',
     usages: [],
     harvests: [],
-    createdAt: '2026-11-05T07:00:00.000Z',
+    createdAt: dateCtx.timestampDaysAgo(7, 7, 0),
   };
 
   const u4a = recordAgroBatchUsage({
@@ -1283,15 +1623,17 @@ export function createDemoAgroWorkspace(): {
     branchId: branch.id,
     batch: batch4,
     usageCategory: 'BIBIT',
+    productId: prodDoc.id,
     description: 'DOC Ayam Broiler Grade A (1.200 ekor)',
     qtyUsed: '1200',
     unit: 'ekor',
-    unitCost: '7600',
-    usageDate: '2026-11-05',
+    unitCost: '7500',
+    usageDate: dateCtx.dateDaysAgo(7),
     accounts,
     entrySeq: 6,
   });
   batch4 = u4a.updatedBatch;
+  prodDoc = deductRaw(prodDoc, '1200');
   journalEntries.push(u4a.journalEntry);
 
   const u4b = recordAgroBatchUsage({
@@ -1304,21 +1646,22 @@ export function createDemoAgroWorkspace(): {
     qtyUsed: '30',
     unit: 'sak',
     unitCost: '410000',
-    usageDate: '2026-11-15',
+    usageDate: dateCtx.dateDaysAgo(4),
     accounts,
     entrySeq: 7,
   });
   batch4 = u4b.updatedBatch;
+  prodPakan = deductRaw(prodPakan, '30');
   journalEntries.push(u4b.journalEntry);
 
-  // Batch 3 (ACTIVE): Padi Blok B (TANAMAN)
+  // Batch 3 (ACTIVE): Padi Blok B (TANAMAN -> WIP 1109)
   let batchPadi: AgroBatch = {
     id: 'agro-batch-padi-b',
     tenantId,
     branchId: branch.id,
     name: 'Padi IR64 Blok B (2 Hektar)',
     agroType: 'TANAMAN',
-    startDate: '2026-10-18',
+    startDate: dateCtx.dateDaysAgo(6),
     initialQty: '2.0000',
     mortalityQty: '0.0000',
     unit: 'hektar',
@@ -1326,7 +1669,7 @@ export function createDemoAgroWorkspace(): {
     accumulatedCost: '0.0000',
     usages: [],
     harvests: [],
-    createdAt: '2026-10-18T07:00:00.000Z',
+    createdAt: dateCtx.timestampDaysAgo(6, 7, 0),
   };
 
   const up1 = recordAgroBatchUsage({
@@ -1339,20 +1682,145 @@ export function createDemoAgroWorkspace(): {
     qtyUsed: '20',
     unit: 'karung',
     unitCost: '285000',
-    usageDate: '2026-11-02',
+    usageDate: dateCtx.dateDaysAgo(6),
     accounts,
     entrySeq: 8,
   });
   batchPadi = up1.updatedBatch;
+  prodPupuk = deductRaw(prodPupuk, '20');
   journalEntries.push(up1.journalEntry);
 
-  const products = [prodAyamPanen, prodGabah, prodPakan, prodPupuk];
+  // Harvest sales (4 orders across active month, COGS credits 1110 Persediaan Hasil Panen)
+  const agroSales = runTimestampedCheckoutChain({
+    tenant,
+    initialProducts: [prodAyamPanen, prodGabah],
+    recipes: [],
+    accounts,
+    journalSeqStart: 9,
+    dateCtx,
+    cogsInventoryAccountCode: '1110',
+    specs: [
+      {
+        daysAgo: 8,
+        hour: 9,
+        minute: 15,
+        cart: [{ productId: 'prod-agr-ayam', qty: 450 }],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'PD Pasar Jaya (Lapak Potong Ayam)',
+      },
+      {
+        daysAgo: 5,
+        hour: 10,
+        minute: 30,
+        cart: [{ productId: 'prod-agr-gabah', qty: 500 }],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Penggilingan Padi Subang Makmur',
+      },
+      {
+        daysAgo: 2,
+        hour: 11,
+        minute: 0,
+        cart: [
+          { productId: 'prod-agr-ayam', qty: 380 },
+          { productId: 'prod-agr-gabah', qty: 400 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'CASH',
+        customerName: 'Haji Mahmud (Bandar Ternak)',
+      },
+      {
+        daysAgo: 0,
+        hour: 8,
+        minute: 45,
+        cart: [{ productId: 'prod-agr-ayam', qty: 420 }],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Katering Berkah Karawang',
+      },
+    ],
+  });
+  journalEntries.push(...agroSales.journalEntries);
+
+  const agroExpensesRes = buildDemoExpensesBatch({
+    tenantId,
+    accounts,
+    journalSeqStart: agroSales.nextJournalSeq,
+    dateCtx,
+    specs: [
+      {
+        id: 'exp-agr-1',
+        daysAgo: 6,
+        expenseAccountCode: '6102',
+        paymentAccountCode: '1102',
+        description: 'Listrik Blower Kandang Closed House & Pompa Irigasi',
+        amount: '2150000.0000',
+      },
+      {
+        id: 'exp-agr-2',
+        daysAgo: 3,
+        expenseAccountCode: '6103',
+        paymentAccountCode: '1101',
+        description: 'Solar Genset, Sekam Padi & Disinfektan Kandang',
+        amount: '1250000.0000',
+      },
+      {
+        id: 'exp-agr-3',
+        daysAgo: 1,
+        expenseAccountCode: '6101',
+        paymentAccountCode: '1102',
+        description: 'Upah Pekerja Panen & Sopir Pengiriman Ternak',
+        amount: '2400000.0000',
+      },
+    ],
+  });
+  journalEntries.push(...agroExpensesRes.journalEntries);
+
+  const agroDeprRes = applyDemoDepreciation({
+    tenantId,
+    assets: agroOpeningAssets,
+    accounts,
+    entryDate: dateCtx.todayDate,
+    journalSeqStart: agroExpensesRes.nextJournalSeq,
+  });
+  if (agroDeprRes.journalEntry) journalEntries.push(agroDeprRes.journalEntry);
+
+  const products = [...agroSales.updatedProducts, prodPakan, prodPupuk, prodDoc];
   const branchStocks = ensureBranchStocksForTenant({
     tenantId,
     branches: [branch],
     products,
     existingStocks: [],
   });
+
+  const crmCustomers = syncCrmCustomersWithOrders(
+    [
+      {
+        id: 'crm-agr-1',
+        tenantId,
+        name: 'PD Pasar Jaya (Lapak Potong Ayam)',
+        phoneWa: '0813-2200-1100',
+        totalSpend: '0.0000',
+        loyaltyPoints: 120,
+        receivableBalance: '0.0000',
+        notes: 'Pembeli rutin hasil panen broiler tiap siklus',
+        createdAt: dateCtx.openingDate + 'T08:00:00.000Z',
+      },
+      {
+        id: 'crm-agr-2',
+        tenantId,
+        name: 'Penggilingan Padi Subang Makmur',
+        phoneWa: '0812-3300-5599',
+        totalSpend: '0.0000',
+        loyaltyPoints: 85,
+        receivableBalance: '0.0000',
+        notes: 'Ambil gabah kering panen (GKP IR64)',
+        createdAt: dateCtx.openingDate + 'T08:00:00.000Z',
+      },
+    ],
+    agroSales.orders
+  );
 
   const workspace: TenantWorkspaceData = {
     tenant,
@@ -1361,12 +1829,12 @@ export function createDemoAgroWorkspace(): {
     taxonomy: buildHierarchicalTaxonomyFromPresets('PETERNAKAN_PERTANIAN', categories),
     products,
     recipes: [],
-    inventoryMovements: [],
+    inventoryMovements: agroSales.inventoryMovements,
     purchaseOrders: [],
     tables: [],
-    orders: [],
-    expenses: [],
-    fixedAssets: [],
+    orders: agroSales.orders.map((o) => ({ ...o, branchId: branch.id })),
+    expenses: agroExpensesRes.expenses,
+    fixedAssets: agroDeprRes.updatedAssets,
     customFields: [],
     journalEntries,
     branches: [branch],
@@ -1392,7 +1860,7 @@ export function createDemoAgroWorkspace(): {
     auditLogs: [],
     promotions: [],
     priceTiers: [],
-    crmCustomers: [],
+    crmCustomers,
   };
 
   const customer: ManagedCustomerAccount = {
@@ -1436,7 +1904,8 @@ export function createDemoBarbershopWorkspace(): {
   const tenantId = 'tenant-barbershop-gentleman';
   const customerId = 'cust-barbershop-gentleman';
   const accounts = makeAccounts(tenantId);
-  const now = '2026-11-19T08:00:00.000Z';
+  const dateCtx = getDemoDateContext();
+  const now = dateCtx.timestampDaysAgo(0, 8, 30);
 
   const branch: Branch = {
     id: `${tenantId}-br-hq`,
@@ -1449,7 +1918,7 @@ export function createDemoBarbershopWorkspace(): {
     nitku22: '3174081205910007000001',
     isDefault: true,
     isActive: true,
-    createdAt: '2026-10-01T08:00:00.000Z',
+    createdAt: dateCtx.openingDate + 'T08:00:00.000Z',
   };
 
   const tenant: Tenant = {
@@ -1475,7 +1944,7 @@ export function createDemoBarbershopWorkspace(): {
       thermalPaperWidth: '58mm',
       qrisMdrRate: '0.007',
     },
-    createdAt: '2026-10-01T08:00:00.000Z',
+    createdAt: dateCtx.openingDate + 'T08:00:00.000Z',
   };
 
   const categories: Category[] = [
@@ -1484,7 +1953,8 @@ export function createDemoBarbershopWorkspace(): {
     { id: 'cat-brb-ret', tenantId, name: 'Produk Retail Haircare', sortOrder: 3 },
   ];
 
-  const products: Product[] = [
+  // Pre-sale opening stock for haircare retail: 32*82k + 24*58k = 2,624,000 + 1,392,000 = 4,016,000
+  const initialProducts: Product[] = [
     {
       id: 'prod-brb-cut',
       tenantId,
@@ -1580,7 +2050,7 @@ export function createDemoBarbershopWorkspace(): {
       unit: 'jar',
       sellingPrice: '135000.0000',
       costPriceAvg: '82000.0000',
-      stockQty: '24.0000',
+      stockQty: '60.0000',
       minStockAlert: '6.0000',
       isLuxuryGoods: false,
       isTaxExempt: false,
@@ -1600,7 +2070,7 @@ export function createDemoBarbershopWorkspace(): {
       unit: 'botol',
       sellingPrice: '98000.0000',
       costPriceAvg: '58000.0000',
-      stockQty: '18.0000',
+      stockQty: '48.0000',
       minStockAlert: '5.0000',
       isLuxuryGoods: false,
       isTaxExempt: false,
@@ -1610,99 +2080,250 @@ export function createDemoBarbershopWorkspace(): {
     },
   ];
 
-  const openingJe = buildJournalEntry({
+  const openingAssets: FixedAsset[] = [
+    {
+      id: 'fa-brb-1',
+      tenantId,
+      assetCode: 'FA-BRB-001',
+      name: '4 Unit Kursi Barber Hidrolik Takara & Hair Steamer',
+      acquisitionDate: '2026-02-01',
+      acquisitionCost: '45000000.0000',
+      salvageValue: '5000000.0000',
+      usefulLifeMonths: 60,
+      depreciationMethod: 'STRAIGHT_LINE',
+      accumulatedDepreciation: '6000000.0000',
+      assetAccountId: accounts.find((a) => a.code === '1201')!.id,
+      accumDeprAccountId: accounts.find((a) => a.code === '1202')!.id,
+      deprExpenseAccountId: accounts.find((a) => a.code === '6106')!.id,
+      status: 'ACTIVE',
+    },
+  ];
+
+  const openingInventory1105 = computePhysicalInventoryValuation(initialProducts);
+  const openingJe = buildReconciledOpeningJournal({
     id: `je-open-${tenantId}`,
     tenantId,
-    branchId: branch.id,
-    entryNumber: 'OPN-20261001-0001',
-    entryDate: '2026-10-01',
-    sourceModule: 'OPENING',
-    sourceId: null,
-    description: 'Saldo Awal Kas, Bank, Persediaan Haircare & Peralatan Salon',
     accounts,
-    draftLines: [
-      { accountCode: '1101', debit: '8500000.0000', credit: '0' },
-      { accountCode: '1102', debit: '32000000.0000', credit: '0' },
-      { accountCode: '1105', debit: '6500000.0000', credit: '0' },
-      { accountCode: '1201', debit: '45000000.0000', credit: '0' },
-      { accountCode: '3101', debit: '0', credit: '92000000.0000' },
-    ],
+    entryDate: dateCtx.openingDate,
+    description: 'Saldo Awal Kas, Bank, Persediaan Haircare & Peralatan Barbershop',
+    openingKas: '8500000.0000',
+    openingBank: '32000000.0000',
+    openingInventory1105,
+    fixedAssets: openingAssets,
   });
 
-  const sale1 = processOrderCheckout({
+  const salesRes = runTimestampedCheckoutChain({
     tenant,
-    products,
+    initialProducts,
     recipes: [],
     accounts,
-    cart: [
-      { productId: 'prod-brb-cut', qty: 1 },
-      { productId: 'prod-brb-pomade', qty: 1 },
-    ],
-    orderSource: 'POS_CASHIER',
-    paymentMethod: 'QRIS_DYNAMIC',
-    customerName: 'Andi Saputra',
-    stylistName: 'Raka (Senior Barber)',
-    stylistCommissionRate: '0.30',
     journalSeqStart: 2,
+    dateCtx,
+    orderNumberPrefix: 'BRB',
+    specs: [
+      {
+        daysAgo: 12,
+        hour: 11,
+        minute: 15,
+        cart: [
+          { productId: 'prod-brb-cut', qty: 8 },
+          { productId: 'prod-brb-beard', qty: 4 },
+          { productId: 'prod-brb-pomade', qty: 3 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Andi Saputra (Rekap Akhir Pekan)',
+        stylistName: 'Raka (Senior Barber)',
+        stylistCommissionRate: '0.30',
+      },
+      {
+        daysAgo: 10,
+        hour: 15,
+        minute: 10,
+        cart: [
+          { productId: 'prod-brb-cream', qty: 5 },
+          { productId: 'prod-brb-color', qty: 3 },
+          { productId: 'prod-brb-serum', qty: 3 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Nadia Putri & Rekan Kantor',
+        stylistName: 'Dina (Hair Stylist)',
+        stylistCommissionRate: '0.25',
+      },
+      {
+        daysAgo: 8,
+        hour: 14,
+        minute: 30,
+        cart: [
+          { productId: 'prod-brb-cut', qty: 10 },
+          { productId: 'prod-brb-beard', qty: 5 },
+          { productId: 'prod-brb-pomade', qty: 4 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'EWALLET_GOPAY',
+        customerName: 'Komunitas Grooming Kemang',
+        stylistName: 'Raka (Senior Barber)',
+        stylistCommissionRate: '0.30',
+      },
+      {
+        daysAgo: 6,
+        hour: 16,
+        minute: 40,
+        cart: [
+          { productId: 'prod-brb-cut', qty: 9 },
+          { productId: 'prod-brb-cream', qty: 4 },
+          { productId: 'prod-brb-pomade', qty: 3 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'CASH',
+        customerName: 'Bima Mahendra',
+        stylistName: 'Raka (Senior Barber)',
+        stylistCommissionRate: '0.30',
+      },
+      {
+        daysAgo: 4,
+        hour: 13,
+        minute: 20,
+        cart: [
+          { productId: 'prod-brb-color', qty: 4 },
+          { productId: 'prod-brb-cream', qty: 4 },
+          { productId: 'prod-brb-serum', qty: 3 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'EWALLET_OVO',
+        customerName: 'Nadia Putri',
+        stylistName: 'Dina (Hair Stylist)',
+        stylistCommissionRate: '0.25',
+      },
+      {
+        daysAgo: 2,
+        hour: 17,
+        minute: 10,
+        cart: [
+          { productId: 'prod-brb-cut', qty: 8 },
+          { productId: 'prod-brb-beard', qty: 4 },
+          { productId: 'prod-brb-pomade', qty: 2 },
+          { productId: 'prod-brb-serum', qty: 2 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'CASH',
+        customerName: 'Andi Saputra',
+        stylistName: 'Raka (Senior Barber)',
+        stylistCommissionRate: '0.30',
+      },
+      {
+        daysAgo: 0,
+        hour: 10,
+        minute: 50,
+        cart: [
+          { productId: 'prod-brb-cut', qty: 5 },
+          { productId: 'prod-brb-cream', qty: 2 },
+          { productId: 'prod-brb-color', qty: 2 },
+          { productId: 'prod-brb-pomade', qty: 2 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Nadia Putri',
+        stylistName: 'Dina (Hair Stylist)',
+        stylistCommissionRate: '0.25',
+      },
+    ],
   });
 
-  const sale2 = processOrderCheckout({
-    tenant,
-    products: sale1.updatedProducts,
-    recipes: [],
+  const expensesRes = buildDemoExpensesBatch({
+    tenantId,
     accounts,
-    cart: [
-      { productId: 'prod-brb-cream', qty: 1 },
-      { productId: 'prod-brb-color', qty: 1 },
+    journalSeqStart: salesRes.nextJournalSeq,
+    dateCtx,
+    specs: [
+      {
+        id: 'exp-brb-1',
+        daysAgo: 10,
+        expenseAccountCode: '6104',
+        paymentAccountCode: '1102',
+        description: 'Sewa Ruko Studio Barbershop Kemang (Termin Tengah Bulan)',
+        amount: '2200000.0000',
+      },
+      {
+        id: 'exp-brb-2',
+        daysAgo: 4,
+        expenseAccountCode: '6101',
+        paymentAccountCode: '1102',
+        description: 'Gaji Pokok & Tunjangan Kapster/Stylist (Raka & Dina)',
+        amount: '2600000.0000',
+      },
+      {
+        id: 'exp-brb-3',
+        daysAgo: 2,
+        expenseAccountCode: '6102',
+        paymentAccountCode: '1101',
+        description: 'Listrik AC, Pemanas Air & Perlengkapan Shaving/Handuk',
+        amount: '580000.0000',
+      },
     ],
-    orderSource: 'POS_CASHIER',
-    paymentMethod: 'QRIS_DYNAMIC',
-    customerName: 'Nadia Putri',
-    stylistName: 'Dina (Hair Stylist)',
-    stylistCommissionRate: '0.25',
-    journalSeqStart: 4,
   });
+
+  const deprRes = applyDemoDepreciation({
+    tenantId,
+    assets: openingAssets,
+    accounts,
+    entryDate: dateCtx.todayDate,
+    journalSeqStart: expensesRes.nextJournalSeq,
+  });
+
+  const journalEntries = [openingJe, ...salesRes.journalEntries, ...expensesRes.journalEntries];
+  if (deprRes.journalEntry) journalEntries.push(deprRes.journalEntry);
+
+  const orders = salesRes.orders.map((o) => ({ ...o, branchId: branch.id }));
+  const crmCustomers = syncCrmCustomersWithOrders(
+    [
+      {
+        id: 'crm-brb-1',
+        tenantId,
+        name: 'Andi Saputra (Member Barber)',
+        phoneWa: '0812-9911-2233',
+        totalSpend: '0.0000',
+        loyaltyPoints: 92,
+        receivableBalance: '0.0000',
+        notes: 'Langganan potong rambut tiap 3 minggu — kapster Raka',
+        createdAt: dateCtx.openingDate + 'T08:00:00.000Z',
+      },
+      {
+        id: 'crm-brb-2',
+        tenantId,
+        name: 'Nadia Putri',
+        phoneWa: '0813-7722-3344',
+        totalSpend: '0.0000',
+        loyaltyPoints: 65,
+        receivableBalance: '0.0000',
+        notes: 'Perawatan creambath & hair coloring rutin',
+        createdAt: dateCtx.openingDate + 'T08:00:00.000Z',
+      },
+    ],
+    orders
+  );
 
   const workspace: TenantWorkspaceData = {
     tenant,
     accounts,
     categories,
     taxonomy: buildHierarchicalTaxonomyFromPresets('BARBERSHOP_SALON', categories),
-    products: sale2.updatedProducts,
+    products: salesRes.updatedProducts,
     recipes: [],
-    inventoryMovements: [...sale1.newInventoryMovements, ...sale2.newInventoryMovements],
+    inventoryMovements: salesRes.inventoryMovements,
     purchaseOrders: [],
     tables: [],
-    orders: [
-      { ...sale2.order, branchId: branch.id },
-      { ...sale1.order, branchId: branch.id },
-    ],
-    expenses: [],
-    fixedAssets: [
-      {
-        id: 'fa-brb-1',
-        tenantId,
-        assetCode: 'FA-BRB-001',
-        name: '4 Unit Kursi Barber Hidrolik Takara & Hair Steamer',
-        acquisitionDate: '2026-02-01',
-        acquisitionCost: '45000000.0000',
-        salvageValue: '5000000.0000',
-        usefulLifeMonths: 60,
-        depreciationMethod: 'STRAIGHT_LINE',
-        accumulatedDepreciation: '6000000.0000',
-        assetAccountId: accounts.find((a) => a.code === '1201')!.id,
-        accumDeprAccountId: accounts.find((a) => a.code === '1202')!.id,
-        deprExpenseAccountId: accounts.find((a) => a.code === '6106')!.id,
-        status: 'ACTIVE',
-      },
-    ],
+    orders,
+    expenses: expensesRes.expenses,
+    fixedAssets: deprRes.updatedAssets,
     customFields: [],
-    journalEntries: [openingJe, ...sale1.newJournalEntries, ...sale2.newJournalEntries],
+    journalEntries,
     branches: [branch],
     branchStocks: ensureBranchStocksForTenant({
       tenantId,
       branches: [branch],
-      products: sale2.updatedProducts,
+      products: salesRes.updatedProducts,
       existingStocks: [],
     }),
     stockTransfers: [],
@@ -1737,19 +2358,7 @@ export function createDemoBarbershopWorkspace(): {
       },
     ],
     priceTiers: [],
-    crmCustomers: [
-      {
-        id: 'crm-brb-1',
-        tenantId,
-        name: 'Andi Saputra (Member Barber)',
-        phoneWa: '0812-9911-2233',
-        totalSpend: '920000.0000',
-        loyaltyPoints: 92,
-        receivableBalance: '0.0000',
-        notes: 'Langganan potong rambut tiap 3 minggu — kapster Raka',
-        createdAt: now,
-      },
-    ],
+    crmCustomers,
   };
 
   const customer: ManagedCustomerAccount = {
@@ -1794,7 +2403,8 @@ export function createDemoTokoRetailWorkspace(): {
   const tenantId = 'tenant-retail-sentosa';
   const customerId = 'cust-retail-sentosa';
   const accounts = makeAccounts(tenantId);
-  const now = '2026-11-19T08:00:00.000Z';
+  const dateCtx = getDemoDateContext();
+  const now = dateCtx.timestampDaysAgo(0, 8, 30);
 
   const branches: Branch[] = [
     {
@@ -1808,7 +2418,7 @@ export function createDemoTokoRetailWorkspace(): {
       nitku22: '3273011806900008000001',
       isDefault: true,
       isActive: true,
-      createdAt: '2026-10-01T08:00:00.000Z',
+      createdAt: dateCtx.openingDate + 'T08:00:00.000Z',
     },
     {
       id: `${tenantId}-br-gdg`,
@@ -1821,7 +2431,7 @@ export function createDemoTokoRetailWorkspace(): {
       nitku22: '3273011806900008000002',
       isDefault: false,
       isActive: true,
-      createdAt: '2026-10-01T08:00:00.000Z',
+      createdAt: dateCtx.openingDate + 'T08:00:00.000Z',
     },
   ];
 
@@ -1848,7 +2458,7 @@ export function createDemoTokoRetailWorkspace(): {
       thermalPaperWidth: '58mm',
       qrisMdrRate: '0.007',
     },
-    createdAt: '2026-10-01T08:00:00.000Z',
+    createdAt: dateCtx.openingDate + 'T08:00:00.000Z',
   };
 
   const categories: Category[] = [
@@ -1869,7 +2479,7 @@ export function createDemoTokoRetailWorkspace(): {
     { id: 'cat-rtl-gas', tenantId, name: 'Gas, Galon & Obat Harian', sortOrder: 15 },
   ];
 
-  const products: Product[] = [
+  const initialProducts: Product[] = [
     {
       id: 'prod-rtl-beras',
       tenantId,
@@ -1885,7 +2495,7 @@ export function createDemoTokoRetailWorkspace(): {
       unit: 'karung',
       sellingPrice: '76500.0000',
       costPriceAvg: '67500.0000',
-      stockQty: '48.0000',
+      stockQty: '150.0000',
       minStockAlert: '10.0000',
       isLuxuryGoods: false,
       isTaxExempt: true,
@@ -1908,7 +2518,7 @@ export function createDemoTokoRetailWorkspace(): {
       unit: 'pouch',
       sellingPrice: '37900.0000',
       costPriceAvg: '32800.0000',
-      stockQty: '64.0000',
+      stockQty: '190.0000',
       minStockAlert: '15.0000',
       isLuxuryGoods: false,
       isTaxExempt: false,
@@ -1931,7 +2541,7 @@ export function createDemoTokoRetailWorkspace(): {
       unit: 'pcs',
       sellingPrice: '3300.0000',
       costPriceAvg: '2650.0000',
-      stockQty: '240.0000',
+      stockQty: '720.0000',
       minStockAlert: '40.0000',
       isLuxuryGoods: false,
       isTaxExempt: false,
@@ -1954,7 +2564,7 @@ export function createDemoTokoRetailWorkspace(): {
       unit: 'botol',
       sellingPrice: '4500.0000',
       costPriceAvg: '2900.0000',
-      stockQty: '180.0000',
+      stockQty: '540.0000',
       minStockAlert: '48.0000',
       isLuxuryGoods: false,
       isTaxExempt: false,
@@ -1977,7 +2587,7 @@ export function createDemoTokoRetailWorkspace(): {
       unit: 'kotak',
       sellingPrice: '21500.0000',
       costPriceAvg: '17600.0000',
-      stockQty: '52.0000',
+      stockQty: '160.0000',
       minStockAlert: '12.0000',
       isLuxuryGoods: false,
       isTaxExempt: false,
@@ -2000,7 +2610,7 @@ export function createDemoTokoRetailWorkspace(): {
       unit: 'pack',
       sellingPrice: '12500.0000',
       costPriceAvg: '9400.0000',
-      stockQty: '75.0000',
+      stockQty: '220.0000',
       minStockAlert: '15.0000',
       isLuxuryGoods: false,
       isTaxExempt: false,
@@ -2023,7 +2633,7 @@ export function createDemoTokoRetailWorkspace(): {
       unit: 'pack',
       sellingPrice: '48500.0000',
       costPriceAvg: '39200.0000',
-      stockQty: '34.0000',
+      stockQty: '120.0000',
       minStockAlert: '8.0000',
       isLuxuryGoods: false,
       isTaxExempt: false,
@@ -2046,7 +2656,7 @@ export function createDemoTokoRetailWorkspace(): {
       unit: 'pcs',
       sellingPrice: '17500.0000',
       costPriceAvg: '13200.0000',
-      stockQty: '45.0000',
+      stockQty: '150.0000',
       minStockAlert: '12.0000',
       isLuxuryGoods: false,
       isTaxExempt: false,
@@ -2069,7 +2679,7 @@ export function createDemoTokoRetailWorkspace(): {
       unit: 'pouch',
       sellingPrice: '23500.0000',
       costPriceAvg: '18400.0000',
-      stockQty: '40.0000',
+      stockQty: '120.0000',
       minStockAlert: '10.0000',
       isLuxuryGoods: false,
       isTaxExempt: false,
@@ -2092,7 +2702,7 @@ export function createDemoTokoRetailWorkspace(): {
       unit: 'tube',
       sellingPrice: '42900.0000',
       costPriceAvg: '33500.0000',
-      stockQty: '28.0000',
+      stockQty: '90.0000',
       minStockAlert: '6.0000',
       isLuxuryGoods: false,
       isTaxExempt: false,
@@ -2115,7 +2725,7 @@ export function createDemoTokoRetailWorkspace(): {
       unit: 'pouch',
       sellingPrice: '26900.0000',
       costPriceAvg: '21200.0000',
-      stockQty: '44.0000',
+      stockQty: '130.0000',
       minStockAlert: '10.0000',
       isLuxuryGoods: false,
       isTaxExempt: false,
@@ -2138,7 +2748,7 @@ export function createDemoTokoRetailWorkspace(): {
       unit: 'pack',
       sellingPrice: '59900.0000',
       costPriceAvg: '49500.0000',
-      stockQty: '26.0000',
+      stockQty: '85.0000',
       minStockAlert: '6.0000',
       isLuxuryGoods: false,
       isTaxExempt: false,
@@ -2161,7 +2771,7 @@ export function createDemoTokoRetailWorkspace(): {
       unit: 'rim',
       sellingPrice: '56000.0000',
       costPriceAvg: '46500.0000',
-      stockQty: '30.0000',
+      stockQty: '95.0000',
       minStockAlert: '8.0000',
       isLuxuryGoods: false,
       isTaxExempt: false,
@@ -2184,8 +2794,8 @@ export function createDemoTokoRetailWorkspace(): {
       unit: 'pcs',
       sellingPrice: '46000.0000',
       costPriceAvg: '34500.0000',
-      stockQty: '32.0000',
-      minStockAlert: '8.0000',
+      stockQty: '180.0000',
+      minStockAlert: '10.0000',
       isLuxuryGoods: false,
       isTaxExempt: false,
       isAvailable: true,
@@ -2194,91 +2804,299 @@ export function createDemoTokoRetailWorkspace(): {
     },
   ];
 
-  const openingJe = buildJournalEntry({
+  const openingAssets: FixedAsset[] = [
+    {
+      id: 'fa-rtl-1',
+      tenantId,
+      assetCode: 'FA-MKT-001',
+      name: 'Chiller Showcase 3 Pintu, Freezer Es Krim & Rak Gondola',
+      acquisitionDate: '2026-03-01',
+      acquisitionCost: '42000000.0000',
+      salvageValue: '4000000.0000',
+      usefulLifeMonths: 60,
+      depreciationMethod: 'STRAIGHT_LINE',
+      accumulatedDepreciation: '5066666.0000',
+      assetAccountId: accounts.find((a) => a.code === '1201')!.id,
+      accumDeprAccountId: accounts.find((a) => a.code === '1202')!.id,
+      deprExpenseAccountId: accounts.find((a) => a.code === '6106')!.id,
+      status: 'ACTIVE',
+    },
+  ];
+
+  const openingInventory1105 = computePhysicalInventoryValuation(initialProducts);
+  const openingJe = buildReconciledOpeningJournal({
     id: `je-open-${tenantId}`,
     tenantId,
-    branchId: branches[0].id,
-    entryNumber: 'OPN-20261001-0001',
-    entryDate: '2026-10-01',
-    sourceModule: 'OPENING',
-    sourceId: null,
-    description: 'Saldo Awal Kas, Bank & Persediaan Minimarket & Retail Sentosa',
     accounts,
-    draftLines: [
-      { accountCode: '1101', debit: '15000000.0000', credit: '0' },
-      { accountCode: '1102', debit: '65000000.0000', credit: '0' },
-      { accountCode: '1105', debit: '54000000.0000', credit: '0' },
-      { accountCode: '3101', debit: '0', credit: '134000000.0000' },
-    ],
+    entryDate: dateCtx.openingDate,
+    description: 'Saldo Awal Kas, Bank, Persediaan Barang & Perlengkapan Minimarket Sentosa',
+    openingKas: '15000000.0000',
+    openingBank: '65000000.0000',
+    openingInventory1105,
+    fixedAssets: openingAssets,
   });
 
-  const sale1 = processOrderCheckout({
+  // Strict requirement from taxonomy-hierarchy.test.ts: TOKO_RETAIL orders MUST ONLY use CASH or QRIS_DYNAMIC
+  const salesRes = runTimestampedCheckoutChain({
     tenant,
-    products,
+    initialProducts,
     recipes: [],
     accounts,
-    cart: [
-      { productId: 'prod-rtl-beras', qty: 1 },
-      { productId: 'prod-rtl-minyak', qty: 2 },
-      { productId: 'prod-rtl-nugget', qty: 1 },
-      { productId: 'prod-rtl-uht', qty: 2 },
-    ],
-    orderSource: 'POS_CASHIER',
-    paymentMethod: 'QRIS_DYNAMIC',
-    customerName: 'Ibu Rina Kusuma',
     journalSeqStart: 2,
+    dateCtx,
+    orderNumberPrefix: 'MKT',
+    specs: [
+      {
+        daysAgo: 12,
+        hour: 9,
+        minute: 20,
+        cart: [
+          { productId: 'prod-rtl-beras', qty: 25 },
+          { productId: 'prod-rtl-minyak', qty: 30 },
+          { productId: 'prod-rtl-popok', qty: 18 },
+          { productId: 'prod-rtl-lampu', qty: 24 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Ibu Rina Kusuma',
+      },
+      {
+        daysAgo: 11,
+        hour: 15,
+        minute: 40,
+        cart: [
+          { productId: 'prod-rtl-nugget', qty: 28 },
+          { productId: 'prod-rtl-eskrim', qty: 40 },
+          { productId: 'prod-rtl-skincare', qty: 22 },
+          { productId: 'prod-rtl-sidu', qty: 24 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Karyawan Komplek Buah Batu',
+      },
+      {
+        daysAgo: 10,
+        hour: 11,
+        minute: 10,
+        cart: [
+          { productId: 'prod-rtl-indomie', qty: 200 },
+          { productId: 'prod-rtl-aqua', qty: 160 },
+          { productId: 'prod-rtl-snack', qty: 60 },
+          { productId: 'prod-rtl-uht', qty: 36 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'CASH',
+        customerName: 'Bapak Hendra',
+      },
+      {
+        daysAgo: 9,
+        hour: 13,
+        minute: 15,
+        cart: [
+          { productId: 'prod-rtl-lampu', qty: 28 },
+          { productId: 'prod-rtl-sabun', qty: 30 },
+          { productId: 'prod-rtl-rinso', qty: 30 },
+          { productId: 'prod-rtl-popok', qty: 18 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'CASH',
+        customerName: 'Ibu Dewi Lestari',
+      },
+      {
+        daysAgo: 8,
+        hour: 14,
+        minute: 30,
+        cart: [
+          { productId: 'prod-rtl-nugget', qty: 26 },
+          { productId: 'prod-rtl-eskrim', qty: 40 },
+          { productId: 'prod-rtl-skincare', qty: 22 },
+          { productId: 'prod-rtl-sabun', qty: 28 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Pengurus Koperasi Komplek Buah Batu',
+      },
+      {
+        daysAgo: 6,
+        hour: 18,
+        minute: 5,
+        cart: [
+          { productId: 'prod-rtl-nugget', qty: 22 },
+          { productId: 'prod-rtl-eskrim', qty: 32 },
+          { productId: 'prod-rtl-uht', qty: 30 },
+          { productId: 'prod-rtl-rinso', qty: 30 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Ibu Rina Kusuma',
+      },
+      {
+        daysAgo: 5,
+        hour: 10,
+        minute: 45,
+        cart: [
+          { productId: 'prod-rtl-beras', qty: 22 },
+          { productId: 'prod-rtl-minyak', qty: 28 },
+          { productId: 'prod-rtl-lampu', qty: 24 },
+          { productId: 'prod-rtl-sidu', qty: 20 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Pengurus Masjid Al-Ikhlas',
+      },
+      {
+        daysAgo: 4,
+        hour: 11,
+        minute: 35,
+        cart: [
+          { productId: 'prod-rtl-sidu', qty: 32 },
+          { productId: 'prod-rtl-lampu', qty: 28 },
+          { productId: 'prod-rtl-sabun', qty: 24 },
+          { productId: 'prod-rtl-aqua', qty: 120 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'CASH',
+        customerName: 'Kantor Notaris Buah Batu',
+      },
+      {
+        daysAgo: 3,
+        hour: 13,
+        minute: 25,
+        cart: [
+          { productId: 'prod-rtl-beras', qty: 18 },
+          { productId: 'prod-rtl-minyak', qty: 24 },
+          { productId: 'prod-rtl-popok', qty: 16 },
+          { productId: 'prod-rtl-snack', qty: 45 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'CASH',
+        customerName: 'Bapak Hendra',
+      },
+      {
+        daysAgo: 2,
+        hour: 16,
+        minute: 45,
+        cart: [
+          { productId: 'prod-rtl-beras', qty: 16 },
+          { productId: 'prod-rtl-rinso', qty: 26 },
+          { productId: 'prod-rtl-skincare', qty: 20 },
+          { productId: 'prod-rtl-lampu', qty: 18 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Mas Dimas',
+      },
+      {
+        daysAgo: 0,
+        hour: 10,
+        minute: 15,
+        cart: [
+          { productId: 'prod-rtl-indomie', qty: 120 },
+          { productId: 'prod-rtl-aqua', qty: 80 },
+          { productId: 'prod-rtl-nugget', qty: 16 },
+          { productId: 'prod-rtl-eskrim', qty: 24 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'CASH',
+        customerName: 'Ibu Rina Kusuma',
+      },
+    ],
   });
 
-  const sale2 = processOrderCheckout({
-    tenant,
-    products: sale1.updatedProducts,
-    recipes: [],
+  const expensesRes = buildDemoExpensesBatch({
+    tenantId,
     accounts,
-    cart: [
-      { productId: 'prod-rtl-indomie', qty: 10 },
-      { productId: 'prod-rtl-aqua', qty: 4 },
-      { productId: 'prod-rtl-rinso', qty: 1 },
-      { productId: 'prod-rtl-skincare', qty: 1 },
+    journalSeqStart: salesRes.nextJournalSeq,
+    dateCtx,
+    specs: [
+      {
+        id: 'exp-rtl-1',
+        daysAgo: 10,
+        expenseAccountCode: '6102',
+        paymentAccountCode: '1102',
+        description: 'Tagihan Listrik Chiller Showcase, Freezer & AC Toko',
+        amount: '1250000.0000',
+      },
+      {
+        id: 'exp-rtl-2',
+        daysAgo: 5,
+        expenseAccountCode: '6101',
+        paymentAccountCode: '1102',
+        description: 'Gaji Kasir Shift & Staff Gudang Minimarket (Tahap Tengah Bulan)',
+        amount: '3200000.0000',
+      },
+      {
+        id: 'exp-rtl-3',
+        daysAgo: 2,
+        expenseAccountCode: '6103',
+        paymentAccountCode: '1101',
+        description: 'Kantong Belanja Ramah Lingkungan, Kertas Thermal & Kebersihan',
+        amount: '380000.0000',
+      },
     ],
-    orderSource: 'POS_CASHIER',
-    paymentMethod: 'CASH',
-    customerName: 'Bapak Hendra',
-    journalSeqStart: 4,
   });
+
+  const deprRes = applyDemoDepreciation({
+    tenantId,
+    assets: openingAssets,
+    accounts,
+    entryDate: dateCtx.todayDate,
+    journalSeqStart: expensesRes.nextJournalSeq,
+  });
+
+  const journalEntries = [openingJe, ...salesRes.journalEntries, ...expensesRes.journalEntries];
+  if (deprRes.journalEntry) journalEntries.push(deprRes.journalEntry);
+
+  const orders = salesRes.orders.map((o) => ({ ...o, branchId: branches[0].id }));
+  const branchStocks = distributeStockAcrossBranches({
+    tenantId,
+    branches,
+    products: salesRes.updatedProducts,
+    ratios: [0.6, 0.4],
+    now,
+  });
+
+  const crmCustomers = syncCrmCustomersWithOrders(
+    [
+      {
+        id: 'crm-rtl-1',
+        tenantId,
+        name: 'Ibu Rina Kusuma (Member Minimarket)',
+        phoneWa: '0813-5500-7711',
+        totalSpend: '0.0000',
+        loyaltyPoints: 345,
+        receivableBalance: '0.0000',
+        notes: 'Belanja bulanan sembako & frozen food',
+        createdAt: dateCtx.openingDate + 'T08:00:00.000Z',
+      },
+      {
+        id: 'crm-rtl-2',
+        tenantId,
+        name: 'Bapak Hendra',
+        phoneWa: '0812-8800-4455',
+        totalSpend: '0.0000',
+        loyaltyPoints: 45,
+        receivableBalance: '0.0000',
+        notes: 'Belanja grosir mie instan & minuman dus',
+        createdAt: dateCtx.openingDate + 'T08:00:00.000Z',
+      },
+    ],
+    orders
+  );
 
   const workspace: TenantWorkspaceData = {
     tenant,
     accounts,
     categories,
     taxonomy: buildHierarchicalTaxonomyFromPresets('TOKO_RETAIL', categories),
-    products: sale2.updatedProducts,
+    products: salesRes.updatedProducts,
     recipes: [],
-    inventoryMovements: [...sale1.newInventoryMovements, ...sale2.newInventoryMovements],
+    inventoryMovements: salesRes.inventoryMovements,
     purchaseOrders: [],
     tables: [],
-    orders: [
-      { ...sale2.order, branchId: branches[0].id },
-      { ...sale1.order, branchId: branches[0].id },
-    ],
-    expenses: [],
-    fixedAssets: [
-      {
-        id: 'fa-rtl-1',
-        tenantId,
-        assetCode: 'FA-MKT-001',
-        name: 'Chiller Showcase 3 Pintu, Freezer Es Krim & Rak Gondola',
-        acquisitionDate: '2026-03-01',
-        acquisitionCost: '42000000.0000',
-        salvageValue: '4000000.0000',
-        usefulLifeMonths: 60,
-        depreciationMethod: 'STRAIGHT_LINE',
-        accumulatedDepreciation: '5066666.0000',
-        assetAccountId: accounts.find((a) => a.code === '1201')!.id,
-        accumDeprAccountId: accounts.find((a) => a.code === '1202')!.id,
-        deprExpenseAccountId: accounts.find((a) => a.code === '6106')!.id,
-        status: 'ACTIVE',
-      },
-    ],
+    orders,
+    expenses: expensesRes.expenses,
+    fixedAssets: deprRes.updatedAssets,
     customFields: [
       {
         id: 'cf-rtl-1',
@@ -2291,14 +3109,9 @@ export function createDemoTokoRetailWorkspace(): {
         isRequired: false,
       },
     ],
-    journalEntries: [openingJe, ...sale1.newJournalEntries, ...sale2.newJournalEntries],
+    journalEntries,
     branches,
-    branchStocks: ensureBranchStocksForTenant({
-      tenantId,
-      branches,
-      products: sale2.updatedProducts,
-      existingStocks: [],
-    }),
+    branchStocks,
     stockTransfers: [],
     suppliers: [
       {
@@ -2357,19 +3170,7 @@ export function createDemoTokoRetailWorkspace(): {
         label: 'Grosir 1 Dus (24 botol)',
       },
     ],
-    crmCustomers: [
-      {
-        id: 'crm-rtl-1',
-        tenantId,
-        name: 'Ibu Rina Kusuma (Member Minimarket)',
-        phoneWa: '0813-5500-7711',
-        totalSpend: '3450000.0000',
-        loyaltyPoints: 345,
-        receivableBalance: '0.0000',
-        notes: 'Belanja bulanan sembako & frozen food',
-        createdAt: now,
-      },
-    ],
+    crmCustomers,
   };
 
   const customer: ManagedCustomerAccount = {

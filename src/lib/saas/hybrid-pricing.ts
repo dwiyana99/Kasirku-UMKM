@@ -22,8 +22,11 @@ export interface HybridPlanDefinition {
   name: string;
   tagline: string;
   badge?: string;
+  recommendedLifetime?: boolean;
   monthlyPrice: string; // NUMERIC(19,4)
-  annualMonthlyEquivalent: string; // 15% discount
+  annualPrice: string; // NUMERIC(19,4) - 10x monthly (gratis 2 bulan)
+  annualMonthlyEquivalent: string; // annualPrice / 12
+  lifetimePrice: string; // NUMERIC(19,4) - 1x bayar selamanya
   maxBranches: number;
   maxStaff: number;
   includedAddOns: AddOnModuleCode[];
@@ -38,6 +41,10 @@ export interface AddOnDefinition {
   shortLabel: string;
   description: string;
   monthlyPrice: string; // NUMERIC(19,4)
+  annualPrice: string; // NUMERIC(19,4) - 10x monthly
+  lifetimePrice: string | null; // null when recurring subscription is mandatory
+  supportsLifetime: boolean;
+  lifetimeNote?: string;
   isSeparateAi?: boolean;
   quotaLabel?: string;
   badgeLabel?: string;
@@ -52,38 +59,44 @@ export const HYBRID_PLANS: HybridPlanDefinition[] = [
     tagline:
       'Usaha perorangan dengan kasir tunai cepat, catat biaya operasional harian, dan laporan untung-rugi sederhana.',
     badge: 'Mulai Hemat',
-    monthlyPrice: '49000.0000',
-    annualMonthlyEquivalent: '41650.0000',
+    monthlyPrice: '39000.0000',
+    annualPrice: '390000.0000',
+    annualMonthlyEquivalent: '32500.0000',
+    lifetimePrice: '790000.0000',
     maxBranches: 1,
     maxStaff: 1,
     includedAddOns: [],
     includedLegacyModules: ['POS_BASIC'],
     highlights: [
       '1 Lokasi Usaha & 1 Akun Pemilik dengan tampilan ringkas siap pakai',
-      'Kasir tunai cepat, mode offline (PWA), dan bisa selesai tanpa printer struk',
+      'Kasir tunai cepat, mode offline lokal (APK/PWA), dan bisa selesai tanpa printer struk',
       'Kirim nota, tagihan & pengingat gratis lewat WhatsApp usaha (wa.me)',
       'Catatan biaya operasional harian & laporan untung-rugi sederhana (harian sampai tahunan)',
-      'Bebas tambah Add-On QRIS Dinamis (+25rb), Cetak Struk (+15rb), atau PO (+25rb) kapan saja',
+      'Bebas tambah Add-On QRIS Dinamis (+19rb), Cetak Struk (+12rb), atau PO (+19rb) kapan saja',
     ],
-    zeroAiTokenNote: 'Solusi paling hemat untuk mulai merapikan catatan jualan dan keuntungan harian.',
+    zeroAiTokenNote: 'Solusi termurah untuk mulai merapikan catatan jualan dan keuntungan harian.',
   },
   {
     code: 'BASIC',
     name: 'Paket BASIC',
     tagline:
-      'Hemat Rp5rb–Rp25rb dari beli terpisah: sudah termasuk QRIS Dinamis DOKU otomatis, cetak struk thermal, simulasi harga, dan 3 akun staf.',
-    monthlyPrice: '99000.0000',
-    annualMonthlyEquivalent: '84150.0000',
+      'Hemat dari beli terpisah & Rekomendasi Lifetime: sudah termasuk QRIS Dinamis DOKU otomatis, cetak struk thermal, simulasi harga, dan 3 akun staf.',
+    badge: 'Rekomendasi Lifetime',
+    recommendedLifetime: true,
+    monthlyPrice: '79000.0000',
+    annualPrice: '790000.0000',
+    annualMonthlyEquivalent: '65833.0000',
+    lifetimePrice: '1490000.0000',
     maxBranches: 1,
     maxStaff: 3,
     includedAddOns: ['ADDON_NON_CASH_PAYMENT', 'ADDON_THERMAL_RECEIPT', 'ADDON_PRICING_SIMULATOR'],
     includedLegacyModules: ['POS_BASIC'],
     highlights: [
-      '1 Lokasi Usaha & hingga 3 Akun Staf/Kasir (lebih hemat dari LITE + 3 Add-On eceran Rp104rb)',
+      '1 Lokasi Usaha & hingga 3 Akun Staf/Kasir (lebih hemat dari LITE + 3 Add-On eceran Rp82rb)',
       'Sudah termasuk Pembayaran Non-Tunai QRIS Dinamis otomatis (DOKU) & Layar Pelanggan kasir',
       'Sudah termasuk Cetak Struk Thermal 58mm/80mm + Simulasi Harga Jual & Ubah Harga Massal',
       'Kulakan cepat, kontrol buka/tutup shift kasir otomatis, serta buku piutang pelanggan',
-      'Biaya operasional & laporan laba-rugi sederhana langsung sinkron setiap transaksi',
+      'Opsi Lifetime 1x bayar paling pas untuk warung, toko, jasa, dan kedai berkembang',
     ],
     zeroAiTokenNote: 'Lebih hemat dibanding Paket LITE ditambah QRIS Dinamis, Cetak Struk & Simulasi Harga.',
   },
@@ -91,10 +104,12 @@ export const HYBRID_PLANS: HybridPlanDefinition[] = [
     code: 'PRO',
     name: 'Paket PRO',
     tagline:
-      'Hemat Rp15rb–Rp85rb dari beli terpisah: PO Supplier, Inventori Pro (resep & opname), harga grosir, promo pelanggan, dan 10 akun staf.',
+      'Hemat dari beli terpisah: PO Supplier, Inventori Pro (resep & opname), harga grosir, promo pelanggan, dan 10 akun staf.',
     badge: 'Paling Populer',
-    monthlyPrice: '169000.0000',
-    annualMonthlyEquivalent: '143650.0000',
+    monthlyPrice: '149000.0000',
+    annualPrice: '1490000.0000',
+    annualMonthlyEquivalent: '124167.0000',
+    lifetimePrice: '2790000.0000',
     maxBranches: 1,
     maxStaff: 10,
     includedAddOns: [
@@ -107,21 +122,23 @@ export const HYBRID_PLANS: HybridPlanDefinition[] = [
     ],
     includedLegacyModules: ['POS_BASIC'],
     highlights: [
-      'Semua fitur BASIC + hingga 10 Akun Staf (lebih hemat dari BASIC + 3 Add-On eceran Rp184rb)',
+      'Semua fitur BASIC + hingga 10 Akun Staf (lebih hemat dari BASIC + 3 Add-On eceran Rp152rb)',
       'Sudah termasuk Purchase Order (PO Supplier), cetak PDF PO, ongkir masuk modal & hutang tempo',
       'Inventori Pro: resep bahan baku (BOM), satuan bertingkat dus/pcs, cek fisik stok & prediksi belanja',
       'Harga grosir bertingkat, promo diskon, program loyalitas pelanggan & hitung komisi tim',
       'Pengawasan selisih shift kasir harian, retur barang & laporan keuangan harian terpadu',
     ],
-    zeroAiTokenNote: 'Khusus Restoran/Kedai cukup tambah Add-On QR Meja & Layar Dapur (+Rp45rb).',
+    zeroAiTokenNote: 'Khusus Restoran/Kedai cukup tambah Add-On QR Meja & Layar Dapur (+Rp39rb/bln).',
   },
   {
     code: 'EXPERT',
     name: 'Paket EXPERT',
     tagline:
-      'Hemat Rp20rb–Rp120rb dari beli terpisah: Akuntansi Lengkap SAK EMKM, Pajak DJP 2026 & Coretax, plus hingga 20 akun staf.',
-    monthlyPrice: '269000.0000',
-    annualMonthlyEquivalent: '228650.0000',
+      'Hemat dari beli terpisah: Akuntansi Lengkap SAK EMKM, Pajak DJP 2026 & Coretax, plus hingga 20 akun staf.',
+    monthlyPrice: '229000.0000',
+    annualPrice: '2290000.0000',
+    annualMonthlyEquivalent: '190833.0000',
+    lifetimePrice: '4290000.0000',
     maxBranches: 1,
     maxStaff: 20,
     includedAddOns: [
@@ -136,13 +153,13 @@ export const HYBRID_PLANS: HybridPlanDefinition[] = [
     ],
     includedLegacyModules: ['POS_BASIC', 'ACCOUNTING_FULL', 'TAX_CORETAX'],
     highlights: [
-      'Semua fitur PRO + hingga 20 Akun Staf RBAC (lebih hemat dari PRO + 2 Add-On eceran Rp289rb)',
+      'Semua fitur PRO + hingga 20 Akun Staf RBAC (lebih hemat dari PRO + 2 Add-On eceran Rp243rb)',
       'Akuntansi Double-Entry Lengkap: Neraca SAK EMKM, Arus Kas, Perubahan Ekuitas & Buku Besar',
       'Penyusutan aset tetap otomatis & perhitungan potongan PPh 21/23/4(2) pada biaya operasional',
       'Kepatuhan Pajak DJP 2026 & Coretax: pantau batas bebas Rp500 Juta (PP 20/2026) & NITKU 22-digit',
       'PPN DPP Nilai Lain 11/12 (PMK 131/2024), Pajak Daerah PBJT 38+ kota/kabupaten & kolom data kustom',
     ],
-    zeroAiTokenNote: 'Modul QR Meja/Dapur & Cabang Tambahan tetap opsional agar biaya bulanan tetap efisien.',
+    zeroAiTokenNote: 'Modul QR Meja/Dapur & Cabang Tambahan tetap opsional agar biaya tetap efisien.',
   },
 ];
 
@@ -153,7 +170,10 @@ export const ADDON_DEFINITIONS: AddOnDefinition[] = [
     shortLabel: 'QRIS Dinamis',
     description:
       'Terima pembayaran non-tunai cepat dengan QRIS Dinamis tervalidasi otomatis via DOKU (mendukung semua e-wallet & m-banking) beserta Layar Pelanggan kasir.',
-    monthlyPrice: '25000.0000',
+    monthlyPrice: '19000.0000',
+    annualPrice: '190000.0000',
+    lifetimePrice: '350000.0000',
+    supportsLifetime: true,
     includedInPlans: ['BASIC', 'PRO', 'EXPERT'],
   },
   {
@@ -162,7 +182,10 @@ export const ADDON_DEFINITIONS: AddOnDefinition[] = [
     shortLabel: 'Cetak Struk',
     description:
       'Aktifkan pencetakan struk belanja ke printer thermal Bluetooth/USB 58mm & 80mm dengan logo usaha dan catatan kaki khusus.',
-    monthlyPrice: '15000.0000',
+    monthlyPrice: '12000.0000',
+    annualPrice: '120000.0000',
+    lifetimePrice: '190000.0000',
+    supportsLifetime: true,
     includedInPlans: ['BASIC', 'PRO', 'EXPERT'],
   },
   {
@@ -171,7 +194,10 @@ export const ADDON_DEFINITIONS: AddOnDefinition[] = [
     shortLabel: 'Simulasi Harga',
     description:
       'Hitung harga jual ideal dengan memperhitungkan modal (HPP), biaya operasional, MDR QRIS, pajak, titik impas (BEP), dan ubah harga massal per kategori.',
-    monthlyPrice: '15000.0000',
+    monthlyPrice: '12000.0000',
+    annualPrice: '120000.0000',
+    lifetimePrice: '190000.0000',
+    supportsLifetime: true,
     includedInPlans: ['BASIC', 'PRO', 'EXPERT'],
   },
   {
@@ -180,7 +206,10 @@ export const ADDON_DEFINITIONS: AddOnDefinition[] = [
     shortLabel: 'PO Supplier',
     description:
       'Buat dokumen Purchase Order resmi ke supplier, cetak PDF PO, hitung ongkir masuk modal (landed cost), dan kelola jatuh tempo hutang.',
-    monthlyPrice: '25000.0000',
+    monthlyPrice: '19000.0000',
+    annualPrice: '190000.0000',
+    lifetimePrice: '350000.0000',
+    supportsLifetime: true,
     includedInPlans: ['PRO', 'EXPERT'],
   },
   {
@@ -189,7 +218,10 @@ export const ADDON_DEFINITIONS: AddOnDefinition[] = [
     shortLabel: 'Inventori Pro',
     description:
       'Resep bahan baku (BOM) otomatis, satuan bertingkat dus/pcs, cek fisik stok (Blind Opname), dan prediksi belanja stok otomatis.',
-    monthlyPrice: '35000.0000',
+    monthlyPrice: '29000.0000',
+    annualPrice: '290000.0000',
+    lifetimePrice: '550000.0000',
+    supportsLifetime: true,
     includedInPlans: ['PRO', 'EXPERT'],
   },
   {
@@ -199,6 +231,9 @@ export const ADDON_DEFINITIONS: AddOnDefinition[] = [
     description:
       'Diskon %/Rp, Buy X Get Y, paket hemat, harga grosir otomatis per jumlah beli, buku piutang & database pelanggan loyal.',
     monthlyPrice: '25000.0000',
+    annualPrice: '250000.0000',
+    lifetimePrice: '450000.0000',
+    supportsLifetime: true,
     includedInPlans: ['PRO', 'EXPERT'],
   },
   {
@@ -207,7 +242,10 @@ export const ADDON_DEFINITIONS: AddOnDefinition[] = [
     shortLabel: 'QR Meja & KDS',
     description:
       'Modul khusus Restoran & Kedai: pesan mandiri lewat QR Meja (bayar instan QRIS Dinamis DOKU), Layar Dapur (KDS), Open/Split Bill, dan Pindah/Gabung Meja.',
-    monthlyPrice: '45000.0000',
+    monthlyPrice: '39000.0000',
+    annualPrice: '390000.0000',
+    lifetimePrice: '750000.0000',
+    supportsLifetime: true,
     unlocksLegacyModule: 'QR_TABLE_KITCHEN',
     includedInPlans: [],
   },
@@ -218,8 +256,12 @@ export const ADDON_DEFINITIONS: AddOnDefinition[] = [
     description:
       'Kirim struk belanja, status pesanan, PO supplier & pengingat tagihan langsung ke WhatsApp pelanggan secara otomatis. Mulai Rp35rb/bln (1.000 pesan) atau Rp70rb/bln (10.000 pesan).',
     monthlyPrice: '35000.0000',
+    annualPrice: '350000.0000',
+    lifetimePrice: null,
+    supportsLifetime: false,
+    lifetimeNote: 'Wajib langganan bulanan/tahunan karena menggunakan server relay & kuota pesan Fonnte aktif.',
     quotaLabel: '1.000 pesan/bln (Rp35rb) · 10.000 pesan/bln (Rp70rb)',
-    badgeLabel: 'Mulai 1.000 pesan/bln',
+    badgeLabel: 'Hanya Bulanan / Tahunan',
     includedInPlans: [],
   },
   {
@@ -228,7 +270,10 @@ export const ADDON_DEFINITIONS: AddOnDefinition[] = [
     shortLabel: 'Akuntansi Pro',
     description:
       'Laporan Neraca, Arus Kas, Perubahan Ekuitas, Rasio Keuangan, Buku Besar berurutan & penyusutan aset tetap garis lurus otomatis.',
-    monthlyPrice: '75000.0000',
+    monthlyPrice: '59000.0000',
+    annualPrice: '590000.0000',
+    lifetimePrice: '1050000.0000',
+    supportsLifetime: true,
     unlocksLegacyModule: 'ACCOUNTING_FULL',
     includedInPlans: ['EXPERT'],
   },
@@ -238,7 +283,10 @@ export const ADDON_DEFINITIONS: AddOnDefinition[] = [
     shortLabel: 'Pajak Coretax',
     description:
       'Pantau batas bebas pajak Rp500 Juta (PP 20/2026), PPN 12% × DPP 11/12, PBJT daerah, PPh 21/23/4(2) & kesiapan NITKU 22-digit.',
-    monthlyPrice: '45000.0000',
+    monthlyPrice: '35000.0000',
+    annualPrice: '350000.0000',
+    lifetimePrice: '650000.0000',
+    supportsLifetime: true,
     unlocksLegacyModule: 'TAX_CORETAX',
     includedInPlans: ['EXPERT'],
   },
@@ -248,7 +296,10 @@ export const ADDON_DEFINITIONS: AddOnDefinition[] = [
     shortLabel: 'Ekstra Cabang',
     description:
       'Tambah 1 cabang atau gudang pusat baru, pantau matriks stok antar cabang, transfer stok 3-tahap & laporan konsolidasi.',
-    monthlyPrice: '59000.0000',
+    monthlyPrice: '49000.0000',
+    annualPrice: '490000.0000',
+    lifetimePrice: '890000.0000',
+    supportsLifetime: true,
     unlocksLegacyModule: 'MULTI_BRANCH',
     includedInPlans: [],
   },
@@ -258,7 +309,10 @@ export const ADDON_DEFINITIONS: AddOnDefinition[] = [
     shortLabel: '+1 Slot Staf',
     description:
       'Tambah akun kasir, kapster, staf gudang, petugas opname, atau staf keuangan dengan pembatasan hak akses (RBAC).',
-    monthlyPrice: '10000.0000',
+    monthlyPrice: '9000.0000',
+    annualPrice: '90000.0000',
+    lifetimePrice: '150000.0000',
+    supportsLifetime: true,
     includedInPlans: [],
   },
   {
@@ -267,7 +321,10 @@ export const ADDON_DEFINITIONS: AddOnDefinition[] = [
     shortLabel: 'Landing Page',
     description:
       'Website profil usaha & katalog online publik (/toko/nama-usaha) yang otomatis menyesuaikan jenis UMKM, gratis bantuan kustomisasi awal oleh admin.',
-    monthlyPrice: '25000.0000',
+    monthlyPrice: '19000.0000',
+    annualPrice: '190000.0000',
+    lifetimePrice: '350000.0000',
+    supportsLifetime: true,
     badgeLabel: 'Gratis Bantuan Kustomisasi Admin',
     includedInPlans: [],
   },
@@ -277,8 +334,13 @@ export const ADDON_DEFINITIONS: AddOnDefinition[] = [
     shortLabel: 'Asisten AI',
     description:
       'Tanya jawab analitik bisnis & pajak berbasis ringkasan teragregasi (cache 24 jam, kuota 60 tanya/bulan). Opsional dan terpisah dari paket inti.',
-    monthlyPrice: '35000.0000',
+    monthlyPrice: '29000.0000',
+    annualPrice: '290000.0000',
+    lifetimePrice: null,
+    supportsLifetime: false,
+    lifetimeNote: 'Wajib langganan bulanan/tahunan karena memakai kuota token AI cloud setiap bulan.',
     isSeparateAi: true,
+    badgeLabel: 'Hanya Bulanan / Tahunan',
     quotaLabel: 'Maks 60 pertanyaan / bulan per UMKM',
     includedInPlans: [],
   },
@@ -314,9 +376,9 @@ export function resolveWaFonnteMonthlyLimit(tier?: WaFonnteQuotaTier): number {
   return tier === '10000' ? 10000 : 1000;
 }
 
-export const BASIC_UPSELL_THRESHOLD = new Decimal('95000');
-export const PRO_UPSELL_THRESHOLD = new Decimal('165000');
-export const EXPERT_UPSELL_THRESHOLD = new Decimal('265000');
+export const BASIC_UPSELL_THRESHOLD = new Decimal('78000');
+export const PRO_UPSELL_THRESHOLD = new Decimal('148000');
+export const EXPERT_UPSELL_THRESHOLD = new Decimal('228000');
 
 export interface HybridPricingCalculation {
   planCode: SubscriptionPlanCode;
@@ -325,6 +387,9 @@ export interface HybridPricingCalculation {
   paidAddOnsMonthly: string;
   effectiveMonthlySubtotal: string;
   billingSubtotal: string;
+  lifetimeBaseSubtotal: string;
+  recurringAddOnsMonthly: string;
+  recurringOnlyAddOns: AddOnModuleCode[];
   annualDiscountAmount: string;
   dppNilaiLain: string; // PMK 131/2024: 11/12
   ppnAmount: string; // 12% x DPP = 11% effective
@@ -344,6 +409,7 @@ export function getAddOnDefinition(code: AddOnModuleCode): AddOnDefinition {
 
 /**
  * Calculates exact Hybrid Subscription Pricing (Plan + Non-overlapping Add-Ons + Quantities)
+ * across MONTHLY, ANNUAL (pay 10 months / free 2 months), and LIFETIME (1x one-time + recurring-only server add-ons)
  * with PMK 131/2024 PPN (12% x 11/12) and Smart Upsell Recommendations.
  */
 export function calculateHybridPricing(params: {
@@ -363,6 +429,9 @@ export function calculateHybridPricing(params: {
 
   let paidAddOnsMonthly = new Decimal(0);
   let nonAiAddOnsMonthly = new Decimal(0);
+  let lifetimeAddOnsTotal = new Decimal(0);
+  let recurringAddOnsMonthly = new Decimal(0);
+  const recurringOnlyAddOns: AddOnModuleCode[] = [];
 
   for (const code of billableAddOns) {
     const def = getAddOnDefinition(code);
@@ -380,23 +449,34 @@ export function calculateHybridPricing(params: {
     if (!def.isSeparateAi) {
       nonAiAddOnsMonthly = nonAiAddOnsMonthly.plus(lineCost);
     }
+
+    if (def.supportsLifetime && def.lifetimePrice) {
+      lifetimeAddOnsTotal = lifetimeAddOnsTotal.plus(new Decimal(def.lifetimePrice).times(qty));
+    } else {
+      recurringOnlyAddOns.push(code);
+      recurringAddOnsMonthly = recurringAddOnsMonthly.plus(lineCost);
+    }
   }
 
   const rawMonthlyTotal = basePlanMonthly.plus(paidAddOnsMonthly);
-  const grossForCycle =
-    params.billingCycle === 'ANNUAL' ? rawMonthlyTotal.times(12) : rawMonthlyTotal;
 
-  // 15% annual discount
-  const annualDiscountAmount =
-    params.billingCycle === 'ANNUAL'
-      ? grossForCycle.times('0.15').toDecimalPlaces(0, Decimal.ROUND_HALF_UP)
-      : new Decimal(0);
+  let billingSubtotal = rawMonthlyTotal;
+  let annualDiscountAmount = new Decimal(0);
+  let effectiveMonthlySubtotal = rawMonthlyTotal;
+  let lifetimeBaseSubtotal = new Decimal(0);
 
-  const billingSubtotal = grossForCycle.minus(annualDiscountAmount);
-  const effectiveMonthlySubtotal =
-    params.billingCycle === 'ANNUAL'
-      ? billingSubtotal.div(12).toDecimalPlaces(0, Decimal.ROUND_HALF_UP)
-      : billingSubtotal;
+  if (params.billingCycle === 'ANNUAL') {
+    const grossForYear = rawMonthlyTotal.times(12);
+    // Gratis 2 bulan (bayar 10 bulan untuk 12 bulan = hemat ~16.7%)
+    annualDiscountAmount = rawMonthlyTotal.times(2).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+    billingSubtotal = grossForYear.minus(annualDiscountAmount);
+    effectiveMonthlySubtotal = billingSubtotal.div(12).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+  } else if (params.billingCycle === 'LIFETIME') {
+    lifetimeBaseSubtotal = new Decimal(plan.lifetimePrice).plus(lifetimeAddOnsTotal);
+    // Today's invoice = one-time Lifetime + 1st month of any server-based recurring add-on (WA Fonnte / AI)
+    billingSubtotal = lifetimeBaseSubtotal.plus(recurringAddOnsMonthly);
+    effectiveMonthlySubtotal = recurringAddOnsMonthly;
+  }
 
   // PMK 131/2024 PPN = 12% x (11/12 x Subtotal)
   const dppNilaiLain = billingSubtotal.times(11).div(12).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
@@ -407,13 +487,13 @@ export function calculateHybridPricing(params: {
   let smartUpsellRecommendation: string | null = null;
   if (params.planCode === 'LITE' && planPlusNonAi.gt(BASIC_UPSELL_THRESHOLD)) {
     smartUpsellRecommendation =
-      'Lebih hemat pilih Paket BASIC Rp99.000/bln! Sudah langsung termasuk Pembayaran Non-Tunai (QRIS Dinamis DOKU), Cetak Struk Thermal, Simulasi Harga & 3 Akun Staf.';
+      'Lebih hemat pilih Paket BASIC Rp79.000/bln (atau Lifetime Rp1.490.000)! Sudah langsung termasuk QRIS Dinamis DOKU, Cetak Struk Thermal, Simulasi Harga & 3 Akun Staf.';
   } else if (params.planCode === 'BASIC' && planPlusNonAi.gt(PRO_UPSELL_THRESHOLD)) {
     smartUpsellRecommendation =
-      'Lebih hemat pilih Paket PRO Rp169.000/bln! Sudah mencakup PO Supplier, Inventori Pro, Promo/Harga Grosir/CRM, Pengawasan Shift Kasir & 10 Staf.';
+      'Lebih hemat pilih Paket PRO Rp149.000/bln (atau Lifetime Rp2.790.000)! Sudah mencakup PO Supplier, Inventori Pro, Promo/Harga Grosir/CRM, Pengawasan Shift Kasir & 10 Staf.';
   } else if (params.planCode === 'PRO' && planPlusNonAi.gt(EXPERT_UPSELL_THRESHOLD)) {
     smartUpsellRecommendation =
-      'Lebih hemat pilih Paket EXPERT Rp269.000/bln! Sudah langsung mencakup Akuntansi Pro SAK EMKM, Pajak DJP 2026 & Coretax, serta 20 Staf.';
+      'Lebih hemat pilih Paket EXPERT Rp229.000/bln (atau Lifetime Rp4.290.000)! Sudah langsung mencakup Akuntansi Pro SAK EMKM, Pajak DJP 2026 & Coretax, serta 20 Staf.';
   }
 
   return {
@@ -423,6 +503,9 @@ export function calculateHybridPricing(params: {
     paidAddOnsMonthly: paidAddOnsMonthly.toFixed(4),
     effectiveMonthlySubtotal: effectiveMonthlySubtotal.toFixed(4),
     billingSubtotal: billingSubtotal.toFixed(4),
+    lifetimeBaseSubtotal: lifetimeBaseSubtotal.toFixed(4),
+    recurringAddOnsMonthly: recurringAddOnsMonthly.toFixed(4),
+    recurringOnlyAddOns,
     annualDiscountAmount: annualDiscountAmount.toFixed(4),
     dppNilaiLain: dppNilaiLain.toFixed(4),
     ppnAmount: ppnAmount.toFixed(4),

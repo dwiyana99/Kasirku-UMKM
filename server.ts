@@ -316,6 +316,33 @@ function saveJsonFile(filePath: string, data: unknown): void {
   fs.renameSync(tmp, filePath);
 }
 
+const DEMO_SEED_VERSION = '2026-12-realism-v2';
+const DEMO_SEED_VERSION_PATH = path.join(DATA_ROOT, '_demo_seed_version.json');
+const loadedDemoSeedMeta = loadJsonFile<{ version?: string }>(DEMO_SEED_VERSION_PATH, {});
+if (loadedDemoSeedMeta.version !== DEMO_SEED_VERSION) {
+  for (const demoCust of seededCustomers) {
+    if (
+      demoCust.accountScope === 'DEMO' &&
+      !demoCust.id.startsWith('cust-demo-apv-') &&
+      !demoCust.id.startsWith('cust-demo-reg-')
+    ) {
+      tenantDb.upsertCustomer(demoCust);
+      const matchingWorkspaces = seededWorkspaces.filter(
+        (w) =>
+          w.tenant.ownerAccountId === demoCust.id ||
+          demoCust.tenantIds.includes(w.tenant.id)
+      );
+      for (const matchingWs of matchingWorkspaces) {
+        tenantDb.saveWorkspace('DEMO', demoCust.id, matchingWs);
+      }
+    }
+  }
+  saveJsonFile(DEMO_SEED_VERSION_PATH, {
+    version: DEMO_SEED_VERSION,
+    updatedAt: new Date().toISOString(),
+  });
+}
+
 const loadedDemoConfig = loadJsonFile<Partial<SystemDemoConfig>>(
   DEMO_CONFIG_PATH,
   DEFAULT_SYSTEM_DEMO_CONFIG
@@ -567,10 +594,33 @@ export async function createExpressApp(
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
 
-  app.use((_req, res, next) => {
+  const CAPACITOR_ALLOWED_ORIGINS = new Set([
+    'https://localhost',
+    'http://localhost',
+    'capacitor://localhost',
+    'ionic://localhost',
+  ]);
+
+  app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()');
+
+    const reqOrigin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+    if (reqOrigin && CAPACITOR_ALLOWED_ORIGINS.has(reqOrigin)) {
+      res.setHeader('Access-Control-Allow-Origin', reqOrigin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type, Authorization, Idempotency-Key, x-workspace-version',
+      );
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+      if (req.method === 'OPTIONS') {
+        return res.status(204).end();
+      }
+    }
+
     next();
   });
 
@@ -4973,8 +5023,10 @@ export async function createExpressApp(
         })),
       });
 
+      let committedVersion = freshRecord.workspace.tenant.workspaceVersion ?? 0;
       if (merged.syncedIds.length > 0) {
-        const nextVersion = (freshRecord.workspace.tenant.workspaceVersion ?? 0) + 1;
+        const nextVersion = committedVersion + 1;
+        committedVersion = nextVersion;
         const nextWorkspace = {
           ...freshRecord.workspace,
           tenant: {
@@ -4994,11 +5046,12 @@ export async function createExpressApp(
           freshRecord.ownerAccountId,
           nextWorkspace,
         );
+        committedVersion = saved.tenant.workspaceVersion ?? nextVersion;
         const ownerCust = tenantDb.findCustomerById(freshRecord.ownerAccountId);
         await syncTenantWorkspaceOnlyToPostgres(saved, ownerCust?.email || session.email);
       }
 
-      return { merged };
+      return { merged, workspaceVersion: committedVersion };
     });
 
     if ('notFound' in syncResult) {
@@ -5010,6 +5063,7 @@ export async function createExpressApp(
 
     return res.status(200).json({
       ok: true,
+      workspaceVersion: syncResult.workspaceVersion,
       syncedIds: syncResult.merged.syncedIds,
       duplicateIds: syncResult.merged.duplicateIds,
       failedItems,

@@ -371,11 +371,13 @@ test('renderWaTemplate replaces placeholders and buildWaMeUrl formats Indonesian
 });
 
 // =============================================================================
-// 5. PAKET LITE (Rp49.000/bln) + MODULAR ADD-ONS (PO, STRUK, NON-TUNAI)
+// 5. PAKET LITE (Rp39.000/bln) + MODULAR ADD-ONS (PO, STRUK, NON-TUNAI)
 // =============================================================================
-test('Paket LITE costs Rp49.000/bln with 0 included add-ons and gates Non-Cash, Thermal, PO', () => {
+test('Paket LITE costs Rp39.000/bln with 0 included add-ons and gates Non-Cash, Thermal, PO', () => {
   const lite = getHybridPlan('LITE');
-  assert.equal(lite.monthlyPrice, '49000.0000');
+  assert.equal(lite.monthlyPrice, '39000.0000');
+  assert.equal(lite.annualPrice, '390000.0000');
+  assert.equal(lite.lifetimePrice, '790000.0000');
   assert.equal(lite.includedAddOns.length, 0);
 
   const liteTenant = { subscriptionPlan: 'LITE' as const, activeAddOns: [] };
@@ -403,14 +405,14 @@ test('Paket LITE with 3 modular add-ons triggers smart upsell to Paket BASIC', (
   const pricing = calculateHybridPricing({
     planCode: 'LITE',
     selectedAddOns: [
-      'ADDON_NON_CASH_PAYMENT', // 25k
-      'ADDON_THERMAL_RECEIPT', // 15k
-      'ADDON_PURCHASE_ORDER', // 25k
+      'ADDON_NON_CASH_PAYMENT', // 19k
+      'ADDON_THERMAL_RECEIPT', // 12k
+      'ADDON_PURCHASE_ORDER', // 19k
     ],
     billingCycle: 'MONTHLY',
   });
-  // 49k + 65k = 114k > 99k BASIC
-  assert.equal(new Decimal(pricing.effectiveMonthlySubtotal).toFixed(0), '114000');
+  // 39k + 50k = 89k > 79k BASIC
+  assert.equal(new Decimal(pricing.effectiveMonthlySubtotal).toFixed(0), '89000');
   assert.ok(pricing.smartUpsellRecommendation?.includes('BASIC'));
 });
 

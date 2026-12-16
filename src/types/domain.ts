@@ -220,6 +220,18 @@ export interface TenantFonntePublicConfig {
   pendingQuotaRequest?: WaFonnteQuotaRequest | null;
 }
 
+export type SyncScheduleMode = 'REALTIME' | 'DAILY_SCHEDULED';
+
+export interface WorkspaceSyncPolicy {
+  mode: SyncScheduleMode;
+  dailyBackupHour: number; // 0..23, e.g. 22 for 22:00
+  dailyBackupMinute: number; // 0..59, e.g. 0 for 22:00
+  syncMasterCatalogOnLogin: boolean;
+  lastAutoBackupAt?: string | null;
+  lastMasterCatalogRevision?: string | null;
+  lastMasterCatalogSyncAt?: string | null;
+}
+
 export interface Tenant {
   id: string;
   name: string;
@@ -257,6 +269,7 @@ export interface Tenant {
     regionalTax?: TenantRegionalTaxSettings;
     manualMonthlyTurnoverAdjustments?: Record<string, string>; // Optional off-app monthly omzet adjustments keyed by YYYY-MM
     enableCashierShiftMode?: boolean; // Optional override: true = tampilkan Buka/Tutup Shift Kasir di POS, false = sembunyikan (hitung manual)
+    syncPolicy?: WorkspaceSyncPolicy;
   };
   createdAt: string;
 }
@@ -640,6 +653,8 @@ export interface SystemDemoConfig {
   allowedDemoPlan?: SubscriptionPlanCode;
   customEnabledAddOns: AddOnModuleCode[];
   allowAiInDemo?: boolean;
+  adminWhatsapp?: string;
+  adminContactName?: string;
   updatedAt: string;
 }
 
@@ -1146,7 +1161,7 @@ export type CustomerAccountStatus =
   | 'SUSPENDED'
   | 'DEACTIVATED'
   | 'PENDING_PAYMENT';
-export type BillingCycle = 'MONTHLY' | 'ANNUAL';
+export type BillingCycle = 'MONTHLY' | 'ANNUAL' | 'LIFETIME';
 
 export interface SubscriptionInvoice {
   id: string;

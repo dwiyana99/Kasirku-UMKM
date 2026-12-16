@@ -8,6 +8,8 @@
     "dev": "tsx server.ts",
     "start": "node server.ts",
     "build": "prisma generate && node scripts/vercel-db-sync.mjs && vite build",
+    "build:mobile-web": "vite build",
+    "android:sync": "npm run build:mobile-web && npx --yes @capacitor/cli sync android",
     "preview": "vite preview",
     "db:push": "prisma db push",
     "db:seed": "tsx prisma/seed.ts",

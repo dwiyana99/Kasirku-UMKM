@@ -25,9 +25,11 @@ export interface PendingWorkspaceSnapshot {
 }
 
 const DB_NAME = 'kasirakun_offline_db_v1';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const WORKSPACE_STORE_NAME = 'pending_workspaces';
 const TX_STORE_NAME = 'offline_transactions';
+export const MASTER_CATALOG_CACHE_STORE = 'master_catalog_cache';
+export const PENDING_MASTER_CONTRIB_STORE = 'pending_master_contributions';
 const FALLBACK_KEY = 'kasirakun_pending_workspaces_fallback_v1';
 const TX_FALLBACK_KEY = 'kasirakun_offline_tx_records_fallback_v2';
 const SNAPSHOT_EVENT = 'kasirakun-offline-snapshots-updated';
@@ -45,7 +47,7 @@ function emitTxEvent(): void {
   }
 }
 
-function openOfflineDb(): Promise<IDBDatabase | null> {
+export function openOfflineDb(): Promise<IDBDatabase | null> {
   if (typeof window === 'undefined' || !('indexedDB' in window)) {
     return Promise.resolve(null);
   }
@@ -62,6 +64,12 @@ function openOfflineDb(): Promise<IDBDatabase | null> {
           txStore.createIndex('by_tenant', 'tenantId', { unique: false });
           txStore.createIndex('by_status', 'status', { unique: false });
           txStore.createIndex('by_createdAt', 'createdAt', { unique: false });
+        }
+        if (!db.objectStoreNames.contains(MASTER_CATALOG_CACHE_STORE)) {
+          db.createObjectStore(MASTER_CATALOG_CACHE_STORE, { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains(PENDING_MASTER_CONTRIB_STORE)) {
+          db.createObjectStore(PENDING_MASTER_CONTRIB_STORE, { keyPath: 'barcode' });
         }
       };
       req.onsuccess = () => resolve(req.result);

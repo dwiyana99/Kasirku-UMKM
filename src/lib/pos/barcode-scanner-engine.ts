@@ -73,6 +73,17 @@ function stripLeadingZerosIfNumeric(code: string): string {
   return code.replace(/^0+/, '') || '0';
 }
 
+export function isSameBarcodeNumber(a: string, b: string): boolean {
+  const cleanA = normalizeBarcodeCode(a);
+  const cleanB = normalizeBarcodeCode(b);
+  if (!cleanA || !cleanB) return false;
+  if (cleanA.toLowerCase() === cleanB.toLowerCase()) return true;
+  if (/^\d{6,}$/.test(cleanA) && /^\d{6,}$/.test(cleanB)) {
+    return stripLeadingZerosIfNumeric(cleanA) === stripLeadingZerosIfNumeric(cleanB);
+  }
+  return false;
+}
+
 /**
  * Matches a scanned barcode or QR code against sellable products:
  * 1. Exact case-insensitive match on barcodeQr

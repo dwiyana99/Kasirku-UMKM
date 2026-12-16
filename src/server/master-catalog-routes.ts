@@ -160,6 +160,42 @@ export function mountMasterCatalogRoutes(
     return res.status(200).json(result);
   });
 
+  // User/POS Single-Pull Master Catalog Bundle (for Local IndexedDB Cache on Login / Backup)
+  app.get('/api/catalog/master/bundle', async (req, res) => {
+    const session = await requireAuthSession(req, res);
+    if (!session) return;
+
+    const sinceRevision = String(req.query.sinceRevision || '').trim() || null;
+    const store = getMasterCatalogStore();
+    const bundle = await store.exportBundle(sinceRevision);
+    return res.status(200).json(bundle);
+  });
+
+  // User/POS Batch Auto-Contribution (flushed in 1 request during daily backup)
+  app.post('/api/catalog/master/contribute-batch', async (req, res) => {
+    const session = await requireAuthSession(req, res);
+    if (!session) return;
+
+    const batchSchema = z.object({
+      items: z.array(contributeItemSchema).max(200),
+    });
+    const parsed = batchSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return res.status(400).json({
+        ok: false,
+        error: parsed.error.issues[0]?.message || 'Payload kontribusi batch tidak valid.',
+      });
+    }
+
+    const store = getMasterCatalogStore();
+    const result = await store.contributeBatch(parsed.data.items);
+    return res.status(200).json({
+      ok: true,
+      inserted: result.inserted,
+      skipped: result.skipped,
+    });
+  });
+
   // User/POS Auto-Contribution: Persist newly added barcoded items to Master Catalog (non-destructive)
   app.post('/api/catalog/master/contribute', async (req, res) => {
     const session = await requireAuthSession(req, res);

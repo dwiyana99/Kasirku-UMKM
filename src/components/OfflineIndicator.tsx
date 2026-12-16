@@ -26,7 +26,15 @@ import {
 import type { IndexedDbOfflineTransaction } from '../lib/offline/offline-sync-engine';
 import { formatRupiah } from '../lib/pos/checkout-service';
 
+import { useApp } from '../context/AppContext';
+import { formatBackupTimeHHMM, normalizeWorkspaceSyncPolicy } from '../lib/offline/daily-backup-scheduler';
+
 export const OfflineIndicator: React.FC = () => {
+  const { activeWorkspace } = useApp();
+  const syncPolicy = normalizeWorkspaceSyncPolicy(activeWorkspace?.tenant?.settings?.syncPolicy);
+  const isDailyScheduled = syncPolicy.mode === 'DAILY_SCHEDULED';
+  const backupTimeLabel = formatBackupTimeHHMM(syncPolicy);
+
   const isOnline = useOnlineStatus();
   const [queuedItems, setQueuedItems] = useState<OfflineQueuedTransaction[]>(() => readOfflineQueue());
   const [idbTransactions, setIdbTransactions] = useState<IndexedDbOfflineTransaction[]>([]);
@@ -97,7 +105,7 @@ export const OfflineIndicator: React.FC = () => {
               onClick={triggerManualSync}
               className="px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold transition-colors"
             >
-              Sinkronkan
+              {isDailyScheduled ? 'Backup Sekarang' : 'Sinkronkan'}
             </button>
           )}
         </div>
@@ -131,8 +139,10 @@ export const OfflineIndicator: React.FC = () => {
         >
           <WifiOff className="h-4 w-4 shrink-0 text-amber-700" strokeWidth={1.75} />
           <span className="leading-snug">
-            Mode Offline (IndexedDB aktif) · Transaksi tetap berjalan &amp; otomatis tersinkron saat
-            koneksi stabil
+            Mode Offline (IndexedDB aktif) · Transaksi tetap berjalan &amp;{' '}
+            {isDailyScheduled
+              ? `siap dibackup pukul ${backupTimeLabel}`
+              : 'otomatis tersinkron saat koneksi stabil'}
             {pendingTotal > 0 ? ` (${pendingTotal} antrean lokal)` : ''}.
           </span>
           {idbTransactions.length > 0 && (
@@ -164,7 +174,7 @@ export const OfflineIndicator: React.FC = () => {
       >
         <RefreshCw className="h-3.5 w-3.5 animate-spin text-emerald-600 shrink-0" strokeWidth={1.75} />
         <span>
-          Menyinkronkan {syncStatus.pendingCount || pendingTotal} transaksi IndexedDB ke server...
+          Menyinkronkan {syncStatus.pendingCount || pendingTotal} data lokal ke database...
         </span>
       </div>
     );
@@ -202,7 +212,7 @@ export const OfflineIndicator: React.FC = () => {
       >
         <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" strokeWidth={1.75} />
         <span>
-          Koneksi stabil · {syncStatus.syncedCount} transaksi offline berhasil tersinkron ke server.
+          Backup selesai · {syncStatus.syncedCount} perubahan lokal berhasil tersimpan ke database.
         </span>
       </div>
     );
@@ -215,16 +225,29 @@ export const OfflineIndicator: React.FC = () => {
         <div
           role="status"
           data-testid="offline-pending-banner"
-          className="flex items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-950 shadow-sm"
+          className={`flex items-center gap-2.5 rounded-xl border px-3.5 py-2 text-xs font-semibold shadow-sm ${
+            isDailyScheduled
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
+              : 'border-amber-200 bg-amber-50 text-amber-950'
+          }`}
         >
-          <Database className="h-3.5 w-3.5 text-amber-700 shrink-0" strokeWidth={1.75} />
-          <span>{pendingTotal} transaksi lokal IndexedDB menunggu sinkronisasi.</span>
+          <Database
+            className={`h-3.5 w-3.5 shrink-0 ${
+              isDailyScheduled ? 'text-emerald-700' : 'text-amber-700'
+            }`}
+            strokeWidth={1.75}
+          />
+          <span>
+            {isDailyScheduled
+              ? `Mode Hemat DB · ${pendingTotal} data tersimpan lokal (backup pukul ${backupTimeLabel})`
+              : `${pendingTotal} transaksi lokal IndexedDB menunggu sinkronisasi.`}
+          </span>
           {idbTransactions.length > 0 && (
             <button
               type="button"
               data-testid="offline-toggle-queue-btn"
               onClick={() => setDrawerOpen((v) => !v)}
-              className="px-2 py-1 rounded-md border border-amber-300 bg-white text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+              className="px-2 py-1 rounded-md border border-stone-300 bg-white text-[11px] font-semibold text-stone-800 hover:bg-stone-100"
             >
               {drawerOpen ? 'Tutup' : 'Detail'}
             </button>
@@ -233,9 +256,9 @@ export const OfflineIndicator: React.FC = () => {
             type="button"
             data-testid="offline-manual-sync-btn"
             onClick={triggerManualSync}
-            className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold transition-colors"
+            className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold transition-colors whitespace-nowrap"
           >
-            Sinkronkan
+            {isDailyScheduled ? 'Backup Sekarang' : 'Sinkronkan'}
           </button>
         </div>
       </div>

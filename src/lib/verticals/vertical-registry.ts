@@ -80,7 +80,7 @@ export const ALL_VERTICAL_DEFINITIONS: VerticalDefinition[] = [
     keyBenefitTitle: 'Manfaat untuk Pemilik Warung',
     keyBenefits: [
       'Beli barang per dus lalu jual eceran per bungkus atau satuan, sisa stok tetap terhitung rapi.',
-      'Paket awal Rp49rb sudah cukup untuk jualan tunai harian tanpa perlu printer struk, dan bisa ditambah QRIS kapan saja.',
+      'Paket awal Rp39rb sudah cukup untuk jualan tunai harian tanpa perlu printer struk, dan bisa ditambah QRIS kapan saja.',
       'Ada pengingat otomatis saat barang laris mulai hampir habis di rak.',
     ],
     features: [
@@ -818,7 +818,7 @@ export const ALL_VERTICAL_DEFINITIONS: VerticalDefinition[] = [
       'Pas untuk usaha sewa garasi mobil bulanan atau harian di area perumahan agar petak kosong, data mobil, dan jadwal pembayaran selalu terpantau.',
     keyBenefitTitle: 'Manfaat untuk Usaha Sewa Garasi',
     keyBenefits: [
-      'Tampilan sangat ringkas dan cocok memakai paket termurah Rp49rb tanpa menu stok yang membingungkan.',
+      'Tampilan sangat ringkas dan cocok memakai paket termurah Rp39rb tanpa menu stok yang membingungkan.',
       'Langsung tahu petak garasi mana yang masih kosong, terisi, atau sudah waktunya perpanjang sewa.',
       'Kirim pengingat bayar sewa bulanan langsung ke WhatsApp pemilik mobil.',
     ],

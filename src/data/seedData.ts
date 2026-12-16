@@ -16,10 +16,13 @@ import type {
 } from '../types/domain.ts';
 import { DEFAULT_CHART_OF_ACCOUNTS, DEFAULT_FEATURE_MODULES } from '../../prisma/seed.ts';
 import {
-  buildJournalEntry,
-  createExpenseJournalEntry,
-} from '../lib/accounting/journal-engine.ts';
-import { processOrderCheckout } from '../lib/pos/checkout-service.ts';
+  applyDemoDepreciation,
+  buildDemoExpensesBatch,
+  buildReconciledOpeningJournal,
+  computePhysicalInventoryValuation,
+  getDemoDateContext,
+  runTimestampedCheckoutChain,
+} from './demoRealismBuilder.ts';
 import {
   buildHierarchicalTaxonomyFromPresets,
   upgradeWorkspaceRetailPresetsIfNeeded,
@@ -80,7 +83,8 @@ function buildAccounts(tenantId: string): Account[] {
 }
 
 export function createInitialWorkspaces(): TenantWorkspaceData[] {
-  const now = '2026-11-18T08:30:00.000Z';
+  const dateCtx = getDemoDateContext();
+  const now = dateCtx.timestampDaysAgo(0, 8, 30);
 
   // =========================================================================
   // 1. RESTORAN SATE & SOTO PAK BUDI (PT Perorangan, PB1 10%, BOM, QR Tables)
@@ -112,7 +116,7 @@ export function createInitialWorkspaces(): TenantWorkspaceData[] {
   };
 
   const restoProducts: Product[] = [
-    // Raw Materials (Ingredients)
+    // Raw Materials (Ingredients) — opening stock pre-sales
     {
       id: 'prod-resto-raw-ayam',
       tenantId: tRestoId,
@@ -125,8 +129,8 @@ export function createInitialWorkspaces(): TenantWorkspaceData[] {
       unit: 'kg',
       sellingPrice: '0.0000',
       costPriceAvg: '48000.0000',
-      stockQty: '95.0000',
-      minStockAlert: '8.0000',
+      stockQty: '150.0000',
+      minStockAlert: '15.0000',
       isLuxuryGoods: false,
       isTaxExempt: true,
       isAvailable: false,
@@ -145,8 +149,8 @@ export function createInitialWorkspaces(): TenantWorkspaceData[] {
       unit: 'kg',
       sellingPrice: '0.0000',
       costPriceAvg: '135000.0000',
-      stockQty: '55.0000',
-      minStockAlert: '5.0000',
+      stockQty: '60.0000',
+      minStockAlert: '8.0000',
       isLuxuryGoods: false,
       isTaxExempt: true,
       isAvailable: false,
@@ -165,8 +169,48 @@ export function createInitialWorkspaces(): TenantWorkspaceData[] {
       unit: 'kg',
       sellingPrice: '0.0000',
       costPriceAvg: '36000.0000',
-      stockQty: '45.0000',
-      minStockAlert: '4.0000',
+      stockQty: '55.0000',
+      minStockAlert: '6.0000',
+      isLuxuryGoods: false,
+      isTaxExempt: true,
+      isAvailable: false,
+      customAttributes: {},
+      createdAt: now,
+    },
+    {
+      id: 'prod-resto-raw-beras',
+      tenantId: tRestoId,
+      categoryId: 'cat-resto-raw',
+      sku: 'RAW-BRS-RST',
+      barcodeQr: '899000100004',
+      name: 'Beras Pandan Wangi, Telur & Bumbu Nasi Goreng',
+      description: 'Paket bahan dasar nasi goreng kampung & lontong.',
+      itemType: 'RAW_MATERIAL' as const,
+      unit: 'porsi',
+      sellingPrice: '0.0000',
+      costPriceAvg: '7440.0000',
+      stockQty: '260.0000',
+      minStockAlert: '30.0000',
+      isLuxuryGoods: false,
+      isTaxExempt: true,
+      isAvailable: false,
+      customAttributes: {},
+      createdAt: now,
+    },
+    {
+      id: 'prod-resto-raw-kopi',
+      tenantId: tRestoId,
+      categoryId: 'cat-resto-raw',
+      sku: 'RAW-KPI-RST',
+      barcodeQr: '899000100005',
+      name: 'Biji Kopi Arabika, Susu Segar & Gula Aren',
+      description: 'Paket bahan racikan minuman kopi susu & es.',
+      itemType: 'RAW_MATERIAL' as const,
+      unit: 'gelas',
+      sellingPrice: '0.0000',
+      costPriceAvg: '8500.0000',
+      stockQty: '320.0000',
+      minStockAlert: '40.0000',
       isLuxuryGoods: false,
       isTaxExempt: true,
       isAvailable: false,
@@ -301,102 +345,246 @@ export function createInitialWorkspaces(): TenantWorkspaceData[] {
       ingredientProductId: 'prod-resto-raw-ayam',
       quantityRequired: '0.1200',
     },
+    {
+      id: 'rec-r5',
+      tenantId: tRestoId,
+      menuProductId: 'prod-resto-nasgor',
+      ingredientProductId: 'prod-resto-raw-beras',
+      quantityRequired: '1.0000',
+    },
+    {
+      id: 'rec-r6',
+      tenantId: tRestoId,
+      menuProductId: 'prod-resto-kopi',
+      ingredientProductId: 'prod-resto-raw-kopi',
+      quantityRequired: '1.0000',
+    },
   ];
 
-  const restoOpeningJe = buildJournalEntry({
+  const restoOpeningAssets = [
+    {
+      id: 'fa-resto-1',
+      tenantId: tRestoId,
+      assetCode: 'FA-KTC-001',
+      name: 'Chiller & Freezer Stainless 4 Pintu',
+      acquisitionDate: '2026-01-15',
+      acquisitionCost: '48000000.0000',
+      salvageValue: '0.0000',
+      usefulLifeMonths: 48,
+      depreciationMethod: 'STRAIGHT_LINE' as const,
+      accumulatedDepreciation: '10000000.0000',
+      assetAccountId: restoAccounts.find((a) => a.code === '1201')!.id,
+      accumDeprAccountId: restoAccounts.find((a) => a.code === '1202')!.id,
+      deprExpenseAccountId: restoAccounts.find((a) => a.code === '6106')!.id,
+      status: 'ACTIVE' as const,
+    },
+    {
+      id: 'fa-resto-2',
+      tenantId: tRestoId,
+      assetCode: 'FA-POS-002',
+      name: 'Paket Kasir Tablet + Printer Thermal 80mm',
+      acquisitionDate: '2026-03-01',
+      acquisitionCost: '24000000.0000',
+      salvageValue: '0.0000',
+      usefulLifeMonths: 48,
+      depreciationMethod: 'STRAIGHT_LINE' as const,
+      accumulatedDepreciation: '2000000.0000',
+      assetAccountId: restoAccounts.find((a) => a.code === '1201')!.id,
+      accumDeprAccountId: restoAccounts.find((a) => a.code === '1202')!.id,
+      deprExpenseAccountId: restoAccounts.find((a) => a.code === '6106')!.id,
+      status: 'ACTIVE' as const,
+    },
+  ];
+
+  const restoOpeningJe = buildReconciledOpeningJournal({
     id: 'je-open-resto',
     tenantId: tRestoId,
-    entryNumber: 'OPN-20261101-0001',
-    entryDate: '2026-11-01',
-    sourceModule: 'OPENING',
-    sourceId: null,
-    description: 'Saldo Awal Neraca November 2026 — Restoran Sate & Soto Pak Budi',
     accounts: restoAccounts,
-    draftLines: [
-      { accountCode: '1101', debit: '12500000.0000', credit: '0', memo: 'Kas tunai kasir' },
-      { accountCode: '1102', debit: '68000000.0000', credit: '0', memo: 'Saldo Bank BCA' },
-      { accountCode: '1105', debit: '18500000.0000', credit: '0', memo: 'Persediaan bahan dapur awal' },
-      { accountCode: '1201', debit: '72000000.0000', credit: '0', memo: 'Peralatan dapur, freezer & POS' },
-      { accountCode: '1202', debit: '0', credit: '12000000.0000', memo: 'Akumulasi penyusutan awal' },
-      { accountCode: '2101', debit: '0', credit: '9000000.0000', memo: 'Utang supplier bahan baku' },
-      { accountCode: '3101', debit: '0', credit: '150000000.0000', memo: 'Modal disetor PT Perorangan' },
-    ],
+    entryDate: dateCtx.openingDate,
+    description: `Saldo Awal Neraca ${dateCtx.monthPrefix} — Restoran Sate & Soto Pak Budi`,
+    openingKas: '12500000.0000',
+    openingBank: '68000000.0000',
+    openingInventory1105: computePhysicalInventoryValuation(restoProducts),
+    fixedAssets: restoOpeningAssets,
+    openingPayable2101: '6500000.0000',
   });
 
-  const restoSale0 = processOrderCheckout({
+  const restoSales = runTimestampedCheckoutChain({
     tenant: restoTenant,
-    products: restoProducts,
+    initialProducts: restoProducts,
     recipes: restoRecipes,
     accounts: restoAccounts,
-    cart: [
-      { productId: 'prod-resto-sate', qty: 200, notes: 'Paket jamuan prasmanan' },
-      { productId: 'prod-resto-soto', qty: 160, notes: 'Paket jamuan prasmanan' },
-      { productId: 'prod-resto-nasgor', qty: 140 },
-      { productId: 'prod-resto-kopi', qty: 220 },
-    ],
-    orderSource: 'POS_CASHIER',
-    paymentMethod: 'BANK_TRANSFER',
-    customerName: 'PT Nusantara Digital (Katering Rapat)',
-    tableId: null,
     journalSeqStart: 2,
-  });
-  restoSale0.order.kitchenStatus = 'SERVED';
-
-  const restoSale1 = processOrderCheckout({
-    tenant: restoTenant,
-    products: restoSale0.updatedProducts,
-    recipes: restoRecipes,
-    accounts: restoAccounts,
-    cart: [
-      { productId: 'prod-resto-sate', qty: 2, notes: 'Sambal pisah' },
-      { productId: 'prod-resto-soto', qty: 1, notes: 'Tanpa tomat' },
-      { productId: 'prod-resto-kopi', qty: 2, notes: 'Less sugar' },
+    dateCtx,
+    specs: [
+      {
+        daysAgo: 12,
+        hour: 11,
+        minute: 30,
+        cart: [
+          { productId: 'prod-resto-sate', qty: 120, notes: 'Paket jamuan prasmanan kantor' },
+          { productId: 'prod-resto-soto', qty: 95, notes: 'Kuah dipisah dalam termos' },
+          { productId: 'prod-resto-nasgor', qty: 80 },
+          { productId: 'prod-resto-kopi', qty: 110 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'PT Nusantara Digital (Katering Rapat)',
+      },
+      {
+        daysAgo: 9,
+        hour: 12,
+        minute: 45,
+        cart: [
+          { productId: 'prod-resto-sate', qty: 18 },
+          { productId: 'prod-resto-soto', qty: 14 },
+          { productId: 'prod-resto-kopi', qty: 20 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Dimas Pratama (Member VIP)',
+        tableId: 'tbl-resto-03',
+        tableNumber: '03',
+      },
+      {
+        daysAgo: 6,
+        hour: 18,
+        minute: 20,
+        cart: [
+          { productId: 'prod-resto-sate', qty: 24 },
+          { productId: 'prod-resto-nasgor', qty: 16 },
+          { productId: 'prod-resto-soto', qty: 12 },
+          { productId: 'prod-resto-kopi', qty: 18 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'CASH',
+        customerName: 'Komunitas Sepeda Kemang',
+        tableId: 'tbl-resto-04',
+        tableNumber: '04',
+      },
+      {
+        daysAgo: 4,
+        hour: 13,
+        minute: 10,
+        cart: [
+          { productId: 'prod-resto-soto', qty: 10 },
+          { productId: 'prod-resto-nasgor', qty: 12 },
+          { productId: 'prod-resto-kopi', qty: 15 },
+        ],
+        orderSource: 'QR_SELF_ORDER',
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Keluarga Ibu Ratna (Meja 01)',
+        tableId: 'tbl-resto-01',
+        tableNumber: '01',
+      },
+      {
+        daysAgo: 7,
+        hour: 18,
+        minute: 30,
+        cart: [
+          { productId: 'prod-resto-sate', qty: 55, notes: 'Acara gathering divisi pemasaran' },
+          { productId: 'prod-resto-soto', qty: 40 },
+          { productId: 'prod-resto-nasgor', qty: 35 },
+          { productId: 'prod-resto-kopi', qty: 50 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'PT Karya Mandiri (Dinner Meeting)',
+      },
+      {
+        daysAgo: 3,
+        hour: 12,
+        minute: 40,
+        cart: [
+          { productId: 'prod-resto-sate', qty: 35 },
+          { productId: 'prod-resto-soto', qty: 30 },
+          { productId: 'prod-resto-nasgor', qty: 25 },
+          { productId: 'prod-resto-kopi', qty: 40 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Arisan Keluarga Dharmawangsa',
+        tableId: 'tbl-resto-04',
+        tableNumber: '04',
+      },
+      {
+        daysAgo: 1,
+        hour: 19,
+        minute: 5,
+        cart: [
+          { productId: 'prod-resto-sate', qty: 6 },
+          { productId: 'prod-resto-soto', qty: 4 },
+          { productId: 'prod-resto-kopi', qty: 6 },
+        ],
+        orderSource: 'QR_SELF_ORDER',
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Ibu Dewi (Meja 02)',
+        tableId: 'tbl-resto-02',
+        tableNumber: '02',
+      },
+      {
+        daysAgo: 0,
+        hour: 12,
+        minute: 15,
+        cart: [
+          { productId: 'prod-resto-nasgor', qty: 4 },
+          { productId: 'prod-resto-sate', qty: 4 },
+          { productId: 'prod-resto-kopi', qty: 5 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'CASH',
+        customerName: 'Bapak Hendra (Meja 01)',
+        tableId: 'tbl-resto-01',
+        tableNumber: '01',
+      },
     ],
-    orderSource: 'QR_SELF_ORDER',
-    paymentMethod: 'QRIS_DYNAMIC',
-    customerName: 'Ibu Dewi (Meja 02)',
-    tableId: 'tbl-resto-02',
-    tableNumber: '02',
-    journalSeqStart: 4,
   });
-  restoSale1.order.kitchenStatus = 'COOKING';
 
-  const restoSale2 = processOrderCheckout({
-    tenant: restoTenant,
-    products: restoSale1.updatedProducts,
-    recipes: restoRecipes,
+  restoSales.orders.forEach((o, i) => {
+    o.kitchenStatus = i === 0 ? 'READY' : 'SERVED';
+  });
+
+  const restoExpensesRes = buildDemoExpensesBatch({
+    tenantId: tRestoId,
     accounts: restoAccounts,
-    cart: [
-      { productId: 'prod-resto-nasgor', qty: 2, notes: 'Pedas' },
-      { productId: 'prod-resto-kopi', qty: 1 },
+    journalSeqStart: restoSales.nextJournalSeq,
+    dateCtx,
+    specs: [
+      {
+        id: 'exp-resto-01',
+        daysAgo: 10,
+        expenseAccountCode: '6102',
+        paymentAccountCode: '1102',
+        description: `Sewa Ruko Kemang Bulan ${dateCtx.monthPrefix}`,
+        amount: '8500000.0000',
+        withholdingTaxType: 'PPH_4_2_SEWA_10PCT',
+        withholdingTaxAmount: '850000.0000',
+      },
+      {
+        id: 'exp-resto-02',
+        daysAgo: 5,
+        expenseAccountCode: '6101',
+        paymentAccountCode: '1102',
+        description: 'Gaji 4 Staf Dapur & Pramusaji',
+        amount: '10400000.0000',
+      },
+      {
+        id: 'exp-resto-03',
+        daysAgo: 2,
+        expenseAccountCode: '6102',
+        paymentAccountCode: '1101',
+        description: 'Tagihan Listrik PLN, Gas LPG & Air PDAM',
+        amount: '2450000.0000',
+      },
     ],
-    orderSource: 'POS_CASHIER',
-    paymentMethod: 'CASH',
-    customerName: 'Bapak Hendra (Meja 01)',
-    tableId: 'tbl-resto-01',
-    tableNumber: '01',
-    journalSeqStart: 6,
   });
-  restoSale2.order.kitchenStatus = 'READY';
 
-  const restoExp1 = {
-    id: 'exp-resto-01',
+  const restoDeprRes = applyDemoDepreciation({
     tenantId: tRestoId,
-    expenseAccountId: restoAccounts.find((a) => a.code === '6102')!.id,
-    paymentAccountId: restoAccounts.find((a) => a.code === '1102')!.id,
-    expenseDate: '2026-11-05',
-    description: 'Sewa Ruko Kemang Bulan November 2026',
-    amount: '12000000.0000',
-    withholdingTaxType: 'PPH_4_2_SEWA_10PCT' as const,
-    withholdingTaxAmount: '1200000.0000',
-    customAttributes: { nomor_kontrak: 'KTR-2026-011' },
-    createdAt: '2026-11-05T09:00:00.000Z',
-  };
-  const restoExpJe = createExpenseJournalEntry({
-    tenantId: tRestoId,
-    expense: restoExp1,
+    assets: restoOpeningAssets,
     accounts: restoAccounts,
-    entrySeq: 8,
+    entryDate: dateCtx.todayDate,
+    journalSeqStart: restoExpensesRes.nextJournalSeq,
   });
 
   const restoWorkspace: TenantWorkspaceData = {
@@ -407,55 +595,18 @@ export function createInitialWorkspaces(): TenantWorkspaceData[] {
       { id: 'cat-resto-drink', tenantId: tRestoId, name: 'Minuman', sortOrder: 2 },
       { id: 'cat-resto-raw', tenantId: tRestoId, name: 'Bahan Baku Dapur', sortOrder: 3 },
     ],
-    products: restoSale2.updatedProducts,
+    products: restoSales.updatedProducts,
     recipes: restoRecipes,
-    inventoryMovements: [
-      ...restoSale0.newInventoryMovements,
-      ...restoSale1.newInventoryMovements,
-      ...restoSale2.newInventoryMovements,
-    ],
+    inventoryMovements: restoSales.inventoryMovements,
     tables: [
       { id: 'tbl-resto-01', tenantId: tRestoId, tableNumber: '01', qrToken: 'tbl-meja-01', isActive: true },
       { id: 'tbl-resto-02', tenantId: tRestoId, tableNumber: '02', qrToken: 'tbl-meja-02', isActive: true },
       { id: 'tbl-resto-03', tenantId: tRestoId, tableNumber: '03', qrToken: 'tbl-meja-03', isActive: true },
       { id: 'tbl-resto-04', tenantId: tRestoId, tableNumber: '04', qrToken: 'tbl-meja-04', isActive: true },
     ],
-    orders: [restoSale1.order, restoSale2.order, restoSale0.order],
-    expenses: [restoExp1],
-    fixedAssets: [
-      {
-        id: 'fa-resto-1',
-        tenantId: tRestoId,
-        assetCode: 'FA-KTC-001',
-        name: 'Chiller & Freezer Stainless 4 Pintu',
-        acquisitionDate: '2026-01-15',
-        acquisitionCost: '48000000.0000',
-        salvageValue: '0.0000',
-        usefulLifeMonths: 48,
-        depreciationMethod: 'STRAIGHT_LINE',
-        accumulatedDepreciation: '10000000.0000',
-        assetAccountId: restoAccounts.find((a) => a.code === '1201')!.id,
-        accumDeprAccountId: restoAccounts.find((a) => a.code === '1202')!.id,
-        deprExpenseAccountId: restoAccounts.find((a) => a.code === '6106')!.id,
-        status: 'ACTIVE',
-      },
-      {
-        id: 'fa-resto-2',
-        tenantId: tRestoId,
-        assetCode: 'FA-POS-002',
-        name: 'Paket Kasir Tablet + Printer Thermal 80mm',
-        acquisitionDate: '2026-03-01',
-        acquisitionCost: '24000000.0000',
-        salvageValue: '0.0000',
-        usefulLifeMonths: 48,
-        depreciationMethod: 'STRAIGHT_LINE',
-        accumulatedDepreciation: '2000000.0000',
-        assetAccountId: restoAccounts.find((a) => a.code === '1201')!.id,
-        accumDeprAccountId: restoAccounts.find((a) => a.code === '1202')!.id,
-        deprExpenseAccountId: restoAccounts.find((a) => a.code === '6106')!.id,
-        status: 'ACTIVE',
-      },
-    ],
+    orders: restoSales.orders,
+    expenses: restoExpensesRes.expenses,
+    fixedAssets: restoDeprRes.updatedAssets,
     customFields: [
       {
         id: 'cf-resto-1',
@@ -480,10 +631,9 @@ export function createInitialWorkspaces(): TenantWorkspaceData[] {
     ],
     journalEntries: [
       restoOpeningJe,
-      ...restoSale0.newJournalEntries,
-      ...restoSale1.newJournalEntries,
-      ...restoSale2.newJournalEntries,
-      restoExpJe,
+      ...restoSales.journalEntries,
+      ...restoExpensesRes.journalEntries,
+      ...(restoDeprRes.journalEntry ? [restoDeprRes.journalEntry] : []),
     ],
   };
 
@@ -532,8 +682,8 @@ export function createInitialWorkspaces(): TenantWorkspaceData[] {
       unit: 'karung',
       sellingPrice: '78000.0000',
       costPriceAvg: '67500.0000',
-      stockQty: '24.0000',
-      minStockAlert: '10.0000',
+      stockQty: '280.0000',
+      minStockAlert: '25.0000',
       isLuxuryGoods: false,
       isTaxExempt: true,
       isAvailable: true,
@@ -555,8 +705,8 @@ export function createInitialWorkspaces(): TenantWorkspaceData[] {
       unit: 'pouch',
       sellingPrice: '38500.0000',
       costPriceAvg: '33200.0000',
-      stockQty: '10.0000',
-      minStockAlert: '12.0000',
+      stockQty: '300.0000',
+      minStockAlert: '25.0000',
       isLuxuryGoods: false,
       isTaxExempt: false,
       isAvailable: true,
@@ -578,8 +728,8 @@ export function createInitialWorkspaces(): TenantWorkspaceData[] {
       unit: 'pack',
       sellingPrice: '18500.0000',
       costPriceAvg: '15800.0000',
-      stockQty: '42.0000',
-      minStockAlert: '12.0000',
+      stockQty: '280.0000',
+      minStockAlert: '25.0000',
       isLuxuryGoods: false,
       isTaxExempt: true,
       isAvailable: true,
@@ -601,8 +751,8 @@ export function createInitialWorkspaces(): TenantWorkspaceData[] {
       unit: 'pcs',
       sellingPrice: '3500.0000',
       costPriceAvg: '2600.0000',
-      stockQty: '120.0000',
-      minStockAlert: '40.0000',
+      stockQty: '1100.0000',
+      minStockAlert: '80.0000',
       isLuxuryGoods: false,
       isTaxExempt: false,
       isAvailable: true,
@@ -624,8 +774,8 @@ export function createInitialWorkspaces(): TenantWorkspaceData[] {
       unit: 'pack',
       sellingPrice: '17500.0000',
       costPriceAvg: '14200.0000',
-      stockQty: '29.0000',
-      minStockAlert: '10.0000',
+      stockQty: '280.0000',
+      minStockAlert: '20.0000',
       isLuxuryGoods: false,
       isTaxExempt: false,
       isAvailable: true,
@@ -647,8 +797,8 @@ export function createInitialWorkspaces(): TenantWorkspaceData[] {
       unit: 'kg',
       sellingPrice: '29500.0000',
       costPriceAvg: '25500.0000',
-      stockQty: '35.0000',
-      minStockAlert: '10.0000',
+      stockQty: '280.0000',
+      minStockAlert: '20.0000',
       isLuxuryGoods: false,
       isTaxExempt: true,
       isAvailable: true,
@@ -670,8 +820,8 @@ export function createInitialWorkspaces(): TenantWorkspaceData[] {
       unit: 'botol',
       sellingPrice: '4000.0000',
       costPriceAvg: '2950.0000',
-      stockQty: '72.0000',
-      minStockAlert: '24.0000',
+      stockQty: '520.0000',
+      minStockAlert: '40.0000',
       isLuxuryGoods: false,
       isTaxExempt: false,
       isAvailable: true,
@@ -680,98 +830,254 @@ export function createInitialWorkspaces(): TenantWorkspaceData[] {
     },
   ];
 
-  const warungOpeningJe = buildJournalEntry({
+  const warungOpeningAssets = [
+    {
+      id: 'fa-w-1',
+      tenantId: tWarungId,
+      assetCode: 'FA-WRG-001',
+      name: 'Rak Gondola Besi & Scanner Barcode 2D',
+      acquisitionDate: '2026-02-01',
+      acquisitionCost: '15000000.0000',
+      salvageValue: '0.0000',
+      usefulLifeMonths: 48,
+      depreciationMethod: 'STRAIGHT_LINE' as const,
+      accumulatedDepreciation: '2500000.0000',
+      assetAccountId: warungAccounts.find((a) => a.code === '1201')!.id,
+      accumDeprAccountId: warungAccounts.find((a) => a.code === '1202')!.id,
+      deprExpenseAccountId: warungAccounts.find((a) => a.code === '6106')!.id,
+      status: 'ACTIVE' as const,
+    },
+  ];
+
+  const warungOpeningJe = buildReconciledOpeningJournal({
     id: 'je-open-warung',
     tenantId: tWarungId,
-    entryNumber: 'OPN-20261101-0001',
-    entryDate: '2026-11-01',
-    sourceModule: 'OPENING',
-    sourceId: null,
-    description: 'Saldo Awal Neraca November 2026 — Warung Sembako Berkah',
     accounts: warungAccounts,
-    draftLines: [
-      { accountCode: '1101', debit: '8400000.0000', credit: '0' },
-      { accountCode: '1102', debit: '22600000.0000', credit: '0' },
-      { accountCode: '1105', debit: '34000000.0000', credit: '0' },
-      { accountCode: '1201', debit: '15000000.0000', credit: '0' },
-      { accountCode: '1202', debit: '0', credit: '2500000.0000' },
-      { accountCode: '2101', debit: '0', credit: '7500000.0000' },
-      { accountCode: '3101', debit: '0', credit: '70000000.0000' },
-    ],
+    entryDate: dateCtx.openingDate,
+    description: `Saldo Awal Neraca ${dateCtx.monthPrefix} — Warung Makmur Jaya`,
+    openingKas: '8400000.0000',
+    openingBank: '22600000.0000',
+    openingReceivable1104: '850000.0000',
+    openingInventory1105: computePhysicalInventoryValuation(warungProducts),
+    fixedAssets: warungOpeningAssets,
+    openingPayable2101: '0.0000',
   });
 
-  const daysAgoIso = (daysAgo: number) => {
-    const d = new Date(Date.now() - daysAgo * 86_400_000);
-    return d.toISOString();
-  };
-
-  const warungHist1 = processOrderCheckout({
+  const warungSales = runTimestampedCheckoutChain({
     tenant: warungTenant,
-    products: warungProducts,
+    initialProducts: warungProducts,
     recipes: [],
     accounts: warungAccounts,
-    cart: [
-      { productId: 'prod-w-minyak', qty: 2 },
-      { productId: 'prod-w-mie', qty: 1 },
-      { productId: 'prod-w-beras', qty: 3 },
-    ],
-    orderSource: 'POS_CASHIER',
-    paymentMethod: 'CASH',
-    customerName: 'Pak Hendra (Grosir)',
     journalSeqStart: 2,
-  });
-  warungHist1.order.createdAt = daysAgoIso(9);
-
-  const warungHist2 = processOrderCheckout({
-    tenant: warungTenant,
-    products: warungProducts,
-    recipes: [],
-    accounts: warungAccounts,
-    cart: [
-      { productId: 'prod-w-minyak', qty: 3 },
-      { productId: 'prod-w-gula', qty: 5 },
-      { productId: 'prod-w-kopi', qty: 4 },
+    dateCtx,
+    specs: [
+      {
+        daysAgo: 12,
+        hour: 8,
+        minute: 45,
+        cart: [
+          { productId: 'prod-w-beras', qty: 30 },
+          { productId: 'prod-w-minyak', qty: 32 },
+          { productId: 'prod-w-telur', qty: 28 },
+          { productId: 'prod-w-kopi', qty: 25 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Katering Berkah Ibu Ani',
+        cashierEmail: 'kasir.sembako@kasirakun.id',
+      },
+      {
+        daysAgo: 11,
+        hour: 9,
+        minute: 20,
+        cart: [
+          { productId: 'prod-w-beras', qty: 36 },
+          { productId: 'prod-w-minyak', qty: 36 },
+          { productId: 'prod-w-gula', qty: 40 },
+          { productId: 'prod-w-mie', qty: 120 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Ibu Warteg Bahari',
+        cashierEmail: 'kasir.sembako@kasirakun.id',
+      },
+      {
+        daysAgo: 10,
+        hour: 11,
+        minute: 5,
+        cart: [
+          { productId: 'prod-w-beras', qty: 24 },
+          { productId: 'prod-w-telur', qty: 30 },
+          { productId: 'prod-w-kopi', qty: 30 },
+          { productId: 'prod-w-tehpucuk', qty: 72 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Panti Asuhan Cahaya',
+        cashierEmail: 'kasir.sembako@kasirakun.id',
+      },
+      {
+        daysAgo: 9,
+        hour: 10,
+        minute: 15,
+        cart: [
+          { productId: 'prod-w-minyak', qty: 28 },
+          { productId: 'prod-w-mie', qty: 100 },
+          { productId: 'prod-w-beras', qty: 24 },
+          { productId: 'prod-w-telur', qty: 28 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'CASH',
+        customerName: 'Pak Hendra (Grosir)',
+        cashierEmail: 'kasir.sembako@kasirakun.id',
+      },
+      {
+        daysAgo: 7,
+        hour: 13,
+        minute: 20,
+        cart: [
+          { productId: 'prod-w-beras', qty: 28 },
+          { productId: 'prod-w-kopi', qty: 36 },
+          { productId: 'prod-w-tehpucuk', qty: 72 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Kantin Sekolah Harapan',
+        cashierEmail: 'kasir.sembako@kasirakun.id',
+      },
+      {
+        daysAgo: 6,
+        hour: 14,
+        minute: 10,
+        cart: [
+          { productId: 'prod-w-gula', qty: 36 },
+          { productId: 'prod-w-telur', qty: 32 },
+          { productId: 'prod-w-kopi', qty: 30 },
+          { productId: 'prod-w-tehpucuk', qty: 60 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Pak Joko Catering',
+        cashierEmail: 'kasir.sembako@kasirakun.id',
+      },
+      {
+        daysAgo: 5,
+        hour: 16,
+        minute: 10,
+        cart: [
+          { productId: 'prod-w-beras', qty: 20 },
+          { productId: 'prod-w-minyak', qty: 26 },
+          { productId: 'prod-w-gula', qty: 25 },
+          { productId: 'prod-w-mie', qty: 100 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'CASH',
+        customerName: 'Rumah Makan Padang Jaya',
+        cashierEmail: 'kasir.sembako@kasirakun.id',
+      },
+      {
+        daysAgo: 4,
+        hour: 11,
+        minute: 35,
+        cart: [
+          { productId: 'prod-w-kopi', qty: 32 },
+          { productId: 'prod-w-gula', qty: 28 },
+          { productId: 'prod-w-tehpucuk', qty: 60 },
+          { productId: 'prod-w-mie', qty: 80 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Warung Kopi Tetangga',
+        cashierEmail: 'kasir.sembako@kasirakun.id',
+      },
+      {
+        daysAgo: 3,
+        hour: 15,
+        minute: 10,
+        cart: [
+          { productId: 'prod-w-beras', qty: 22 },
+          { productId: 'prod-w-minyak', qty: 24 },
+          { productId: 'prod-w-telur', qty: 25 },
+          { productId: 'prod-w-mie', qty: 80 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Ibu Warteg Bahari',
+        cashierEmail: 'kasir.sembako@kasirakun.id',
+      },
+      {
+        daysAgo: 2,
+        hour: 15,
+        minute: 40,
+        cart: [
+          { productId: 'prod-w-beras', qty: 16 },
+          { productId: 'prod-w-minyak', qty: 20 },
+          { productId: 'prod-w-mie', qty: 60 },
+          { productId: 'prod-w-telur', qty: 20 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'CASH',
+        customerName: 'Ibu Ratna',
+        cashierEmail: 'kasir.sembako@kasirakun.id',
+      },
+      {
+        daysAgo: 0,
+        hour: 10,
+        minute: 5,
+        cart: [
+          { productId: 'prod-w-beras', qty: 14 },
+          { productId: 'prod-w-minyak', qty: 16 },
+          { productId: 'prod-w-gula', qty: 18 },
+          { productId: 'prod-w-mie', qty: 50 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'CASH',
+        customerName: 'Ibu Sari',
+        cashierEmail: 'kasir.sembako@kasirakun.id',
+      },
     ],
-    orderSource: 'POS_CASHIER',
-    paymentMethod: 'QRIS_DYNAMIC',
-    customerName: 'Warung Kopi Tetangga',
-    journalSeqStart: 4,
   });
-  warungHist2.order.createdAt = daysAgoIso(5);
 
-  const warungHist3 = processOrderCheckout({
-    tenant: warungTenant,
-    products: warungProducts,
-    recipes: [],
+  const warungExpensesRes = buildDemoExpensesBatch({
+    tenantId: tWarungId,
     accounts: warungAccounts,
-    cart: [
-      { productId: 'prod-w-minyak', qty: 3 },
-      { productId: 'prod-w-mie', qty: 2 },
-      { productId: 'prod-w-beras', qty: 2 },
+    journalSeqStart: warungSales.nextJournalSeq,
+    dateCtx,
+    specs: [
+      {
+        id: 'exp-w-1',
+        daysAgo: 7,
+        expenseAccountCode: '6101',
+        paymentAccountCode: '1102',
+        description: 'Gaji Pokok 2 Karyawan Kasir & Gudang (Tahap Tengah Bulan)',
+        amount: '2100000.0000',
+      },
+      {
+        id: 'exp-w-2',
+        daysAgo: 4,
+        expenseAccountCode: '6102',
+        paymentAccountCode: '1101',
+        description: 'Tagihan Listrik PLN, Wi-Fi & Air Toko',
+        amount: '480000.0000',
+      },
+      {
+        id: 'exp-w-3',
+        daysAgo: 1,
+        expenseAccountCode: '6103',
+        paymentAccountCode: '1101',
+        description: 'Plastik Kemasan, Kertas Struk Thermal & BBM Motor Antar',
+        amount: '260000.0000',
+      },
     ],
-    orderSource: 'POS_CASHIER',
-    paymentMethod: 'CASH',
-    customerName: 'Ibu Ratna',
-    journalSeqStart: 6,
   });
-  warungHist3.order.createdAt = daysAgoIso(2);
 
-  const warungSale1 = processOrderCheckout({
-    tenant: warungTenant,
-    products: warungProducts,
-    recipes: [],
+  const warungDeprRes = applyDemoDepreciation({
+    tenantId: tWarungId,
+    assets: warungOpeningAssets,
     accounts: warungAccounts,
-    cart: [
-      { productId: 'prod-w-beras', qty: 2 },
-      { productId: 'prod-w-minyak', qty: 2 },
-      { productId: 'prod-w-gula', qty: 3 },
-    ],
-    orderSource: 'POS_CASHIER',
-    paymentMethod: 'CASH',
-    customerName: 'Ibu Sari',
-    journalSeqStart: 8,
+    entryDate: dateCtx.todayDate,
+    journalSeqStart: warungExpensesRes.nextJournalSeq,
   });
-  warungSale1.order.createdAt = daysAgoIso(0);
 
   const baseWarungCategories = [
     { id: 'cat-w-pokok', tenantId: tWarungId, name: 'Bahan Pokok', sortOrder: 1 },
@@ -790,19 +1096,16 @@ export function createInitialWorkspaces(): TenantWorkspaceData[] {
     }));
   const warungCategories = [...baseWarungCategories, ...extraWarungCategories];
 
+  const latestWarungOrder = warungSales.orders[0];
+
   const warungWorkspace: TenantWorkspaceData = {
     tenant: warungTenant,
     accounts: warungAccounts,
     categories: warungCategories,
     taxonomy: buildHierarchicalTaxonomyFromPresets('WARUNG_SEMBAKO', warungCategories),
-    products: warungSale1.updatedProducts,
+    products: warungSales.updatedProducts,
     recipes: [],
-    inventoryMovements: [
-      ...warungHist1.newInventoryMovements,
-      ...warungHist2.newInventoryMovements,
-      ...warungHist3.newInventoryMovements,
-      ...warungSale1.newInventoryMovements,
-    ],
+    inventoryMovements: warungSales.inventoryMovements,
     purchaseOrders: [],
     staffAccounts: [
       {
@@ -838,31 +1141,14 @@ export function createInitialWorkspaces(): TenantWorkspaceData[] {
         actorEmail: 'demo.sembako@kasirakun.id',
         actorRole: 'OWNER',
         actionType: 'POS_SALE',
-        summary: `Transaksi kasir #${warungSale1.order.orderNumber} (Ibu Sari) selesai — Rp288.500`,
+        summary: `Transaksi kasir #${latestWarungOrder.orderNumber} (${latestWarungOrder.customerName}) selesai`,
         createdAt: now,
       },
     ],
     tables: [],
-    orders: [warungSale1.order, warungHist3.order, warungHist2.order, warungHist1.order],
-    expenses: [],
-    fixedAssets: [
-      {
-        id: 'fa-w-1',
-        tenantId: tWarungId,
-        assetCode: 'FA-WRG-001',
-        name: 'Rak Gondola Besi & Scanner Barcode 2D',
-        acquisitionDate: '2026-02-01',
-        acquisitionCost: '15000000.0000',
-        salvageValue: '0.0000',
-        usefulLifeMonths: 48,
-        depreciationMethod: 'STRAIGHT_LINE',
-        accumulatedDepreciation: '2500000.0000',
-        assetAccountId: warungAccounts.find((a) => a.code === '1201')!.id,
-        accumDeprAccountId: warungAccounts.find((a) => a.code === '1202')!.id,
-        deprExpenseAccountId: warungAccounts.find((a) => a.code === '6106')!.id,
-        status: 'ACTIVE',
-      },
-    ],
+    orders: warungSales.orders,
+    expenses: warungExpensesRes.expenses,
+    fixedAssets: warungDeprRes.updatedAssets,
     customFields: [
       {
         id: 'cf-w-1',
@@ -887,10 +1173,9 @@ export function createInitialWorkspaces(): TenantWorkspaceData[] {
     ],
     journalEntries: [
       warungOpeningJe,
-      ...warungHist1.newJournalEntries,
-      ...warungHist2.newJournalEntries,
-      ...warungHist3.newJournalEntries,
-      ...warungSale1.newJournalEntries,
+      ...warungSales.journalEntries,
+      ...warungExpensesRes.journalEntries,
+      ...(warungDeprRes.journalEntry ? [warungDeprRes.journalEntry] : []),
     ],
   };
 
@@ -939,8 +1224,54 @@ export function createInitialWorkspaces(): TenantWorkspaceData[] {
       unit: 'kg',
       sellingPrice: '0.0000',
       costPriceAvg: '210000.0000',
-      stockQty: '12.0000',
-      minStockAlert: '3.0000',
+      stockQty: '28.0000',
+      minStockAlert: '4.0000',
+      isLuxuryGoods: false,
+      isTaxExempt: true,
+      isAvailable: false,
+      customAttributes: {},
+      createdAt: now,
+    },
+    {
+      id: 'prod-k-susu-aren',
+      tenantId: tKedaiId,
+      categoryId: 'cat-k-raw',
+      sku: 'RAW-SUSUAREN',
+      barcodeQr: '',
+      name: 'Susu Fresh Milk, Sirup Gula Aren & Cup',
+      productType: 'Susu & Sirup',
+      brand: 'Greenfields / Organik',
+      sizeLabel: '1 porsi',
+      description: 'Racikan susu cair, gula aren cair, es batu, dan cup 250ml.',
+      itemType: 'RAW_MATERIAL' as const,
+      unit: 'porsi',
+      sellingPrice: '0.0000',
+      costPriceAvg: '3600.0000',
+      stockQty: '520.0000',
+      minStockAlert: '50.0000',
+      isLuxuryGoods: false,
+      isTaxExempt: true,
+      isAvailable: false,
+      customAttributes: {},
+      createdAt: now,
+    },
+    {
+      id: 'prod-k-beras-bumbu',
+      tenantId: tKedaiId,
+      categoryId: 'cat-k-raw',
+      sku: 'RAW-DAPUR-KD',
+      barcodeQr: '',
+      name: 'Beras, Telur, Ayam Suwir & Bumbu Kedai',
+      productType: 'Bahan Makanan Kedai',
+      brand: 'Dapur Kedai',
+      sizeLabel: '1 porsi',
+      description: 'Paket bahan baku nasi goreng kampung kedai.',
+      itemType: 'RAW_MATERIAL' as const,
+      unit: 'porsi',
+      sellingPrice: '0.0000',
+      costPriceAvg: '11500.0000',
+      stockQty: '300.0000',
+      minStockAlert: '30.0000',
       isLuxuryGoods: false,
       isTaxExempt: true,
       isAvailable: false,
@@ -1003,27 +1334,204 @@ export function createInitialWorkspaces(): TenantWorkspaceData[] {
       tenantId: tKedaiId,
       menuProductId: 'prod-k-kopi',
       ingredientProductId: 'prod-k-beans',
-      quantityRequired: '0.0200', // 20g coffee beans per cup
+      quantityRequired: '0.0200', // 20g coffee beans per cup = Rp4.200
+    },
+    {
+      id: 'rec-k2',
+      tenantId: tKedaiId,
+      menuProductId: 'prod-k-kopi',
+      ingredientProductId: 'prod-k-susu-aren',
+      quantityRequired: '1.0000', // Susu, gula aren & cup = Rp3.600 -> Total Rp7.800
+    },
+    {
+      id: 'rec-k3',
+      tenantId: tKedaiId,
+      menuProductId: 'prod-k-nasgor',
+      ingredientProductId: 'prod-k-beras-bumbu',
+      quantityRequired: '1.0000', // Rp11.500/porsi
     },
   ];
 
-  const kedaiOpeningJe = buildJournalEntry({
+  const kedaiOpeningAssets = [
+    {
+      id: 'fa-k-1',
+      tenantId: tKedaiId,
+      assetCode: 'FA-KPI-001',
+      name: 'Mesin Espresso Simonelli 2 Group & Grinder',
+      acquisitionDate: '2026-02-20',
+      acquisitionCost: '36000000.0000',
+      salvageValue: '0.0000',
+      usefulLifeMonths: 48,
+      depreciationMethod: 'STRAIGHT_LINE' as const,
+      accumulatedDepreciation: '6000000.0000',
+      assetAccountId: kedaiAccounts.find((a) => a.code === '1201')!.id,
+      accumDeprAccountId: kedaiAccounts.find((a) => a.code === '1202')!.id,
+      deprExpenseAccountId: kedaiAccounts.find((a) => a.code === '6106')!.id,
+      status: 'ACTIVE' as const,
+    },
+  ];
+
+  const kedaiOpeningJe = buildReconciledOpeningJournal({
     id: 'je-open-kedai',
     tenantId: tKedaiId,
-    entryNumber: 'OPN-20261101-0001',
-    entryDate: '2026-11-01',
-    sourceModule: 'OPENING',
-    sourceId: null,
-    description: 'Saldo Awal Neraca November 2026 — Kedai Kopi Nusantara',
     accounts: kedaiAccounts,
-    draftLines: [
-      { accountCode: '1101', debit: '6000000.0000', credit: '0' },
-      { accountCode: '1102', debit: '32000000.0000', credit: '0' },
-      { accountCode: '1105', debit: '7500000.0000', credit: '0' },
-      { accountCode: '1201', debit: '36000000.0000', credit: '0' },
-      { accountCode: '1202', debit: '0', credit: '6000000.0000' },
-      { accountCode: '3101', debit: '0', credit: '75500000.0000' },
+    entryDate: dateCtx.openingDate,
+    description: `Saldo Awal Neraca ${dateCtx.monthPrefix} — Kedai Kopi Nusantara`,
+    openingKas: '6000000.0000',
+    openingBank: '32000000.0000',
+    openingInventory1105: computePhysicalInventoryValuation(kedaiProducts),
+    fixedAssets: kedaiOpeningAssets,
+  });
+
+  const kedaiSales = runTimestampedCheckoutChain({
+    tenant: kedaiTenant,
+    initialProducts: kedaiProducts,
+    recipes: kedaiRecipes,
+    accounts: kedaiAccounts,
+    journalSeqStart: 2,
+    dateCtx,
+    specs: [
+      {
+        daysAgo: 11,
+        hour: 9,
+        minute: 40,
+        cart: [
+          { productId: 'prod-k-kopi', qty: 45 },
+          { productId: 'prod-k-nasgor', qty: 24 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Komunitas Startup Progo (Coffee Break)',
+      },
+      {
+        daysAgo: 8,
+        hour: 13,
+        minute: 15,
+        cart: [
+          { productId: 'prod-k-kopi', qty: 32 },
+          { productId: 'prod-k-nasgor', qty: 18 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Tamu Siang Kedai (Batch Sore)',
+        tableId: 'tbl-k-01',
+        tableNumber: 'A1',
+      },
+      {
+        daysAgo: 6,
+        hour: 10,
+        minute: 30,
+        cart: [
+          { productId: 'prod-k-kopi', qty: 50 },
+          { productId: 'prod-k-nasgor', qty: 25 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Komunitas Creative Hub Bandung (Coffee Break)',
+      },
+      {
+        daysAgo: 5,
+        hour: 16,
+        minute: 25,
+        cart: [
+          { productId: 'prod-k-kopi', qty: 28 },
+          { productId: 'prod-k-nasgor', qty: 16 },
+        ],
+        orderSource: 'QR_SELF_ORDER',
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Dimas Pratama (Member VIP)',
+        tableId: 'tbl-k-02',
+        tableNumber: 'A2',
+      },
+      {
+        daysAgo: 3,
+        hour: 14,
+        minute: 20,
+        cart: [
+          { productId: 'prod-k-kopi', qty: 35 },
+          { productId: 'prod-k-nasgor', qty: 18 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Rombongan Co-Working Progo',
+        tableId: 'tbl-k-01',
+        tableNumber: 'A1',
+      },
+      {
+        daysAgo: 2,
+        hour: 15,
+        minute: 10,
+        cart: [
+          { productId: 'prod-k-kopi', qty: 26 },
+          { productId: 'prod-k-nasgor', qty: 14 },
+        ],
+        orderSource: 'POS_CASHIER',
+        paymentMethod: 'CASH',
+        customerName: 'Pelanggan Harian Meja A1',
+        tableId: 'tbl-k-01',
+        tableNumber: 'A1',
+      },
+      {
+        daysAgo: 0,
+        hour: 11,
+        minute: 20,
+        cart: [
+          { productId: 'prod-k-kopi', qty: 12 },
+          { productId: 'prod-k-nasgor', qty: 8 },
+        ],
+        orderSource: 'QR_SELF_ORDER',
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Mba Nadia & Rekan (Meja A2)',
+        tableId: 'tbl-k-02',
+        tableNumber: 'A2',
+      },
     ],
+  });
+  kedaiSales.orders.forEach((o) => {
+    o.kitchenStatus = 'SERVED';
+  });
+
+  const kedaiExpensesRes = buildDemoExpensesBatch({
+    tenantId: tKedaiId,
+    accounts: kedaiAccounts,
+    journalSeqStart: kedaiSales.nextJournalSeq,
+    dateCtx,
+    specs: [
+      {
+        id: 'exp-kedai-01',
+        daysAgo: 9,
+        expenseAccountCode: '6102',
+        paymentAccountCode: '1102',
+        description: `Sewa Kedai Jl. Progo Bulan ${dateCtx.monthPrefix}`,
+        amount: '2200000.0000',
+        withholdingTaxType: 'PPH_4_2_SEWA_10PCT',
+        withholdingTaxAmount: '220000.0000',
+      },
+      {
+        id: 'exp-kedai-02',
+        daysAgo: 5,
+        expenseAccountCode: '6101',
+        paymentAccountCode: '1102',
+        description: 'Gaji 2 Barista & Pramusaji',
+        amount: '2100000.0000',
+      },
+      {
+        id: 'exp-kedai-03',
+        daysAgo: 1,
+        expenseAccountCode: '6102',
+        paymentAccountCode: '1101',
+        description: 'Listrik PLN, Wi-Fi Fiber & Es Batu Kristal',
+        amount: '580000.0000',
+      },
+    ],
+  });
+
+  const kedaiDeprRes = applyDemoDepreciation({
+    tenantId: tKedaiId,
+    assets: kedaiOpeningAssets,
+    accounts: kedaiAccounts,
+    entryDate: dateCtx.todayDate,
+    journalSeqStart: kedaiExpensesRes.nextJournalSeq,
   });
 
   const kedaiWorkspace: TenantWorkspaceData = {
@@ -1034,35 +1542,23 @@ export function createInitialWorkspaces(): TenantWorkspaceData[] {
       { id: 'cat-k-makan', tenantId: tKedaiId, name: 'Makanan Kedai', sortOrder: 2 },
       { id: 'cat-k-raw', tenantId: tKedaiId, name: 'Bahan Baku', sortOrder: 3 },
     ],
-    products: kedaiProducts,
+    products: kedaiSales.updatedProducts,
     recipes: kedaiRecipes,
-    inventoryMovements: [],
+    inventoryMovements: kedaiSales.inventoryMovements,
     tables: [
       { id: 'tbl-k-01', tenantId: tKedaiId, tableNumber: 'A1', qrToken: 'kedai-a1', isActive: true },
       { id: 'tbl-k-02', tenantId: tKedaiId, tableNumber: 'A2', qrToken: 'kedai-a2', isActive: true },
     ],
-    orders: [],
-    expenses: [],
-    fixedAssets: [
-      {
-        id: 'fa-k-1',
-        tenantId: tKedaiId,
-        assetCode: 'FA-KPI-001',
-        name: 'Mesin Espresso Simonelli 2 Group & Grinder',
-        acquisitionDate: '2026-02-20',
-        acquisitionCost: '36000000.0000',
-        salvageValue: '0.0000',
-        usefulLifeMonths: 48,
-        depreciationMethod: 'STRAIGHT_LINE',
-        accumulatedDepreciation: '6000000.0000',
-        assetAccountId: kedaiAccounts.find((a) => a.code === '1201')!.id,
-        accumDeprAccountId: kedaiAccounts.find((a) => a.code === '1202')!.id,
-        deprExpenseAccountId: kedaiAccounts.find((a) => a.code === '6106')!.id,
-        status: 'ACTIVE',
-      },
-    ],
+    orders: kedaiSales.orders,
+    expenses: kedaiExpensesRes.expenses,
+    fixedAssets: kedaiDeprRes.updatedAssets,
     customFields: [],
-    journalEntries: [kedaiOpeningJe],
+    journalEntries: [
+      kedaiOpeningJe,
+      ...kedaiSales.journalEntries,
+      ...kedaiExpensesRes.journalEntries,
+      ...(kedaiDeprRes.journalEntry ? [kedaiDeprRes.journalEntry] : []),
+    ],
   };
 
   // =========================================================================
@@ -1141,35 +1637,151 @@ export function createInitialWorkspaces(): TenantWorkspaceData[] {
       customAttributes: { estimasi_hari: 10 },
       createdAt: now,
     },
+    {
+      id: 'prod-f-retainer',
+      tenantId: tFreeId,
+      categoryId: 'cat-f-jasa',
+      sku: 'SVC-003',
+      barcodeQr: 'SVC003',
+      name: 'Retainer Konten Sosial Media & Desain Promosi',
+      productType: 'Konten Kreatif Bulanan',
+      brand: 'Paket Bulanan',
+      sizeLabel: '1 Bulan',
+      description: '20 aset desain feed/story, banner promo & konsultasi visual bulanan.',
+      itemType: 'SERVICE_FREELANCE' as const,
+      unit: 'bulan',
+      sellingPrice: '2800000.0000',
+      costPriceAvg: '0.0000',
+      stockQty: '0.0000',
+      minStockAlert: '0.0000',
+      isLuxuryGoods: false,
+      isTaxExempt: false,
+      isAvailable: true,
+      customAttributes: { estimasi_hari: 30 },
+      createdAt: now,
+    },
   ];
 
-  const freeOpeningJe = buildJournalEntry({
+  const freeOpeningAssets = [
+    {
+      id: 'fa-f-1',
+      tenantId: tFreeId,
+      assetCode: 'FA-STD-001',
+      name: 'Workstation MacBook Pro M4 & Studio Display',
+      acquisitionDate: '2026-01-25',
+      acquisitionCost: '28000000.0000',
+      salvageValue: '0.0000',
+      usefulLifeMonths: 48,
+      depreciationMethod: 'STRAIGHT_LINE' as const,
+      accumulatedDepreciation: '4000000.0000',
+      assetAccountId: freeAccounts.find((a) => a.code === '1201')!.id,
+      accumDeprAccountId: freeAccounts.find((a) => a.code === '1202')!.id,
+      deprExpenseAccountId: freeAccounts.find((a) => a.code === '6106')!.id,
+      status: 'ACTIVE' as const,
+    },
+  ];
+
+  const freeOpeningJe = buildReconciledOpeningJournal({
     id: 'je-open-free',
     tenantId: tFreeId,
-    entryNumber: 'OPN-20261101-0001',
-    entryDate: '2026-11-01',
-    sourceModule: 'OPENING',
-    sourceId: null,
-    description: 'Saldo Awal Neraca November 2026 — Studio Desain Raka',
     accounts: freeAccounts,
-    draftLines: [
-      { accountCode: '1102', debit: '42000000.0000', credit: '0' },
-      { accountCode: '1201', debit: '28000000.0000', credit: '0' },
-      { accountCode: '1202', debit: '0', credit: '4000000.0000' },
-      { accountCode: '3101', debit: '0', credit: '66000000.0000' },
+    entryDate: dateCtx.openingDate,
+    description: `Saldo Awal Neraca ${dateCtx.monthPrefix} — Studio Desain Kreatif`,
+    openingKas: '2500000.0000',
+    openingBank: '39500000.0000',
+    openingInventory1105: '0.0000',
+    fixedAssets: freeOpeningAssets,
+  });
+
+  const freeSales = runTimestampedCheckoutChain({
+    tenant: freeTenant,
+    initialProducts: freeProducts,
+    recipes: [],
+    accounts: freeAccounts,
+    journalSeqStart: 2,
+    dateCtx,
+    specs: [
+      {
+        daysAgo: 12,
+        hour: 10,
+        minute: 30,
+        cart: [
+          { productId: 'prod-f-brand', qty: 1 },
+          { productId: 'prod-f-retainer', qty: 1 },
+        ],
+        orderSource: 'FREELANCE_INVOICE',
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'PT Kopi Maju Bersama',
+      },
+      {
+        daysAgo: 7,
+        hour: 14,
+        minute: 15,
+        cart: [{ productId: 'prod-f-web', qty: 1 }],
+        orderSource: 'FREELANCE_INVOICE',
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'CV Sinar Herbal Nusantara',
+      },
+      {
+        daysAgo: 3,
+        hour: 11,
+        minute: 0,
+        cart: [{ productId: 'prod-f-retainer', qty: 1 }],
+        orderSource: 'FREELANCE_INVOICE',
+        paymentMethod: 'BANK_TRANSFER',
+        customerName: 'Klinik Gigi Sehat Tebet',
+      },
+      {
+        daysAgo: 0,
+        hour: 15,
+        minute: 45,
+        cart: [{ productId: 'prod-f-brand', qty: 1 }],
+        orderSource: 'FREELANCE_INVOICE',
+        paymentMethod: 'QRIS_DYNAMIC',
+        customerName: 'Toko Roti Klasik Bandung',
+      },
     ],
   });
 
-  const freeSale1 = processOrderCheckout({
-    tenant: freeTenant,
-    products: freeProducts,
-    recipes: [],
+  const freeExpensesRes = buildDemoExpensesBatch({
+    tenantId: tFreeId,
     accounts: freeAccounts,
-    cart: [{ productId: 'prod-f-brand', qty: 1 }],
-    orderSource: 'FREELANCE_INVOICE',
-    paymentMethod: 'BANK_TRANSFER',
-    customerName: 'PT Kopi Maju Bersama',
-    journalSeqStart: 2,
+    journalSeqStart: freeSales.nextJournalSeq,
+    dateCtx,
+    specs: [
+      {
+        id: 'exp-free-01',
+        daysAgo: 10,
+        expenseAccountCode: '6102',
+        paymentAccountCode: '1102',
+        description: 'Sewa Meja Studio Co-working Tebet & Internet Fiber',
+        amount: '2400000.0000',
+      },
+      {
+        id: 'exp-free-02',
+        daysAgo: 6,
+        expenseAccountCode: '6103',
+        paymentAccountCode: '1102',
+        description: 'Langganan Figma Pro, Adobe Creative Cloud & Cloud Backup',
+        amount: '1150000.0000',
+      },
+      {
+        id: 'exp-free-03',
+        daysAgo: 2,
+        expenseAccountCode: '6101',
+        paymentAccountCode: '1102',
+        description: 'Fee Jasa Ilustrator Lepas & Lisensi Font Komersial',
+        amount: '1850000.0000',
+      },
+    ],
+  });
+
+  const freeDeprRes = applyDemoDepreciation({
+    tenantId: tFreeId,
+    assets: freeOpeningAssets,
+    accounts: freeAccounts,
+    entryDate: dateCtx.todayDate,
+    journalSeqStart: freeExpensesRes.nextJournalSeq,
   });
 
   const freeWorkspace: TenantWorkspaceData = {
@@ -1180,26 +1792,9 @@ export function createInitialWorkspaces(): TenantWorkspaceData[] {
     recipes: [],
     inventoryMovements: [],
     tables: [],
-    orders: [freeSale1.order],
-    expenses: [],
-    fixedAssets: [
-      {
-        id: 'fa-f-1',
-        tenantId: tFreeId,
-        assetCode: 'FA-STD-001',
-        name: 'Workstation MacBook Pro M4 & Studio Display',
-        acquisitionDate: '2026-01-25',
-        acquisitionCost: '28000000.0000',
-        salvageValue: '0.0000',
-        usefulLifeMonths: 48,
-        depreciationMethod: 'STRAIGHT_LINE',
-        accumulatedDepreciation: '4000000.0000',
-        assetAccountId: freeAccounts.find((a) => a.code === '1201')!.id,
-        accumDeprAccountId: freeAccounts.find((a) => a.code === '1202')!.id,
-        deprExpenseAccountId: freeAccounts.find((a) => a.code === '6106')!.id,
-        status: 'ACTIVE',
-      },
-    ],
+    orders: freeSales.orders,
+    expenses: freeExpensesRes.expenses,
+    fixedAssets: freeDeprRes.updatedAssets,
     customFields: [
       {
         id: 'cf-f-1',
@@ -1212,7 +1807,12 @@ export function createInitialWorkspaces(): TenantWorkspaceData[] {
         isRequired: false,
       },
     ],
-    journalEntries: [freeOpeningJe, ...freeSale1.newJournalEntries],
+    journalEntries: [
+      freeOpeningJe,
+      ...freeSales.journalEntries,
+      ...freeExpensesRes.journalEntries,
+      ...(freeDeprRes.journalEntry ? [freeDeprRes.journalEntry] : []),
+    ],
   };
 
   const enrichedBase = enrichBaseWorkspaces([

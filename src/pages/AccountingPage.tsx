@@ -13,7 +13,11 @@ import { AppShell } from '../components/AppShell';
 import { ProfitLossTrendChart } from '../components/accounting/ProfitLossTrendChart';
 import { Tier1SimpleFinancialReport } from '../components/accounting/Tier1SimpleFinancialReport';
 import { useApp } from '../context/AppContext';
-import { generateThreeTierFinancialReport } from '../lib/accounting/journal-engine';
+import {
+  computeCashReconciliationBreakdown,
+  generateThreeTierFinancialReport,
+  type CashReconciliationBreakdown,
+} from '../lib/accounting/journal-engine';
 import { calculateWithholdingTax } from '../lib/tax/indonesia-tax-engine';
 import { formatRupiah } from '../lib/pos/checkout-service';
 import { tenantHasAddOn } from '../lib/saas/hybrid-pricing';
@@ -25,6 +29,7 @@ type ReportTier = 'TIER_1' | 'TIER_2' | 'TIER_3';
 export function AccountingPage() {
   const {
     activeWorkspace,
+    navigate,
     recordOperationalExpense,
     runMonthlyDepreciation,
     reverseJournal,
@@ -70,6 +75,11 @@ export function AccountingPage() {
         activeWorkspace.fixedAssets
       ),
     [activeWorkspace]
+  );
+
+  const cashRecon = useMemo(
+    () => computeCashReconciliationBreakdown(activeWorkspace.journalEntries),
+    [activeWorkspace.journalEntries]
   );
 
   const whtPreview = useMemo(
@@ -144,7 +154,13 @@ export function AccountingPage() {
         title="Laporan Laba & Kas"
         subtitle="Pantau uang masuk, modal barang, biaya usaha, dan untung bersih dari harian hingga tahunan."
       >
-        <Tier1SimpleFinancialReport />
+        <div className="space-y-6">
+          <CashOriginReconciliationCard
+            cashRecon={cashRecon}
+            onViewTransactions={() => navigate('/transactions')}
+          />
+          <Tier1SimpleFinancialReport />
+        </div>
       </AppShell>
     );
   }
@@ -256,6 +272,11 @@ export function AccountingPage() {
                 </span>
               </div>
             </div>
+
+            <CashOriginReconciliationCard
+              cashRecon={cashRecon}
+              onViewTransactions={() => navigate('/transactions')}
+            />
 
             {/* TIER 1: Simple Period Financial Report (Harian, Mingguan, Bulanan, Triwulan, YTD + Cetak) */}
             {tier === 'TIER_1' && <Tier1SimpleFinancialReport />}
@@ -1050,3 +1071,142 @@ export function AccountingPage() {
     </AppShell>
   );
 }
+
+function CashOriginReconciliationCard({
+  cashRecon,
+  onViewTransactions,
+}: {
+  cashRecon: CashReconciliationBreakdown;
+  onViewTransactions: () => void;
+}) {
+  const hasDeposit = new Decimal(cashRecon.depositCashIn).gt(0);
+  const hasOtherIn = new Decimal(cashRecon.otherCashIn).gt(0);
+  const hasPurchaseOut = new Decimal(cashRecon.purchaseAndDebtCashOut).gt(0);
+  const isZeroDiff = new Decimal(cashRecon.reconciledDiff).eq(0);
+
+  return (
+    <section
+      data-testid="accounting-cash-origin-card"
+      aria-label="Asal-Usul Saldo Uang & Rekening"
+      className="bg-white border border-stone-200 rounded-xl p-5 space-y-4"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-sm sm:text-base font-bold text-stone-900">
+            Asal-Usul &amp; Rekonsiliasi Saldo Uang (Kas, Bank &amp; QRIS)
+          </h2>
+          <p className="text-xs text-stone-500 mt-0.5">
+            Rincian sumber perhitungan saldo akhir dari modal awal, pemasukan transaksi, dan pengeluaran usaha.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onViewTransactions}
+          className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 hover:underline whitespace-nowrap"
+        >
+          Lihat rincian transaksi →
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs sm:text-sm">
+        <div className="border border-stone-200 rounded-lg divide-y divide-stone-100">
+          <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+            <div>
+              <p className="font-medium text-stone-700">Saldo Awal Periode</p>
+              <p className="text-[11px] text-stone-500 font-mono">
+                Kas {formatRupiah(cashRecon.openingKas)} · Bank {formatRupiah(cashRecon.openingBank)}
+              </p>
+            </div>
+            <span className="font-mono tabular-nums font-semibold text-stone-900">
+              {formatRupiah(cashRecon.openingTotal)}
+            </span>
+          </div>
+
+          <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+            <span className="text-stone-700">Pemasukan Penjualan / Sewa</span>
+            <span className="font-mono tabular-nums font-semibold text-emerald-700">
+              + {formatRupiah(cashRecon.salesAndRentCashIn)}
+            </span>
+          </div>
+
+          {hasDeposit && (
+            <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+              <span className="text-stone-700">Deposit / Jaminan Penghuni (2106)</span>
+              <span className="font-mono tabular-nums font-semibold text-emerald-700">
+                + {formatRupiah(cashRecon.depositCashIn)}
+              </span>
+            </div>
+          )}
+
+          {hasOtherIn && (
+            <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+              <span className="text-stone-700">Pemasukan Lainnya</span>
+              <span className="font-mono tabular-nums font-semibold text-emerald-700">
+                + {formatRupiah(cashRecon.otherCashIn)}
+              </span>
+            </div>
+          )}
+
+          <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+            <span className="text-stone-700">Pengeluaran Biaya Operasional</span>
+            <span className="font-mono tabular-nums font-semibold text-rose-700">
+              - {formatRupiah(cashRecon.expenseCashOut)}
+            </span>
+          </div>
+
+          {hasPurchaseOut && (
+            <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+              <span className="text-stone-700">Pembelian Stok, Utang &amp; Siklus Agro</span>
+              <span className="font-mono tabular-nums font-semibold text-rose-700">
+                - {formatRupiah(cashRecon.purchaseAndDebtCashOut)}
+              </span>
+            </div>
+          )}
+        </div>
+
+        <div className="bg-stone-50 border border-stone-200 rounded-lg p-4 flex flex-col justify-between gap-3">
+          <div>
+            <p className="text-xs font-medium text-stone-500">
+              Saldo Akhir Uang &amp; Rekening (Tercocokkan)
+            </p>
+            <p className="text-xl sm:text-2xl font-bold font-mono tabular-nums text-stone-900 mt-1">
+              {formatRupiah(cashRecon.endingCashTotal)}
+            </p>
+          </div>
+
+          <div className="space-y-1.5 text-xs border-t border-stone-200 pt-3">
+            <div className="flex justify-between gap-2">
+              <span className="text-stone-600">Kas Tunai Laci (1101)</span>
+              <span className="font-mono tabular-nums font-medium text-stone-900">
+                {formatRupiah(cashRecon.endingKas)}
+              </span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-stone-600">Rekening Bank Usaha (1102)</span>
+              <span className="font-mono tabular-nums font-medium text-stone-900">
+                {formatRupiah(cashRecon.endingBank)}
+              </span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-stone-600">Piutang / Saldo QRIS &amp; e-Wallet (1103)</span>
+              <span className="font-mono tabular-nums font-medium text-stone-900">
+                {formatRupiah(cashRecon.endingQris)}
+              </span>
+            </div>
+          </div>
+
+          <p
+            className={`text-[11px] font-mono ${
+              isZeroDiff ? 'text-emerald-700' : 'text-rose-700'
+            }`}
+          >
+            {isZeroDiff
+              ? 'Cocok 100% (Saldo Awal + Pemasukan − Pengeluaran = Saldo Akhir)'
+              : `Selisih rekonsiliasi: ${formatRupiah(cashRecon.reconciledDiff)}`}
+          </p>
+        </div>
+      </div>
+    </section>
+  );
+}
+

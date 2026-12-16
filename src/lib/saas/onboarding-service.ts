@@ -63,12 +63,16 @@ export function calculateSubscriptionPricing(
   ).reduce((sum, m) => sum.plus(new Decimal(m.monthlyPrice)), new Decimal(0));
 
   const grossBeforeDiscount =
-    billingCycle === 'ANNUAL' ? monthlyBase.times(12) : monthlyBase;
+    billingCycle === 'ANNUAL'
+      ? monthlyBase.times(12)
+      : billingCycle === 'LIFETIME'
+      ? monthlyBase.times(20)
+      : monthlyBase;
 
-  // 15% annual savings discount
+  // Annual saves 2 months (~16.7% discount)
   const discountAmount =
     billingCycle === 'ANNUAL'
-      ? grossBeforeDiscount.times('0.15').toDecimalPlaces(0, Decimal.ROUND_HALF_UP)
+      ? monthlyBase.times(2).toDecimalPlaces(0, Decimal.ROUND_HALF_UP)
       : new Decimal(0);
 
   const subtotal = grossBeforeDiscount.minus(discountAmount);
@@ -84,6 +88,8 @@ export function calculateSubscriptionPricing(
   const effectiveMonthlyMrr =
     billingCycle === 'ANNUAL'
       ? subtotal.div(12).toDecimalPlaces(0, Decimal.ROUND_HALF_UP)
+      : billingCycle === 'LIFETIME'
+      ? new Decimal(0)
       : subtotal;
 
   return {
@@ -175,7 +181,7 @@ export function provisionOnboardedCustomer(
 
   const pricing = calculateSubscriptionPricing(activeModules, input.invoice.billingCycle);
   const monthlyMrr =
-    targetScope === 'SIMULATION'
+    targetScope === 'SIMULATION' || input.invoice.billingCycle === 'LIFETIME'
       ? '0.0000'
       : input.invoice.billingCycle === 'ANNUAL'
       ? new Decimal(input.invoice.subtotalAmount || pricing.subtotal)
@@ -328,7 +334,11 @@ export function provisionOnboardedCustomer(
   };
 
   const validUntilDate = new Date();
-  validUntilDate.setDate(validUntilDate.getDate() + (input.invoice.billingCycle === 'ANNUAL' ? 365 : 30));
+  if (input.invoice.billingCycle === 'LIFETIME') {
+    validUntilDate.setUTCFullYear(2099, 11, 31);
+  } else {
+    validUntilDate.setDate(validUntilDate.getDate() + (input.invoice.billingCycle === 'ANNUAL' ? 365 : 30));
+  }
 
   const normalizedUsername = input.username
     ? input.username

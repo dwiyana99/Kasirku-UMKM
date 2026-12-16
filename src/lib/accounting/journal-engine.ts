@@ -174,8 +174,9 @@ export function createSaleJournalEntries(params: {
   payment: Payment;
   accounts: Account[];
   entrySeq: number;
+  cogsInventoryAccountCode?: '1105' | '1110';
 }): JournalEntry[] {
-  const { tenantId, order, payment, accounts, entrySeq } = params;
+  const { tenantId, order, payment, accounts, entrySeq, cogsInventoryAccountCode = '1105' } = params;
   const entryDate = order.createdAt.slice(0, 10);
   const grandTotal = new Decimal(order.grandTotal);
   const mdrFee = new Decimal(payment.mdrFee || '0');
@@ -294,10 +295,13 @@ export function createSaleJournalEntries(params: {
             memo: `HPP penjualan #${order.orderNumber}`,
           },
           {
-            accountCode: '1105',
+            accountCode: cogsInventoryAccountCode,
             debit: '0.0000',
             credit: totalCogs.toFixed(4),
-            memo: `Konsumsi persediaan/bahan baku #${order.orderNumber}`,
+            memo:
+              cogsInventoryAccountCode === '1110'
+                ? `Pengurangan persediaan hasil panen #${order.orderNumber}`
+                : `Konsumsi persediaan/bahan baku #${order.orderNumber}`,
           },
         ],
       })
@@ -836,5 +840,135 @@ export function generateThreeTierFinancialReport(
         fiscalNetIncome: fiscalNetIncome.toFixed(4),
       },
     },
+  };
+}
+
+export interface CashReconciliationBreakdown {
+  openingKas: string;
+  openingBank: string;
+  openingQris: string;
+  openingTotal: string;
+  salesAndRentCashIn: string;
+  depositCashIn: string;
+  otherCashIn: string;
+  expenseCashOut: string;
+  purchaseAndDebtCashOut: string;
+  endingKas: string;
+  endingBank: string;
+  endingQris: string;
+  endingCashTotal: string;
+  reconciledDiff: string;
+}
+
+/**
+ * Traces exact cash, bank, and QRIS settlement balance movements across all POSTED journal entries
+ * so owners can verify: Saldo Awal + Pemasukan - Pengeluaran === Saldo Akhir (1101 + 1102 + 1103).
+ */
+export function computeCashReconciliationBreakdown(
+  journalEntries: JournalEntry[]
+): CashReconciliationBreakdown {
+  let openingKas = new Decimal(0);
+  let openingBank = new Decimal(0);
+  let openingQris = new Decimal(0);
+
+  let salesAndRentCashIn = new Decimal(0);
+  let depositCashIn = new Decimal(0);
+  let otherCashIn = new Decimal(0);
+  let expenseCashOut = new Decimal(0);
+  let purchaseAndDebtCashOut = new Decimal(0);
+
+  let endingKas = new Decimal(0);
+  let endingBank = new Decimal(0);
+  let endingQris = new Decimal(0);
+
+  for (const je of journalEntries) {
+    if (je.status !== 'POSTED') continue;
+
+    let entryKas = new Decimal(0);
+    let entryBank = new Decimal(0);
+    let entryQris = new Decimal(0);
+    let credits2106 = false;
+    let credits4xxx = false;
+
+    for (const line of je.lines) {
+      const code = line.accountCodeSnapshot;
+      const delta = new Decimal(line.debit || '0').minus(new Decimal(line.credit || '0'));
+      if (code === '1101') entryKas = entryKas.plus(delta);
+      else if (code === '1102') entryBank = entryBank.plus(delta);
+      else if (code === '1103') entryQris = entryQris.plus(delta);
+
+      if (code === '2106' && new Decimal(line.credit || '0').gt(0)) credits2106 = true;
+      if (code.startsWith('4') && new Decimal(line.credit || '0').gt(0)) credits4xxx = true;
+    }
+
+    endingKas = endingKas.plus(entryKas);
+    endingBank = endingBank.plus(entryBank);
+    endingQris = endingQris.plus(entryQris);
+
+    const entryCashNet = entryKas.plus(entryBank).plus(entryQris);
+    if (je.sourceModule === 'OPENING') {
+      openingKas = openingKas.plus(entryKas);
+      openingBank = openingBank.plus(entryBank);
+      openingQris = openingQris.plus(entryQris);
+      continue;
+    }
+
+    if (entryCashNet.eq(0)) continue;
+
+    if (je.sourceModule === 'EXPENSE') {
+      if (entryCashNet.lt(0)) {
+        expenseCashOut = expenseCashOut.plus(entryCashNet.abs());
+      } else {
+        otherCashIn = otherCashIn.plus(entryCashNet);
+      }
+    } else if (je.sourceModule === 'PURCHASE' || je.sourceModule === 'AGRO') {
+      if (entryCashNet.lt(0)) {
+        purchaseAndDebtCashOut = purchaseAndDebtCashOut.plus(entryCashNet.abs());
+      } else {
+        otherCashIn = otherCashIn.plus(entryCashNet);
+      }
+    } else if (
+      je.sourceModule === 'POS' ||
+      je.sourceModule === 'QR_ORDER' ||
+      String(je.sourceModule) === 'INVOICE' ||
+      (je.sourceModule === 'KOST' && credits4xxx)
+    ) {
+      if (entryCashNet.gt(0)) {
+        salesAndRentCashIn = salesAndRentCashIn.plus(entryCashNet);
+      } else {
+        otherCashIn = otherCashIn.plus(entryCashNet);
+      }
+    } else if (je.sourceModule === 'KOST' && credits2106 && entryCashNet.gt(0)) {
+      depositCashIn = depositCashIn.plus(entryCashNet);
+    } else {
+      otherCashIn = otherCashIn.plus(entryCashNet);
+    }
+  }
+
+  const openingTotal = openingKas.plus(openingBank).plus(openingQris);
+  const endingCashTotal = endingKas.plus(endingBank).plus(endingQris);
+  const derivedEnding = openingTotal
+    .plus(salesAndRentCashIn)
+    .plus(depositCashIn)
+    .plus(otherCashIn)
+    .minus(expenseCashOut)
+    .minus(purchaseAndDebtCashOut);
+  const reconciledDiff = endingCashTotal.minus(derivedEnding);
+
+  return {
+    openingKas: openingKas.toFixed(4),
+    openingBank: openingBank.toFixed(4),
+    openingQris: openingQris.toFixed(4),
+    openingTotal: openingTotal.toFixed(4),
+    salesAndRentCashIn: salesAndRentCashIn.toFixed(4),
+    depositCashIn: depositCashIn.toFixed(4),
+    otherCashIn: otherCashIn.toFixed(4),
+    expenseCashOut: expenseCashOut.toFixed(4),
+    purchaseAndDebtCashOut: purchaseAndDebtCashOut.toFixed(4),
+    endingKas: endingKas.toFixed(4),
+    endingBank: endingBank.toFixed(4),
+    endingQris: endingQris.toFixed(4),
+    endingCashTotal: endingCashTotal.toFixed(4),
+    reconciledDiff: reconciledDiff.toFixed(4),
   };
 }

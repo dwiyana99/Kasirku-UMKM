@@ -22,6 +22,7 @@ import { AppShell } from '../components/AppShell';
 import { TenantSettings } from '../components/TenantSettings';
 import { ReceiptDesigner } from '../components/ReceiptDesigner';
 import { TenantWaChannelPanel } from '../components/whatsapp/TenantWaChannelPanel';
+import { SyncAndAndroidSettingsCard } from '../components/settings/SyncAndAndroidSettingsCard';
 import { useApp } from '../context/AppContext';
 import { FEATURE_MODULES } from '../data/seedData';
 import { formatRupiah } from '../lib/pos/checkout-service';
@@ -645,6 +646,9 @@ export function SettingsPage() {
                 })}
               </div>
             </section>
+
+            {/* Local-First Neon CU-Hour Saving & Android Play Store Readiness */}
+            <SyncAndAndroidSettingsCard onNotice={flashNotice} />
 
             {/* Collapsible Advanced Options (Hidden by default for beginners) */}
             <section className="bg-white border border-stone-200 rounded-xl overflow-hidden">

@@ -55,6 +55,14 @@ export interface CheckoutInput {
   markPaidImmediately?: boolean;
   journalSeqStart: number;
   regionalTaxRegistry?: RegionalTaxRule[];
+  /** Optional deterministic timestamp for historical/demo order creation (keeps order, payment, movements, and journals on the same date) */
+  createdAtIso?: string;
+  /** Optional explicit order number override */
+  orderNumberOverride?: string;
+  /** Optional cashier email attribution */
+  cashierEmail?: string;
+  /** Optional inventory account code credited by COGS (default 1105; 1110 for Agro harvest sales) */
+  cogsInventoryAccountCode?: '1105' | '1110';
 }
 
 export interface CheckoutResult {
@@ -95,11 +103,14 @@ export function processOrderCheckout(input: CheckoutInput): CheckoutResult {
     throw new Error('Keranjang belanja tidak boleh kosong.');
   }
 
-  const nowIso = new Date().toISOString();
-  const orderId = `ord-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-  const orderNumber = `INV-${nowIso.slice(0, 10).replace(/-/g, '')}-${String(
-    Math.floor(1000 + Math.random() * 9000)
-  )}`;
+  const nowIso = input.createdAtIso ?? new Date().toISOString();
+  const dateStamp = nowIso.slice(0, 10).replace(/-/g, '');
+  const orderId = input.orderNumberOverride
+    ? `ord-${input.tenant.id}-${input.orderNumberOverride.toLowerCase()}`
+    : `ord-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const orderNumber =
+    input.orderNumberOverride ??
+    `INV-${dateStamp}-${String(Math.floor(1000 + Math.random() * 9000))}`;
 
   const productMap = new Map<string, Product>(input.products.map((p) => [p.id, { ...p }]));
   const orderItems: OrderItem[] = [];
@@ -282,6 +293,7 @@ export function processOrderCheckout(input: CheckoutInput): CheckoutResult {
         ? 'PENDING'
         : 'SERVED',
     isReceiptPrinted: false,
+    cashierEmail: input.cashierEmail,
     stylistName: input.stylistName,
     stylistCommissionRate: input.stylistName ? stylistCommissionRate.toFixed(4) : undefined,
     stylistCommissionAmount: input.stylistName ? stylistCommissionAmount.toFixed(4) : undefined,
@@ -299,6 +311,7 @@ export function processOrderCheckout(input: CheckoutInput): CheckoutResult {
           payment,
           accounts: input.accounts,
           entrySeq: input.journalSeqStart,
+          cogsInventoryAccountCode: input.cogsInventoryAccountCode,
         })
       : [];
 

@@ -45,7 +45,6 @@ export interface AddOnDefinition {
   lifetimePrice: string | null; // null when recurring subscription is mandatory
   supportsLifetime: boolean;
   lifetimeNote?: string;
-  isSeparateAi?: boolean;
   quotaLabel?: string;
   badgeLabel?: string;
   unlocksLegacyModule?: FeatureModule['code'];
@@ -328,22 +327,6 @@ export const ADDON_DEFINITIONS: AddOnDefinition[] = [
     badgeLabel: 'Gratis Bantuan Kustomisasi Admin',
     includedInPlans: [],
   },
-  {
-    code: 'ADDON_AI_ASSISTANT',
-    name: 'Asisten Bisnis AI (Terpisah · Kuota 60/bln)',
-    shortLabel: 'Asisten AI',
-    description:
-      'Tanya jawab analitik bisnis & pajak berbasis ringkasan teragregasi (cache 24 jam, kuota 60 tanya/bulan). Opsional dan terpisah dari paket inti.',
-    monthlyPrice: '29000.0000',
-    annualPrice: '290000.0000',
-    lifetimePrice: null,
-    supportsLifetime: false,
-    lifetimeNote: 'Wajib langganan bulanan/tahunan karena memakai kuota token AI cloud setiap bulan.',
-    isSeparateAi: true,
-    badgeLabel: 'Hanya Bulanan / Tahunan',
-    quotaLabel: 'Maks 60 pertanyaan / bulan per UMKM',
-    includedInPlans: [],
-  },
 ];
 
 export const WA_FONNTE_QUOTA_TIERS: Record<
@@ -428,7 +411,6 @@ export function calculateHybridPricing(params: {
   const billableAddOns = uniqueAddOns.filter((code) => !includedSet.has(code));
 
   let paidAddOnsMonthly = new Decimal(0);
-  let nonAiAddOnsMonthly = new Decimal(0);
   let lifetimeAddOnsTotal = new Decimal(0);
   let recurringAddOnsMonthly = new Decimal(0);
   const recurringOnlyAddOns: AddOnModuleCode[] = [];
@@ -446,9 +428,6 @@ export function calculateHybridPricing(params: {
     }
     const lineCost = new Decimal(unitMonthlyPrice).times(qty);
     paidAddOnsMonthly = paidAddOnsMonthly.plus(lineCost);
-    if (!def.isSeparateAi) {
-      nonAiAddOnsMonthly = nonAiAddOnsMonthly.plus(lineCost);
-    }
 
     if (def.supportsLifetime && def.lifetimePrice) {
       lifetimeAddOnsTotal = lifetimeAddOnsTotal.plus(new Decimal(def.lifetimePrice).times(qty));
@@ -473,7 +452,7 @@ export function calculateHybridPricing(params: {
     effectiveMonthlySubtotal = billingSubtotal.div(12).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
   } else if (params.billingCycle === 'LIFETIME') {
     lifetimeBaseSubtotal = new Decimal(plan.lifetimePrice).plus(lifetimeAddOnsTotal);
-    // Today's invoice = one-time Lifetime + 1st month of any server-based recurring add-on (WA Fonnte / AI)
+    // Today's invoice = one-time Lifetime + 1st month of any server-based recurring add-on (WA Fonnte)
     billingSubtotal = lifetimeBaseSubtotal.plus(recurringAddOnsMonthly);
     effectiveMonthlySubtotal = recurringAddOnsMonthly;
   }
@@ -483,15 +462,14 @@ export function calculateHybridPricing(params: {
   const ppnAmount = dppNilaiLain.times('0.12').toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
   const grandTotal = billingSubtotal.plus(ppnAmount);
 
-  const planPlusNonAi = basePlanMonthly.plus(nonAiAddOnsMonthly);
   let smartUpsellRecommendation: string | null = null;
-  if (params.planCode === 'LITE' && planPlusNonAi.gt(BASIC_UPSELL_THRESHOLD)) {
+  if (params.planCode === 'LITE' && rawMonthlyTotal.gt(BASIC_UPSELL_THRESHOLD)) {
     smartUpsellRecommendation =
       'Lebih hemat pilih Paket BASIC Rp79.000/bln (atau Lifetime Rp1.490.000)! Sudah langsung termasuk QRIS Dinamis DOKU, Cetak Struk Thermal, Simulasi Harga & 3 Akun Staf.';
-  } else if (params.planCode === 'BASIC' && planPlusNonAi.gt(PRO_UPSELL_THRESHOLD)) {
+  } else if (params.planCode === 'BASIC' && rawMonthlyTotal.gt(PRO_UPSELL_THRESHOLD)) {
     smartUpsellRecommendation =
       'Lebih hemat pilih Paket PRO Rp149.000/bln (atau Lifetime Rp2.790.000)! Sudah mencakup PO Supplier, Inventori Pro, Promo/Harga Grosir/CRM, Pengawasan Shift Kasir & 10 Staf.';
-  } else if (params.planCode === 'PRO' && planPlusNonAi.gt(EXPERT_UPSELL_THRESHOLD)) {
+  } else if (params.planCode === 'PRO' && rawMonthlyTotal.gt(EXPERT_UPSELL_THRESHOLD)) {
     smartUpsellRecommendation =
       'Lebih hemat pilih Paket EXPERT Rp229.000/bln (atau Lifetime Rp4.290.000)! Sudah langsung mencakup Akuntansi Pro SAK EMKM, Pajak DJP 2026 & Coretax, serta 20 Staf.';
   }

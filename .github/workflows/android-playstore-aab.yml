@@ -26,45 +26,76 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
-          cache: 'npm'
 
-      - name: Setup Java 17 (Android Gradle)
+      - name: Setup Java 21 (Capacitor 7 & Android Gradle)
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
+
+      - name: Setup Android SDK & Build Tools
+        uses: android-actions/setup-android@v3
 
       - name: Install dependencies (client & tools)
-        run: npm ci
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund --ignore-scripts
+          fi
 
       - name: Build static local-first bundle for Capacitor
         env:
           VITE_API_BASE_URL: ${{ inputs.api_base_url }}
-        run: npm run build:mobile-web
+        run: |
+          CLEAN_API_URL=$(echo "$VITE_API_BASE_URL" | sed 's:/*$::')
+          echo "VITE_API_BASE_URL=$CLEAN_API_URL" >> "$GITHUB_ENV"
+          npm run build:mobile-web
 
       - name: Prepare Capacitor Android project & sync dist/
         run: |
-          npm install --no-save @capacitor/core @capacitor/cli @capacitor/android
+          npm install --no-save --ignore-scripts @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0
           if [ ! -d "android" ]; then
             npx cap add android
           fi
           npx cap sync android
 
-      - name: Grant camera permission for barcode scanner & set version
+      - name: Configure Android permissions (Camera & Network) and App Version
+        env:
+          APP_VERSION_NAME: ${{ inputs.version_name }}
+          APP_VERSION_CODE: ${{ inputs.version_code }}
         run: |
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          if ! grep -q "android.permission.CAMERA" "$MANIFEST"; then
-            sed -i 's|<uses-permission android:name="android.permission.INTERNET" />|<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.CAMERA" />|' "$MANIFEST"
-          fi
-          GRADLE_FILE="android/app/build.gradle"
-          sed -i "s/versionCode [0-9]*/versionCode ${{ inputs.version_code }}/" "$GRADLE_FILE"
-          sed -i "s/versionName \"[^\"]*\"/versionName \"${{ inputs.version_name }}\"/" "$GRADLE_FILE"
+          node -e '
+            const fs = require("fs");
+            const manifestPath = "android/app/src/main/AndroidManifest.xml";
+            let manifest = fs.readFileSync(manifestPath, "utf8");
+            for (const perm of ["android.permission.CAMERA", "android.permission.ACCESS_NETWORK_STATE"]) {
+              if (!manifest.includes(perm)) {
+                manifest = manifest.replace(
+                  "<uses-permission android:name=\"android.permission.INTERNET\" />",
+                  "<uses-permission android:name=\"android.permission.INTERNET\" />\n    <uses-permission android:name=\"" + perm + "\" />"
+                );
+              }
+            }
+            fs.writeFileSync(manifestPath, manifest);
 
-      - name: Build APK Uji Coba (langsung install di HP) & Play Store Release AAB
+            const vCode = Math.max(1, parseInt(process.env.APP_VERSION_CODE || "1", 10) || 1);
+            const vName = String(process.env.APP_VERSION_NAME || "1.0.0").replace(/[^0-9A-Za-z._-]/g, "");
+            for (const gradlePath of ["android/app/build.gradle", "android/app/build.gradle.kts"]) {
+              if (fs.existsSync(gradlePath)) {
+                let g = fs.readFileSync(gradlePath, "utf8");
+                g = g.replace(/versionCode\s*=?\s*\d+/, (m) => m.includes("=") ? `versionCode = ${vCode}` : `versionCode ${vCode}`);
+                g = g.replace(/versionName\s*=?\s*"[^"]*"/, (m) => m.includes("=") ? `versionName = "${vName}"` : `versionName "${vName}"`);
+                fs.writeFileSync(gradlePath, g);
+              }
+            }
+          '
+
+      - name: Build APK Uji Coba (debug APK) & Play Store Release AAB
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug bundleRelease
+          ./gradlew assembleDebug bundleRelease --no-daemon
 
       - name: Sign Release AAB with Play Store Keystore (when secrets provided)
         if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEY_ALIAS != '' }}
@@ -74,14 +105,21 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > release.keystore
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > release.keystore
           jarsigner -verbose -sigalg SHA256withRSA -digestalg SHA-256 \
             -keystore release.keystore \
             -storepass "$ANDROID_KEYSTORE_PASSWORD" \
             -keypass "$ANDROID_KEY_PASSWORD" \
             android/app/build/outputs/bundle/release/app-release.aab \
             "$ANDROID_KEY_ALIAS"
+          jarsigner -verify android/app/build/outputs/bundle/release/app-release.aab
           rm -f release.keystore
+
+      - name: Summarize Artifacts
+        run: |
+          echo "### Hasil Build Android KasirAkun UMKM" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **APK Uji Coba**: \`android/app/build/outputs/apk/debug/app-debug.apk\` (siap langsung install di HP Android)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Play Store AAB**: \`android/app/build/outputs/bundle/release/app-release.aab\`" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload APK Uji Coba Artifact
         uses: actions/upload-artifact@v4

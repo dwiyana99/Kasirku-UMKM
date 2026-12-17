@@ -39,7 +39,6 @@ export type SidebarIconKey =
   | 'expenses'
   | 'accounting'
   | 'tax'
-  | 'ai'
   | 'payment'
   | 'billing'
   | 'staff'
@@ -92,7 +91,6 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
   const hasExtraBranch = hasAddOn('ADDON_EXTRA_BRANCH');
   const hasAccountingPro = hasAddOn('ADDON_ACCOUNTING_PRO');
   const hasTaxCoretax = hasAddOn('ADDON_TAX_CORETAX');
-  const hasAiActive = hasAddOn('ADDON_AI_ASSISTANT');
   const hasNonCash = hasAddOn('ADDON_NON_CASH_PAYMENT');
 
   // 1. UTAMA — Situational overview & alerts
@@ -403,9 +401,6 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
     { path: '/kepatuhan-pajak', label: 'Kepatuhan Pajak', iconKey: 'tax' },
     ...(hasTaxCoretax
       ? [{ path: '/tax', label: 'Pajak DJP & Daerah', iconKey: 'tax' as const }]
-      : []),
-    ...(hasAiActive
-      ? [{ path: '/ai-assistant', label: 'Asisten Bisnis AI', iconKey: 'ai' as const }]
       : []),
   ];
 

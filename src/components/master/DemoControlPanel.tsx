@@ -45,12 +45,6 @@ export function DemoControlPanel() {
   const [allowedPlan, setAllowedPlan] = useState<SubscriptionPlanCode>(
     systemDemoConfig.customEnabledPlan ?? systemDemoConfig.allowedDemoPlan ?? 'EXPERT'
   );
-  const [allowAiInDemo, setAllowAiInDemo] = useState<boolean>(
-    Boolean(
-      systemDemoConfig.allowAiInDemo ??
-        systemDemoConfig.customEnabledAddOns?.includes('ADDON_AI_ASSISTANT')
-    )
-  );
   const [visibility, setVisibility] = useState<Record<BusinessVertical, boolean>>(
     systemDemoConfig.demoVisibility
   );
@@ -66,12 +60,6 @@ export function DemoControlPanel() {
       String(systemDemoConfig.defaultDemoDurationDays ?? systemDemoConfig.defaultDurationDays ?? 7)
     );
     setAllowedPlan(systemDemoConfig.customEnabledPlan ?? systemDemoConfig.allowedDemoPlan ?? 'EXPERT');
-    setAllowAiInDemo(
-      Boolean(
-        systemDemoConfig.allowAiInDemo ??
-          systemDemoConfig.customEnabledAddOns?.includes('ADDON_AI_ASSISTANT')
-      )
-    );
     setVisibility(systemDemoConfig.demoVisibility);
   }, [systemDemoConfig]);
 
@@ -91,10 +79,7 @@ export function DemoControlPanel() {
       defaultDurationDays: days,
       customEnabledPlan: allowedPlan,
       allowedDemoPlan: allowedPlan,
-      customEnabledAddOns: allowAiInDemo
-        ? ['ADDON_EXTRA_BRANCH', 'ADDON_RESTO_QR_KDS', 'ADDON_AI_ASSISTANT']
-        : ['ADDON_EXTRA_BRANCH', 'ADDON_RESTO_QR_KDS'],
-      allowAiInDemo,
+      customEnabledAddOns: ['ADDON_EXTRA_BRANCH', 'ADDON_RESTO_QR_KDS'],
       demoVisibility: visibility,
       visibleDemoVerticals: visibleVerticals,
     });
@@ -312,16 +297,6 @@ export function DemoControlPanel() {
                     Jika aktif, calon pengguna di halaman <code>/demo</code> wajib mendaftar akun demo gratis terlebih dahulu sebelum memilih jenis UMKM &amp; simulasi paket demo, dengan batas masa aktif sesuai durasi hari di atas.
                   </p>
                 </div>
-              </label>
-
-              <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={allowAiInDemo}
-                  onChange={(e) => setAllowAiInDemo(e.target.checked)}
-                  className="rounded border-slate-300 text-emerald-600"
-                />
-                <span>Izinkan uji coba Add-On Asisten Bisnis AI di akun demo</span>
               </label>
             </div>
           </div>

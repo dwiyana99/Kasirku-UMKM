@@ -359,6 +359,35 @@ export const STANDARD_ENV_CATALOG: EnvSecretCatalogItem[] = [
       'Simpan di Vercel Environment Variables sebagai TURNSTILE_SECRET_KEY (tidak pernah dikirim ke browser).',
     ],
   },
+  {
+    key: 'UPSTASH_REDIS_REST_URL',
+    label: 'Upstash Redis REST URL (Opsional SSE Multi-Perangkat Tanpa Neon DB)',
+    category: 'SECURITY_CUSTOM',
+    serviceName: 'Upstash Redis REST',
+    isSecret: false,
+    placeholder: 'https://xxxx.upstash.io',
+    description:
+      'Opsional: menghubungkan sinyal real-time SSE antar-perangkat di Vercel (Kasir -> Layar Pelanggan / Dapur / QR) tanpa membangunkan database Neon PostgreSQL sama sekali.',
+    portalUrl: 'https://console.upstash.com',
+    guideSteps: [
+      'Buat database Redis gratis di console.upstash.com (pilih region terdekat Singapore/ap-southeast-1).',
+      'Buka tab REST API lalu salin UPSTASH_REDIS_REST_URL dan UPSTASH_REDIS_REST_TOKEN ke Vercel Environment Variables.',
+    ],
+  },
+  {
+    key: 'UPSTASH_REDIS_REST_TOKEN',
+    label: 'Upstash Redis REST Token (Opsional SSE Multi-Instance)',
+    category: 'SECURITY_CUSTOM',
+    serviceName: 'Upstash Redis REST',
+    isSecret: true,
+    placeholder: 'AXxxAAxxxxxxxxxxxxxxxxxxxxxxxx',
+    description:
+      'Token autentikasi REST Upstash Redis untuk menyimpan ring buffer sinyal SSE antar-instance serverless Vercel tanpa query SQL Neon.',
+    portalUrl: 'https://console.upstash.com',
+    guideSteps: [
+      'Salin UPSTASH_REDIS_REST_TOKEN dari Upstash Console > tab REST API lalu simpan di Vercel.',
+    ],
+  },
 ];
 
 const saveEnvSecretSchema = z.object({
@@ -726,8 +755,12 @@ export function mountMasterEnvSecretsRoutes(
   };
 
   // Immediately hydrate saved encrypted keys into process.env on server startup
+  // Skip unconditional Neon query on Vercel cold boots so zero-DB endpoints (CAPTCHA, /api/ping, SSE)
+  // never waste CU-hours waking PostgreSQL unnecessarily.
   hydrateAllIntoRuntimeEnv();
-  void ensureSynced('boot-sync', true);
+  if (!process.env.VERCEL) {
+    void ensureSynced('boot-sync', true);
+  }
 
   const buildSummaries = (): MasterEnvSecretSummary[] => {
     const vault = readVault();

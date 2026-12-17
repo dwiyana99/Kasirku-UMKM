@@ -70,6 +70,7 @@ import { mountMasterAccountsRoutes } from './src/server/master-accounts-routes.t
 import { mountBarcodeLookupRoutes } from './src/server/barcode-lookup-routes.ts';
 import { mountMasterCatalogRoutes } from './src/server/master-catalog-routes.ts';
 import { mountPasskeyRoutes } from './src/server/passkey-routes.ts';
+import { mountRealtimeRoutes, publishRealtimeEvent } from './src/server/realtime-bus.ts';
 import { createSubdomainRewriteMiddleware } from './src/middleware.ts';
 import { getRuntimeSecretHex } from './src/lib/security/runtime-secret.ts';
 import {
@@ -86,6 +87,8 @@ import {
 } from './src/lib/payments/crypto.ts';
 import { formatMasterRelayMessage } from './src/lib/messaging/whatsapp-policy.ts';
 import { mergeOfflineTransactionsIdempotently } from './src/lib/offline/offline-sync-engine.ts';
+import { processOrderCheckout } from './src/lib/pos/checkout-service.ts';
+import { normalizeIndonesianWhatsApp } from './src/lib/payments/qr-cashier-guard.ts';
 import {
   buildTrustedOrigins,
   extractRequestOrigin,
@@ -113,7 +116,9 @@ import {
 } from './src/lib/auth/session-timeout.ts';
 import {
   hydrateAllPostgresWorkspacesForMaster,
+  hydrateStaffLoginFromPostgres,
   hydrateUserFromPostgresByEmail,
+  hydrateUserFromPostgresByUsername,
   hydrateWorkspaceFromPostgresBySlug,
   hydrateWorkspaceFromPostgresByTenantId,
   syncCustomerUpdateToPostgres,
@@ -131,8 +136,6 @@ import { checkDatabaseHealth, getPrismaClient } from './src/lib/prisma.ts';
 import { isS3StorageConfigured } from './src/lib/storage/s3-client.ts';
 import type {
   AddOnModuleCode,
-  AiInsightCacheRecord,
-  AiUsageLog,
   BusinessVertical,
   DemoAppointmentRequest,
   InfraMigrationConfig,
@@ -213,7 +216,6 @@ const ALL_ADDONS_ENUM = [
   'ADDON_EXTRA_STAFF',
   'ADDON_WA_FONNTE',
   'ADDON_LANDING_PAGE',
-  'ADDON_AI_ASSISTANT',
 ] as const;
 
 const tenantDb = new PartitionedTenantDatabase();
@@ -292,7 +294,6 @@ if (demoWarungRecord && demoWarungRecord.scope === 'DEMO') {
 const DATA_ROOT = resolveDefaultDataRoot();
 const DEMO_CONFIG_PATH = path.join(DATA_ROOT, '_demo_config.json');
 const DEMO_REQUESTS_PATH = path.join(DATA_ROOT, '_demo_requests.json');
-const AI_USAGE_PATH = path.join(DATA_ROOT, '_ai_usage.json');
 const INFRA_CONFIG_PATH = path.join(DATA_ROOT, '_infra_config.json');
 const FONNTE_GATEWAY_PATH = path.join(DATA_ROOT, '_fonnte_gateway.json');
 const WA_FONNTE_LOGS_JSON_PATH = path.join(DATA_ROOT, '_wa_fonnte_logs.json');
@@ -364,8 +365,6 @@ let demoAppointmentRequests: DemoAppointmentRequest[] = loadJsonFile<DemoAppoint
   DEMO_REQUESTS_PATH,
   INITIAL_DEMO_APPOINTMENTS
 ).filter((reqItem) => !LEGACY_DUMMY_DEMO_REQUEST_IDS.has(reqItem.id));
-let aiUsageLogs: AiUsageLog[] = loadJsonFile<AiUsageLog[]>(AI_USAGE_PATH, []);
-const aiInsightCache = new Map<string, AiInsightCacheRecord>();
 const autoPaymentSessions = new Map<string, AutoPaymentSession>();
 
 function extractSessionFromRequest(req: express.Request): SignedSessionPayload | null {
@@ -385,11 +384,12 @@ interface LiveTicket {
   customerName: string;
   grandTotal: string;
   mdrFee: string;
-  paymentStatus: 'PENDING_QRIS' | 'PAID';
+  paymentStatus: 'PENDING_QRIS' | 'PENDING_CASHIER' | 'PAID';
   kitchenStatus: 'PENDING' | 'COOKING' | 'READY' | 'SERVED';
   items: Array<{ name: string; qty: number; unitPrice: string; notes?: string }>;
   autoPrintTriggered: boolean;
   gatewayRefId: string;
+  customerPhoneWa?: string;
   createdAt: string;
   paidAt: string | null;
 }
@@ -635,6 +635,7 @@ export async function createExpressApp(
     '/api/auth/reset-password-confirm',
     '/api/auth/recover-account',
     '/api/auth/demo-register',
+    '/api/qr-orders/cashier-submit',
   ]);
   app.use((req, res, next) => {
     const reqPath = req.path;
@@ -772,6 +773,12 @@ export async function createExpressApp(
     })
   );
 
+  // Zero-DB lightweight liveness & network stability probe (never wakes Neon PostgreSQL)
+  app.get('/api/ping', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json({ ok: true, ts: Date.now() });
+  });
+
   // Healthcheck endpoint for Vercel, Neon PostgreSQL, Universal S3, and Better Auth verification
   app.get('/api/health', async (req, res) => {
     if (envSecretsHandle) {
@@ -894,7 +901,8 @@ export async function createExpressApp(
 
   // Human verification challenge generator (Cloudflare Turnstile when configured, simple random-code CAPTCHA by default)
   app.get('/api/auth/captcha', (_req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
     const codeChallenge = generateCodeCaptchaChallenge();
     const turnstileEnabled = isTurnstileConfigured(process.env);
     return res.status(200).json({
@@ -1668,7 +1676,7 @@ export async function createExpressApp(
     // 3. Cold-start fallback: verify against Neon PostgreSQL (e.g. Vercel ephemeral /tmp)
     const hydrated = identifierNorm.includes('@')
       ? await hydrateUserFromPostgresByEmail(identifierNorm)
-      : null;
+      : await hydrateUserFromPostgresByUsername(identifierNorm);
     if (hydrated?.found && hydrated.passwordHash) {
       const pgPasswordOk = await verifyAccountPassword(password, hydrated.passwordHash);
       if (pgPasswordOk) {
@@ -1691,6 +1699,7 @@ export async function createExpressApp(
             allowedTenantIds: hydrated.customer.tenantIds,
             issuedAt: Date.now(),
           });
+          clearBetterAuthCookies(res);
           return res.status(200).json({
             authenticated: true,
             role: 'CUSTOMER',
@@ -1705,6 +1714,58 @@ export async function createExpressApp(
           });
         }
       }
+    }
+
+    const hydratedStaff = await hydrateStaffLoginFromPostgres(identifierNorm, password);
+    if (hydratedStaff) {
+      if (!hydratedStaff.staff.isActive) {
+        return res.status(403).json({
+          error: 'Akun pegawai ini sedang dinonaktifkan oleh pemilik usaha.',
+        });
+      }
+      if (
+        hydratedStaff.ownerAccount &&
+        (hydratedStaff.ownerAccount.status === 'SUSPENDED' ||
+          hydratedStaff.ownerAccount.status === 'DEACTIVATED')
+      ) {
+        return res.status(403).json({
+          error: 'Akun pemilik usaha sedang nonaktif. Hubungi pemilik usaha.',
+        });
+      }
+      if (hydratedStaff.ownerAccount) {
+        tenantDb.upsertCustomer(hydratedStaff.ownerAccount);
+      }
+      tenantDb.saveWorkspace(
+        hydratedStaff.scope,
+        hydratedStaff.ownerAccountId,
+        hydratedStaff.workspace,
+      );
+      const token = signSessionToken({
+        role: 'STAFF',
+        accountScope: hydratedStaff.scope,
+        ownerAccountId: hydratedStaff.ownerAccountId,
+        email: hydratedStaff.staff.email,
+        allowedTenantIds: [hydratedStaff.workspace.tenant.id],
+        staffId: hydratedStaff.staff.id,
+        staffTenantId: hydratedStaff.workspace.tenant.id,
+        issuedAt: Date.now(),
+      });
+      clearBetterAuthCookies(res);
+      return res.status(200).json({
+        authenticated: true,
+        role: 'STAFF',
+        accountScope: hydratedStaff.scope,
+        idleTimeoutMinutes: normalizeIdleTimeoutMinutes(
+          hydratedStaff.staff.idleTimeoutMinutes,
+          DEFAULT_STAFF_IDLE_TIMEOUT_MINUTES,
+        ),
+        token,
+        staff: hydratedStaff.staff,
+        ownerAccount: hydratedStaff.ownerAccount
+          ? sanitizeCustomerForApi(hydratedStaff.ownerAccount)
+          : null,
+        workspaces: [hydratedStaff.workspace],
+      });
     }
 
     const replacement = generateCodeCaptchaChallenge();
@@ -3203,7 +3264,20 @@ export async function createExpressApp(
       ticket.mdrFee = mdrFee.toFixed(4);
       ticket.autoPrintTriggered = true;
       liveTickets.set(orderId, ticket);
+      publishRealtimeEvent(`tenant:${ticket.tenantId}`, 'KITCHEN_TICKET_UPDATE', {
+        tenantId: ticket.tenantId,
+        orderId,
+        paymentStatus: 'PAID',
+        kitchenStatus: ticket.kitchenStatus,
+        paidAt,
+      });
     }
+    publishRealtimeEvent(`order:${orderId}`, 'ORDER_PAYMENT_UPDATE', {
+      orderId,
+      paymentStatus: 'PAID',
+      kitchenStatus: ticket?.kitchenStatus ?? 'PENDING',
+      paidAt,
+    });
 
     return res.status(200).json({
       verified: true,
@@ -3262,7 +3336,205 @@ export async function createExpressApp(
     }
     ticket.kitchenStatus = parsed.data.kitchenStatus;
     liveTickets.set(req.params.id, ticket);
+    publishRealtimeEvent(`tenant:${ticket.tenantId}`, 'KITCHEN_TICKET_UPDATE', {
+      tenantId: ticket.tenantId,
+      orderId: ticket.id,
+      kitchenStatus: ticket.kitchenStatus,
+    });
+    publishRealtimeEvent(`order:${ticket.id}`, 'KITCHEN_TICKET_UPDATE', {
+      orderId: ticket.id,
+      kitchenStatus: ticket.kitchenStatus,
+    });
     res.json({ ticket });
+  });
+
+  // 3b. Zero-DB QR Self-Order Cash-at-Cashier (WA-Guarded) Submit -> SSE to Cashier Tablet & Guest Status
+  const qrCashSubmitSchema = z.object({
+    tenantId: z.string().min(1).max(120),
+    tableId: z.string().max(120).optional().nullable(),
+    tableNumber: z.string().max(40).optional(),
+    customerName: z.string().max(120).optional(),
+    customerPhoneWa: z.string().min(6).max(32),
+    cart: z
+      .array(
+        z.object({
+          productId: z.string().min(1),
+          qty: z.number().positive().max(200),
+          notes: z.string().max(200).optional(),
+        })
+      )
+      .min(1)
+      .max(80),
+  });
+
+  app.post('/api/qr-orders/cashier-submit', async (req, res) => {
+    const parsed = qrCashSubmitSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: parsed.error.issues[0]?.message || 'Data pesanan QR tidak valid.',
+      });
+    }
+    const d = parsed.data;
+    const waCheck = normalizeIndonesianWhatsApp(d.customerPhoneWa);
+    if (!waCheck.ok) {
+      return res.status(400).json({ error: waCheck.error });
+    }
+
+    let rec = tenantDb.findWorkspaceByTenantId(d.tenantId);
+    if (!rec) {
+      const hydrated = await hydrateWorkspaceFromPostgresByTenantId(d.tenantId);
+      if (hydrated) {
+        tenantDb.saveWorkspace(hydrated.scope, hydrated.ownerAccountId || 'real-owner', hydrated.workspace);
+        rec = tenantDb.findWorkspaceByTenantId(d.tenantId);
+      }
+    }
+    if (!rec) {
+      return res.status(404).json({ error: 'Usaha atau meja QR tidak ditemukan.' });
+    }
+
+    const tableNum = d.tableNumber?.trim() || '01';
+    const custName = d.customerName?.trim() || `Tamu Meja ${tableNum}`;
+
+    let checkoutRes;
+    try {
+      checkoutRes = processOrderCheckout({
+        tenant: rec.workspace.tenant,
+        products: rec.workspace.products,
+        recipes: rec.workspace.recipes,
+        accounts: rec.workspace.accounts,
+        cart: d.cart,
+        orderSource: 'QR_SELF_ORDER',
+        paymentMethod: 'CASH',
+        customerName: custName,
+        tableId: d.tableId ?? null,
+        tableNumber: tableNum,
+        markPaidImmediately: false,
+        journalSeqStart: rec.workspace.journalEntries.length + 1,
+      });
+    } catch (err) {
+      return res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal menghitung pesanan meja.',
+      });
+    }
+
+    const orderWithWa = {
+      ...checkoutRes.order,
+      customerPhoneWa: waCheck.normalized,
+      isOpenBill: true,
+      paymentStatus: 'UNPAID' as const,
+      kitchenStatus: 'PENDING' as const,
+    };
+
+    const wsClone = structuredClone(rec.workspace);
+    wsClone.orders = [orderWithWa, ...wsClone.orders];
+    tenantDb.saveWorkspace(rec.scope, rec.ownerAccountId, wsClone);
+
+    const nowIso = new Date().toISOString();
+    liveTickets.set(orderWithWa.id, {
+      id: orderWithWa.id,
+      tenantId: d.tenantId,
+      tenantSlug: rec.workspace.tenant.slug,
+      orderNumber: orderWithWa.orderNumber,
+      tableNumber: tableNum,
+      customerName: custName,
+      grandTotal: orderWithWa.grandTotal,
+      mdrFee: '0.0000',
+      paymentStatus: 'PENDING_CASHIER',
+      kitchenStatus: 'PENDING',
+      items: orderWithWa.items.map((it) => ({
+        name: it.itemNameSnapshot,
+        qty: Number(it.qty),
+        unitPrice: it.unitPrice,
+        notes: it.notes,
+      })),
+      autoPrintTriggered: false,
+      gatewayRefId: `CASH-QR-${orderWithWa.orderNumber}`,
+      customerPhoneWa: waCheck.normalized,
+      createdAt: nowIso,
+      paidAt: null,
+    });
+
+    // Zero-DB instant broadcast over SSE to cashier tablet/APK & guest status page
+    publishRealtimeEvent(`tenant:${d.tenantId}`, 'ORDER_PAYMENT_UPDATE', {
+      tenantId: d.tenantId,
+      orderId: orderWithWa.id,
+      order: orderWithWa,
+      paymentStatus: 'UNPAID',
+      kitchenStatus: 'PENDING',
+      requiresCashierConfirm: true,
+      customerPhoneWa: waCheck.normalized,
+    });
+    publishRealtimeEvent(`order:${orderWithWa.id}`, 'ORDER_PAYMENT_UPDATE', {
+      orderId: orderWithWa.id,
+      orderNumber: orderWithWa.orderNumber,
+      paymentStatus: 'UNPAID',
+      kitchenStatus: 'PENDING',
+      customerPhoneWa: waCheck.masked,
+    });
+
+    return res.status(201).json({
+      ok: true,
+      order: orderWithWa,
+      maskedWhatsapp: waCheck.masked,
+    });
+  });
+
+  app.post('/api/qr-orders/:orderId/cashier-confirm', (req, res) => {
+    const session = extractSessionFromRequest(req);
+    if (!session) {
+      return res.status(401).json({ error: 'Autentikasi kasir diperlukan.' });
+    }
+    const orderId = String(req.params.orderId || '');
+    const tenantIdParam = typeof req.body?.tenantId === 'string' ? req.body.tenantId : '';
+    const ticket = liveTickets.get(orderId);
+    const targetTenantId = ticket?.tenantId || tenantIdParam;
+    if (!targetTenantId) {
+      return res.status(404).json({ error: 'Pesanan QR tidak ditemukan.' });
+    }
+    const rec = tenantDb.findWorkspaceByTenantId(targetTenantId);
+    if (!rec || !assertTenantAccess(session, targetTenantId, rec.scope)) {
+      return res.status(403).json({ error: 'Akses ditolak untuk mengonfirmasi pesanan usaha ini.' });
+    }
+
+    const paidAt = new Date().toISOString();
+    if (ticket) {
+      ticket.paymentStatus = 'PAID';
+      ticket.paidAt = paidAt;
+      ticket.autoPrintTriggered = true;
+      liveTickets.set(orderId, ticket);
+    }
+
+    publishRealtimeEvent(`tenant:${targetTenantId}`, 'ORDER_PAYMENT_UPDATE', {
+      tenantId: targetTenantId,
+      orderId,
+      paymentStatus: 'PAID',
+      kitchenStatus: ticket?.kitchenStatus ?? 'PENDING',
+      paidAt,
+    });
+    publishRealtimeEvent(`order:${orderId}`, 'ORDER_PAYMENT_UPDATE', {
+      orderId,
+      paymentStatus: 'PAID',
+      kitchenStatus: ticket?.kitchenStatus ?? 'PENDING',
+      paidAt,
+    });
+
+    return res.status(200).json({ ok: true, orderId, paymentStatus: 'PAID', paidAt });
+  });
+
+  app.get('/api/qr-orders/:orderId/status', (req, res) => {
+    const orderId = String(req.params.orderId || '');
+    const ticket = liveTickets.get(orderId);
+    if (!ticket) {
+      return res.status(404).json({ error: 'Status pesanan tidak ditemukan.' });
+    }
+    return res.status(200).json({
+      orderId: ticket.id,
+      orderNumber: ticket.orderNumber,
+      paymentStatus: ticket.paymentStatus,
+      kitchenStatus: ticket.kitchenStatus,
+      grandTotal: ticket.grandTotal,
+      paidAt: ticket.paidAt,
+    });
   });
 
   // 4. Dynamic Custom Fields API (Protected with Tenant Access Check)
@@ -3341,7 +3613,6 @@ export async function createExpressApp(
       customEnabledPlan: z.enum(['LITE', 'BASIC', 'PRO', 'EXPERT']).optional(),
       allowedDemoPlan: z.enum(['LITE', 'BASIC', 'PRO', 'EXPERT']).optional(),
       customEnabledAddOns: z.array(z.string()).optional(),
-      allowAiInDemo: z.boolean().optional(),
       demoVisibility: z.record(z.string(), z.boolean()).optional(),
       visibleDemoVerticals: z.array(z.enum(ALL_VERTICAL_ENUM)).optional(),
     });
@@ -3358,11 +3629,6 @@ export async function createExpressApp(
     const visibleVerticals: BusinessVertical[] =
       parsed.data.visibleDemoVerticals ??
       (Object.keys(vis) as BusinessVertical[]).filter((k) => vis[k] !== false);
-    const allowAi = Boolean(
-      parsed.data.allowAiInDemo ??
-        parsed.data.customEnabledAddOns?.includes('ADDON_AI_ASSISTANT') ??
-        systemDemoConfig.allowAiInDemo
-    );
 
     systemDemoConfig = {
       ...systemDemoConfig,
@@ -3373,10 +3639,7 @@ export async function createExpressApp(
       defaultDurationDays: days,
       customEnabledPlan: plan,
       allowedDemoPlan: plan,
-      customEnabledAddOns: allowAi
-        ? ['ADDON_EXTRA_BRANCH', 'ADDON_RESTO_QR_KDS', 'ADDON_AI_ASSISTANT']
-        : ['ADDON_EXTRA_BRANCH', 'ADDON_RESTO_QR_KDS'],
-      allowAiInDemo: allowAi,
+      customEnabledAddOns: ['ADDON_EXTRA_BRANCH', 'ADDON_RESTO_QR_KDS'],
       demoVisibility: vis,
       visibleDemoVerticals: visibleVerticals,
       updatedAt: new Date().toISOString(),
@@ -3827,186 +4090,6 @@ export async function createExpressApp(
       customer: sanitizeCustomerForApi(customer),
       workspaces: [rec.workspace],
       expiresAt: hit.demoExpiresAt,
-    });
-  });
-
-  // =========================================================================
-  // 6. SEPARATE AI BUSINESS ASSISTANT ADD-ON (/api/ai-assistant)
-  //    Strictly gated by ADDON_AI_ASSISTANT (+Rp35k/bln), hard quota 60 req/mo,
-  //    24h cache, Gemini 2.5 Flash (maxOutputTokens: 700), pre-aggregated summary ONLY!
-  // =========================================================================
-  const aiSummarySchema = z.object({
-    tenantId: z.string().min(1),
-    question: z.string().min(3).max(400),
-    summary: z.object({
-      businessName: z.string(),
-      vertical: z.string(),
-      periodLabel: z.string(),
-      omzetTotal: z.string(),
-      hppTotal: z.string(),
-      grossProfit: z.string(),
-      expenseTotal: z.string(),
-      netProfit: z.string(),
-      estimatedTax: z.string(),
-      taxRegime: z.string(),
-      topProducts: z.array(z.object({ name: z.string(), qty: z.string(), revenue: z.string() })).max(5),
-      criticalStockItems: z.array(z.object({ name: z.string(), stockQty: z.string(), minAlert: z.string() })).max(5),
-      extraHighlights: z.array(z.string()).max(6).optional(),
-    }),
-  });
-
-  app.post('/api/ai-assistant', async (req, res) => {
-    const session = extractSessionFromRequest(req);
-    if (!session) {
-      return res.status(401).json({ error: 'Silakan login untuk menggunakan Asisten Bisnis AI.' });
-    }
-
-    const parsed = aiSummarySchema.safeParse(req.body);
-    if (!parsed.success) {
-      return res.status(400).json({
-        error: 'Payload ringkasan analitik tidak valid (sistem hanya menerima ringkasan teragregasi).',
-        details: parsed.error.flatten(),
-      });
-    }
-
-    const { tenantId, question, summary } = parsed.data;
-    const rec = tenantDb.findWorkspaceByTenantId(tenantId);
-    if (!rec) {
-      return res.status(404).json({ error: 'Workspace UMKM tidak ditemukan.' });
-    }
-    if (!assertTenantAccess(session, tenantId, rec.scope)) {
-      return res.status(403).json({ error: 'Akses ditolak untuk tenant ini.' });
-    }
-
-    // Strict Add-On Gate: Excluded from BASIC, PRO, and EXPERT unless ADDON_AI_ASSISTANT is active
-    const hasAiAddon =
-      tenantHasAddOn(rec.workspace.tenant, 'ADDON_AI_ASSISTANT') ||
-      (rec.scope === 'DEMO' && systemDemoConfig.allowAiInDemo);
-    if (!hasAiAddon) {
-      return res.status(403).json({
-        code: 'AI_ADDON_REQUIRED',
-        error:
-          'Add-On Asisten Bisnis AI (+Rp35.000/bulan) belum aktif. Fitur AI terpisah dari Paket BASIC, PRO, maupun EXPERT untuk menjaga biaya langganan tetap hemat.',
-      });
-    }
-
-    const monthKey = new Date().toISOString().slice(0, 7); // YYYY-MM
-    let usageRecord = aiUsageLogs.find(
-      (u) => u.tenantId === tenantId && (u.monthYear === monthKey || u.month === monthKey)
-    );
-    if (!usageRecord) {
-      const nowIso = new Date().toISOString();
-      usageRecord = {
-        id: `aiu-${tenantId}-${monthKey}`,
-        tenantId,
-        monthYear: monthKey,
-        month: monthKey,
-        requestCount: 0,
-        tokensUsed: 0,
-        quotaLimit: 60,
-        lastUsedAt: nowIso,
-        updatedAt: nowIso,
-      };
-      aiUsageLogs.push(usageRecord);
-    }
-    const usage: AiUsageLog = usageRecord;
-
-    // Check 24-hour Cache first (0 Gemini tokens & does not deduct quota!)
-    const cacheKey = crypto
-      .createHash('sha256')
-      .update(
-        JSON.stringify({
-          tenantId,
-          monthKey,
-          q: question.trim().toLowerCase(),
-          omzet: summary.omzetTotal,
-          netProfit: summary.netProfit,
-        })
-      )
-      .digest('hex');
-
-    const cached = aiInsightCache.get(cacheKey);
-    if (cached && new Date(cached.expiresAt).getTime() > Date.now()) {
-      return res.status(200).json({
-        answer: cached.responseText,
-        fromCache: true,
-        quotaUsed: usage.requestCount,
-        quotaLimit: usage.quotaLimit,
-        modelUsed: 'gemini-2.5-flash (cached 24h)',
-      });
-    }
-
-    // Enforce Hard Monthly Quota (60 requests / month)
-    if (usage.requestCount >= usage.quotaLimit) {
-      return res.status(429).json({
-        code: 'AI_QUOTA_EXCEEDED',
-        error: `Kuota Asisten Bisnis AI bulan ${monthKey} telah mencapai batas maksimal (${usage.quotaLimit}/${usage.quotaLimit} permintaan). Kuota akan direset otomatis tanggal 1 bulan depan.`,
-        quotaUsed: usage.requestCount,
-        quotaLimit: usage.quotaLimit,
-      });
-    }
-
-    const modelLabel = 'ringkasan-analitik-lokal';
-    let answerText = '';
-
-    if (!answerText) {
-      // Deterministic analytical summary engine (zero external AI dependency)
-      const topStr =
-        summary.topProducts.length > 0
-          ? summary.topProducts.map((p) => `${p.name} (${p.qty})`).join(', ')
-          : 'belum ada produk terjual';
-      const lowStr =
-        summary.criticalStockItems.length > 0
-          ? summary.criticalStockItems.map((c) => `${c.name} (sisa ${c.stockQty})`).join(', ')
-          : 'seluruh stok berada di atas batas minimum';
-      answerText = [
-        `**Ringkasan Kinerja ${summary.businessName} (${summary.periodLabel})**`,
-        `1. **Profitabilitas**: Omzet Rp${Number(summary.omzetTotal).toLocaleString('id-ID')} dengan HPP Rp${Number(summary.hppTotal).toLocaleString('id-ID')} dan Laba Bersih Rp${Number(summary.netProfit).toLocaleString('id-ID')}.`,
-        `2. **Produk Kontributor Utama**: ${topStr}. Pertahankan ketersediaan stok dan manfaatkan promo bundling untuk menaikkan nilai transaksi.`,
-        `3. **Perhatian Stok Kritis**: ${lowStr}.`,
-        `4. **Kepatuhan Pajak (${summary.taxRegime})**: Estimasi kewajiban pajak periode ini sebesar Rp${Number(summary.estimatedTax).toLocaleString('id-ID')}. Pastikan dana pajak disisihkan sebelum tanggal 15 bulan berikutnya.`,
-      ].join('\n\n');
-    }
-
-    usage.requestCount += 1;
-    usage.lastUsedAt = new Date().toISOString();
-    saveJsonFile(AI_USAGE_PATH, aiUsageLogs);
-
-    const nowMs = Date.now();
-    aiInsightCache.set(cacheKey, {
-      cacheKey,
-      tenantId,
-      promptHash: cacheKey,
-      responseText: answerText,
-      createdAt: new Date(nowMs).toISOString(),
-      expiresAt: new Date(nowMs + 24 * 60 * 60 * 1000).toISOString(),
-    });
-
-    return res.status(200).json({
-      answer: answerText,
-      fromCache: false,
-      quotaUsed: usage.requestCount,
-      quotaLimit: usage.quotaLimit,
-      modelUsed: modelLabel,
-    });
-  });
-
-  app.get('/api/ai-assistant/usage', (req, res) => {
-    const session = extractSessionFromRequest(req);
-    if (!session) return res.status(401).json({ error: 'Unauthorized' });
-    const tenantId = String(req.query.tenantId || '').trim();
-    const rec = tenantId ? tenantDb.findWorkspaceByTenantId(tenantId) : null;
-    if (!tenantId || !rec || !assertTenantAccess(session, tenantId, rec.scope)) {
-      return res.status(403).json({ error: 'Akses ditolak untuk kuota AI usaha ini.' });
-    }
-    const monthKey = new Date().toISOString().slice(0, 7);
-    const usage = aiUsageLogs.find(
-      (u) => u.tenantId === tenantId && (u.monthYear === monthKey || u.month === monthKey)
-    );
-    return res.status(200).json({
-      month: monthKey,
-      quotaUsed: usage?.requestCount ?? 0,
-      quotaLimit: usage?.quotaLimit ?? 60,
     });
   });
 
@@ -5392,6 +5475,14 @@ export async function createExpressApp(
   // Mount Master Catalog Database Index (50k-capacity PostgreSQL + Local O(1) Fallback)
   mountMasterCatalogRoutes(app, {
     extractSessionFromRequest,
+  });
+
+  // Mount Zero-DB Cross-Device Real-Time Sync Bus (SSE + Optional Upstash Redis REST)
+  mountRealtimeRoutes(app, {
+    extractSessionFromRequest,
+    verifyToken: verifySessionToken,
+    assertTenantAccess,
+    findTenantScope: (tenantId) => tenantDb.findWorkspaceByTenantId(tenantId)?.scope,
   });
 
   // Mount Add-On Landing Page Usaha (+Rp25k/bln) APIs & Subdomain-Ready Middleware

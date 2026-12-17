@@ -23,7 +23,6 @@ export interface NavbarProps {
   primaryAction?: React.ReactNode;
   onOpenMobileMenu?: () => void;
   onOpenAccountModal: () => void;
-  onOpenAiDrawer?: () => void;
   onLogout: () => Promise<void> | void;
 }
 

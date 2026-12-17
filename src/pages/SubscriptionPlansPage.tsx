@@ -9,7 +9,6 @@ import {
   RefreshCw,
   Send,
   ShieldCheck,
-  Sparkles,
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
 import { useApp } from '../context/AppContext';
@@ -290,9 +289,6 @@ export function SubscriptionPlansPage() {
     }
   };
 
-  const regularAddOns = ADDON_DEFINITIONS.filter((a) => !a.isSeparateAi);
-  const aiAddOn = ADDON_DEFINITIONS.find((a) => a.isSeparateAi)!;
-
   return (
     <AppShell
       title="Paket Langganan & Fitur Tambahan"
@@ -423,7 +419,7 @@ export function SubscriptionPlansPage() {
               </div>
 
               <div className="divide-y divide-slate-100">
-                {regularAddOns.map((addon) => {
+                {ADDON_DEFINITIONS.map((addon) => {
                   const included = pricing.includedAddOns.includes(addon.code);
                   const checked = included || selectedAddOns.includes(addon.code);
                   const isWaFonnte = addon.code === 'ADDON_WA_FONNTE';
@@ -498,31 +494,6 @@ export function SubscriptionPlansPage() {
                     </div>
                   );
                 })}
-              </div>
-            </div>
-
-            {/* Separate Highlighted AI Add-On Box */}
-            <div className="bg-stone-900 text-white rounded-2xl p-6 space-y-3">
-              <div className="flex items-start justify-between gap-4">
-                <div className="space-y-1">
-                  <p className="text-xs font-semibold text-emerald-400 inline-flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />
-                    <span>Add-On Terpisah · Tidak Termasuk di Paket LITE, BASIC, PRO, maupun EXPERT</span>
-                  </p>
-                  <h3 className="text-sm font-bold">{aiAddOn.name}</h3>
-                  <p className="text-xs text-stone-300 leading-relaxed">{aiAddOn.description}</p>
-                </div>
-                <label className="inline-flex items-center gap-2 shrink-0 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={selectedAddOns.includes('ADDON_AI_ASSISTANT')}
-                    onChange={() => toggleAddOnSelection('ADDON_AI_ASSISTANT')}
-                    className="rounded border-stone-600 text-emerald-500"
-                  />
-                  <span className="text-xs font-mono font-bold text-emerald-300 whitespace-nowrap">
-                    +{formatRupiah(aiAddOn.monthlyPrice)}/bln
-                  </span>
-                </label>
               </div>
             </div>
 

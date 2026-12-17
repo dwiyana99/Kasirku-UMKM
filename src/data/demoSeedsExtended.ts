@@ -85,7 +85,6 @@ export const DEFAULT_SYSTEM_DEMO_CONFIG: SystemDemoConfig = {
   customEnabledPlan: 'EXPERT',
   allowedDemoPlan: 'EXPERT',
   customEnabledAddOns: ['ADDON_EXTRA_BRANCH', 'ADDON_RESTO_QR_KDS'],
-  allowAiInDemo: false,
   demoVisibility: {
     WARUNG_SEMBAKO: true,
     TOKO_RETAIL: true,

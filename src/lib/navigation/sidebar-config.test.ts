@@ -64,7 +64,6 @@ test('Warung Sembako PRO places PO and Stock Opname strictly inside Gudang & Pem
   assert.ok(!allPaths.includes('/catalog/raw-materials'));
   assert.ok(!allPaths.includes('/kost'));
   assert.ok(!allPaths.includes('/agro'));
-  assert.ok(!allPaths.includes('/ai-assistant'), 'Unpurchased AI add-on must stay hidden');
   assert.ok(!allPaths.includes('/tax'), 'Unpurchased Tax Coretax add-on on PRO must stay hidden');
 });
 

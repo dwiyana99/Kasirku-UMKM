@@ -1349,9 +1349,7 @@ export function OnboardingPage() {
                           included
                             ? 'bg-emerald-50/50 border-emerald-200'
                             : checked
-                            ? addon.isSeparateAi
-                              ? 'bg-slate-900 text-white border-slate-900'
-                              : 'bg-slate-50 border-slate-900'
+                            ? 'bg-slate-50 border-slate-900'
                             : 'bg-white border-slate-200 hover:border-slate-300'
                         }`}
                       >
@@ -1365,32 +1363,16 @@ export function OnboardingPage() {
                           />
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center justify-between gap-2">
-                              <span
-                                className={`text-xs font-bold ${
-                                  checked && addon.isSeparateAi ? 'text-white' : 'text-slate-900'
-                                }`}
-                              >
+                              <span className="text-xs font-bold text-slate-900">
                                 {addon.shortLabel}
                               </span>
-                              <span
-                                className={`text-xs font-mono font-bold tabular-nums whitespace-nowrap ${
-                                  included
-                                    ? 'text-emerald-700'
-                                    : checked && addon.isSeparateAi
-                                    ? 'text-emerald-400'
-                                    : 'text-emerald-700'
-                                }`}
-                              >
+                              <span className="text-xs font-mono font-bold tabular-nums whitespace-nowrap text-emerald-700">
                                 {included
                                   ? 'Termasuk'
                                   : `+${formatRupiah(effectivePrice)}/bln`}
                               </span>
                             </div>
-                            <p
-                              className={`text-[11px] mt-1 leading-snug ${
-                                checked && addon.isSeparateAi ? 'text-slate-300' : 'text-slate-600'
-                              }`}
-                            >
+                            <p className="text-[11px] mt-1 leading-snug text-slate-600">
                               {addon.description}
                             </p>
                           </div>

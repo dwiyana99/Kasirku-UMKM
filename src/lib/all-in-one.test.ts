@@ -165,20 +165,19 @@ test('Hybrid Pricing: Calibrated bundle discounts (every higher tier strictly ch
   assert.equal(proAddOns.has('ADDON_PROMO_CRM'), true);
   assert.equal(proAddOns.has('ADDON_RESTO_QR_KDS'), false);
 
-  // EXPERT plan does NOT include ADDON_AI_ASSISTANT or ADDON_RESTO_QR_KDS automatically!
+  // EXPERT plan does NOT include ADDON_RESTO_QR_KDS or ADDON_EXTRA_BRANCH automatically!
   const expertAddOns = resolveTenantEffectiveAddOns({ subscriptionPlan: 'EXPERT', activeAddOns: [] });
   assert.equal(expertAddOns.has('ADDON_ACCOUNTING_PRO'), true);
   assert.equal(expertAddOns.has('ADDON_TAX_CORETAX'), true);
   assert.equal(expertAddOns.has('ADDON_RESTO_QR_KDS'), false);
-  assert.equal(expertAddOns.has('ADDON_AI_ASSISTANT'), false);
   assert.equal(
-    tenantHasAddOn({ subscriptionPlan: 'EXPERT', activeAddOns: [] }, 'ADDON_AI_ASSISTANT'),
+    tenantHasAddOn({ subscriptionPlan: 'EXPERT', activeAddOns: [] }, 'ADDON_EXTRA_BRANCH'),
     false
   );
   assert.equal(
     tenantHasAddOn(
-      { subscriptionPlan: 'EXPERT', activeAddOns: ['ADDON_AI_ASSISTANT'] },
-      'ADDON_AI_ASSISTANT'
+      { subscriptionPlan: 'EXPERT', activeAddOns: ['ADDON_EXTRA_BRANCH'] },
+      'ADDON_EXTRA_BRANCH'
     ),
     true
   );

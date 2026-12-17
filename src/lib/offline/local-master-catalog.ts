@@ -84,15 +84,25 @@ function rebuildMemoryIndex(bundle: LocalMasterCatalogBundle | null): void {
 }
 
 function emitLocalCatalogUpdated(): void {
-  if (typeof window !== 'undefined') {
+  if (
+    typeof window !== 'undefined' &&
+    typeof window.dispatchEvent === 'function' &&
+    typeof CustomEvent === 'function'
+  ) {
     window.dispatchEvent(new CustomEvent(LOCAL_MASTER_UPDATED_EVENT));
   }
 }
 
 export function subscribeLocalMasterCatalogUpdates(cb: () => void): () => void {
-  if (typeof window === 'undefined') return () => {};
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
+    return () => {};
+  }
   window.addEventListener(LOCAL_MASTER_UPDATED_EVENT, cb);
-  return () => window.removeEventListener(LOCAL_MASTER_UPDATED_EVENT, cb);
+  return () => {
+    if (typeof window.removeEventListener === 'function') {
+      window.removeEventListener(LOCAL_MASTER_UPDATED_EVENT, cb);
+    }
+  };
 }
 
 export function getLocalMasterCatalogMetaFast(): {

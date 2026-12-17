@@ -15,6 +15,11 @@ import {
 } from '../lib/db/tenant-db.ts';
 import { withTenantLock } from '../lib/db/acid-transaction-manager.ts';
 import { syncTenantWorkspaceOnlyToPostgres } from '../lib/auth/postgres-sync.ts';
+import {
+  hasRealtimeListeners,
+  isUpstashRealtimeConfigured,
+  publishRealtimeEvent,
+} from './realtime-bus.ts';
 import { encryptSecret, decryptSecret, maskSecretKey } from '../lib/payments/crypto.ts';
 import {
   DEFAULT_ENABLED_CHANNELS,
@@ -40,6 +45,7 @@ import type {
   Account,
   CustomerDisplaySnapshot,
   JournalEntry,
+  Order,
   PaymentGatewayProvider,
   PaymentSetupAssistanceRequest,
   PaymentTransaction,
@@ -65,11 +71,12 @@ export interface PaymentRoutesDeps {
       customerName: string;
       grandTotal: string;
       mdrFee: string;
-      paymentStatus: 'PENDING_QRIS' | 'PAID';
+      paymentStatus: 'PENDING_QRIS' | 'PENDING_CASHIER' | 'PAID';
       kitchenStatus: 'PENDING' | 'COOKING' | 'READY' | 'SERVED';
       items: Array<{ name: string; qty: number; unitPrice: string; notes?: string }>;
       autoPrintTriggered: boolean;
       gatewayRefId: string;
+      customerPhoneWa?: string;
       createdAt: string;
       paidAt: string | null;
     }
@@ -285,6 +292,7 @@ export function mountPaymentAndWaRoutes(app: express.Express, deps: PaymentRoute
     saveJsonFile(PAYMENT_TXNS_PATH, paymentTransactions);
 
     let createdJournalId: string | null = null;
+    let settledOrder: Order | null = null;
     const cfg = getOrCreatePaymentConfig(txn.tenantId);
     const wsRecord = tenantDb.findWorkspaceByTenantId(txn.tenantId);
 
@@ -431,9 +439,20 @@ export function mountPaymentAndWaRoutes(app: express.Express, deps: PaymentRoute
         ...ws.tenant,
         workspaceVersion: (ws.tenant.workspaceVersion ?? 0) + 1,
       };
+      if (matchedOrder) {
+        settledOrder = structuredClone(matchedOrder);
+      }
       const savedWs = tenantDb.saveWorkspace(wsRecord.scope, wsRecord.ownerAccountId, ws);
-      const ownerCust = tenantDb.findCustomerById(wsRecord.ownerAccountId);
-      await syncTenantWorkspaceOnlyToPostgres(savedWs, ownerCust?.email);
+      const syncMode = savedWs.tenant.settings?.syncPolicy?.mode ?? 'DAILY_SCHEDULED';
+      const hasLiveRealtimeConsumer =
+        hasRealtimeListeners(`tenant:${txn.tenantId}`) || isUpstashRealtimeConfigured();
+      // In Mode Hemat Neon (DAILY_SCHEDULED), when cashier tablet/APK or Upstash Redis is reachable
+      // over live SSE, skip immediate Neon wakeup; cashier persists settled QRIS order to IndexedDB
+      // and pushes at scheduled 22:00 daily backup. If no live consumer & no Upstash, persist to Neon safely.
+      if (syncMode === 'REALTIME' || !hasLiveRealtimeConsumer) {
+        const ownerCust = tenantDb.findCustomerById(wsRecord.ownerAccountId);
+        await syncTenantWorkspaceOnlyToPostgres(savedWs, ownerCust?.email);
+      }
 
       // Push live KDS ticket for mobile self-order / F&B
       if (txn.orderId) {
@@ -471,17 +490,45 @@ export function mountPaymentAndWaRoutes(app: express.Express, deps: PaymentRoute
       }
     }
 
-    // Update live Customer Facing Display state -> PAID
+    // Update live Customer Facing Display state -> PAID & push via SSE (zero Neon queries)
     const displayKey = txn.branchId || txn.tenantId;
     const prevSnapshot = customerDisplayByBranch.get(displayKey);
     if (prevSnapshot && prevSnapshot.transaction?.id === txn.id) {
-      customerDisplayByBranch.set(displayKey, {
+      const paidSnapshot: CustomerDisplaySnapshot = {
         ...prevSnapshot,
         state: 'PAID',
         transaction: txn,
         updatedAt: paidAt,
+      };
+      customerDisplayByBranch.set(displayKey, paidSnapshot);
+      publishRealtimeEvent(`display:${displayKey}`, 'CUSTOMER_DISPLAY_UPDATE', {
+        snapshot: paidSnapshot,
       });
     }
+    if (txn.orderId) {
+      publishRealtimeEvent(`order:${txn.orderId}`, 'ORDER_PAYMENT_UPDATE', {
+        orderId: txn.orderId,
+        order: settledOrder ?? undefined,
+        transaction: txn,
+        paymentStatus: 'PAID',
+        kitchenStatus: 'PENDING',
+      });
+    }
+    publishRealtimeEvent(`order:${txn.id}`, 'ORDER_PAYMENT_UPDATE', {
+      orderId: txn.orderId ?? txn.id,
+      order: settledOrder ?? undefined,
+      transaction: txn,
+      paymentStatus: 'PAID',
+      kitchenStatus: 'PENDING',
+    });
+    publishRealtimeEvent(`tenant:${txn.tenantId}`, 'ORDER_PAYMENT_UPDATE', {
+      tenantId: txn.tenantId,
+      orderId: txn.orderId ?? txn.id,
+      order: settledOrder ?? undefined,
+      transaction: txn,
+      paymentStatus: 'PAID',
+      kitchenStatus: 'PENDING',
+    });
 
     return {
       transaction: txn,
@@ -733,6 +780,7 @@ export function mountPaymentAndWaRoutes(app: express.Express, deps: PaymentRoute
         })
       )
       .optional(),
+    pendingOrder: z.record(z.string(), z.unknown()).optional(),
   });
 
   app.post('/api/payments/create', async (req, res) => {
@@ -868,11 +916,46 @@ export function mountPaymentAndWaRoutes(app: express.Express, deps: PaymentRoute
     paymentTransactions = [txn, ...paymentTransactions].slice(0, 500);
     saveJsonFile(PAYMENT_TXNS_PATH, paymentTransactions);
 
-    // Sync live Customer Facing Display (Mode 1 Counter Screen)
+    // For MOBILE_SELF_ORDER (guest phone), keep pending order in local tenantDb (zero Neon SQL)
+    // so cross-device DOKU webhook settlement transmits the full Order to cashier tablet + Kitchen over SSE.
+    if (d.checkoutMode === 'MOBILE_SELF_ORDER' && d.pendingOrder && typeof d.pendingOrder.id === 'string') {
+      const mobileOrder = d.pendingOrder as unknown as Order;
+      if (mobileOrder.tenantId === d.tenantId) {
+        const wsClone = structuredClone(rec.workspace);
+        if (!wsClone.orders.some((o) => o.id === mobileOrder.id)) {
+          wsClone.orders = [mobileOrder, ...wsClone.orders];
+          tenantDb.saveWorkspace(rec.scope, rec.ownerAccountId, wsClone);
+        }
+        liveTickets.set(mobileOrder.id, {
+          id: mobileOrder.id,
+          tenantId: d.tenantId,
+          tenantSlug: rec.workspace.tenant.slug,
+          orderNumber: mobileOrder.orderNumber || d.orderNumber,
+          tableNumber: d.tableNumber || mobileOrder.tableNumber || 'MEJA',
+          customerName: d.customerName || mobileOrder.customerName || 'Tamu Self-Order',
+          grandTotal: breakdown.totalPayable,
+          mdrFee: breakdown.gatewayMdrFee,
+          paymentStatus: 'PENDING_QRIS',
+          kitchenStatus: 'PENDING',
+          items: (mobileOrder.items || []).map((it) => ({
+            name: it.itemNameSnapshot,
+            qty: Number(it.qty),
+            unitPrice: it.unitPrice,
+            notes: it.notes,
+          })),
+          autoPrintTriggered: false,
+          gatewayRefId: txn.gatewayRefId || txn.id,
+          createdAt: nowIso,
+          paidAt: null,
+        });
+      }
+    }
+
+    // Sync live Customer Facing Display (Mode 1 Counter Screen) + Zero-DB SSE
     if (d.checkoutMode === 'COUNTER_SCREEN') {
       const displayKey = txn.branchId || d.tenantId;
       const branchObj = rec.workspace.branches?.find((b) => b.id === displayKey);
-      customerDisplayByBranch.set(displayKey, {
+      const waitingSnapshot: CustomerDisplaySnapshot = {
         branchId: displayKey,
         tenantId: d.tenantId,
         tenantName: rec.workspace.tenant.name,
@@ -881,6 +964,10 @@ export function mountPaymentAndWaRoutes(app: express.Express, deps: PaymentRoute
         transaction: txn,
         itemsSummary: d.itemsSummary ?? [],
         updatedAt: nowIso,
+      };
+      customerDisplayByBranch.set(displayKey, waitingSnapshot);
+      publishRealtimeEvent(`display:${displayKey}`, 'CUSTOMER_DISPLAY_UPDATE', {
+        snapshot: waitingSnapshot,
       });
     }
 
@@ -940,12 +1027,16 @@ export function mountPaymentAndWaRoutes(app: express.Express, deps: PaymentRoute
       return res.status(403).json({ error: 'Akses ditolak: Anda tidak berwenang mereset layar cabang ini.' });
     }
     if (prev) {
-      customerDisplayByBranch.set(branchId, {
+      const idleSnapshot: CustomerDisplaySnapshot = {
         ...prev,
         state: 'IDLE',
         transaction: null,
         itemsSummary: [],
         updatedAt: new Date().toISOString(),
+      };
+      customerDisplayByBranch.set(branchId, idleSnapshot);
+      publishRealtimeEvent(`display:${branchId}`, 'CUSTOMER_DISPLAY_UPDATE', {
+        snapshot: idleSnapshot,
       });
     }
     return res.status(200).json({ reset: true });

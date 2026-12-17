@@ -31,6 +31,20 @@ export function resolveMobileApiUrl(inputUrl: string, rawBaseUrl?: string | null
   return inputUrl;
 }
 
+export function getConfiguredMobileApiBaseUrl(rawBaseUrl?: string | null): string {
+  return normalizeMobileApiBaseUrl(
+    rawBaseUrl ??
+      (typeof import.meta !== 'undefined' && import.meta.env
+        ? (import.meta.env.VITE_API_BASE_URL as string | undefined)
+        : undefined),
+  );
+}
+
+export function resolveMobileRealtimeUrl(pathAndQuery: string, rawBaseUrl?: string | null): string {
+  const configured = getConfiguredMobileApiBaseUrl(rawBaseUrl);
+  return resolveMobileApiUrl(pathAndQuery, configured);
+}
+
 const BRIDGE_FLAG = '__kasirakunMobileFetchBridgeInstalled';
 
 export function installMobileApiFetchBridge(rawBaseUrl?: string | null): boolean {
@@ -38,12 +52,7 @@ export function installMobileApiFetchBridge(rawBaseUrl?: string | null): boolean
     return false;
   }
 
-  const configuredBase = normalizeMobileApiBaseUrl(
-    rawBaseUrl ??
-      (typeof import.meta !== 'undefined' && import.meta.env
-        ? (import.meta.env.VITE_API_BASE_URL as string | undefined)
-        : undefined),
-  );
+  const configuredBase = getConfiguredMobileApiBaseUrl(rawBaseUrl);
 
   if (!configuredBase) {
     return false;

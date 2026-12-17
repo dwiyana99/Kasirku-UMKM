@@ -10,7 +10,7 @@
 import type { WorkspaceSyncPolicy } from '../../types/domain.ts';
 
 export const DEFAULT_WORKSPACE_SYNC_POLICY: WorkspaceSyncPolicy = {
-  mode: 'REALTIME',
+  mode: 'DAILY_SCHEDULED',
   dailyBackupHour: 22,
   dailyBackupMinute: 0,
   syncMasterCatalogOnLogin: true,
@@ -30,7 +30,7 @@ export function normalizeWorkspaceSyncPolicy(
     : DEFAULT_WORKSPACE_SYNC_POLICY.dailyBackupMinute;
 
   return {
-    mode: raw?.mode === 'DAILY_SCHEDULED' ? 'DAILY_SCHEDULED' : 'REALTIME',
+    mode: raw?.mode === 'REALTIME' ? 'REALTIME' : 'DAILY_SCHEDULED',
     dailyBackupHour: hour,
     dailyBackupMinute: minute,
     syncMasterCatalogOnLogin:

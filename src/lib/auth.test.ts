@@ -426,6 +426,8 @@ describe('Environment Mapping, Gateway Env Fallback & Neon Workspace Snapshot Sy
       'GOOGLE_CLIENT_SECRET',
       'TURNSTILE_SITE_KEY',
       'TURNSTILE_SECRET_KEY',
+      'UPSTASH_REDIS_REST_URL',
+      'UPSTASH_REDIS_REST_TOKEN',
     ];
     assert.equal(STANDARD_ENV_CATALOG.length, expectedKeys.length);
     for (const key of expectedKeys) {

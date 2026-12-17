@@ -95,9 +95,13 @@ test('shouldRunDailyBackupNow catches up missed yesterday backup and never runs 
     true
   );
 
+  assert.equal(DEFAULT_WORKSPACE_SYNC_POLICY.mode, 'DAILY_SCHEDULED');
+  assert.equal(DEFAULT_WORKSPACE_SYNC_POLICY.dailyBackupHour, 22);
+  assert.equal(DEFAULT_WORKSPACE_SYNC_POLICY.dailyBackupMinute, 0);
+
   assert.equal(
     shouldRunDailyBackupNow({
-      policy: DEFAULT_WORKSPACE_SYNC_POLICY,
+      policy: { ...DEFAULT_WORKSPACE_SYNC_POLICY, mode: 'REALTIME' },
       now: new Date(2026, 11, 15, 22, 30, 0),
       hasPendingChanges: true,
     }),

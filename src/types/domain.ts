@@ -76,8 +76,7 @@ export type AddOnModuleCode =
   | 'ADDON_EXTRA_BRANCH'
   | 'ADDON_EXTRA_STAFF'
   | 'ADDON_WA_FONNTE'
-  | 'ADDON_LANDING_PAGE'
-  | 'ADDON_AI_ASSISTANT';
+  | 'ADDON_LANDING_PAGE';
 
 export type PostgresProviderCode = 'CURRENT_LOCAL_FIRESTORE' | 'SUPABASE_POSTGRES' | 'NEON_POSTGRES';
 export type StorageProviderCode =
@@ -613,27 +612,6 @@ export interface CustomerCrm {
 
 export type CrmCustomer = CustomerCrm;
 
-export interface AiUsageLog {
-  id?: string;
-  tenantId: string;
-  monthYear: string; // YYYY-MM
-  month?: string; // Alias YYYY-MM
-  requestCount: number;
-  tokensUsed: number;
-  quotaLimit: number; // default 60
-  lastUsedAt?: string;
-  updatedAt: string;
-}
-
-export interface AiInsightCacheRecord {
-  cacheKey: string;
-  tenantId: string;
-  promptHash: string;
-  responseText: string;
-  createdAt: string;
-  expiresAt: string;
-}
-
 // =========================================================================
 // MASTER ADMIN DEMO CONTROL & APPOINTMENT REQUESTS
 // =========================================================================
@@ -652,7 +630,6 @@ export interface SystemDemoConfig {
   customEnabledPlan: SubscriptionPlanCode;
   allowedDemoPlan?: SubscriptionPlanCode;
   customEnabledAddOns: AddOnModuleCode[];
-  allowAiInDemo?: boolean;
   adminWhatsapp?: string;
   adminContactName?: string;
   updatedAt: string;
@@ -1146,7 +1123,6 @@ export interface TenantWorkspaceData {
   promotions?: Promotion[];
   priceTiers?: PriceTier[];
   crmCustomers?: CustomerCrm[];
-  aiUsageLog?: AiUsageLog;
   // Specialized UMKM Vertical Operational Modules (Laundry, Rental, Courts, Homestay, Bimbel, PetShop, Manufaktur, Bakery PO, etc.)
   verticalOps?: VerticalOperationsState;
   // Sales Returns & Digital Contract Generator

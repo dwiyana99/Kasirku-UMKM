@@ -36,13 +36,21 @@ const SNAPSHOT_EVENT = 'kasirakun-offline-snapshots-updated';
 const TX_EVENT = 'kasirakun-offline-tx-updated';
 
 function emitSnapshotEvent(): void {
-  if (typeof window !== 'undefined') {
+  if (
+    typeof window !== 'undefined' &&
+    typeof window.dispatchEvent === 'function' &&
+    typeof CustomEvent === 'function'
+  ) {
     window.dispatchEvent(new CustomEvent(SNAPSHOT_EVENT));
   }
 }
 
 function emitTxEvent(): void {
-  if (typeof window !== 'undefined') {
+  if (
+    typeof window !== 'undefined' &&
+    typeof window.dispatchEvent === 'function' &&
+    typeof CustomEvent === 'function'
+  ) {
     window.dispatchEvent(new CustomEvent(TX_EVENT));
   }
 }
@@ -235,9 +243,15 @@ export async function deletePendingWorkspaceSnapshot(tenantId: string): Promise<
 }
 
 export function subscribeOfflineSnapshots(callback: () => void): () => void {
-  if (typeof window === 'undefined') return () => {};
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
+    return () => {};
+  }
   window.addEventListener(SNAPSHOT_EVENT, callback);
-  return () => window.removeEventListener(SNAPSHOT_EVENT, callback);
+  return () => {
+    if (typeof window.removeEventListener === 'function') {
+      window.removeEventListener(SNAPSHOT_EVENT, callback);
+    }
+  };
 }
 
 // =========================================================================
@@ -333,9 +347,15 @@ export async function clearSyncedOfflineTransactionRecords(): Promise<void> {
 }
 
 export function subscribeOfflineTransactions(callback: () => void): () => void {
-  if (typeof window === 'undefined') return () => {};
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
+    return () => {};
+  }
   window.addEventListener(TX_EVENT, callback);
-  return () => window.removeEventListener(TX_EVENT, callback);
+  return () => {
+    if (typeof window.removeEventListener === 'function') {
+      window.removeEventListener(TX_EVENT, callback);
+    }
+  };
 }
 
 export function createIndexedDbOfflineTxRepository(): OfflineTxRepository {

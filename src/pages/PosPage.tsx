@@ -147,6 +147,9 @@ export function PosPage() {
   const openBills = activeWorkspace.orders.filter(
     (o) => o.isOpenBill && o.paymentStatus === 'UNPAID'
   );
+  const pendingQrCashOrders = activeWorkspace.orders.filter(
+    (o) => o.orderSource === 'QR_SELF_ORDER' && o.paymentStatus === 'UNPAID'
+  );
   const isOnline = useOnlineStatus();
   const canUseRestoAdvanced = hasAddOn('ADDON_RESTO_QR_KDS');
   const canUseNonCash = hasAddOn('ADDON_NON_CASH_PAYMENT');
@@ -1298,6 +1301,51 @@ export function PosPage() {
             </div>
           </div>
         )}
+
+        {/* Incoming QR Self-Order Cash-at-Cashier Queue (Guarded by Mandatory WhatsApp) */}
+        {pendingQrCashOrders.map((ord) => (
+          <div
+            key={ord.id}
+            data-testid="pos-pending-qr-cash-banner"
+            className="bg-amber-50 border border-amber-300 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          >
+            <div className="flex items-start gap-3">
+              <Banknote className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <p className="text-sm font-bold text-amber-950">
+                  Pesanan QR Meja {ord.tableNumber || '-'} · Bayar Tunai di Kasir ({ord.orderNumber})
+                </p>
+                <p className="text-xs text-amber-900">
+                  Pemesan: <strong>{ord.customerName}</strong> ({ord.items.length} menu) · Total{' '}
+                  <strong className="font-mono">{formatRupiah(ord.grandTotal)}</strong>
+                  {ord.customerPhoneWa ? (
+                    <span className="inline-flex items-center gap-1 ml-2 font-mono text-amber-950">
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" />
+                      WA: {ord.customerPhoneWa}
+                    </span>
+                  ) : null}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                data-testid={`pos-confirm-qr-cash-${ord.id}`}
+                onClick={() => {
+                  const settled = settleOpenBill(ord.id, 'CASH');
+                  if (settled) {
+                    setReceiptOrder(settled);
+                    setLastCompletedOrder(settled);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 rounded-lg whitespace-nowrap"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Terima Tunai &amp; Proses Dapur</span>
+              </button>
+            </div>
+          </div>
+        ))}
 
         {/* Auto-Print Trigger Banner for Paid QR Self-Orders */}
         {tenantAutoPrints.map((ap) => (

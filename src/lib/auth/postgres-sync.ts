@@ -58,7 +58,9 @@ export function buildTenantSettingsPayload(params: {
     ...prev,
     legacyTenantId: ws.tenant.id,
     legacyCustomerId: params.customer?.id ?? ws.tenant.ownerAccountId ?? prev.legacyCustomerId ?? null,
-    ownerUsername: params.customer?.username ?? prev.ownerUsername ?? null,
+    ownerUsername:
+      params.customer?.username?.trim().toLowerCase() ??
+      (typeof prev.ownerUsername === 'string' ? prev.ownerUsername.trim().toLowerCase() : null),
     ownerIdleTimeoutMinutes:
       params.customer?.idleTimeoutMinutes !== undefined
         ? params.customer.idleTimeoutMinutes
@@ -636,6 +638,142 @@ export async function hydrateUserFromPostgresByEmail(
       customer: hydratedCustomer,
       workspaces: hydratedWorkspaces,
     };
+  } catch {
+    return null;
+  }
+}
+
+export async function hydrateUserFromPostgresByUsername(
+  username: string,
+): Promise<HydratedPostgresUserResult | null> {
+  if (!isDatabaseConfigured()) return null;
+  const prisma = getPrismaClient();
+  if (!prisma) return null;
+
+  const norm = username.trim().toLowerCase().replace(/^@/, '');
+  if (!norm) return null;
+
+  try {
+    let matchedTenant = await prisma.tenant.findFirst({
+      where: { settings: { path: ['ownerUsername'], equals: norm } },
+      include: {
+        memberships: {
+          where: { isActive: true, role: 'OWNER' },
+          include: { user: true },
+        },
+      },
+    });
+
+    if (!matchedTenant) {
+      const candidates = await prisma.tenant.findMany({
+        take: 250,
+        include: {
+          memberships: {
+            where: { isActive: true, role: 'OWNER' },
+            include: { user: true },
+          },
+        },
+      });
+      matchedTenant =
+        candidates.find((t) => {
+          const s =
+            t.settings && typeof t.settings === 'object' && !Array.isArray(t.settings)
+              ? (t.settings as Record<string, unknown>)
+              : {};
+          const u = typeof s.ownerUsername === 'string' ? s.ownerUsername.trim().toLowerCase() : '';
+          return u === norm;
+        }) ?? null;
+    }
+
+    const ownerEmail = matchedTenant?.memberships[0]?.user?.email;
+    if (!ownerEmail) return null;
+    return hydrateUserFromPostgresByEmail(ownerEmail);
+  } catch {
+    return null;
+  }
+}
+
+export async function hydrateStaffLoginFromPostgres(
+  identifier: string,
+  password: string,
+): Promise<{
+  scope: 'DEMO' | 'REAL' | 'SIMULATION';
+  ownerAccountId: string;
+  ownerAccount: ManagedCustomerAccount | null;
+  workspace: TenantWorkspaceData;
+  staff: NonNullable<TenantWorkspaceData['staffAccounts']>[number];
+} | null> {
+  if (!isDatabaseConfigured()) return null;
+  const prisma = getPrismaClient();
+  if (!prisma) return null;
+
+  const norm = identifier.trim().toLowerCase().replace(/^@/, '');
+  if (!norm || !password) return null;
+
+  try {
+    const tenants = await prisma.tenant.findMany({
+      take: 300,
+      include: {
+        memberships: {
+          where: { isActive: true },
+          include: {
+            user: {
+              include: {
+                authAccounts: {
+                  where: { providerId: 'credential' },
+                  select: { password: true },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    for (const tenantRow of tenants) {
+      const snap = extractWorkspaceSnapshotFromSettings(tenantRow.settings);
+      if (!snap || !Array.isArray(snap.staffAccounts) || snap.staffAccounts.length === 0) continue;
+
+      const matchedStaff = snap.staffAccounts.find(
+        (s) =>
+          (s.email?.trim().toLowerCase() === norm ||
+            (s.username && s.username.trim().toLowerCase() === norm)) &&
+          s.password === password,
+      );
+      if (!matchedStaff) continue;
+
+      const ownerUser =
+        tenantRow.memberships.find((m) => m.role === 'OWNER')?.user ??
+        tenantRow.memberships[0]?.user ??
+        null;
+
+      const pair = hydrateTenantRowToWorkspace({
+        tenantRow,
+        ownerEmail: ownerUser?.email || `owner-${tenantRow.slug}@kasirakun.id`,
+        ownerName: ownerUser?.fullName || ownerUser?.name || tenantRow.name,
+        ownerPhone: ownerUser?.phone || '',
+        ownerStatus: ownerUser?.accountStatus || 'ACTIVE',
+        maxTenantsAllowed: ownerUser?.maxTenantsAllowed || 3,
+        passwordHash: ownerUser?.authAccounts[0]?.password || ownerUser?.passwordHash || null,
+      });
+
+      const scope: 'DEMO' | 'REAL' | 'SIMULATION' =
+        pair.workspace.tenant.accountScope === 'DEMO'
+          ? 'DEMO'
+          : pair.workspace.tenant.accountScope === 'SIMULATION'
+          ? 'SIMULATION'
+          : 'REAL';
+
+      return {
+        scope,
+        ownerAccountId: pair.customer.id,
+        ownerAccount: ownerUser ? pair.customer : null,
+        workspace: pair.workspace,
+        staff: matchedStaff,
+      };
+    }
+
+    return null;
   } catch {
     return null;
   }

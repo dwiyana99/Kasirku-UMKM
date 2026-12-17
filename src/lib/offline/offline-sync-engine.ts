@@ -3,7 +3,7 @@
  *
  * Works with IndexedDB (`offline_transactions` object store) to:
  * 1. Persist complete offline POS / QR transactions locally with a stable `clientTxId`
- * 2. Probe server stability (`/api/health`) before transmitting batches so flaky networks never drop writes
+ * 2. Probe server stability (`/api/ping`, zero Neon DB) before transmitting batches so flaky networks never drop writes
  * 3. Deduplicate synced transactions idempotently on the server (zero double-revenue / zero double-stock-deduction)
  * 4. Apply bounded exponential backoff on transient failures and mark items SYNCED only after verified 200 OK
  */

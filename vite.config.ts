@@ -72,7 +72,9 @@ export default defineConfig(() => {
               },
             },
             {
-              urlPattern: ({ url }) => url.pathname.startsWith('/api/'),
+              urlPattern: ({ url }) =>
+                url.pathname.startsWith('/api/catalog/') ||
+                url.pathname.startsWith('/api/public/'),
               handler: 'NetworkFirst',
               options: {
                 cacheName: 'kasirakun-api-cache',

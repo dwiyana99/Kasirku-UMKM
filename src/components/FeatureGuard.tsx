@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowRight, CheckCircle2, Lock, Sparkles } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Lock } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import {
   calculateHybridPricing,
@@ -73,17 +73,11 @@ export function FeatureGuard({
     >
       <div className="flex items-start gap-4">
         <div className="w-11 h-11 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-700 shrink-0">
-          {addOnDef.isSeparateAi ? (
-            <Sparkles className="w-5 h-5 text-emerald-700" />
-          ) : (
-            <Lock className="w-5 h-5 text-slate-700" />
-          )}
+          <Lock className="w-5 h-5 text-slate-700" />
         </div>
         <div className="space-y-1.5 min-w-0">
           <p className="text-xs font-medium text-slate-500">
-            {addOnDef.isSeparateAi
-              ? 'Fitur Tambahan Opsional'
-              : `Fitur Tambahan · Paket Aktif: ${currentPlan}`}
+            {`Fitur Tambahan · Paket Aktif: ${currentPlan}`}
           </p>
           <h2 className="text-lg font-bold text-slate-900 leading-snug">
             {title ?? addOnDef.name}
@@ -110,14 +104,12 @@ export function FeatureGuard({
           <p className="text-sm font-semibold text-slate-800 mt-1">
             {addOnDef.includedInPlans.length > 0
               ? addOnDef.includedInPlans.map((p) => `Paket ${p}`).join(' / ')
-              : addOnDef.isSeparateAi
-              ? 'Terpisah dari BASIC, PRO & EXPERT'
               : 'Add-On Fleksibel (Semua Paket)'}
           </p>
         </div>
       </div>
 
-      {simulatedPricing.smartUpsellRecommendation && !addOnDef.isSeparateAi && (
+      {simulatedPricing.smartUpsellRecommendation && (
         <div
           data-testid="feature-guard-pro-upsell"
           className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3"

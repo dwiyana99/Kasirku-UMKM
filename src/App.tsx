@@ -30,7 +30,6 @@ const KostManagementPage = lazy(() => import('./pages/KostManagementPage').then(
 const AgroManagementPage = lazy(() => import('./pages/AgroManagementPage').then((m) => ({ default: m.AgroManagementPage })));
 const MultiBranchInventoryPage = lazy(() => import('./pages/MultiBranchInventoryPage').then((m) => ({ default: m.MultiBranchInventoryPage })));
 const PromoCrmPage = lazy(() => import('./pages/PromoCrmPage').then((m) => ({ default: m.PromoCrmPage })));
-const AiAssistantPage = lazy(() => import('./pages/AiAssistantPage').then((m) => ({ default: m.AiAssistantPage })));
 const SubscriptionPlansPage = lazy(() => import('./pages/SubscriptionPlansPage').then((m) => ({ default: m.SubscriptionPlansPage })));
 const DemoHubPage = lazy(() => import('./pages/DemoHubPage').then((m) => ({ default: m.DemoHubPage })));
 const CustomerDisplayPage = lazy(() => import('./pages/CustomerDisplayPage').then((m) => ({ default: m.CustomerDisplayPage })));
@@ -263,8 +262,6 @@ function AppRouter() {
       return <TaxCompliancePage />;
     case '/tax':
       return <TaxPage />;
-    case '/ai-assistant':
-      return <AiAssistantPage />;
     case '/billing':
     case '/subscription':
     case '/settings/billing':

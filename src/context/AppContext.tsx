@@ -32,6 +32,7 @@ import type {
   Order,
   OrderMode,
   PaymentMethod,
+  PaymentStatus,
   PriceTier,
   Product,
   ProductRecipe,
@@ -107,6 +108,10 @@ import {
   normalizeWorkspaceSyncPolicy,
   shouldRunDailyBackupNow,
 } from '../lib/offline/daily-backup-scheduler';
+import {
+  publishRealtimeClientEvent,
+  subscribeRealtimeChannel,
+} from '../lib/realtime/realtime-client';
 import {
   flushPendingMasterContributions,
   listPendingMasterContributions,
@@ -1014,7 +1019,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     ) => {
       const tenantId = ws.tenant.id;
       const offline = typeof navigator !== 'undefined' && !navigator.onLine;
-      const syncMode = ws.tenant.settings?.syncPolicy?.mode ?? 'REALTIME';
+      const syncMode = normalizeWorkspaceSyncPolicy(ws.tenant.settings?.syncPolicy).mode;
       const deferForDailyBackup = syncMode === 'DAILY_SCHEDULED' && !options?.forceImmediate;
 
       if (offline || !token || deferForDailyBackup) {
@@ -1200,11 +1205,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           transport: {
             checkServerStable: async () => {
               try {
-                const healthRes = await fetch('/api/health', {
+                const pingRes = await fetch('/api/ping', {
                   method: 'GET',
                   cache: 'no-store',
                 });
-                return healthRes.ok;
+                return pingRes.ok;
               } catch {
                 return false;
               }
@@ -1791,8 +1796,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               ? prevId
               : mergedWorkspaces[0].tenant.id
           );
-          if (pendingSnapshots.length > 0 && navigator.onLine) {
+          const shouldAutoReplay = mergedWorkspaces.some((ws) => {
+            const policy = normalizeWorkspaceSyncPolicy(ws.tenant.settings?.syncPolicy);
+            return (
+              policy.mode === 'REALTIME' ||
+              shouldRunDailyBackupNow({
+                policy,
+                now: new Date(),
+                hasPendingChanges: pendingSnapshots.length > 0,
+              })
+            );
+          });
+          if (pendingSnapshots.length > 0 && navigator.onLine && shouldAutoReplay) {
             void replayPendingOfflineSnapshots();
+          } else if (pendingSnapshots.length > 0) {
+            setSyncStatus('local');
           } else {
             setSyncStatus('synced');
           }
@@ -1810,6 +1828,191 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       cancelled = true;
     };
   }, [session.role, session.token]);
+
+  // Zero-DB cross-device SSE + same-device BroadcastChannel subscription for Kitchen / POS / QR updates
+  useEffect(() => {
+    if (session.role === 'GUEST' || !session.token || !activeTenantId) return undefined;
+    const targetTenantId = activeTenantId;
+    const unsubscribe = subscribeRealtimeChannel<Record<string, unknown>>({
+      channel: `tenant:${targetTenantId}`,
+      authToken: session.token,
+      onEvent: (evt) => {
+        const payload = evt.payload ?? {};
+        const evtTenantId =
+          typeof payload.tenantId === 'string' && payload.tenantId
+            ? payload.tenantId
+            : targetTenantId;
+        if (evtTenantId !== targetTenantId) return;
+
+        if (evt.type === 'KITCHEN_TICKET_UPDATE') {
+          const orderId = typeof payload.orderId === 'string' ? payload.orderId : '';
+          const nextKitchenStatus = payload.kitchenStatus as KitchenStatus | undefined;
+          const nextPaymentStatus = payload.paymentStatus as PaymentStatus | undefined;
+          if (!orderId) return;
+
+          setWorkspaces((prev) =>
+            prev.map((w) => {
+              if (w.tenant.id !== targetTenantId) return w;
+              let changed = false;
+              const nextOrders = w.orders.map((o) => {
+                if (o.id !== orderId) return o;
+                const updatedKitchen = nextKitchenStatus ?? o.kitchenStatus;
+                const updatedPay = nextPaymentStatus ?? o.paymentStatus;
+                if (updatedKitchen === o.kitchenStatus && updatedPay === o.paymentStatus) {
+                  return o;
+                }
+                changed = true;
+                return {
+                  ...o,
+                  kitchenStatus: updatedKitchen,
+                  paymentStatus: updatedPay,
+                };
+              });
+              return changed ? { ...w, orders: nextOrders } : w;
+            })
+          );
+          return;
+        }
+
+        if (evt.type === 'ORDER_PAYMENT_UPDATE') {
+          const incomingOrder =
+            payload.order && typeof payload.order === 'object'
+              ? (payload.order as Order)
+              : null;
+          const orderId =
+            (typeof payload.orderId === 'string' && payload.orderId) || incomingOrder?.id || '';
+          const nextKitchenStatus = payload.kitchenStatus as KitchenStatus | undefined;
+          const nextPaymentStatus = payload.paymentStatus as PaymentStatus | undefined;
+          if (!orderId && !incomingOrder) return;
+
+          const printCandidate: {
+            value: { order: Order; tenantName: string; paidAt: string } | null;
+          } = { value: null };
+          const persistOfflineCandidate: {
+            value: { tenantId: string; order: Order } | null;
+          } = { value: null };
+
+          setWorkspaces((prev) =>
+            prev.map((w) => {
+              if (w.tenant.id !== targetTenantId) return w;
+              const existingIdx = w.orders.findIndex((o) => o.id === orderId);
+              const isDailySaverOrOffline =
+                (typeof navigator !== 'undefined' && !navigator.onLine) ||
+                normalizeWorkspaceSyncPolicy(w.tenant.settings?.syncPolicy).mode ===
+                  'DAILY_SCHEDULED';
+
+              if (existingIdx === -1 && incomingOrder) {
+                if (incomingOrder.paymentStatus === 'PAID' && isDailySaverOrOffline) {
+                  persistOfflineCandidate.value = {
+                    tenantId: w.tenant.id,
+                    order: incomingOrder,
+                  };
+                }
+                if (
+                  incomingOrder.orderSource === 'QR_SELF_ORDER' &&
+                  incomingOrder.paymentStatus === 'PAID' &&
+                  w.tenant.settings.autoPrintQrOrders
+                ) {
+                  printCandidate.value = {
+                    order: incomingOrder,
+                    tenantName: w.tenant.name,
+                    paidAt: incomingOrder.payment?.paidAt || new Date().toISOString(),
+                  };
+                }
+                return {
+                  ...w,
+                  orders: [incomingOrder, ...w.orders],
+                };
+              }
+              if (existingIdx === -1) return w;
+
+              const current = w.orders[existingIdx];
+              const updatedKitchen =
+                nextKitchenStatus ?? incomingOrder?.kitchenStatus ?? current.kitchenStatus;
+              const updatedPay =
+                nextPaymentStatus ?? incomingOrder?.paymentStatus ?? current.paymentStatus;
+              if (
+                updatedKitchen === current.kitchenStatus &&
+                updatedPay === current.paymentStatus
+              ) {
+                return w;
+              }
+              const mergedOrder: Order = {
+                ...current,
+                ...(incomingOrder ?? {}),
+                kitchenStatus: updatedKitchen,
+                paymentStatus: updatedPay,
+              };
+              if (
+                current.paymentStatus !== 'PAID' &&
+                mergedOrder.paymentStatus === 'PAID' &&
+                isDailySaverOrOffline
+              ) {
+                persistOfflineCandidate.value = {
+                  tenantId: w.tenant.id,
+                  order: mergedOrder,
+                };
+              }
+              if (
+                mergedOrder.orderSource === 'QR_SELF_ORDER' &&
+                current.paymentStatus !== 'PAID' &&
+                mergedOrder.paymentStatus === 'PAID' &&
+                w.tenant.settings.autoPrintQrOrders
+              ) {
+                printCandidate.value = {
+                  order: mergedOrder,
+                  tenantName: w.tenant.name,
+                  paidAt: mergedOrder.payment?.paidAt || new Date().toISOString(),
+                };
+              }
+              const nextOrders = [...w.orders];
+              nextOrders[existingIdx] = mergedOrder;
+              return { ...w, orders: nextOrders };
+            })
+          );
+
+          if (persistOfflineCandidate.value) {
+            const { tenantId: offTenantId, order: offOrder } = persistOfflineCandidate.value;
+            const src = offOrder.orderSource === 'QR_SELF_ORDER' ? 'QR_SELF_ORDER' : 'POS_CASHIER';
+            enqueueOfflineTransaction({
+              source: src,
+              tenantId: offTenantId,
+              orderNumber: offOrder.orderNumber,
+              summary: `Meja ${offOrder.tableNumber || '-'} · ${offOrder.customerName}`,
+              grandTotal: offOrder.grandTotal,
+            });
+            void saveOfflineTransactionRecord(
+              buildIndexedDbOfflineTransaction({
+                tenantId: offTenantId,
+                source: src,
+                order: offOrder,
+                inventoryMovements: [],
+                journalEntries: [],
+              })
+            );
+          }
+
+          if (printCandidate.value) {
+            const printItem = printCandidate.value;
+            setAutoPrintQueue((q) =>
+              q.some((item) => item.id === `ap-${printItem.order.id}`)
+                ? q
+                : [
+                    {
+                      id: `ap-${printItem.order.id}`,
+                      order: printItem.order,
+                      tenantName: printItem.tenantName,
+                      receivedAt: printItem.paidAt,
+                    },
+                    ...q,
+                  ]
+            );
+          }
+        }
+      },
+    });
+    return () => unsubscribe();
+  }, [activeTenantId, session.role, session.token]);
 
   const loginAsMaster = useCallback(
     async (email: string, password: string): Promise<{ ok: boolean; error?: string }> => {
@@ -2740,7 +2943,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       const shouldBufferTxLocally =
         (typeof navigator !== 'undefined' && !navigator.onLine) ||
-        ws.tenant.settings?.syncPolicy?.mode === 'DAILY_SCHEDULED';
+        normalizeWorkspaceSyncPolicy(ws.tenant.settings?.syncPolicy).mode === 'DAILY_SCHEDULED';
       if (shouldBufferTxLocally) {
         enqueueOfflineTransaction({
           source: 'POS_CASHIER',
@@ -2760,12 +2963,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         );
       }
 
+      void publishRealtimeClientEvent({
+        channel: `tenant:${ws.tenant.id}`,
+        type: 'ORDER_PAYMENT_UPDATE',
+        payload: {
+          tenantId: ws.tenant.id,
+          orderId: result.order.id,
+          order: result.order,
+          paymentStatus: result.order.paymentStatus,
+          kitchenStatus: result.order.kitchenStatus ?? 'PENDING',
+        },
+        authToken: session.token,
+      });
+
       return result.order;
     },
     [
       activeWorkspace,
       makeActivityLog,
       regionalTaxRegistry,
+      session.token,
       updateWorkspaceById,
     ]
   );
@@ -2881,6 +3098,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         journalEntries: [...newJournals, ...prev.journalEntries],
       }));
 
+      const shouldBufferQrTx =
+        (typeof navigator !== 'undefined' && !navigator.onLine) ||
+        normalizeWorkspaceSyncPolicy(ws.tenant.settings?.syncPolicy).mode === 'DAILY_SCHEDULED';
+      if (shouldBufferQrTx) {
+        enqueueOfflineTransaction({
+          source: 'QR_SELF_ORDER',
+          tenantId: ws.tenant.id,
+          orderNumber: paidOrder.orderNumber,
+          summary: `QRIS Lunas · Meja ${paidOrder.tableNumber || '-'} · ${paidOrder.customerName}`,
+          grandTotal: paidOrder.grandTotal,
+        });
+        void saveOfflineTransactionRecord(
+          buildIndexedDbOfflineTransaction({
+            tenantId: ws.tenant.id,
+            source: 'QR_SELF_ORDER',
+            order: paidOrder,
+            inventoryMovements: checkoutStock.newInventoryMovements,
+            journalEntries: newJournals,
+          })
+        );
+      }
+
       // Trigger Cashier Auto-Print Queue
       if (ws.tenant.settings.autoPrintQrOrders) {
         setAutoPrintQueue((q) => [
@@ -2919,6 +3158,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ...prev,
         orders: prev.orders.map((o) => (o.id === orderId ? { ...o, kitchenStatus: status } : o)),
       }));
+      void publishRealtimeClientEvent({
+        channel: `tenant:${tenantId}`,
+        type: 'KITCHEN_TICKET_UPDATE',
+        payload: {
+          tenantId,
+          orderId,
+          kitchenStatus: status,
+        },
+        authToken: session.token,
+      });
       void fetch(`/api/kitchen/tickets/${orderId}/status`, {
         method: 'PATCH',
         headers: {
@@ -4624,13 +4873,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // ALL-IN-ONE ACTIONS: Hybrid Plan, Demo Control, Kost, Agro, Multi-Branch, POS Pro
   // =========================================================================
   const hasAddOn = useCallback(
-    (code: AddOnModuleCode) => {
-      if (code === 'ADDON_AI_ASSISTANT' && activeWorkspace.tenant.accountScope === 'DEMO' && systemDemoConfig.allowAiInDemo) {
-        return true;
-      }
-      return tenantHasAddOn(activeWorkspace.tenant, code);
-    },
-    [activeWorkspace.tenant, systemDemoConfig.allowAiInDemo]
+    (code: AddOnModuleCode) => tenantHasAddOn(activeWorkspace.tenant, code),
+    [activeWorkspace.tenant]
   );
 
   const switchHybridPlan = useCallback(
@@ -5842,6 +6086,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         tableNumber: openOrd.tableNumber,
         discountAmount: openOrd.discountAmount,
         journalSeqStart: ws.journalEntries.length + 1,
+        regionalTaxRegistry,
       });
       const settled: Order = {
         ...result.order,
@@ -5861,6 +6106,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ...prev,
           products: result.updatedProducts,
           orders: prev.orders.map((o) => (o.id === openOrd.id ? settled : o)),
+          inventoryMovements: [...result.newInventoryMovements, ...prev.inventoryMovements],
           journalEntries: [...result.newJournalEntries, ...prev.journalEntries],
           cashierShifts: (prev.cashierShifts ?? []).map((sh) => {
             if (sh.status !== 'OPEN') return sh;
@@ -5879,9 +6125,75 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           }),
         };
       });
+
+      const shouldBufferLocally =
+        (typeof navigator !== 'undefined' && !navigator.onLine) ||
+        normalizeWorkspaceSyncPolicy(ws.tenant.settings?.syncPolicy).mode === 'DAILY_SCHEDULED';
+      if (shouldBufferLocally) {
+        const txSource = settled.orderSource === 'QR_SELF_ORDER' ? 'QR_SELF_ORDER' : 'POS_CASHIER';
+        enqueueOfflineTransaction({
+          source: txSource,
+          tenantId: ws.tenant.id,
+          orderNumber: settled.orderNumber,
+          summary: `${settled.customerName} (${settled.items.length} item)`,
+          grandTotal: settled.grandTotal,
+        });
+        void saveOfflineTransactionRecord(
+          buildIndexedDbOfflineTransaction({
+            tenantId: ws.tenant.id,
+            source: txSource,
+            order: settled,
+            inventoryMovements: result.newInventoryMovements,
+            journalEntries: result.newJournalEntries,
+          })
+        );
+      }
+
+      if (openOrd.orderSource === 'QR_SELF_ORDER' && ws.tenant.settings.autoPrintQrOrders) {
+        setAutoPrintQueue((q) =>
+          q.some((item) => item.id === `ap-${settled.id}`)
+            ? q
+            : [
+                {
+                  id: `ap-${settled.id}`,
+                  order: settled,
+                  tenantName: ws.tenant.name,
+                  receivedAt: settled.payment?.paidAt || new Date().toISOString(),
+                },
+                ...q,
+              ]
+        );
+      }
+
+      void publishRealtimeClientEvent({
+        channel: `tenant:${ws.tenant.id}`,
+        type: 'ORDER_PAYMENT_UPDATE',
+        payload: {
+          tenantId: ws.tenant.id,
+          orderId: settled.id,
+          order: settled,
+          paymentStatus: 'PAID',
+          kitchenStatus: settled.kitchenStatus ?? 'PENDING',
+        },
+        authToken: session.token,
+      });
+
+      if (openOrd.orderSource === 'QR_SELF_ORDER') {
+        void fetch(`/api/qr-orders/${encodeURIComponent(openOrd.id)}/cashier-confirm`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(session.token ? { Authorization: `Bearer ${session.token}` } : {}),
+          },
+          body: JSON.stringify({ tenantId: ws.tenant.id }),
+        }).catch(() => {
+          // Silent SSE fallback already notifies tenant channel
+        });
+      }
+
       return settled;
     },
-    [activeWorkspace, session.email, updateWorkspaceById]
+    [activeWorkspace, regionalTaxRegistry, session.email, session.token, updateWorkspaceById]
   );
 
   const splitOpenBill: AppContextValue['splitOpenBill'] = useCallback(

@@ -1,7 +1,8 @@
 /**
  * Mode 2: Smart Mobile Self-Order & Checkout (/order/:tenantSlug/:qrToken & /order/:qrToken/status/:orderId)
  * Supports:
- * - Dynamic QRIS Only (DOKU) with "Download / Simpan Gambar QRIS" & "Cek Status Pembayaran"
+ * - Dynamic QRIS (DOKU) with "Download / Simpan Gambar QRIS" & live SSE webhook confirmation
+ * - Bayar Tunai di Kasir with mandatory Indonesian WhatsApp number as anti-spam security confirmation
  * - Live Kitchen Progress Stepper: Menunggu -> Dimasak -> Siap Saji
  */
 
@@ -20,16 +21,27 @@ import {
   Download,
   RefreshCw,
   ExternalLink,
+  Banknote,
+  Phone,
+  Clock,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { calculateOrderTax } from '../lib/tax/indonesia-tax-engine';
-import { formatRupiah } from '../lib/pos/checkout-service';
+import { formatRupiah, processOrderCheckout } from '../lib/pos/checkout-service';
 import { getFrequentlyBoughtTogether } from '../lib/pos/advanced-pos-engine';
+import {
+  normalizeIndonesianWhatsApp,
+  type QrCheckoutPaymentChoice,
+} from '../lib/payments/qr-cashier-guard';
+import { subscribeRealtimeChannel } from '../lib/realtime/realtime-client';
 import type {
+  Category,
   Order,
   PaymentCategory,
   PaymentTransaction,
   Product,
+  RestaurantTable,
+  Tenant,
 } from '../types/domain';
 
 interface QrOrderPageProps {
@@ -38,12 +50,17 @@ interface QrOrderPageProps {
   initialStatusOrderId?: string;
 }
 
-type MobilePaymentOptionId = 'QRIS';
-
 interface ActiveMobilePayment {
   order: Order;
   transaction: PaymentTransaction;
   instructions: string;
+}
+
+interface PublicTenantProjection {
+  tenant: Tenant;
+  categories: Category[];
+  products: Product[];
+  tables: RestaurantTable[];
 }
 
 export function QrOrderPage({
@@ -61,16 +78,57 @@ export function QrOrderPage({
     regionalTaxRegistry,
   } = useApp();
 
-  const workspace =
+  const localWorkspace =
     findWorkspaceBySlug(tenantSlug) ??
     workspaces.find((w) => w.tables.some((t) => t.qrToken === qrToken)) ??
     workspaces[0];
 
+  const [publicProjection, setPublicProjection] = useState<PublicTenantProjection | null>(null);
+
+  // Fetch public catalog from server (ram/SSE node; hydrates Neon once only on Vercel cold start)
+  useEffect(() => {
+    let alive = true;
+    const loadPublicCatalog = async () => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      try {
+        const res = await fetch(`/api/public/tenant/${encodeURIComponent(tenantSlug)}`);
+        if (!res.ok) return;
+        const json = (await res.json()) as Partial<PublicTenantProjection>;
+        if (!alive || !json.tenant || !Array.isArray(json.products)) return;
+        setPublicProjection({
+          tenant: json.tenant,
+          categories: Array.isArray(json.categories) ? json.categories : [],
+          products: json.products,
+          tables: Array.isArray(json.tables) ? json.tables : [],
+        });
+      } catch {
+        // Silent offline fallback to local seed/IndexedDB workspace
+      }
+    };
+    void loadPublicCatalog();
+    return () => {
+      alive = false;
+    };
+  }, [tenantSlug]);
+
+  const effectiveTenant = publicProjection?.tenant ?? localWorkspace.tenant;
+  const effectiveProducts = useMemo(
+    () =>
+      publicProjection?.products && publicProjection.products.length > 0
+        ? publicProjection.products
+        : localWorkspace.products,
+    [localWorkspace.products, publicProjection?.products]
+  );
+  const effectiveTables =
+    publicProjection?.tables && publicProjection.tables.length > 0
+      ? publicProjection.tables
+      : localWorkspace.tables;
+
   const table =
-    workspace.tables.find((t) => t.qrToken === qrToken) ??
-    workspace.tables[0] ?? {
+    effectiveTables.find((t) => t.qrToken === qrToken) ??
+    effectiveTables[0] ?? {
       id: 'tbl-default',
-      tenantId: workspace.tenant.id,
+      tenantId: effectiveTenant.id,
       tableNumber: '04',
       qrToken,
       isActive: true,
@@ -78,16 +136,20 @@ export function QrOrderPage({
 
   const menuItems = useMemo(
     () =>
-      workspace.products.filter(
-        (p) => p.itemType !== 'RAW_MATERIAL' && p.isAvailable
-      ),
-    [workspace.products]
+      effectiveProducts.filter((p) => p.itemType !== 'RAW_MATERIAL' && p.isAvailable),
+    [effectiveProducts]
   );
 
   const [cart, setCart] = useState<Array<{ product: Product; qty: number; notes: string }>>([]);
   const [customerName, setCustomerName] = useState('');
-  const [selectedPayOption] = useState<MobilePaymentOptionId>('QRIS');
+  const [customerPhoneWa, setCustomerPhoneWa] = useState('');
+  const [selectedPayOption, setSelectedPayOption] =
+    useState<QrCheckoutPaymentChoice>('QRIS');
   const [activePayment, setActivePayment] = useState<ActiveMobilePayment | null>(null);
+  const [pendingCashOrder, setPendingCashOrder] = useState<{
+    order: Order;
+    maskedWhatsapp: string;
+  } | null>(null);
   const [paidOrder, setPaidOrder] = useState<Order | null>(null);
   const [paidTxn, setPaidTxn] = useState<PaymentTransaction | null>(null);
   const [kitchenStatus, setKitchenStatus] = useState<'PENDING' | 'COOKING' | 'READY' | 'SERVED'>(
@@ -98,6 +160,54 @@ export function QrOrderPage({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [imgErrors, setImgErrors] = useState<Record<string, boolean>>({});
   const qrContainerRef = useRef<HTMLDivElement | null>(null);
+
+  const trackedOrderId =
+    initialStatusOrderId ||
+    pendingCashOrder?.order.id ||
+    activePayment?.order.id ||
+    paidOrder?.id ||
+    paidTxn?.orderId ||
+    paidTxn?.id ||
+    null;
+
+  // Real-time zero-DB SSE updates for QR payment confirmation (QRIS or Kasir Tunai) and kitchen progress
+  useEffect(() => {
+    if (!trackedOrderId) return undefined;
+    const unsub = subscribeRealtimeChannel<{
+      orderId?: string;
+      order?: Order;
+      transaction?: PaymentTransaction;
+      paymentStatus?: string;
+      kitchenStatus?: 'PENDING' | 'COOKING' | 'READY' | 'SERVED';
+    }>({
+      channel: `order:${trackedOrderId}`,
+      onEvent: (evt) => {
+        const payload = evt.payload ?? {};
+        if (evt.type === 'ORDER_PAYMENT_UPDATE' && payload.paymentStatus === 'PAID') {
+          if (payload.transaction) {
+            setPaidTxn(payload.transaction);
+          }
+          const confirmedOrder =
+            payload.order ?? pendingCashOrder?.order ?? activePayment?.order ?? null;
+          if (confirmedOrder) {
+            setPaidOrder({
+              ...confirmedOrder,
+              paymentStatus: 'PAID',
+              kitchenStatus: payload.kitchenStatus ?? confirmedOrder.kitchenStatus ?? 'PENDING',
+            });
+          }
+          setPendingCashOrder(null);
+          setActivePayment(null);
+          if (payload.kitchenStatus) {
+            setKitchenStatus(payload.kitchenStatus);
+          }
+        } else if (evt.type === 'KITCHEN_TICKET_UPDATE' && payload.kitchenStatus) {
+          setKitchenStatus(payload.kitchenStatus);
+        }
+      },
+    });
+    return () => unsub();
+  }, [activePayment?.order, pendingCashOrder?.order, trackedOrderId]);
 
   // If landed via App-to-App callback URL (/order/.../status/:orderId), fetch live status immediately
   useEffect(() => {
@@ -116,7 +226,7 @@ export function QrOrderPage({
         if (!alive || !json.transaction) return;
         if (json.transaction.status === 'PAID' || json.transaction.status === 'SETTLED') {
           setPaidTxn(json.transaction);
-          const localOrd = workspace.orders.find(
+          const localOrd = localWorkspace.orders.find(
             (o) => o.id === json.transaction?.orderId || o.orderNumber === json.transaction?.orderNumber
           );
           if (localOrd) setPaidOrder(localOrd);
@@ -127,16 +237,48 @@ export function QrOrderPage({
       }
     };
     void poll();
-    const t = window.setInterval(poll, 3000);
+    const t = window.setInterval(poll, 15_000);
     return () => {
       alive = false;
       window.clearInterval(t);
     };
-  }, [initialStatusOrderId, workspace.orders]);
+  }, [initialStatusOrderId, localWorkspace.orders]);
 
-  // (QRIS Dinamis only: no OVO countdown needed)
+  // Low-frequency fallback polling while guest waits at cashier for Cash confirmation (primary arrives via SSE)
+  useEffect(() => {
+    if (!pendingCashOrder) return undefined;
+    let alive = true;
+    const timer = window.setInterval(async () => {
+      try {
+        const res = await fetch(
+          `/api/qr-orders/${encodeURIComponent(pendingCashOrder.order.id)}/status`
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          paymentStatus?: string;
+          kitchenStatus?: 'PENDING' | 'COOKING' | 'READY' | 'SERVED';
+        };
+        if (!alive) return;
+        if (data.paymentStatus === 'PAID') {
+          setPaidOrder({
+            ...pendingCashOrder.order,
+            paymentStatus: 'PAID',
+            kitchenStatus: data.kitchenStatus ?? 'PENDING',
+          });
+          setPendingCashOrder(null);
+          if (data.kitchenStatus) setKitchenStatus(data.kitchenStatus);
+        }
+      } catch {
+        // silent retry
+      }
+    }, 15_000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [pendingCashOrder]);
 
-  // Live poll kitchen progress once paid
+  // Low-frequency fallback sync for kitchen progress once paid (primary updates arrive via SSE)
   useEffect(() => {
     if (!paidTxn?.id) return;
     let alive = true;
@@ -151,7 +293,7 @@ export function QrOrderPage({
       } catch {
         // ignore
       }
-    }, 3000);
+    }, 15_000);
     return () => {
       alive = false;
       window.clearInterval(timer);
@@ -188,11 +330,11 @@ export function QrOrderPage({
       new Decimal(0)
     );
     const serviceCharge = subtotal
-      .times(new Decimal(workspace.tenant.serviceChargeRate || '0'))
+      .times(new Decimal(effectiveTenant.serviceChargeRate || '0'))
       .toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
     const tax = calculateOrderTax({
-      vertical: workspace.tenant.vertical,
-      isPkp: workspace.tenant.isPkp,
+      vertical: effectiveTenant.vertical,
+      isPkp: effectiveTenant.isPkp,
       items: cart.map((c) => ({
         lineSubtotal: new Decimal(c.product.sellingPrice).times(c.qty).toFixed(4),
         isLuxuryGoods: c.product.isLuxuryGoods,
@@ -200,22 +342,22 @@ export function QrOrderPage({
       })),
       discountAmount: '0',
       serviceCharge: serviceCharge.toFixed(4),
-      regionalTax: workspace.tenant.settings.regionalTax,
+      regionalTax: effectiveTenant.settings.regionalTax,
       regionalTaxRegistry,
     });
     const grandTotal = subtotal.plus(serviceCharge).plus(new Decimal(tax.taxAmount));
     return { subtotal, serviceCharge, tax, grandTotal };
-  }, [cart, workspace.tenant, regionalTaxRegistry]);
+  }, [cart, effectiveTenant, regionalTaxRegistry]);
 
   const upsellSuggestions = useMemo(
     () =>
       getFrequentlyBoughtTogether({
         cartProductIds: cart.map((c) => c.product.id),
-        orders: workspace.orders,
+        orders: localWorkspace.orders,
         products: menuItems,
         limit: 3,
       }),
-    [cart, workspace.orders, menuItems]
+    [cart, localWorkspace.orders, menuItems]
   );
 
   const resolveOptionCategory = (): PaymentCategory => 'QRIS_DYNAMIC';
@@ -223,29 +365,105 @@ export function QrOrderPage({
   const handleCreateMobilePayment = async () => {
     if (!cart.length) return;
     setErrorMsg(null);
+
+    // Branch A: Bayar Tunai di Kasir with mandatory Indonesian WhatsApp number safeguard
+    if (selectedPayOption === 'CASH_AT_CASHIER') {
+      const waCheck = normalizeIndonesianWhatsApp(customerPhoneWa);
+      if (!waCheck.ok) {
+        setErrorMsg(waCheck.error);
+        return;
+      }
+
+      setLoading(true);
+      try {
+        const res = await fetch('/api/qr-orders/cashier-submit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            tenantId: effectiveTenant.id,
+            tableId: table.id,
+            tableNumber: table.tableNumber,
+            customerName: customerName.trim() || `Tamu Meja ${table.tableNumber}`,
+            customerPhoneWa: waCheck.normalized,
+            cart: cart.map((c) => ({
+              productId: c.product.id,
+              qty: c.qty,
+              notes: c.notes.trim() || undefined,
+            })),
+          }),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          submitted?: boolean;
+          order?: Order;
+          maskedWhatsapp?: string;
+          error?: string;
+        };
+        if (!res.ok || (!data.ok && !data.submitted) || !data.order) {
+          throw new Error(data.error || 'Gagal mengirim pesanan ke kasir.');
+        }
+
+        setPendingCashOrder({
+          order: data.order,
+          maskedWhatsapp: data.maskedWhatsapp || waCheck.masked,
+        });
+        setKitchenStatus('PENDING');
+        setCart([]);
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error ? err.message : 'Gagal mengirim pesanan tunai ke kasir.'
+        );
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
+    // Branch B: QRIS Dinamis (DOKU) + zero-DB SSE settlement payload
     setLoading(true);
     try {
-      const pendingOrder = createPendingQrOrder({
-        tenantId: workspace.tenant.id,
-        tableId: table.id,
-        tableNumber: table.tableNumber,
-        customerName: customerName.trim() || `Tamu Meja ${table.tableNumber}`,
-        cart: cart.map((c) => ({
-          productId: c.product.id,
-          qty: c.qty,
-          notes: c.notes.trim() || undefined,
-        })),
-      });
+      const hasLocalWs = workspaces.some((w) => w.tenant.id === effectiveTenant.id);
+      const pendingOrder = hasLocalWs
+        ? createPendingQrOrder({
+            tenantId: effectiveTenant.id,
+            tableId: table.id,
+            tableNumber: table.tableNumber,
+            customerName: customerName.trim() || `Tamu Meja ${table.tableNumber}`,
+            cart: cart.map((c) => ({
+              productId: c.product.id,
+              qty: c.qty,
+              notes: c.notes.trim() || undefined,
+            })),
+          })
+        : processOrderCheckout({
+            tenant: effectiveTenant,
+            products: effectiveProducts,
+            recipes: localWorkspace.recipes,
+            accounts: localWorkspace.accounts,
+            cart: cart.map((c) => ({
+              productId: c.product.id,
+              qty: c.qty,
+              notes: c.notes.trim() || undefined,
+            })),
+            orderSource: 'QR_SELF_ORDER',
+            paymentMethod: 'QRIS_DYNAMIC',
+            customerName: customerName.trim() || `Tamu Meja ${table.tableNumber}`,
+            tableId: table.id,
+            tableNumber: table.tableNumber,
+            markPaidImmediately: false,
+            journalSeqStart: 1,
+            regionalTaxRegistry,
+          }).order;
 
       const returnUrl = `${window.location.origin}/order/${encodeURIComponent(
-        workspace.tenant.slug
+        effectiveTenant.slug
       )}/${encodeURIComponent(table.qrToken)}/status/${encodeURIComponent(pendingOrder.id)}`;
 
       const res = await fetch('/api/payments/create', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          tenantId: workspace.tenant.id,
+          tenantId: effectiveTenant.id,
           orderId: pendingOrder.id,
           orderNumber: pendingOrder.orderNumber,
           customerName: pendingOrder.customerName,
@@ -255,6 +473,7 @@ export function QrOrderPage({
           channelCode: selectedPayOption,
           baseAmount: pendingOrder.grandTotal,
           returnUrl,
+          pendingOrder,
         }),
       });
 
@@ -298,7 +517,7 @@ export function QrOrderPage({
       }
 
       const finalized = finalizeQrOrderViaWebhook({
-        tenantId: workspace.tenant.id,
+        tenantId: effectiveTenant.id,
         orderId: activePayment.order.id,
         gatewayRefId: data.transaction.gatewayRefId || data.transaction.id,
         mdrFee: data.transaction.gatewayMdrFee,
@@ -339,6 +558,36 @@ export function QrOrderPage({
     }
   };
 
+  const handleCheckCashierConfirmStatus = async () => {
+    if (!pendingCashOrder) return;
+    setCheckingStatus(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch(
+        `/api/qr-orders/${encodeURIComponent(pendingCashOrder.order.id)}/status`
+      );
+      const data = (await res.json()) as {
+        paymentStatus?: string;
+        kitchenStatus?: 'PENDING' | 'COOKING' | 'READY' | 'SERVED';
+      };
+      if (data.paymentStatus === 'PAID') {
+        setPaidOrder({
+          ...pendingCashOrder.order,
+          paymentStatus: 'PAID',
+          kitchenStatus: data.kitchenStatus ?? 'PENDING',
+        });
+        setPendingCashOrder(null);
+        if (data.kitchenStatus) setKitchenStatus(data.kitchenStatus);
+      } else {
+        setErrorMsg('Pesanan masih menunggu konfirmasi pembayaran tunai di kasir.');
+      }
+    } catch {
+      setErrorMsg('Gagal memeriksa status konfirmasi kasir.');
+    } finally {
+      setCheckingStatus(false);
+    }
+  };
+
   const handleDownloadQrisImage = () => {
     const svgEl = qrContainerRef.current?.querySelector('svg');
     if (!svgEl) return;
@@ -370,7 +619,7 @@ export function QrOrderPage({
           <button
             type="button"
             onClick={() => {
-              switchTenant(workspace.tenant.id);
+              switchTenant(effectiveTenant.id);
               navigate('/dashboard');
             }}
             aria-label="Kembali ke Workspace"
@@ -379,7 +628,7 @@ export function QrOrderPage({
             <ArrowLeft className="w-4 h-4" />
           </button>
           <div className="min-w-0">
-            <p className="text-sm font-bold text-slate-900 truncate">{workspace.tenant.name}</p>
+            <p className="text-sm font-bold text-slate-900 truncate">{effectiveTenant.name}</p>
             <p className="text-[11px] text-emerald-700 font-medium">
               QR Self-Order · Meja {table.tableNumber}
             </p>
@@ -389,7 +638,7 @@ export function QrOrderPage({
         <button
           type="button"
           onClick={() => {
-            switchTenant(workspace.tenant.id);
+            switchTenant(effectiveTenant.id);
             navigate('/kitchen');
           }}
           className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg whitespace-nowrap shrink-0"
@@ -447,7 +696,7 @@ export function QrOrderPage({
               </div>
             </div>
 
-            {paidTxn && (
+            {paidTxn ? (
               <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2 text-xs">
                 <p className="font-semibold text-slate-900 flex items-center gap-1.5">
                   <ShieldCheck className="w-4 h-4 text-emerald-700" />
@@ -470,13 +719,32 @@ export function QrOrderPage({
                   </span>
                 </div>
               </div>
+            ) : (
+              paidOrder && (
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2 text-xs">
+                  <p className="font-semibold text-slate-900 flex items-center gap-1.5">
+                    <Banknote className="w-4 h-4 text-emerald-700" />
+                    <span>Bukti Konfirmasi Pembayaran Kasir</span>
+                  </p>
+                  <div className="flex justify-between text-slate-600">
+                    <span>Metode</span>
+                    <span className="font-bold text-slate-900">TUNAI DI KASIR</span>
+                  </div>
+                  <div className="flex justify-between text-slate-600">
+                    <span>Total Dibayar</span>
+                    <span className="font-mono font-bold text-emerald-700">
+                      {formatRupiah(paidOrder.grandTotal)}
+                    </span>
+                  </div>
+                </div>
+              )
             )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <button
                 type="button"
                 onClick={() => {
-                  switchTenant(workspace.tenant.id);
+                  switchTenant(effectiveTenant.id);
                   navigate('/kitchen');
                 }}
                 className="w-full py-2.5 px-4 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg"
@@ -489,6 +757,7 @@ export function QrOrderPage({
                   setPaidOrder(null);
                   setPaidTxn(null);
                   setActivePayment(null);
+                  setPendingCashOrder(null);
                 }}
                 className="w-full py-2.5 px-4 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg"
               >
@@ -496,8 +765,70 @@ export function QrOrderPage({
               </button>
             </div>
           </section>
+        ) : pendingCashOrder ? (
+          /* Pending Cashier Confirmation Screen (Pay Cash at Cashier with WA Security) */
+          <section
+            data-testid="qr-cashier-pending-screen"
+            className="bg-white border border-amber-200 rounded-2xl p-6 space-y-5 text-center"
+          >
+            <div className="space-y-1.5">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-amber-50 text-amber-800 text-[11px] font-bold">
+                <Clock className="w-3.5 h-3.5" />
+                Menunggu Pembayaran Tunai di Kasir · Meja {table.tableNumber}
+              </span>
+              <h1 className="text-2xl font-extrabold font-mono text-slate-900">
+                {formatRupiah(pendingCashOrder.order.grandTotal)}
+              </h1>
+              <p className="text-xs text-slate-600">
+                Nomor Pesanan:{' '}
+                <span className="font-mono font-bold text-slate-900">
+                  {pendingCashOrder.order.orderNumber}
+                </span>
+              </p>
+            </div>
+
+            <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-4 text-left space-y-2 text-xs">
+              <p className="font-semibold text-amber-950 flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-amber-700 shrink-0" />
+                <span>Pengaman WhatsApp Terdaftar: {pendingCashOrder.maskedWhatsapp}</span>
+              </p>
+              <p className="text-amber-900 leading-relaxed">
+                Silakan menuju meja kasir dan sebutkan{' '}
+                <strong>{pendingCashOrder.order.orderNumber}</strong> atau nama{' '}
+                <strong>{pendingCashOrder.order.customerName}</strong>. Pesanan otomatis masuk ke
+                dapur dan layar ini berubah menjadi <strong>LUNAS</strong> begitu kasir mengonfirmasi
+                pembayaran tunai Anda.
+              </p>
+            </div>
+
+            {errorMsg && (
+              <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg p-3">
+                {errorMsg}
+              </p>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                data-testid="qr-cashier-check-status-btn"
+                disabled={checkingStatus}
+                onClick={() => void handleCheckCashierConfirmStatus()}
+                className="inline-flex items-center justify-center gap-1.5 py-2.5 px-4 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${checkingStatus ? 'animate-spin' : ''}`} />
+                <span>Periksa Status Kasir</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPendingCashOrder(null)}
+                className="py-2.5 px-4 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl"
+              >
+                Pesan Menu Lagi
+              </button>
+            </div>
+          </section>
         ) : activePayment ? (
-          /* Mode 2 Smart Mobile Checkout Screen (App-to-App / OVO Push / Dynamic QRIS / VA) */
+          /* Mode 2 Smart Mobile Checkout Screen (Dynamic QRIS DOKU) */
           <section
             data-testid="qr-mobile-payment-screen"
             className="bg-white border border-slate-200 rounded-2xl p-6 space-y-5 text-center"
@@ -511,7 +842,8 @@ export function QrOrderPage({
               </h1>
               {Number(activePayment.transaction.customerAdminFee) > 0 && (
                 <p className="text-[11px] text-amber-700">
-                  Termasuk biaya layanan pembayaran {formatRupiah(activePayment.transaction.customerAdminFee)}
+                  Termasuk biaya layanan pembayaran{' '}
+                  {formatRupiah(activePayment.transaction.customerAdminFee)}
                 </p>
               )}
               <p className="text-xs text-slate-500">{activePayment.instructions}</p>
@@ -721,39 +1053,127 @@ export function QrOrderPage({
               })}
             </section>
 
-            {/* Dynamic QRIS Only Payment Card for Mobile Guests (when cart has items) */}
+            {/* Payment Option Picker: Dynamic QRIS OR Cash at Cashier with WA Safeguard */}
             {cart.length > 0 && (
               <section
                 data-testid="mobile-payment-method-picker"
                 className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3"
               >
                 <div>
-                  <h2 className="text-sm font-bold text-slate-900">
-                    Pembayaran Instan QRIS Dinamis (DOKU)
-                  </h2>
+                  <h2 className="text-sm font-bold text-slate-900">Pilih Metode Pembayaran</h2>
                   <p className="text-[11px] text-slate-500">
-                    Scan langsung atau simpan gambar QRIS untuk dibayar via GoPay, OVO, DANA, ShopeePay, atau semua m-Banking.
+                    Bayar otomatis lewat QRIS dari HP Anda, atau bayar tunai di meja kasir dengan
+                    pengaman nomor WhatsApp.
                   </p>
                 </div>
 
-                <div
-                  data-testid="mobile-opt-QRIS"
-                  className="w-full text-left p-3 rounded-xl border-2 border-emerald-600 bg-emerald-50/70 flex items-center justify-between"
-                >
-                  <div className="flex items-center gap-2.5">
-                    <QrCode className="w-5 h-5 text-emerald-700 shrink-0" />
-                    <div>
-                      <p className="text-xs font-bold text-slate-900">QRIS Dinamis · Validasi Otomatis</p>
-                      <p className="text-[10px] text-slate-600">
-                        Nominal tagihan otomatis terisi &amp; langsung masuk dapur setelah lunas
-                      </p>
+                <div className="space-y-2.5">
+                  <button
+                    type="button"
+                    data-testid="mobile-opt-QRIS"
+                    onClick={() => {
+                      setSelectedPayOption('QRIS');
+                      setErrorMsg(null);
+                    }}
+                    className={`w-full text-left p-3 rounded-xl border-2 flex items-center justify-between transition-colors ${
+                      selectedPayOption === 'QRIS'
+                        ? 'border-emerald-600 bg-emerald-50/70'
+                        : 'border-slate-200 bg-white hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <QrCode
+                        className={`w-5 h-5 shrink-0 ${
+                          selectedPayOption === 'QRIS' ? 'text-emerald-700' : 'text-slate-500'
+                        }`}
+                      />
+                      <div>
+                        <p className="text-xs font-bold text-slate-900">
+                          QRIS Dinamis · Validasi Otomatis
+                        </p>
+                        <p className="text-[10px] text-slate-600">
+                          Nominal otomatis terisi &amp; langsung masuk dapur setelah lunas
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <CheckCircle2
+                      className={`w-4 h-4 shrink-0 ${
+                        selectedPayOption === 'QRIS' ? 'text-emerald-600' : 'text-slate-300'
+                      }`}
+                    />
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="mobile-opt-CASH_AT_CASHIER"
+                    onClick={() => {
+                      setSelectedPayOption('CASH_AT_CASHIER');
+                      setErrorMsg(null);
+                    }}
+                    className={`w-full text-left p-3 rounded-xl border-2 flex items-center justify-between transition-colors ${
+                      selectedPayOption === 'CASH_AT_CASHIER'
+                        ? 'border-amber-600 bg-amber-50/70'
+                        : 'border-slate-200 bg-white hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <Banknote
+                        className={`w-5 h-5 shrink-0 ${
+                          selectedPayOption === 'CASH_AT_CASHIER'
+                            ? 'text-amber-700'
+                            : 'text-slate-500'
+                        }`}
+                      />
+                      <div>
+                        <p className="text-xs font-bold text-slate-900">
+                          Bayar Tunai di Kasir (Wajib No. WhatsApp)
+                        </p>
+                        <p className="text-[10px] text-slate-600">
+                          Pesanan dikirim ke kasir · diproses ke dapur setelah dibayar di kasir
+                        </p>
+                      </div>
+                    </div>
+                    <CheckCircle2
+                      className={`w-4 h-4 shrink-0 ${
+                        selectedPayOption === 'CASH_AT_CASHIER'
+                          ? 'text-amber-600'
+                          : 'text-slate-300'
+                      }`}
+                    />
+                  </button>
                 </div>
 
+                {selectedPayOption === 'CASH_AT_CASHIER' && (
+                  <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-3 space-y-1.5">
+                    <label
+                      htmlFor="qr-customer-wa"
+                      className="flex items-center gap-1.5 text-xs font-semibold text-amber-950"
+                    >
+                      <Phone className="w-3.5 h-3.5 text-amber-700" />
+                      <span>Nomor WhatsApp Aktif (Wajib untuk Keamanan Pesanan)</span>
+                    </label>
+                    <input
+                      id="qr-customer-wa"
+                      data-testid="qr-customer-wa-input"
+                      type="tel"
+                      inputMode="tel"
+                      value={customerPhoneWa}
+                      onChange={(e) => setCustomerPhoneWa(e.target.value)}
+                      placeholder="Contoh: 081234567890"
+                      className="w-full px-3 py-2 text-sm bg-white border border-amber-300 rounded-lg focus:outline-none focus:border-amber-600 font-mono"
+                    />
+                    <p className="text-[10px] text-amber-800">
+                      Digunakan kasir untuk verifikasi &amp; mencegah pesanan fiktif sebelum
+                      makanan dimasak.
+                    </p>
+                  </div>
+                )}
+
                 {errorMsg && (
-                  <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg p-2.5">
+                  <p
+                    data-testid="qr-checkout-error"
+                    className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg p-2.5"
+                  >
                     {errorMsg}
                   </p>
                 )}
@@ -807,12 +1227,13 @@ export function QrOrderPage({
       </main>
 
       {/* Sticky Bottom Checkout Bar */}
-      {!activePayment && !paidTxn && !paidOrder && cart.length > 0 && (
+      {!activePayment && !pendingCashOrder && !paidTxn && !paidOrder && cart.length > 0 && (
         <div className="fixed bottom-0 inset-x-0 z-20 bg-white border-t border-slate-200 px-4 py-3">
           <div className="max-w-xl mx-auto flex items-center justify-between gap-4">
             <div className="min-w-0">
               <p className="text-[11px] text-slate-500">
-                {cart.reduce((s, c) => s + c.qty, 0)} item · {selectedPayOption}
+                {cart.reduce((s, c) => s + c.qty, 0)} item ·{' '}
+                {selectedPayOption === 'CASH_AT_CASHIER' ? 'Tunai di Kasir' : 'QRIS Dinamis'}
               </p>
               <p className="text-base font-bold font-mono tabular-nums text-slate-900">
                 {formatRupiah(totals.grandTotal)}
@@ -823,10 +1244,24 @@ export function QrOrderPage({
               data-testid="mobile-checkout-submit-btn"
               disabled={loading}
               onClick={() => void handleCreateMobilePayment()}
-              className="inline-flex items-center gap-2 px-5 py-2.5 text-xs sm:text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl transition-colors whitespace-nowrap shrink-0"
+              className={`inline-flex items-center gap-2 px-5 py-2.5 text-xs sm:text-sm font-bold text-white rounded-xl transition-colors whitespace-nowrap shrink-0 ${
+                selectedPayOption === 'CASH_AT_CASHIER'
+                  ? 'bg-amber-600 hover:bg-amber-700'
+                  : 'bg-emerald-600 hover:bg-emerald-700'
+              }`}
             >
-              <QrCode className="w-4 h-4" />
-              <span>{loading ? 'Memproses...' : `Bayar (${selectedPayOption})`}</span>
+              {selectedPayOption === 'CASH_AT_CASHIER' ? (
+                <Banknote className="w-4 h-4" />
+              ) : (
+                <QrCode className="w-4 h-4" />
+              )}
+              <span>
+                {loading
+                  ? 'Memproses...'
+                  : selectedPayOption === 'CASH_AT_CASHIER'
+                    ? 'Kirim Pesanan ke Kasir'
+                    : 'Bayar (QRIS Dinamis)'}
+              </span>
             </button>
           </div>
         </div>
@@ -834,3 +1269,4 @@ export function QrOrderPage({
     </div>
   );
 }
+

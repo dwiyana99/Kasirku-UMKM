@@ -19,7 +19,6 @@ import {
   BedDouble,
   Sprout,
   Truck,
-  Sparkles,
   CreditCard,
   Wallet,
   History,
@@ -33,7 +32,6 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { AccountModal } from './AccountModal';
-import { AiAssistantDrawer } from './ai/AiAssistantDrawer';
 import { Navbar } from './Navbar';
 import { PasskeySetupPromptBanner } from './PasskeySetupPromptBanner';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -77,7 +75,6 @@ const SIDEBAR_ICON_MAP: Record<
   expenses: Receipt,
   accounting: BookOpen,
   tax: FileCheck2,
-  ai: Sparkles,
   payment: Wallet,
   billing: CreditCard,
   staff: Users,
@@ -132,7 +129,6 @@ export function AppShell({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
-  const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
   const [openDropdowns, setOpenDropdowns] = useState<Record<string, boolean>>({});
 
   const vertical = activeWorkspace.tenant.vertical;
@@ -142,7 +138,6 @@ export function AppShell({
   const isSimulationWorkspace = activeWorkspace.tenant.accountScope === 'SIMULATION';
   const currentPlan: SubscriptionPlanCode =
     activeWorkspace.tenant.subscriptionPlan ?? 'BASIC';
-  const hasAiActive = hasAddOn('ADDON_AI_ASSISTANT');
 
   const notifBadgeCount = useMemo(() => {
     const stockCount = evaluateStockAlerts(activeWorkspace.products).counts.total;
@@ -699,7 +694,6 @@ export function AppShell({
             primaryAction={primaryAction}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
             onOpenAccountModal={() => setAccountModalOpen(true)}
-            onOpenAiDrawer={hasAiActive ? () => setAiDrawerOpen(true) : undefined}
             onLogout={handleLogout}
           />
         )}
@@ -873,9 +867,6 @@ export function AppShell({
 
       {/* Account Management & Logout Modal */}
       <AccountModal open={accountModalOpen} onClose={() => setAccountModalOpen(false)} />
-
-      {/* Non-intrusive Slide-Over AI Assistant Drawer */}
-      <AiAssistantDrawer open={aiDrawerOpen} onClose={() => setAiDrawerOpen(false)} />
     </div>
   );
 }

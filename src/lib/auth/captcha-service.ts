@@ -66,7 +66,18 @@ function pruneExpiredMap(map: Map<string, number>, now: number): void {
   }
 }
 
-function getCaptchaSigningSecret(): string {
+function getCaptchaSigningSecret(env: Record<string, string | undefined> = process.env): string {
+  const stableSeed =
+    (env.CAPTCHA_SECRET || '').trim() ||
+    (env.BETTER_AUTH_SECRET || '').trim() ||
+    (env.KASIRAKUN_DB_SESSION_SECRET || '').trim() ||
+    (env.DATABASE_URL || '').trim();
+  if (stableSeed && !isPlaceholderEnvValue(stableSeed)) {
+    return crypto
+      .createHmac('sha256', stableSeed)
+      .update('kasirakun:human-captcha:v1', 'utf8')
+      .digest('hex');
+  }
   return getRuntimeSecretHex('human-captcha-v1');
 }
 

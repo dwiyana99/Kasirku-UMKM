@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { normalizeMobileApiBaseUrl, resolveMobileApiUrl } from './mobile-fetch-bridge.ts';
+import {
+  normalizeMobileApiBaseUrl,
+  resolveMobileApiUrl,
+  resolveMobileRealtimeUrl,
+} from './mobile-fetch-bridge.ts';
 
 test('normalizeMobileApiBaseUrl strips trailing slash and rejects unsafe schemes', () => {
   assert.equal(normalizeMobileApiBaseUrl('https://kasirakun.vercel.app/'), 'https://kasirakun.vercel.app');
@@ -18,6 +22,10 @@ test('resolveMobileApiUrl rewrites /api routes only when mobile API base URL is 
   assert.equal(
     resolveMobileApiUrl('/api/auth/session', 'https://kasirakun.vercel.app'),
     'https://kasirakun.vercel.app/api/auth/session',
+  );
+  assert.equal(
+    resolveMobileRealtimeUrl('/api/realtime/events?channel=display:b-1', 'https://kasirakun.vercel.app'),
+    'https://kasirakun.vercel.app/api/realtime/events?channel=display:b-1',
   );
   // Non-API local bundle assets stay local inside Capacitor
   assert.equal(resolveMobileApiUrl('/pwa-192x192.png', 'https://kasirakun.vercel.app'), '/pwa-192x192.png');

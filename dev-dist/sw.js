@@ -78,7 +78,7 @@ define(['./workbox-8d0d8005'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "/index.html",
-    "revision": "0.tuin8v9k17o"
+    "revision": "0.966hrvsnh2o"
   }], {});
   workbox.cleanupOutdatedCaches();
   workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("/index.html"), {
@@ -99,7 +99,7 @@ define(['./workbox-8d0d8005'], (function (workbox) { 'use strict';
   }), 'GET');
   workbox.registerRoute(({
     url
-  }) => url.pathname.startsWith("/api/"), new workbox.NetworkFirst({
+  }) => url.pathname.startsWith("/api/catalog/") || url.pathname.startsWith("/api/public/"), new workbox.NetworkFirst({
     "cacheName": "kasirakun-api-cache",
     "networkTimeoutSeconds": 5,
     plugins: [new workbox.ExpirationPlugin({

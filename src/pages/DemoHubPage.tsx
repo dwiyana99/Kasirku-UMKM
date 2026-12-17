@@ -1111,9 +1111,7 @@ export function DemoHubPage() {
                       </p>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         {ADDON_DEFINITIONS.filter(
-                          (a) =>
-                            a.code !== 'ADDON_EXTRA_STAFF' &&
-                            (!a.isSeparateAi || systemDemoConfig.allowAiInDemo)
+                          (a) => a.code !== 'ADDON_EXTRA_STAFF'
                         ).map((addon) => {
                           const includedInPlan = activePlanObj.includedAddOns.includes(addon.code);
                           const checked = includedInPlan || selectedAddOns.includes(addon.code);

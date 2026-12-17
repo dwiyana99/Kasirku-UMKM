@@ -93,6 +93,8 @@ export function HumanVerificationField({
 
   const turnstileContainerRef = useRef<HTMLDivElement | null>(null);
   const turnstileWidgetIdRef = useRef<string | null>(null);
+  const forceCodeFallbackRef = useRef(false);
+  forceCodeFallbackRef.current = forceCodeFallback;
 
   const effectiveMode: 'code' | 'turnstile' =
     mode === 'turnstile' && siteKey && !forceCodeFallback ? 'turnstile' : 'code';
@@ -125,38 +127,59 @@ export function HumanVerificationField({
     setLoadError('');
     setAnswer('');
     setTurnstileToken('');
-    try {
-      const res = await fetch('/api/auth/captcha', { cache: 'no-store' });
-      if (!res.ok) {
-        throw new Error('Gagal memuat kode verifikasi.');
-      }
-      const data = (await res.json()) as {
-        mode?: 'code' | 'turnstile';
-        siteKey?: string | null;
-        challengeToken?: string;
-        svgDataUrl?: string;
-      };
-      const nextMode: 'code' | 'turnstile' =
-        data.mode === 'turnstile' && data.siteKey ? 'turnstile' : 'code';
-      setMode(nextMode);
-      setSiteKey(data.siteKey ?? null);
-      setChallengeToken(data.challengeToken ?? '');
-      setSvgDataUrl(data.svgDataUrl ?? '');
 
-      const effMode: 'code' | 'turnstile' =
-        nextMode === 'turnstile' && data.siteKey && !forceCodeFallback ? 'turnstile' : 'code';
-      emitChange({
-        effMode,
-        token: data.challengeToken ?? '',
-        ans: '',
-        cfToken: '',
-      });
-    } catch {
-      setLoadError('Kode verifikasi belum termuat. Klik muat ulang.');
-    } finally {
-      setLoading(false);
+    let lastErr: unknown = null;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        const res = await fetch(`/api/auth/captcha?_t=${Date.now()}`, {
+          cache: 'no-store',
+          headers: { Accept: 'application/json' },
+        });
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const data = (await res.json()) as {
+          mode?: 'code' | 'turnstile';
+          siteKey?: string | null;
+          challengeToken?: string;
+          svgDataUrl?: string;
+        };
+        if (!data || typeof data !== 'object' || (!data.svgDataUrl && !data.siteKey)) {
+          throw new Error('Respons CAPTCHA tidak lengkap.');
+        }
+
+        const nextMode: 'code' | 'turnstile' =
+          data.mode === 'turnstile' && data.siteKey ? 'turnstile' : 'code';
+        setMode(nextMode);
+        setSiteKey(data.siteKey ?? null);
+        setChallengeToken(data.challengeToken ?? '');
+        setSvgDataUrl(data.svgDataUrl ?? '');
+
+        const effMode: 'code' | 'turnstile' =
+          nextMode === 'turnstile' && data.siteKey && !forceCodeFallbackRef.current
+            ? 'turnstile'
+            : 'code';
+        emitChange({
+          effMode,
+          token: data.challengeToken ?? '',
+          ans: '',
+          cfToken: '',
+        });
+        setLoading(false);
+        return;
+      } catch (err) {
+        lastErr = err;
+        if (attempt < 2) {
+          await new Promise((r) => setTimeout(r, 450 * (attempt + 1)));
+        }
+      }
     }
-  }, [emitChange, forceCodeFallback]);
+
+    if (lastErr) {
+      setLoadError('Kode verifikasi gagal dimuat dari server. Klik "Ganti kode" untuk memuat ulang.');
+    }
+    setLoading(false);
+  }, [emitChange]);
 
   useEffect(() => {
     void fetchChallenge();
@@ -296,6 +319,7 @@ export function HumanVerificationField({
         ) : (
           <button
             type="button"
+            data-testid="captcha-refresh-btn"
             disabled={disabled || loading}
             onClick={() => void fetchChallenge()}
             className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 hover:text-emerald-800 disabled:opacity-50"
@@ -325,7 +349,12 @@ export function HumanVerificationField({
             ) : svgDataUrl ? (
               <img
                 src={svgDataUrl}
+                data-testid="captcha-image"
                 alt="Kode verifikasi keamanan"
+                onError={() => {
+                  setSvgDataUrl('');
+                  setLoadError('Gambar kode verifikasi gagal dirender. Klik "Ganti kode".');
+                }}
                 className="h-[42px] w-[140px] object-contain select-none pointer-events-none"
                 draggable={false}
               />
@@ -338,6 +367,7 @@ export function HumanVerificationField({
           </div>
           <input
             id="login-captcha-input"
+            data-testid="captcha-input"
             type="text"
             inputMode="text"
             autoComplete="off"

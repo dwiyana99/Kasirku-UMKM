@@ -19,6 +19,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { formatRupiah as formatIDR } from '../lib/pos/checkout-service';
+import { subscribeRealtimeChannel } from '../lib/realtime/realtime-client';
 import type { CustomerDisplaySnapshot } from '../types/domain';
 
 interface CustomerDisplayPageProps {
@@ -60,6 +61,22 @@ export const CustomerDisplayPage: React.FC<CustomerDisplayPageProps> = ({ branch
 
   useEffect(() => {
     let alive = true;
+    const applySnapshot = (nextSnap: CustomerDisplaySnapshot) => {
+      if (!alive || !nextSnap) return;
+      setSnapshot(nextSnap);
+      setError(null);
+      if (
+        nextSnap.state === 'PAID' &&
+        nextSnap.transaction?.id &&
+        lastPaidTxnIdRef.current !== nextSnap.transaction.id
+      ) {
+        lastPaidTxnIdRef.current = nextSnap.transaction.id;
+        if (soundEnabled) {
+          playPaymentSuccessChime();
+        }
+      }
+    };
+
     const fetchSnapshot = async () => {
       try {
         const res = await fetch(
@@ -67,20 +84,7 @@ export const CustomerDisplayPage: React.FC<CustomerDisplayPageProps> = ({ branch
         );
         if (!res.ok) throw new Error('Gagal memuat layar pelanggan');
         const data = (await res.json()) as { snapshot: CustomerDisplaySnapshot };
-        if (!alive) return;
-        setSnapshot(data.snapshot);
-        setError(null);
-
-        if (
-          data.snapshot.state === 'PAID' &&
-          data.snapshot.transaction?.id &&
-          lastPaidTxnIdRef.current !== data.snapshot.transaction.id
-        ) {
-          lastPaidTxnIdRef.current = data.snapshot.transaction.id;
-          if (soundEnabled) {
-            playPaymentSuccessChime();
-          }
-        }
+        applySnapshot(data.snapshot);
       } catch (err) {
         if (alive) {
           setError(err instanceof Error ? err.message : 'Koneksi terputus');
@@ -89,9 +93,19 @@ export const CustomerDisplayPage: React.FC<CustomerDisplayPageProps> = ({ branch
     };
 
     void fetchSnapshot();
-    const timer = window.setInterval(fetchSnapshot, 1500);
+    const unsubSse = subscribeRealtimeChannel<{ snapshot?: CustomerDisplaySnapshot }>({
+      channel: `display:${branchId}`,
+      onEvent: (evt) => {
+        if (evt.type === 'CUSTOMER_DISPLAY_UPDATE' && evt.payload?.snapshot) {
+          applySnapshot(evt.payload.snapshot);
+        }
+      },
+    });
+    // Low-frequency fallback sync every 20s in case of intermediate network drop
+    const timer = window.setInterval(fetchSnapshot, 20_000);
     return () => {
       alive = false;
+      unsubSse();
       window.clearInterval(timer);
     };
   }, [branchId, soundEnabled]);

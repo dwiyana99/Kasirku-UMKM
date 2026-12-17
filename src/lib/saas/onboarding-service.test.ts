@@ -37,10 +37,10 @@ test('Subscription Pricing: calculates monthly & annual 15% discount with PMK 13
     ['POS_BASIC', 'QR_TABLE_KITCHEN', 'ACCOUNTING_FULL'],
     'ANNUAL'
   );
-  // 178,000 * 12 = 2,136,000; 15% discount = 320,400; subtotal = 1,815,600
-  assert.equal(annual.discountAmount, '320400.0000');
-  assert.equal(annual.subtotal, '1815600.0000');
-  assert.equal(annual.effectiveMonthlyMrr, '151300.0000');
+  // 178,000 * 12 = 2,136,000; 2 months free = 356,000; subtotal = 1,780,000; MRR = round(1,780,000 / 12) = 148,333
+  assert.equal(annual.discountAmount, '356000.0000');
+  assert.equal(annual.subtotal, '1780000.0000');
+  assert.equal(annual.effectiveMonthlyMrr, '148333.0000');
 });
 
 test('Onboarding Guard: rejects account creation if subscription payment is not VERIFIED_PAID', () => {

@@ -8,7 +8,7 @@ import {
   Users,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { ModalShell } from '../ui/ModalShell';
+import { ModalShell, ViewportPortal } from '../ui/ModalShell';
 import { UnifiedWaActionButton } from '../whatsapp/UnifiedWaActionButton';
 import { formatRupiah } from '../../lib/pos/checkout-service';
 import {
@@ -305,11 +305,12 @@ export function LaundryOpsModule() {
       </div>
 
       {showAdd && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/50 p-4">
-          <form
-            onSubmit={handleAddOrder}
-            className="w-full max-w-md rounded-xl border border-stone-200 bg-white p-5 shadow-xl"
-          >
+        <ViewportPortal>
+          <div className="ka-backdrop-enter fixed inset-0 z-[90] flex items-center justify-center bg-stone-900/60 backdrop-blur-[2px] p-2.5 sm:p-4 overscroll-contain">
+            <form
+              onSubmit={handleAddOrder}
+              className="ka-modal-enter max-h-[92dvh] sm:max-h-[90vh] overflow-y-auto w-full max-w-md rounded-2xl sm:rounded-xl border border-stone-200 bg-white p-5 shadow-2xl overscroll-contain"
+            >
             <h3 className="text-base font-bold text-stone-900">Terima Nota Cucian Baru</h3>
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
               <div className="sm:col-span-2">
@@ -403,6 +404,7 @@ export function LaundryOpsModule() {
             </div>
           </form>
         </div>
+        </ViewportPortal>
       )}
     </div>
   );
@@ -978,11 +980,12 @@ export function ManufakturKecilModule() {
       </div>
 
       {showAdd && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/50 p-4">
-          <form
-            onSubmit={handleAddSpk}
-            className="w-full max-w-md rounded-xl border border-stone-200 bg-white p-5 shadow-xl"
-          >
+        <ViewportPortal>
+          <div className="ka-backdrop-enter fixed inset-0 z-[90] flex items-center justify-center bg-stone-900/60 backdrop-blur-[2px] p-2.5 sm:p-4 overscroll-contain">
+            <form
+              onSubmit={handleAddSpk}
+              className="ka-modal-enter max-h-[92dvh] sm:max-h-[90vh] overflow-y-auto w-full max-w-md rounded-2xl sm:rounded-xl border border-stone-200 bg-white p-5 shadow-2xl overscroll-contain"
+            >
             <h3 className="text-base font-bold text-stone-900">Buat SPK Produksi Baru</h3>
             <div className="mt-4 space-y-3">
               <div>
@@ -1076,6 +1079,7 @@ export function ManufakturKecilModule() {
             </div>
           </form>
         </div>
+        </ViewportPortal>
       )}
     </div>
   );

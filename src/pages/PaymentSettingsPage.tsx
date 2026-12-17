@@ -26,6 +26,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { ViewportPortal } from '../components/ui/ModalShell';
 import { formatRupiah as formatIDR } from '../lib/pos/checkout-service';
 import {
   DEFAULT_ENABLED_CHANNELS,
@@ -1112,11 +1113,12 @@ export const PaymentSettingsPage: React.FC = () => {
 
       {/* Modal: Minta Tolong Master Admin Bantu Setting */}
       {assistModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div
-            data-testid="payment-assist-modal"
-            className="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-2xl"
-          >
+        <ViewportPortal>
+          <div className="ka-backdrop-enter fixed inset-0 z-[90] bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-2.5 sm:p-4 overscroll-contain">
+            <div
+              data-testid="payment-assist-modal"
+              className="ka-modal-enter bg-white rounded-2xl max-w-lg w-full max-h-[92dvh] sm:max-h-[90vh] overflow-y-auto p-5 sm:p-6 space-y-4 shadow-2xl overscroll-contain"
+            >
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h3 className="text-lg font-bold text-slate-900">
@@ -1276,6 +1278,7 @@ export const PaymentSettingsPage: React.FC = () => {
             </form>
           </div>
         </div>
+        </ViewportPortal>
       )}
     </div>
   );

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Download, Smartphone, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { ViewportPortal, useBodyScrollLock } from './ui/ModalShell';
 
 interface PWAInstallButtonProps {
   compact?: boolean;
@@ -9,6 +10,8 @@ interface PWAInstallButtonProps {
 export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = false }) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
+
+  useBodyScrollLock(showIOSGuide);
 
   if (isInstalled) {
     return null;
@@ -47,33 +50,35 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
         </button>
 
         {showIOSGuide && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/50 p-4">
-            <div className="w-full max-w-sm rounded-xl border border-stone-200 bg-white p-5 shadow-xl">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-base font-bold text-stone-900">Pasang di iPhone / iPad</h3>
+          <ViewportPortal>
+            <div className="ka-backdrop-enter fixed inset-0 z-[90] flex items-center justify-center bg-stone-900/60 backdrop-blur-[2px] p-3 overscroll-contain">
+              <div className="ka-modal-enter w-full max-w-sm rounded-2xl sm:rounded-xl border border-stone-200 bg-white p-5 shadow-2xl">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-base font-bold text-stone-900">Pasang di iPhone / iPad</h3>
+                  <button
+                    type="button"
+                    onClick={() => setShowIOSGuide(false)}
+                    className="ka-press rounded-lg p-1 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
+                    aria-label="Tutup panduan pasang iOS"
+                  >
+                    <X className="h-4 w-4" strokeWidth={1.75} />
+                  </button>
+                </div>
+                <ol className="mt-3 space-y-2 text-sm text-stone-600">
+                  <li>1. Ketuk tombol <strong>Bagikan (Share)</strong> di bilah bawah Safari.</li>
+                  <li>2. Geser ke bawah lalu pilih <strong>Tambahkan ke Layar Utama (Add to Home Screen)</strong>.</li>
+                  <li>3. Ketuk <strong>Tambah</strong> agar kasir bisa dibuka cepat saat sinyal tidak stabil.</li>
+                </ol>
                 <button
                   type="button"
                   onClick={() => setShowIOSGuide(false)}
-                  className="rounded-lg p-1 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
-                  aria-label="Tutup panduan pasang iOS"
+                  className="ka-press mt-4 w-full rounded-lg bg-stone-900 py-2 text-xs font-semibold text-white hover:bg-stone-800"
                 >
-                  <X className="h-4 w-4" strokeWidth={1.75} />
+                  Mengerti
                 </button>
               </div>
-              <ol className="mt-3 space-y-2 text-sm text-stone-600">
-                <li>1. Ketuk tombol <strong>Bagikan (Share)</strong> di bilah bawah Safari.</li>
-                <li>2. Geser ke bawah lalu pilih <strong>Tambahkan ke Layar Utama (Add to Home Screen)</strong>.</li>
-                <li>3. Ketuk <strong>Tambah</strong> agar kasir bisa dibuka cepat saat sinyal tidak stabil.</li>
-              </ol>
-              <button
-                type="button"
-                onClick={() => setShowIOSGuide(false)}
-                className="mt-4 w-full rounded-lg bg-stone-900 py-2 text-xs font-semibold text-white hover:bg-stone-800"
-              >
-                Mengerti
-              </button>
             </div>
-          </div>
+          </ViewportPortal>
         )}
       </>
     );

@@ -3,6 +3,7 @@ import { Check, Minus, X, MessageCircle } from 'lucide-react';
 import { ADDON_DEFINITIONS, HYBRID_PLANS } from '../lib/saas/hybrid-pricing';
 import { PLAN_COMPARISON_ROWS } from '../lib/saas/plan-comparison';
 import { formatRupiah } from '../lib/pos/checkout-service';
+import { ViewportPortal, useBodyScrollLock } from './ui/ModalShell';
 
 interface PackageComparisonModalProps {
   open: boolean;
@@ -44,18 +45,21 @@ export function PackageComparisonModal({
   onClose,
   onSelectDemo,
 }: PackageComparisonModalProps) {
+  useBodyScrollLock(open);
+
   if (!open) return null;
 
   const groupedCategories = Array.from(new Set(PLAN_COMPARISON_ROWS.map((r) => r.category)));
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/55 p-3 sm:p-6"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="pkg-compare-title"
-    >
-      <div className="flex max-h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl">
+    <ViewportPortal>
+      <div
+        className="ka-backdrop-enter fixed inset-0 z-[90] flex items-center justify-center bg-stone-900/60 backdrop-blur-[2px] p-2.5 sm:p-6 overscroll-contain"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="pkg-compare-title"
+      >
+        <div className="ka-modal-enter flex max-h-[92dvh] sm:max-h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl sm:rounded-xl border border-stone-200 bg-white shadow-2xl">
         {/* Header */}
         <div className="flex items-start justify-between gap-4 border-b border-stone-200 bg-stone-50 px-5 py-4 sm:px-6">
           <div>
@@ -221,6 +225,7 @@ export function PackageComparisonModal({
           </div>
         </div>
       </div>
-    </div>
+      </div>
+    </ViewportPortal>
   );
 }

@@ -35,6 +35,7 @@ import { AccountModal } from './AccountModal';
 import { Navbar } from './Navbar';
 import { PasskeySetupPromptBanner } from './PasskeySetupPromptBanner';
 import { PWAInstallButton } from './PWAInstallButton';
+import { ViewportPortal } from './ui/ModalShell';
 import { getVerticalCapabilities } from '../lib/catalog/recipe-bom-utils';
 import { evaluateStockAlerts } from '../lib/inventory/stock-monitoring';
 import { computeDueReminders } from '../lib/analytics/owner-insights-engine';
@@ -791,11 +792,12 @@ export function AppShell({
 
       {/* Mobile Drawer (Also available from Kiosk Focus Mode "Menu" button) */}
       {mobileMenuOpen && (
-        <div className={`fixed inset-0 z-50 flex ${isKioskFocus ? '' : 'lg:hidden'}`}>
-          <div
-            className="ka-backdrop-enter fixed inset-0 bg-stone-900/40 backdrop-blur-[1px]"
-            onClick={() => setMobileMenuOpen(false)}
-          />
+        <ViewportPortal>
+          <div className={`fixed inset-0 z-[80] flex ${isKioskFocus ? '' : 'lg:hidden'}`}>
+            <div
+              className="ka-backdrop-enter fixed inset-0 bg-stone-900/45 backdrop-blur-[1px]"
+              onClick={() => setMobileMenuOpen(false)}
+            />
           <div
             data-testid="mobile-sidebar-drawer"
             className="ka-drawer-slide-l relative w-72 max-w-[85vw] bg-white h-full flex flex-col shadow-xl"
@@ -871,6 +873,7 @@ export function AppShell({
             </div>
           </div>
         </div>
+        </ViewportPortal>
       )}
 
       {/* Account Management & Logout Modal */}

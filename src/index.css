@@ -63,7 +63,7 @@
   }
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0);
+    transform: none;
   }
 }
 
@@ -74,7 +74,7 @@
   }
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0);
+    transform: none;
   }
 }
 
@@ -174,13 +174,13 @@
   animation-name: kaEnterFadeUp;
   animation-duration: 240ms;
   animation-timing-function: var(--ka-ease-out);
-  animation-fill-mode: both;
+  animation-fill-mode: backwards;
   animation-delay: calc(min(var(--stagger, 0), 8) * 45ms);
 }
 
 /* Route / View Transition */
 .ka-route-enter {
-  animation: kaEnterRoute 220ms var(--ka-ease-out) both;
+  animation: kaEnterRoute 220ms var(--ka-ease-out) backwards;
 }
 
 /* Origin-Anchored Popovers & Menus (Rule 5) */

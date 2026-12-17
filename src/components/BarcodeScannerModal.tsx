@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { Product } from '../types/domain';
 import { formatRupiah } from '../lib/pos/checkout-service';
+import { ViewportPortal, useBodyScrollLock } from './ui/ModalShell';
 import {
   classifyCameraBootError,
   computeScannerViewportLayout,
@@ -532,20 +533,23 @@ export function BarcodeScannerModal({
       ? 'h-[168px] max-h-[168px]'
       : 'h-[188px] max-h-[188px]';
 
+  useBodyScrollLock(true);
+
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Pemindai Barcode dan QR"
-      data-testid="barcode-scanner-modal"
-      data-compact={isCompact ? 'true' : 'false'}
-      className="fixed inset-0 z-50 bg-stone-950/60 flex items-end sm:items-center justify-center p-0 sm:p-4"
-    >
+    <ViewportPortal>
       <div
-        className={`bg-white border border-stone-200 rounded-t-2xl sm:rounded-xl max-w-md w-full flex flex-col overflow-hidden shadow-xl ${
-          isCompact ? 'max-h-[95dvh]' : 'max-h-[92vh]'
-        }`}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Pemindai Barcode dan QR"
+        data-testid="barcode-scanner-modal"
+        data-compact={isCompact ? 'true' : 'false'}
+        className="ka-backdrop-enter fixed inset-0 z-[100] bg-stone-950/60 flex items-end sm:items-center justify-center p-0 sm:p-4 overscroll-contain"
       >
+        <div
+          className={`ka-modal-enter bg-white border border-stone-200 rounded-t-2xl sm:rounded-xl max-w-md w-full flex flex-col overflow-hidden shadow-xl ${
+            isCompact ? 'max-h-[95dvh]' : 'max-h-[92vh]'
+          }`}
+        >
         {/* Header */}
         <div
           className={`border-b border-stone-200 flex items-center justify-between gap-2 shrink-0 ${
@@ -974,6 +978,7 @@ export function BarcodeScannerModal({
           </div>
         </div>
       </div>
-    </div>
+      </div>
+    </ViewportPortal>
   );
 }

@@ -27,6 +27,7 @@ import {
   X,
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
+import { ViewportPortal } from '../components/ui/ModalShell';
 import { uploadImageWithS3Fallback } from '../lib/catalog/image-upload';
 import {
   LandingConfigFormFields,
@@ -1083,8 +1084,9 @@ export function TenantLandingEditorPage() {
 
       {/* Printable QR Code Modal */}
       {qrModalOpen && draft && (
-        <div className="fixed inset-0 z-50 bg-stone-900/50 flex items-center justify-center p-4">
-          <div className="bg-white border border-stone-200 rounded-xl max-w-sm w-full p-6 space-y-4">
+        <ViewportPortal>
+          <div className="ka-backdrop-enter fixed inset-0 z-[90] bg-stone-900/60 backdrop-blur-[2px] flex items-center justify-center p-3 overscroll-contain">
+            <div className="ka-modal-enter bg-white border border-stone-200 rounded-2xl sm:rounded-xl max-w-sm w-full p-5 sm:p-6 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-stone-900">QR Code Landing Page Usaha</h3>
               <button
@@ -1125,6 +1127,7 @@ export function TenantLandingEditorPage() {
             </div>
           </div>
         </div>
+        </ViewportPortal>
       )}
     </AppShell>
   );

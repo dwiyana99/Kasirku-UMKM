@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { ViewportPortal } from '../ui/ModalShell';
 import { UnifiedWaActionButton } from '../whatsapp/UnifiedWaActionButton';
 import { formatRupiah } from '../../lib/pos/checkout-service';
 import {
@@ -518,11 +519,12 @@ export function RentalKendaraanModule() {
 
       {/* New Rental Contract Form Modal */}
       {showNewForm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/50 p-4">
-          <form
-            onSubmit={handleCreateContract}
-            className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-stone-200 bg-white p-5 shadow-xl"
-          >
+        <ViewportPortal>
+          <div className="ka-backdrop-enter fixed inset-0 z-[90] flex items-center justify-center bg-stone-900/60 backdrop-blur-[2px] p-2.5 sm:p-4 overscroll-contain">
+            <form
+              onSubmit={handleCreateContract}
+              className="ka-modal-enter max-h-[92dvh] sm:max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl sm:rounded-xl border border-stone-200 bg-white p-5 shadow-2xl overscroll-contain"
+            >
             <div className="flex items-center justify-between border-b border-stone-200 pb-3">
               <h3 className="text-base font-bold text-stone-900">
                 Buat Kontrak Peminjaman &amp; Upload Syarat KYC
@@ -751,12 +753,14 @@ export function RentalKendaraanModule() {
             </div>
           </form>
         </div>
+        </ViewportPortal>
       )}
 
       {/* Return & Overtime / Fuel Calculator Modal */}
       {returnTarget && returnCalc && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/50 p-4">
-          <div className="w-full max-w-lg rounded-xl border border-stone-200 bg-white p-5 shadow-xl">
+        <ViewportPortal>
+          <div className="ka-backdrop-enter fixed inset-0 z-[90] flex items-center justify-center bg-stone-900/60 backdrop-blur-[2px] p-2.5 sm:p-4 overscroll-contain">
+            <div className="ka-modal-enter max-h-[92dvh] sm:max-h-[90vh] overflow-y-auto w-full max-w-lg rounded-2xl sm:rounded-xl border border-stone-200 bg-white p-5 shadow-2xl overscroll-contain">
             <div className="flex items-center justify-between border-b border-stone-200 pb-3">
               <h3 className="text-base font-bold text-stone-900">
                 Pengembalian Unit: {returnTarget.contractNumber}
@@ -867,16 +871,18 @@ export function RentalKendaraanModule() {
             </div>
           </div>
         </div>
+        </ViewportPortal>
       )}
 
       {/* Instant Printable Rental Contract Modal */}
       {printContract && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/55 p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-stone-200 bg-white shadow-2xl">
+        <ViewportPortal>
+          <div
+            className="ka-backdrop-enter fixed inset-0 z-[90] flex items-center justify-center bg-stone-900/60 backdrop-blur-[2px] p-2.5 sm:p-4 overscroll-contain"
+            role="dialog"
+            aria-modal="true"
+          >
+            <div className="ka-modal-enter flex max-h-[92dvh] sm:max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl sm:rounded-xl border border-stone-200 bg-white shadow-2xl">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 bg-stone-50 px-5 py-3.5">
               <div>
                 <h3 className="text-sm font-bold text-stone-900">
@@ -931,6 +937,7 @@ export function RentalKendaraanModule() {
             </div>
           </div>
         </div>
+        </ViewportPortal>
       )}
     </div>
   );
@@ -1315,11 +1322,12 @@ export function HomestayVillaModule() {
 
       {/* Add Homestay Booking Modal */}
       {showBookingForm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/50 p-4">
-          <form
-            onSubmit={handleAddBooking}
-            className="w-full max-w-lg rounded-xl border border-stone-200 bg-white p-5 shadow-xl"
-          >
+        <ViewportPortal>
+          <div className="ka-backdrop-enter fixed inset-0 z-[90] flex items-center justify-center bg-stone-900/60 backdrop-blur-[2px] p-2.5 sm:p-4 overscroll-contain">
+            <form
+              onSubmit={handleAddBooking}
+              className="ka-modal-enter max-h-[92dvh] sm:max-h-[90vh] overflow-y-auto w-full max-w-lg rounded-2xl sm:rounded-xl border border-stone-200 bg-white p-5 shadow-2xl overscroll-contain"
+            >
             <div className="flex items-center justify-between border-b border-stone-200 pb-3">
               <h3 className="text-base font-bold text-stone-900">Catat Booking Homestay / Villa</h3>
               <button
@@ -1482,6 +1490,7 @@ export function HomestayVillaModule() {
             </div>
           </form>
         </div>
+        </ViewportPortal>
       )}
     </div>
   );
@@ -1774,11 +1783,12 @@ export function SewaLapanganModule() {
 
       {/* Add Court Booking Modal */}
       {showForm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/50 p-4">
-          <form
-            onSubmit={handleAddBooking}
-            className="w-full max-w-lg rounded-xl border border-stone-200 bg-white p-5 shadow-xl"
-          >
+        <ViewportPortal>
+          <div className="ka-backdrop-enter fixed inset-0 z-[90] flex items-center justify-center bg-stone-900/60 backdrop-blur-[2px] p-2.5 sm:p-4 overscroll-contain">
+            <form
+              onSubmit={handleAddBooking}
+              className="ka-modal-enter max-h-[92dvh] sm:max-h-[90vh] overflow-y-auto w-full max-w-lg rounded-2xl sm:rounded-xl border border-stone-200 bg-white p-5 shadow-2xl overscroll-contain"
+            >
             <div className="flex items-center justify-between border-b border-stone-200 pb-3">
               <h3 className="text-base font-bold text-stone-900">
                 Booking Lapangan (Cek Jadwal Ganda Otomatis)
@@ -1905,6 +1915,7 @@ export function SewaLapanganModule() {
             </div>
           </form>
         </div>
+        </ViewportPortal>
       )}
     </div>
   );
@@ -2178,11 +2189,12 @@ export function SewaGarasiModule() {
       </div>
 
       {assignSlot && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/50 p-4">
-          <form
-            onSubmit={handleAssignSubmit}
-            className="w-full max-w-md rounded-xl border border-stone-200 bg-white p-5 shadow-xl"
-          >
+        <ViewportPortal>
+          <div className="ka-backdrop-enter fixed inset-0 z-[90] flex items-center justify-center bg-stone-900/60 backdrop-blur-[2px] p-2.5 sm:p-4 overscroll-contain">
+            <form
+              onSubmit={handleAssignSubmit}
+              className="ka-modal-enter max-h-[92dvh] sm:max-h-[90vh] overflow-y-auto w-full max-w-md rounded-2xl sm:rounded-xl border border-stone-200 bg-white p-5 shadow-2xl overscroll-contain"
+            >
             <h3 className="text-base font-bold text-stone-900">
               Isi Penyewa Slot {assignSlot.slotCode}
             </h3>
@@ -2256,6 +2268,7 @@ export function SewaGarasiModule() {
             </div>
           </form>
         </div>
+        </ViewportPortal>
       )}
     </div>
   );

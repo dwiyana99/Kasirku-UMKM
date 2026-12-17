@@ -1,5 +1,13 @@
 import React, { useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { ReceiptText, X } from 'lucide-react';
+
+export function ViewportPortal({ children }: { children: React.ReactNode }) {
+  if (typeof document === 'undefined' || !document.body) {
+    return <>{children}</>;
+  }
+  return createPortal(children, document.body);
+}
 
 let activeModalLockCount = 0;
 let savedBodyScrollY = 0;
@@ -102,11 +110,15 @@ export function ModalShell({
   footer,
 }: ModalShellProps) {
   const headerRef = useRef<HTMLDivElement | null>(null);
+  const bodyScrollRef = useRef<HTMLDivElement | null>(null);
 
   useBodyScrollLock(open);
 
   useEffect(() => {
     if (!open) return;
+    if (bodyScrollRef.current) {
+      bodyScrollRef.current.scrollTop = 0;
+    }
     const raf = window.requestAnimationFrame(() => {
       headerRef.current?.focus({ preventScroll: true });
     });
@@ -132,47 +144,53 @@ export function ModalShell({
   if (!open) return null;
 
   return (
-    <div
-      data-testid={testId}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={headerId}
-      className="ka-backdrop-enter fixed inset-0 z-50 bg-stone-900/55 backdrop-blur-[1px] flex items-center justify-center p-3 sm:p-5 overscroll-contain"
-    >
+    <ViewportPortal>
       <div
-        className={`ka-modal-enter bg-white border border-stone-200 rounded-xl w-full ${maxWidthClass} max-h-[90vh] flex flex-col shadow-2xl overflow-hidden`}
+        data-testid={testId}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={headerId}
+        className="ka-backdrop-enter fixed inset-0 z-[90] bg-stone-900/60 backdrop-blur-[2px] flex items-center justify-center p-2.5 sm:p-5 overscroll-contain"
       >
-        {/* Sticky Auto-Focused Header */}
         <div
-          id={headerId}
-          ref={headerRef}
-          tabIndex={-1}
-          className={`px-6 py-4 border-b border-stone-200 flex items-start justify-between gap-4 shrink-0 focus:outline-none ${headerBgClass}`}
+          className={`ka-modal-enter bg-white border border-stone-200 rounded-2xl sm:rounded-xl w-full ${maxWidthClass} max-h-[92dvh] sm:max-h-[90vh] flex flex-col shadow-2xl overflow-hidden`}
         >
-          <div className="min-w-0">
-            <h2 className="text-base font-bold text-stone-900 leading-snug">{title}</h2>
-            {subtitle && <div className="text-xs text-stone-500 mt-0.5">{subtitle}</div>}
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Tutup modal"
-            data-testid={testId ? `${testId}-close-btn` : 'modal-close-btn'}
-            className="ka-press p-1.5 text-stone-400 hover:text-stone-800 hover:bg-stone-100 rounded-lg shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/40"
+          {/* Sticky Auto-Focused Header */}
+          <div
+            id={headerId}
+            ref={headerRef}
+            tabIndex={-1}
+            className={`px-4 sm:px-6 py-3.5 sm:py-4 border-b border-stone-200 flex items-start justify-between gap-4 shrink-0 focus:outline-none ${headerBgClass}`}
           >
-            <X className="w-5 h-5" strokeWidth={1.75} />
-          </button>
+            <div className="min-w-0">
+              <h2 className="text-base font-bold text-stone-900 leading-snug">{title}</h2>
+              {subtitle && <div className="text-xs text-stone-500 mt-0.5">{subtitle}</div>}
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Tutup modal"
+              data-testid={testId ? `${testId}-close-btn` : 'modal-close-btn'}
+              className="ka-press p-1.5 text-stone-400 hover:text-stone-800 hover:bg-stone-100 rounded-lg shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/40"
+            >
+              <X className="w-5 h-5" strokeWidth={1.75} />
+            </button>
+          </div>
+
+          {/* Independently Scrollable Body */}
+          <div ref={bodyScrollRef} className="flex-1 overflow-y-auto overscroll-contain">
+            {children}
+          </div>
+
+          {/* Optional Sticky Footer */}
+          {footer && (
+            <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-t border-stone-200 bg-stone-50 shrink-0">
+              {footer}
+            </div>
+          )}
         </div>
-
-        {/* Independently Scrollable Body */}
-        <div className="flex-1 overflow-y-auto overscroll-contain">{children}</div>
-
-        {/* Optional Sticky Footer */}
-        {footer && (
-          <div className="px-6 py-4 border-t border-stone-200 bg-stone-50 shrink-0">{footer}</div>
-        )}
       </div>
-    </div>
+    </ViewportPortal>
   );
 }
 

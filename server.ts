@@ -95,6 +95,7 @@ import {
   getAuthConfigurationStatus,
   getBetterAuthInstance,
   getCurrentSession,
+  isGoogleOAuthConfigured,
 } from './src/lib/auth.ts';
 import {
   buildInitialMasterAdminAccounts,
@@ -132,7 +133,8 @@ import {
   validateWorkspaceAcidInvariants,
   withTenantLock,
 } from './src/lib/db/acid-transaction-manager.ts';
-import { checkDatabaseHealth, getPrismaClient } from './src/lib/prisma.ts';
+import { checkDatabaseHealth, getPrismaClient, isDatabaseConfigured } from './src/lib/prisma.ts';
+import { isPlaceholderEnvValue } from './src/lib/configSync.ts';
 import { isS3StorageConfigured } from './src/lib/storage/s3-client.ts';
 import type {
   AddOnModuleCode,
@@ -724,10 +726,100 @@ export async function createExpressApp(
     expiresAt: number;
   }
   const oauthPopupHandoffs = new Map<string, OAuthPopupHandoffRecord>();
+  const consumedOAuthHandoffNonces = new Map<string, number>();
+
+  const resolveOAuthHandoffSecret = (): string => {
+    const seed =
+      (process.env.KASIRAKUN_DB_SESSION_SECRET || '').trim() ||
+      (process.env.BETTER_AUTH_SECRET || '').trim() ||
+      (process.env.DATABASE_URL || '').trim();
+    if (seed && !isPlaceholderEnvValue(seed)) {
+      return crypto
+        .createHmac('sha256', seed)
+        .update('kasirakun:oauth-handoff:v1', 'utf8')
+        .digest('hex');
+    }
+    return getRuntimeSecretHex('oauth-handoff-v1');
+  };
+
+  const signOAuthHandoffToken = (rec: OAuthPopupHandoffRecord): string => {
+    const nonce = crypto.randomBytes(16).toString('base64url');
+    const b64 = Buffer.from(JSON.stringify({ ...rec, nonce }), 'utf8').toString('base64url');
+    const sig = crypto
+      .createHmac('sha256', resolveOAuthHandoffSecret())
+      .update(b64, 'utf8')
+      .digest('base64url');
+    return `${b64}.${sig}`;
+  };
+
+  const verifyAndConsumeOAuthHandoffCode = (code: string): OAuthPopupHandoffRecord | null => {
+    const now = Date.now();
+    const inMemoryRec = oauthPopupHandoffs.get(code);
+    if (inMemoryRec) {
+      oauthPopupHandoffs.delete(code);
+      return inMemoryRec.expiresAt > now ? inMemoryRec : null;
+    }
+
+    const parts = code.split('.');
+    if (parts.length !== 2) return null;
+    const [b64, sig] = parts;
+    if (!b64 || !sig) return null;
+
+    const expectedSig = crypto
+      .createHmac('sha256', resolveOAuthHandoffSecret())
+      .update(b64, 'utf8')
+      .digest('base64url');
+    const sigBuf = Buffer.from(sig, 'utf8');
+    const expBuf = Buffer.from(expectedSig, 'utf8');
+    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+      return null;
+    }
+
+    try {
+      const parsed = JSON.parse(Buffer.from(b64, 'base64url').toString('utf8')) as
+        | (OAuthPopupHandoffRecord & { nonce?: string })
+        | null;
+      if (
+        !parsed ||
+        typeof parsed.userId !== 'string' ||
+        typeof parsed.email !== 'string' ||
+        typeof parsed.expiresAt !== 'number' ||
+        typeof parsed.nonce !== 'string'
+      ) {
+        return null;
+      }
+      if (consumedOAuthHandoffNonces.has(parsed.nonce)) {
+        return null;
+      }
+      if (parsed.expiresAt <= now) {
+        return null;
+      }
+      consumedOAuthHandoffNonces.set(parsed.nonce, parsed.expiresAt);
+      if (consumedOAuthHandoffNonces.size > 2000) {
+        for (const [k, exp] of consumedOAuthHandoffNonces.entries()) {
+          if (exp <= now) consumedOAuthHandoffNonces.delete(k);
+        }
+      }
+      return {
+        userId: parsed.userId,
+        email: parsed.email,
+        fullName: parsed.fullName,
+        image: parsed.image ?? null,
+        authMethod: parsed.authMethod === 'GOOGLE' ? 'GOOGLE' : 'EMAIL',
+        expiresAt: parsed.expiresAt,
+      };
+    } catch {
+      return null;
+    }
+  };
+
   const pruneExpiredOAuthHandoffs = () => {
     const now = Date.now();
     for (const [code, rec] of oauthPopupHandoffs.entries()) {
       if (rec.expiresAt <= now) oauthPopupHandoffs.delete(code);
+    }
+    for (const [nonce, exp] of consumedOAuthHandoffNonces.entries()) {
+      if (exp <= now) consumedOAuthHandoffNonces.delete(nonce);
     }
   };
 
@@ -741,21 +833,27 @@ export async function createExpressApp(
       return;
     }
 
-    const reqOrigin = extractRequestOrigin(req);
-    const authInstance = getBetterAuthInstance(reqOrigin);
-    if (!authInstance) {
-      if (reqPath === '/api/auth/sign-out' || reqPath === '/api/auth/sign-out/') {
-        return res.status(200).json({ ok: true, signedOut: true });
+    void (async () => {
+      if (isDatabaseConfigured() && !isGoogleOAuthConfigured()) {
+        await syncPlatformEnvVaultBestEffort('better-auth-middleware');
       }
-      return res.status(503).json({
-        error:
-          'Layanan Better Auth (PostgreSQL Neon) belum terhubung. Atur DATABASE_URL dan BETTER_AUTH_SECRET di Vercel atau Master Admin > Pengaturan API.',
-        code: 'BETTER_AUTH_DB_UNCONFIGURED',
-      });
-    }
 
-    const handler = toNodeHandler(authInstance);
-    void Promise.resolve(handler(req, res)).catch(() => {
+      const reqOrigin = extractRequestOrigin(req);
+      const authInstance = getBetterAuthInstance(reqOrigin);
+      if (!authInstance) {
+        if (reqPath === '/api/auth/sign-out' || reqPath === '/api/auth/sign-out/') {
+          return res.status(200).json({ ok: true, signedOut: true });
+        }
+        return res.status(503).json({
+          error:
+            'Layanan Better Auth (PostgreSQL Neon) belum terhubung. Atur DATABASE_URL dan BETTER_AUTH_SECRET di Vercel atau Master Admin > Pengaturan API.',
+          code: 'BETTER_AUTH_DB_UNCONFIGURED',
+        });
+      }
+
+      const handler = toNodeHandler(authInstance);
+      await Promise.resolve(handler(req, res));
+    })().catch(() => {
       if (!res.headersSent) {
         res.status(500).json({
           error: 'Terjadi gangguan pada layanan autentikasi. Silakan coba lagi.',
@@ -886,7 +984,10 @@ export async function createExpressApp(
   });
 
   // Public non-sensitive auth capability check for Login & Register pages
-  app.get('/api/auth/config-status', (req, res) => {
+  app.get('/api/auth/config-status', async (req, res) => {
+    if (isDatabaseConfigured() && !isGoogleOAuthConfigured()) {
+      await syncPlatformEnvVaultBestEffort('auth-config-status');
+    }
     const authStatus = getAuthConfigurationStatus(process.env, extractRequestOrigin(req));
     return res.status(200).json({
       googleAuthConfigured: authStatus.googleAuthConfigured,
@@ -966,6 +1067,9 @@ export async function createExpressApp(
       : '';
 
     if (!errorMessage) {
+      if (isDatabaseConfigured() && !isGoogleOAuthConfigured()) {
+        await syncPlatformEnvVaultBestEffort('oauth-popup-done');
+      }
       const authInstance = getBetterAuthInstance(extractRequestOrigin(req));
       if (!authInstance) {
         errorMessage = 'Layanan Better Auth (Neon PostgreSQL) belum terhubung di server ini.';
@@ -975,8 +1079,7 @@ export async function createExpressApp(
             headers: fromNodeHeaders(req.headers),
           });
           if (baSession?.user?.email) {
-            handoffCode = crypto.randomBytes(32).toString('hex');
-            oauthPopupHandoffs.set(handoffCode, {
+            handoffCode = signOAuthHandoffToken({
               userId: baSession.user.id,
               email: baSession.user.email.trim().toLowerCase(),
               fullName: baSession.user.name || baSession.user.email.split('@')[0] || 'Pengguna KasirAkun',
@@ -1112,9 +1215,8 @@ export async function createExpressApp(
     } | null = null;
 
     if (handoffCode) {
-      const rec = oauthPopupHandoffs.get(handoffCode);
-      if (rec && rec.expiresAt > Date.now()) {
-        oauthPopupHandoffs.delete(handoffCode);
+      const rec = verifyAndConsumeOAuthHandoffCode(handoffCode);
+      if (rec) {
         resolvedIdentity = {
           userId: rec.userId,
           email: rec.email,
@@ -1128,6 +1230,10 @@ export async function createExpressApp(
           error: 'Kode sesi popup Google sudah kedaluwarsa atau sudah dipakai. Silakan klik Masuk dengan Google lagi.',
         });
       }
+    }
+
+    if (!resolvedIdentity && isDatabaseConfigured() && !isGoogleOAuthConfigured()) {
+      await syncPlatformEnvVaultBestEffort('better-auth-exchange');
     }
 
     const authInstance = getBetterAuthInstance(extractRequestOrigin(req));

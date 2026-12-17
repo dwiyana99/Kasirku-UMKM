@@ -43,6 +43,187 @@
   }
 }
 
+/* ============================================================================
+   KasirAkun Premium Motion System (Web · PWA · Android APK)
+   1. Easing: ease-out settling, zero linear UI transitions
+   2. Stagger: ~45ms per item in lists/grids via --stagger index
+   3. Press: scale(0.96) down, spring bounce back
+   4. Duration: crisp 180–260ms
+   5. Origin: dropdowns, drawers, modals emerge from tapped source direction
+   ============================================================================ */
+:root {
+  --ka-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ka-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@keyframes kaEnterFadeUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes kaEnterRoute {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes kaMenuOriginPop {
+  from {
+    opacity: 0;
+    transform: scale(0.94) translate3d(0, -4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+@keyframes kaAccordionUnfold {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0) scaleY(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scaleY(1);
+  }
+}
+
+@keyframes kaDrawerSlideLeft {
+  from {
+    opacity: 0.4;
+    transform: translate3d(-100%, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes kaBackdropFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes kaModalEmersion {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+/* Tactile Press + Spring Return (Rule 3 & Rule 4) */
+.ka-press {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition-property: transform, background-color, border-color, color, box-shadow, opacity;
+  transition-duration: 240ms;
+  transition-timing-function: var(--ka-ease-spring);
+}
+
+.ka-press:not(:disabled):active {
+  transform: scale(0.96);
+  transition-duration: 75ms;
+  transition-timing-function: var(--ka-ease-out);
+}
+
+/* Interactive Surface Elevation (Cards / Tiles) */
+.ka-card-interactive {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition-property: transform, background-color, border-color, box-shadow;
+  transition-duration: 240ms;
+  transition-timing-function: var(--ka-ease-spring);
+}
+
+@media (hover: hover) {
+  .ka-card-interactive:hover {
+    transform: translate3d(0, -2px, 0);
+    box-shadow: 0 8px 20px -10px rgb(28 25 23 / 0.12);
+    transition-timing-function: var(--ka-ease-out);
+  }
+}
+
+.ka-card-interactive:active {
+  transform: scale(0.975);
+  transition-duration: 75ms;
+  transition-timing-function: var(--ka-ease-out);
+}
+
+/* Staggered List / Grid Entrance (~45ms per item, Rule 2) */
+.ka-stagger {
+  animation-name: kaEnterFadeUp;
+  animation-duration: 240ms;
+  animation-timing-function: var(--ka-ease-out);
+  animation-fill-mode: both;
+  animation-delay: calc(min(var(--stagger, 0), 8) * 45ms);
+}
+
+/* Route / View Transition */
+.ka-route-enter {
+  animation: kaEnterRoute 220ms var(--ka-ease-out) both;
+}
+
+/* Origin-Anchored Popovers & Menus (Rule 5) */
+.ka-menu-origin-tr {
+  transform-origin: top right;
+  animation: kaMenuOriginPop 210ms var(--ka-ease-out) both;
+}
+
+.ka-menu-origin-tl {
+  transform-origin: top left;
+  animation: kaMenuOriginPop 210ms var(--ka-ease-out) both;
+}
+
+.ka-menu-origin-t {
+  transform-origin: top center;
+  animation: kaMenuOriginPop 210ms var(--ka-ease-out) both;
+}
+
+.ka-accordion-enter {
+  transform-origin: top center;
+  animation: kaAccordionUnfold 210ms var(--ka-ease-out) both;
+}
+
+.ka-drawer-slide-l {
+  animation: kaDrawerSlideLeft 250ms var(--ka-ease-out) both;
+}
+
+.ka-backdrop-enter {
+  animation: kaBackdropFade 200ms var(--ka-ease-out) both;
+}
+
+.ka-modal-enter {
+  transform-origin: center;
+  animation: kaModalEmersion 230ms var(--ka-ease-out) both;
+}
+
+/* Crisp Carousel Ease-Out Track */
+.ka-slide-track {
+  transition-property: transform;
+  transition-duration: 280ms;
+  transition-timing-function: var(--ka-ease-out);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

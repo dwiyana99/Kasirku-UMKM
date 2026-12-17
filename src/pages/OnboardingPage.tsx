@@ -21,9 +21,7 @@ import {
   Landmark,
   LocateFixed,
   MapPin,
-  Minus,
   PawPrint,
-  Plus,
   RefreshCw,
   Scissors,
   Search,
@@ -39,15 +37,14 @@ import {
   Warehouse,
   WashingMachine,
 } from 'lucide-react';
+import { AddOnCatalogSlider } from '../components/addons/AddOnCatalogSlider';
 import { useApp } from '../context/AppContext';
 import { formatRupiah } from '../lib/pos/checkout-service';
 import {
   ADDON_DEFINITIONS,
   HYBRID_PLANS,
-  WA_FONNTE_QUOTA_TIERS,
   calculateHybridPricing,
   deriveLegacyModulesFromHybrid,
-  resolveWaFonnteMonthlyPrice,
 } from '../lib/saas/hybrid-pricing';
 import {
   NON_CASH_PAYMENT_CHANNELS,
@@ -990,7 +987,7 @@ export function OnboardingPage() {
                         setVerticalGroupFilter(grp.id);
                         setUmkmSlideIndex(0);
                       }}
-                      className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
+                      className={`ka-press px-2.5 py-1.5 text-xs font-semibold rounded-lg border ${
                         verticalGroupFilter === grp.id
                           ? 'bg-slate-900 text-white border-slate-900'
                           : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
@@ -1019,7 +1016,7 @@ export function OnboardingPage() {
                         data-testid="onb-umkm-prev-btn"
                         disabled={safeUmkmSlideIndex <= 0}
                         onClick={() => setUmkmSlideIndex((p) => Math.max(0, p - 1))}
-                        className="w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
+                        className="ka-press w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
                       >
                         <ChevronLeft className="w-4 h-4" />
                       </button>
@@ -1031,7 +1028,7 @@ export function OnboardingPage() {
                         onClick={() =>
                           setUmkmSlideIndex((p) => Math.min(verticalSlides.length - 1, p + 1))
                         }
-                        className="w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
+                        className="ka-press w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
                       >
                         <ChevronRight className="w-4 h-4" />
                       </button>
@@ -1046,9 +1043,7 @@ export function OnboardingPage() {
                   >
                     <div
                       className={`flex will-change-transform ${
-                        umkmSwipe.isDragging
-                          ? 'transition-none'
-                          : 'transition-transform duration-300 ease-out'
+                        umkmSwipe.isDragging ? 'transition-none' : 'ka-slide-track'
                       }`}
                       style={{
                         transform: `translate3d(calc(-${safeUmkmSlideIndex * 100}% + ${umkmSwipe.dragOffsetPx}px), 0, 0)`,
@@ -1071,7 +1066,7 @@ export function OnboardingPage() {
                                   if (umkmSwipe.shouldSuppressClick()) return;
                                   handleSelectVertical(v.id);
                                 }}
-                                className={`text-left p-3.5 rounded-xl border transition-colors ${
+                                className={`ka-press ka-card-interactive text-left p-3.5 rounded-xl border ${
                                   active
                                     ? 'border-emerald-600 bg-emerald-50/70 ring-1 ring-emerald-500/20'
                                     : 'border-slate-200 hover:border-slate-300 bg-white'
@@ -1186,7 +1181,7 @@ export function OnboardingPage() {
                         data-testid="onb-plan-prev-btn"
                         disabled={safePlanSlideIndex <= 0}
                         onClick={() => setPlanSlideIndex((p) => Math.max(0, p - 1))}
-                        className="w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
+                        className="ka-press w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
                       >
                         <ChevronLeft className="w-4 h-4" />
                       </button>
@@ -1198,7 +1193,7 @@ export function OnboardingPage() {
                         onClick={() =>
                           setPlanSlideIndex((p) => Math.min(planSlides.length - 1, p + 1))
                         }
-                        className="w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
+                        className="ka-press w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
                       >
                         <ChevronRight className="w-4 h-4" />
                       </button>
@@ -1213,9 +1208,7 @@ export function OnboardingPage() {
                   >
                     <div
                       className={`flex will-change-transform ${
-                        planSwipe.isDragging
-                          ? 'transition-none'
-                          : 'transition-transform duration-300 ease-out'
+                        planSwipe.isDragging ? 'transition-none' : 'ka-slide-track'
                       }`}
                       style={{
                         transform: `translate3d(calc(-${safePlanSlideIndex * 100}% + ${planSwipe.dragOffsetPx}px), 0, 0)`,
@@ -1241,7 +1234,7 @@ export function OnboardingPage() {
                                   if (planSwipe.shouldSuppressClick()) return;
                                   handleSelectPlanCard(plan.code);
                                 }}
-                                className={`w-full text-left p-4 rounded-xl border transition-all flex flex-col justify-between space-y-3 ${
+                                className={`ka-press ka-card-interactive w-full text-left p-4 rounded-xl border flex flex-col justify-between space-y-3 ${
                                   active
                                     ? 'border-emerald-600 bg-emerald-50/70 ring-1 ring-emerald-600/20'
                                     : 'border-slate-200 bg-white hover:border-slate-300'
@@ -1322,153 +1315,32 @@ export function OnboardingPage() {
                 </div>
               </div>
 
-              {/* Modular Add-On Selector */}
+              {/* Modular Add-On Selector — Categorized Slidable Cards */}
               <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
                 <div>
                   <h2 className="text-base font-bold text-slate-900">
                     Tambah Fitur Tambahan (Opsional)
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Pilih modul tambahan di luar Paket {planCode} sesuai kebutuhan operasional toko Anda.
+                    Pilih modul tambahan di luar Paket {planCode} sesuai kebutuhan operasional toko Anda. Filter kategori atau geser kartu ke samping.
                   </p>
                 </div>
 
-                <div className="grid sm:grid-cols-2 gap-3">
-                  {ADDON_DEFINITIONS.map((addon) => {
-                    const included = pricing.includedAddOns.includes(addon.code);
-                    const checked = included || selectedAddOns.includes(addon.code);
-                    const effectivePrice =
-                      addon.code === 'ADDON_WA_FONNTE'
-                        ? resolveWaFonnteMonthlyPrice(waFonnteQuotaTier)
-                        : addon.monthlyPrice;
-                    return (
-                      <div
-                        key={addon.code}
-                        data-testid={`onb-addon-${addon.code}`}
-                        className={`p-4 rounded-xl border transition-colors ${
-                          included
-                            ? 'bg-emerald-50/50 border-emerald-200'
-                            : checked
-                            ? 'bg-slate-50 border-slate-900'
-                            : 'bg-white border-slate-200 hover:border-slate-300'
-                        }`}
-                      >
-                        <label className="flex items-start gap-2.5 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            disabled={included}
-                            onChange={() => toggleAddOn(addon.code)}
-                            className="mt-1 rounded border-slate-300 text-emerald-600 focus:ring-emerald-600"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-bold text-slate-900">
-                                {addon.shortLabel}
-                              </span>
-                              <span className="text-xs font-mono font-bold tabular-nums whitespace-nowrap text-emerald-700">
-                                {included
-                                  ? 'Termasuk'
-                                  : `+${formatRupiah(effectivePrice)}/bln`}
-                              </span>
-                            </div>
-                            <p className="text-[11px] mt-1 leading-snug text-slate-600">
-                              {addon.description}
-                            </p>
-                          </div>
-                        </label>
-
-                        {addon.code === 'ADDON_WA_FONNTE' && checked && !included && (
-                          <div className="mt-3 pt-2.5 border-t border-slate-200 space-y-1.5">
-                            <p className="text-[11px] font-medium text-slate-600">
-                              Pilih Kuota Pesan/Bulan
-                            </p>
-                            <div className="grid grid-cols-2 gap-1.5">
-                              {(['1000', '10000'] as WaFonnteQuotaTier[]).map((tier) => {
-                                const tierMeta = WA_FONNTE_QUOTA_TIERS[tier];
-                                const activeTier = waFonnteQuotaTier === tier;
-                                return (
-                                  <button
-                                    key={tier}
-                                    type="button"
-                                    data-testid={`onb-wa-tier-${tier}`}
-                                    onClick={() => setWaFonnteQuotaTier(tier)}
-                                    className={`px-2.5 py-1.5 rounded-lg border text-left text-[11px] transition-colors ${
-                                      activeTier
-                                        ? 'bg-emerald-700 text-white border-emerald-700'
-                                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                                    }`}
-                                  >
-                                    <span className="font-semibold block">
-                                      {tier === '1000' ? '1.000 pesan' : '10.000 pesan'}
-                                    </span>
-                                    <span
-                                      className={`font-mono text-[10px] ${
-                                        activeTier ? 'text-emerald-100' : 'text-slate-500'
-                                      }`}
-                                    >
-                                      {formatRupiah(tierMeta.monthlyPrice)}/bln
-                                    </span>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        )}
-
-                        {addon.code === 'ADDON_EXTRA_BRANCH' && checked && !included && (
-                          <div className="mt-3 pt-2.5 border-t border-slate-200 flex items-center justify-between text-xs">
-                            <span className="text-slate-600">Jumlah Cabang Ekstra</span>
-                            <div className="inline-flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => setExtraBranchQty((q) => Math.max(1, q - 1))}
-                                className="w-6 h-6 flex items-center justify-center rounded border border-slate-300 bg-white"
-                              >
-                                <Minus className="w-3 h-3" />
-                              </button>
-                              <span className="w-6 text-center font-mono font-bold">
-                                {extraBranchQty}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => setExtraBranchQty((q) => Math.min(20, q + 1))}
-                                className="w-6 h-6 flex items-center justify-center rounded border border-slate-300 bg-white"
-                              >
-                                <Plus className="w-3 h-3" />
-                              </button>
-                            </div>
-                          </div>
-                        )}
-
-                        {addon.code === 'ADDON_EXTRA_STAFF' && checked && !included && (
-                          <div className="mt-3 pt-2.5 border-t border-slate-200 flex items-center justify-between text-xs">
-                            <span className="text-slate-600">Jumlah Slot Staf</span>
-                            <div className="inline-flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => setExtraStaffQty((q) => Math.max(1, q - 1))}
-                                className="w-6 h-6 flex items-center justify-center rounded border border-slate-300 bg-white"
-                              >
-                                <Minus className="w-3 h-3" />
-                              </button>
-                              <span className="w-6 text-center font-mono font-bold">
-                                {extraStaffQty}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => setExtraStaffQty((q) => Math.min(50, q + 1))}
-                                className="w-6 h-6 flex items-center justify-center rounded border border-slate-300 bg-white"
-                              >
-                                <Plus className="w-3 h-3" />
-                              </button>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
+                <AddOnCatalogSlider
+                  mode="select"
+                  testIdPrefix="onb"
+                  planCode={planCode}
+                  includedAddOns={pricing.includedAddOns}
+                  selectedAddOns={selectedAddOns}
+                  onToggleAddOn={toggleAddOn}
+                  waFonnteQuotaTier={waFonnteQuotaTier}
+                  onChangeWaTier={setWaFonnteQuotaTier}
+                  extraBranchQty={extraBranchQty}
+                  onChangeExtraBranchQty={setExtraBranchQty}
+                  extraStaffQty={extraStaffQty}
+                  onChangeExtraStaffQty={setExtraStaffQty}
+                  maxColsDesktop={2}
+                />
               </div>
             </section>
 
@@ -1495,13 +1367,13 @@ export function OnboardingPage() {
                         planCode === 'LITE' ? 'BASIC' : planCode === 'BASIC' ? 'PRO' : 'EXPERT'
                       )
                     }
-                    className="font-semibold underline text-amber-900"
+                    className="ka-press font-semibold underline text-amber-900"
                   >
                     {planCode === 'LITE'
-                      ? 'Pindah ke Paket BASIC (Rp99.000/bln) →'
+                      ? 'Pindah ke Paket BASIC (Rp79.000/bln) →'
                       : planCode === 'BASIC'
-                      ? 'Pindah ke Paket PRO (Rp169.000/bln) →'
-                      : 'Pindah ke Paket EXPERT (Rp269.000/bln) →'}
+                      ? 'Pindah ke Paket PRO (Rp149.000/bln) →'
+                      : 'Pindah ke Paket EXPERT (Rp229.000/bln) →'}
                   </button>
                 </div>
               )}

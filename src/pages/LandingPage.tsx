@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   BedDouble,
@@ -7,6 +7,8 @@ import {
   Car,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Coffee,
   Droplets,
   Factory,
@@ -27,8 +29,9 @@ import {
   WashingMachine,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { ADDON_DEFINITIONS, HYBRID_PLANS } from '../lib/saas/hybrid-pricing';
+import { HYBRID_PLANS } from '../lib/saas/hybrid-pricing';
 import { PLAN_COMPARISON_ROWS, PLAN_SPOTLIGHT_META } from '../lib/saas/plan-comparison';
+import { chunkItemsIntoSlides } from '../lib/saas/addon-catalog-ui';
 import { formatRupiah } from '../lib/pos/checkout-service';
 import {
   ACTIVE_VERTICAL_DEFINITIONS,
@@ -36,6 +39,7 @@ import {
   type VerticalCategoryGroup,
 } from '../lib/verticals/vertical-registry';
 import { PWAInstallButton } from '../components/PWAInstallButton';
+import { AddOnCatalogSlider } from '../components/addons/AddOnCatalogSlider';
 import { useSwipeGesture } from '../lib/ui/useSwipeGesture';
 import type { BillingCycle, BusinessVertical } from '../types/domain';
 
@@ -155,8 +159,26 @@ const ADVANTAGES = [
     number: '05',
     title: 'Harga jelas & fitur tambahan fleksibel',
     detail:
-      'Mulai Rp49.000 per bulan tanpa biaya tersembunyi. Kirim nota via WhatsApp usaha (wa.me) gratis di semua paket, dan fitur tambahan cukup dipasang saat dibutuhkan.',
+      'Mulai Rp39.000 per bulan tanpa biaya tersembunyi. Kirim nota via WhatsApp usaha (wa.me) gratis di semua paket, dan fitur tambahan cukup dipasang saat dibutuhkan.',
     span: 'lg:col-span-1',
+  },
+];
+
+const SIMPLE_WORKFLOW_STEPS = [
+  {
+    step: '01',
+    title: 'Pilih Bidang Usaha Anda',
+    detail: 'Cukup pilih 1 dari 22 jenis UMKM. Menu kasir, stok, atau sewa langsung menyesuaikan usaha Anda.',
+  },
+  {
+    step: '02',
+    title: 'Catat Jualan Seperti Biasa',
+    detail: 'Tetap jalan saat sinyal putus, kirim nota ke WhatsApp, dan bisa dipakai meski belum punya printer.',
+  },
+  {
+    step: '03',
+    title: 'Untung & Pajak Jadi Otomatis',
+    detail: 'Penjualan tunai, QRIS, kulakan, dan biaya harian langsung terhitung ke laporan tanpa rekap manual.',
   },
 ];
 
@@ -217,10 +239,21 @@ export function LandingPage() {
   const { navigate, session } = useApp();
   const [activeGroup, setActiveGroup] = useState<'ALL' | VerticalCategoryGroup>('ALL');
   const [activeVertical, setActiveVertical] = useState<BusinessVertical>('WARUNG_SEMBAKO');
+  const [verticalPickerSlideIdx, setVerticalPickerSlideIdx] = useState<number>(0);
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1280
+  );
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('MONTHLY');
   const [activePlanIndex, setActivePlanIndex] = useState<number>(2); // PRO spotlight
   const [showComparison, setShowComparison] = useState<boolean>(false);
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const filteredVerticals = useMemo(
     () =>
@@ -228,6 +261,16 @@ export function LandingPage() {
         ? ACTIVE_VERTICAL_DEFINITIONS
         : ACTIVE_VERTICAL_DEFINITIONS.filter((v) => v.categoryGroup === activeGroup),
     [activeGroup]
+  );
+
+  const pickerCardsPerSlide = viewportWidth >= 1024 ? 6 : viewportWidth >= 640 ? 4 : 2;
+  const verticalPickerSlides = useMemo(
+    () => chunkItemsIntoSlides(filteredVerticals, pickerCardsPerSlide),
+    [filteredVerticals, pickerCardsPerSlide]
+  );
+  const safePickerSlideIdx = Math.min(
+    Math.max(0, verticalPickerSlideIdx),
+    Math.max(0, verticalPickerSlides.length - 1)
   );
 
   const currentVerticalIndex = useMemo(() => {
@@ -239,6 +282,7 @@ export function LandingPage() {
 
   const handleSelectGroup = (group: 'ALL' | VerticalCategoryGroup) => {
     setActiveGroup(group);
+    setVerticalPickerSlideIdx(0);
     const list =
       group === 'ALL'
         ? ACTIVE_VERTICAL_DEFINITIONS
@@ -255,11 +299,22 @@ export function LandingPage() {
       Math.max(0, currentVerticalIndex + direction)
     );
     setActiveVertical(filteredVerticals[nextIdx].id);
+    setVerticalPickerSlideIdx(Math.floor(nextIdx / pickerCardsPerSlide));
   };
 
   const handleStepPlan = (direction: -1 | 1) => {
     setActivePlanIndex((prev) => Math.min(HYBRID_PLANS.length - 1, Math.max(0, prev + direction)));
   };
+
+  const verticalPickerSwipe = useSwipeGesture({
+    currentIndex: safePickerSlideIdx,
+    itemCount: verticalPickerSlides.length,
+    onStep: (dir) =>
+      setVerticalPickerSlideIdx((prev) =>
+        Math.min(Math.max(0, verticalPickerSlides.length - 1), Math.max(0, prev + dir))
+      ),
+    ignoreInteractiveElements: false,
+  });
 
   const verticalSwipe = useSwipeGesture({
     currentIndex: currentVerticalIndex,
@@ -357,7 +412,7 @@ export function LandingPage() {
               type="button"
               data-testid="landing-goto-demo-btn"
               onClick={() => navigate('/demo')}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap shrink-0 transition-colors"
+              className="ka-press inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap shrink-0"
             >
               <span>Coba Demo</span>
               <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -374,8 +429,8 @@ export function LandingPage() {
               <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-stone-500">
                 <span className="text-emerald-700 font-semibold">Untuk 22 Jenis UMKM Indonesia</span>
                 <span aria-hidden="true">·</span>
-                <span>Mulai Rp49.000/bulan</span>
-                <span aria-hidden="true">·</span>
+                <span>Mulai Rp39.000/bulan</span>
+                <span aria-hidden="true" className="hidden sm:inline">·</span>
                 <span>Bisa dipakai tanpa printer</span>
               </div>
 
@@ -392,7 +447,7 @@ export function LandingPage() {
                   type="button"
                   data-testid="landing-hero-demo-btn"
                   onClick={() => navigate('/demo')}
-                  className="inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap transition-colors"
+                  className="ka-press inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap"
                 >
                   <span>Coba Demo Gratis</span>
                   <ArrowRight className="w-4 h-4" strokeWidth={1.75} />
@@ -401,7 +456,7 @@ export function LandingPage() {
                   type="button"
                   data-testid="landing-hero-onboarding-btn"
                   onClick={() => navigate('/onboarding?mode=real')}
-                  className="inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold text-stone-800 bg-white hover:bg-stone-100 border border-stone-300 rounded-lg whitespace-nowrap transition-colors"
+                  className="ka-press inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold text-stone-800 bg-white hover:bg-stone-100 border border-stone-300 rounded-lg whitespace-nowrap"
                 >
                   <span>Daftar Usaha Baru</span>
                 </button>
@@ -414,7 +469,7 @@ export function LandingPage() {
                   <p className="text-stone-500 mt-0.5">Bidang usaha siap pakai</p>
                 </div>
                 <div>
-                  <p className="font-mono text-base font-bold tabular-nums text-stone-900">Rp49rb</p>
+                  <p className="font-mono text-base font-bold tabular-nums text-stone-900">Rp39rb</p>
                   <p className="text-stone-500 mt-0.5">Paket mulai per bulan</p>
                 </div>
                 <div>
@@ -428,8 +483,12 @@ export function LandingPage() {
               data-testid="landing-hero-overview"
               className="lg:col-span-5 bg-white border border-stone-200 rounded-2xl divide-y divide-stone-200 overflow-hidden"
             >
-              {HERO_SUMMARY_POINTS.map((pt) => (
-                <div key={pt.number} className="px-6 py-5 flex items-start gap-4">
+              {HERO_SUMMARY_POINTS.map((pt, idx) => (
+                <div
+                  key={pt.number}
+                  style={{ '--stagger': idx } as React.CSSProperties}
+                  className="ka-stagger px-6 py-5 flex items-start gap-4"
+                >
                   <span className="font-mono text-xs font-bold text-emerald-700 pt-0.5 tabular-nums shrink-0">
                     {pt.number}.
                   </span>
@@ -443,9 +502,40 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* 2. Keunggulan Aplikasi */}
+        {/* 2. Cara Kerja & Keunggulan Aplikasi */}
         <section id="keunggulan" className="py-16 bg-white border-b border-stone-200">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
+            {/* Simple 3-Step Plain-Language Guide */}
+            <div className="bg-[#FAFAF9] border border-stone-200 rounded-2xl p-6 sm:p-7 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">
+                <div>
+                  <p className="text-xs font-semibold text-emerald-700">Langsung Paham dalam 1 Menit</p>
+                  <h2 className="text-lg sm:text-xl font-bold text-stone-900 mt-0.5">
+                    Cara Pakai KasirAkun dari Awal Sampai Jadi Laporan
+                  </h2>
+                </div>
+                <span className="text-xs text-stone-500">
+                  Bisa dicoba di Web, PWA browser, maupun APK Android
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {SIMPLE_WORKFLOW_STEPS.map((item, idx) => (
+                  <div
+                    key={item.step}
+                    style={{ '--stagger': idx } as React.CSSProperties}
+                    className="ka-stagger bg-white border border-stone-200 rounded-xl p-4 space-y-1.5"
+                  >
+                    <span className="font-mono text-xs font-bold text-emerald-700 tabular-nums">
+                      Langkah {item.step}
+                    </span>
+                    <h3 className="text-sm font-bold text-stone-900">{item.title}</h3>
+                    <p className="text-xs text-stone-600 leading-relaxed">{item.detail}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+
             <div className="max-w-2xl space-y-2">
               <p className="text-xs font-semibold text-emerald-700">Kenapa KasirAkun UMKM</p>
               <h2 className="text-2xl sm:text-3xl font-bold tracking-[-0.025em] text-stone-900">
@@ -457,10 +547,11 @@ export function LandingPage() {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {ADVANTAGES.map((adv) => (
+              {ADVANTAGES.map((adv, idx) => (
                 <div
                   key={adv.number}
-                  className={`${adv.span} bg-[#FAFAF9] border border-stone-200 rounded-xl p-6 space-y-2.5`}
+                  style={{ '--stagger': idx } as React.CSSProperties}
+                  className={`ka-stagger ka-card-interactive ${adv.span} bg-[#FAFAF9] border border-stone-200 rounded-xl p-6 space-y-2.5`}
                 >
                   <span className="font-mono text-xs font-semibold text-emerald-700 tabular-nums">
                     {adv.number}.
@@ -501,7 +592,7 @@ export function LandingPage() {
                   type="button"
                   data-testid={`landing-group-filter-${grp.id}`}
                   onClick={() => handleSelectGroup(grp.id)}
-                  className={`px-3.5 py-2 text-xs font-semibold rounded-lg border whitespace-nowrap transition-colors ${
+                  className={`ka-press px-3.5 py-2 text-xs font-semibold rounded-lg border whitespace-nowrap ${
                     activeGroup === grp.id
                       ? 'bg-stone-900 text-white border-stone-900'
                       : 'bg-white text-stone-600 border-stone-200 hover:bg-stone-100 hover:text-stone-900'
@@ -512,39 +603,98 @@ export function LandingPage() {
               ))}
             </div>
 
-            {/* Quick-Jump Selector Grid for all 22 Verticals */}
-            <div
-              role="tablist"
-              aria-label="Pilih 22 Jenis Usaha UMKM"
-              className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2"
-            >
-              {filteredVerticals.map((item) => {
-                const Icon = getVerticalIcon(item.id);
-                const isActive = item.id === currentVertical.id;
-                return (
+            {/* Slidable Quick-Jump Card Deck for 22 Verticals (No 22-card wall) */}
+            <div className="rounded-xl border border-stone-200 bg-white overflow-hidden">
+              <div className="px-4 py-2 bg-[#FAFAF9] border-b border-stone-200 flex items-center justify-between gap-2">
+                <span className="text-[11px] text-stone-500">
+                  Geser daftar bidang usaha atau ketuk untuk melihat rincian fiturnya
+                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="text-[11px] font-mono text-stone-500 tabular-nums">
+                    {safePickerSlideIdx + 1} / {verticalPickerSlides.length}
+                  </span>
                   <button
-                    key={item.id}
                     type="button"
-                    role="tab"
-                    aria-selected={isActive}
-                    data-testid={`landing-vertical-tab-${item.id}`}
-                    onClick={() => setActiveVertical(item.id)}
-                    className={`flex items-center gap-2 px-3 py-2 text-left text-xs font-semibold rounded-lg border transition-colors ${
-                      isActive
-                        ? 'border-emerald-600 text-emerald-950 bg-emerald-50/80'
-                        : 'border-stone-200 text-stone-600 bg-white hover:border-stone-300 hover:text-stone-900'
-                    }`}
+                    aria-label="Halaman daftar usaha sebelumnya"
+                    data-testid="landing-picker-prev-btn"
+                    disabled={safePickerSlideIdx <= 0}
+                    onClick={() => setVerticalPickerSlideIdx((p) => Math.max(0, p - 1))}
+                    className="ka-press w-7 h-7 rounded-lg border border-stone-200 bg-white hover:bg-stone-100 disabled:opacity-40 flex items-center justify-center text-stone-700"
                   >
-                    <Icon
-                      className={`w-4 h-4 shrink-0 ${
-                        isActive ? 'text-emerald-700' : 'text-stone-400'
-                      }`}
-                      strokeWidth={1.75}
-                    />
-                    <span className="truncate">{item.shortLabel}</span>
+                    <ChevronLeft className="w-4 h-4" />
                   </button>
-                );
-              })}
+                  <button
+                    type="button"
+                    aria-label="Halaman daftar usaha berikutnya"
+                    data-testid="landing-picker-next-btn"
+                    disabled={safePickerSlideIdx >= verticalPickerSlides.length - 1}
+                    onClick={() =>
+                      setVerticalPickerSlideIdx((p) =>
+                        Math.min(verticalPickerSlides.length - 1, p + 1)
+                      )
+                    }
+                    className="ka-press w-7 h-7 rounded-lg border border-stone-200 bg-white hover:bg-stone-100 disabled:opacity-40 flex items-center justify-center text-stone-700"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              <div
+                {...verticalPickerSwipe.bind}
+                role="tablist"
+                aria-label="Pilih 22 Jenis Usaha UMKM"
+                className={`overflow-hidden touch-pan-y select-none ${
+                  verticalPickerSwipe.isDragging ? 'cursor-grabbing' : 'cursor-grab'
+                }`}
+              >
+                <div
+                  className={`flex will-change-transform ${
+                    verticalPickerSwipe.isDragging ? 'transition-none' : 'ka-slide-track'
+                  }`}
+                  style={{
+                    transform: `translate3d(calc(-${safePickerSlideIdx * 100}% + ${verticalPickerSwipe.dragOffsetPx}px), 0, 0)`,
+                  }}
+                >
+                  {verticalPickerSlides.map((slideGroup, sIdx) => (
+                    <div
+                      key={`${activeGroup}-${pickerCardsPerSlide}-${sIdx}`}
+                      className="w-full shrink-0 p-2.5 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2"
+                    >
+                      {slideGroup.map((item) => {
+                        const Icon = getVerticalIcon(item.id);
+                        const isActive = item.id === currentVertical.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={isActive}
+                            data-testid={`landing-vertical-tab-${item.id}`}
+                            onClick={() => {
+                              if (verticalPickerSwipe.shouldSuppressClick()) return;
+                              setActiveVertical(item.id);
+                            }}
+                            className={`ka-press flex items-center gap-2 px-3 py-2.5 text-left text-xs font-semibold rounded-lg border ${
+                              isActive
+                                ? 'border-emerald-600 text-emerald-950 bg-emerald-50/85'
+                                : 'border-stone-200 text-stone-600 bg-white hover:border-stone-300 hover:text-stone-900'
+                            }`}
+                          >
+                            <Icon
+                              className={`w-4 h-4 shrink-0 ${
+                                isActive ? 'text-emerald-700' : 'text-stone-400'
+                              }`}
+                              strokeWidth={1.75}
+                            />
+                            <span className="truncate">{item.shortLabel}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
 
             {/* Hand-Swipeable Horizontal Track for UMKM Explanation */}
@@ -560,9 +710,7 @@ export function LandingPage() {
               >
                 <div
                   className={`flex will-change-transform ${
-                    verticalSwipe.isDragging
-                      ? 'transition-none'
-                      : 'transition-transform duration-400 ease-[cubic-bezier(0.16,1,0.3,1)]'
+                    verticalSwipe.isDragging ? 'transition-none' : 'ka-slide-track'
                   }`}
                   style={{
                     transform: `translate3d(calc(-${currentVerticalIndex * 100}% + ${verticalSwipe.dragOffsetPx}px), 0, 0)`,
@@ -639,14 +787,34 @@ export function LandingPage() {
                 </div>
               </div>
 
-              {/* Subtle Swipe Progress Footer */}
+              {/* Subtle Swipe Progress Footer with Prev/Next */}
               <div className="px-6 sm:px-8 py-3.5 bg-[#FAFAF9] border-t border-stone-200 flex flex-wrap items-center justify-between gap-4 text-xs text-stone-500">
                 <span>
                   Sedang melihat: <strong className="text-stone-800">{currentVertical.label}</strong>
                 </span>
-                <span className="text-stone-500">
-                  Geser kiri / kanan untuk berpindah jenis usaha
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="hidden sm:inline text-stone-500">
+                    Geser kiri / kanan atau pakai panah
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Jenis usaha sebelumnya"
+                    disabled={currentVerticalIndex <= 0}
+                    onClick={() => handleStepVertical(-1)}
+                    className="ka-press w-7 h-7 rounded-lg border border-stone-200 bg-white hover:bg-stone-100 disabled:opacity-40 flex items-center justify-center text-stone-700"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Jenis usaha berikutnya"
+                    disabled={currentVerticalIndex >= filteredVerticals.length - 1}
+                    onClick={() => handleStepVertical(1)}
+                    className="ka-press w-7 h-7 rounded-lg border border-stone-200 bg-white hover:bg-stone-100 disabled:opacity-40 flex items-center justify-center text-stone-700"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -662,7 +830,7 @@ export function LandingPage() {
                   Pilihan Paket &amp; Harga
                 </h2>
                 <p className="text-sm text-stone-600 max-w-2xl">
-                  Mulai dari Rp49.000/bulan. Setiap paket sudah disusun agar selalu lebih hemat dibanding membeli fitur tambahannya secara terpisah.
+                  Mulai dari Rp39.000/bulan. Setiap paket sudah disusun agar selalu lebih hemat dibanding membeli fitur tambahannya secara terpisah.
                 </p>
               </div>
 
@@ -676,7 +844,7 @@ export function LandingPage() {
                   type="button"
                   data-testid="billing-toggle-monthly"
                   onClick={() => setBillingCycle('MONTHLY')}
-                  className={`px-3.5 py-2 text-xs font-semibold rounded-md whitespace-nowrap transition-colors ${
+                  className={`ka-press px-3.5 py-2 text-xs font-semibold rounded-md whitespace-nowrap ${
                     billingCycle === 'MONTHLY'
                       ? 'bg-white text-stone-900 shadow-sm'
                       : 'text-stone-600 hover:text-stone-900'
@@ -688,7 +856,7 @@ export function LandingPage() {
                   type="button"
                   data-testid="billing-toggle-annual"
                   onClick={() => setBillingCycle('ANNUAL')}
-                  className={`px-3.5 py-2 text-xs font-semibold rounded-md whitespace-nowrap transition-colors ${
+                  className={`ka-press px-3.5 py-2 text-xs font-semibold rounded-md whitespace-nowrap ${
                     billingCycle === 'ANNUAL'
                       ? 'bg-white text-stone-900 shadow-sm'
                       : 'text-stone-600 hover:text-stone-900'
@@ -717,7 +885,7 @@ export function LandingPage() {
                         type="button"
                         data-testid={`plan-slide-tab-${plan.code}`}
                         onClick={() => setActivePlanIndex(idx)}
-                        className={`px-3.5 py-2 text-xs font-semibold rounded-lg border whitespace-nowrap transition-colors ${
+                        className={`ka-press px-3.5 py-2 text-xs font-semibold rounded-lg border whitespace-nowrap ${
                           selected
                             ? 'bg-stone-900 text-white border-stone-900'
                             : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
@@ -731,9 +899,29 @@ export function LandingPage() {
                   })}
                 </div>
 
-                <span className="text-xs font-mono font-semibold text-stone-500 tabular-nums">
-                  0{activePlanIndex + 1} / 0{HYBRID_PLANS.length}
-                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-xs font-mono font-semibold text-stone-500 tabular-nums">
+                    0{activePlanIndex + 1} / 0{HYBRID_PLANS.length}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Paket sebelumnya"
+                    disabled={activePlanIndex <= 0}
+                    onClick={() => handleStepPlan(-1)}
+                    className="ka-press w-7 h-7 rounded-lg border border-stone-200 bg-white hover:bg-stone-100 disabled:opacity-40 flex items-center justify-center text-stone-700"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Paket berikutnya"
+                    disabled={activePlanIndex >= HYBRID_PLANS.length - 1}
+                    onClick={() => handleStepPlan(1)}
+                    className="ka-press w-7 h-7 rounded-lg border border-stone-200 bg-white hover:bg-stone-100 disabled:opacity-40 flex items-center justify-center text-stone-700"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
 
               {/* Hand-Swipeable Horizontal Track for the 4 Packages */}
@@ -745,9 +933,7 @@ export function LandingPage() {
               >
                 <div
                   className={`flex will-change-transform ${
-                    planSwipe.isDragging
-                      ? 'transition-none'
-                      : 'transition-transform duration-400 ease-[cubic-bezier(0.16,1,0.3,1)]'
+                    planSwipe.isDragging ? 'transition-none' : 'ka-slide-track'
                   }`}
                   style={{
                     transform: `translate3d(calc(-${activePlanIndex * 100}% + ${planSwipe.dragOffsetPx}px), 0, 0)`,
@@ -860,7 +1046,7 @@ export function LandingPage() {
                   data-testid="toggle-package-comparison-btn"
                   aria-expanded={showComparison}
                   onClick={() => setShowComparison((prev) => !prev)}
-                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-stone-900 bg-white hover:bg-stone-100 border border-stone-300 rounded-lg whitespace-nowrap shrink-0 transition-colors"
+                  className="ka-press inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-stone-900 bg-white hover:bg-stone-100 border border-stone-300 rounded-lg whitespace-nowrap shrink-0"
                 >
                   <span>
                     {showComparison
@@ -868,7 +1054,7 @@ export function LandingPage() {
                       : 'Lihat Perbandingan Lengkap'}
                   </span>
                   <ChevronDown
-                    className={`w-4 h-4 text-stone-600 transition-transform duration-300 ${
+                    className={`w-4 h-4 text-stone-600 transition-transform duration-200 ease-out ${
                       showComparison ? 'rotate-180' : ''
                     }`}
                     strokeWidth={1.75}
@@ -879,7 +1065,7 @@ export function LandingPage() {
               {showComparison && (
                 <div
                   data-testid="landing-comparison-table"
-                  className="overflow-x-auto rounded-xl border border-stone-200 bg-white"
+                  className="ka-accordion-enter overflow-x-auto rounded-xl border border-stone-200 bg-white"
                 >
                   <table className="w-full min-w-[740px] border-collapse text-left">
                     <thead>
@@ -951,52 +1137,23 @@ export function LandingPage() {
               )}
             </div>
 
-            {/* Informational Add-On Reference Strip */}
-            <div className="bg-[#FAFAF9] rounded-xl border border-stone-200 p-6 space-y-4">
+            {/* Visual Categorized Slidable Add-On Showcase */}
+            <div className="bg-[#FAFAF9] rounded-2xl border border-stone-200 p-6 space-y-5">
               <div className="flex flex-col md:flex-row md:items-baseline justify-between gap-2">
                 <div>
-                  <h3 className="text-base font-bold text-stone-900">
-                    Fitur Tambahan (Add-On Opsional)
+                  <h3 className="text-base sm:text-lg font-bold text-stone-900">
+                    Fitur Tambahan (Add-On Modular)
                   </h3>
-                  <p className="text-xs text-stone-600 mt-0.5">
-                    Cukup aktifkan modul yang memang diperlukan. Jika total paket dan Add-On melewati harga paket di atasnya, sistem otomatis menyarankan paket yang lebih hemat.
+                  <p className="text-xs sm:text-sm text-stone-600 mt-0.5">
+                    Cukup aktifkan modul yang memang diperlukan. Bila total melebihi harga paket di atasnya, sistem otomatis menyarankan paket yang lebih hemat.
                   </p>
                 </div>
-                <span className="text-xs text-stone-500">
+                <span className="text-xs text-stone-500 shrink-0">
                   Harga belum termasuk PPN sesuai PMK 131/2024
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-                {ADDON_DEFINITIONS.map((addon) => {
-                  const includedLabel =
-                    addon.includedInPlans.length > 0
-                      ? `Sudah termasuk di ${addon.includedInPlans[0]}${
-                          addon.includedInPlans.length > 1 ? '+' : ''
-                        }`
-                      : 'Opsional di semua paket';
-                  return (
-                    <div
-                      key={addon.code}
-                      className="px-3.5 py-3 rounded-lg border border-stone-200 bg-white flex flex-col justify-between gap-1.5"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <span className="text-xs font-bold text-stone-900 leading-snug">
-                          {addon.shortLabel}
-                        </span>
-                        <span className="text-xs font-mono font-bold tabular-nums text-emerald-700 shrink-0">
-                          +{formatRupiah(addon.monthlyPrice)}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-stone-500 leading-snug">
-                        {addon.code === 'ADDON_WA_FONNTE'
-                          ? `${includedLabel} · 1.000 pesan Rp35rb / 10.000 pesan Rp70rb`
-                          : includedLabel}
-                      </p>
-                    </div>
-                  );
-                })}
-              </div>
+              <AddOnCatalogSlider mode="showcase" testIdPrefix="landing" maxColsDesktop={3} />
             </div>
           </div>
         </section>
@@ -1019,18 +1176,18 @@ export function LandingPage() {
                     <button
                       type="button"
                       onClick={() => setOpenFaqIdx(open ? null : idx)}
-                      className="w-full px-5 py-4 flex items-center justify-between gap-4 text-left hover:bg-stone-50 transition-colors"
+                      className="ka-press w-full px-5 py-4 flex items-center justify-between gap-4 text-left hover:bg-stone-50"
                     >
                       <span className="text-sm font-semibold text-stone-900">{item.q}</span>
                       <ChevronDown
-                        className={`w-4 h-4 text-stone-500 shrink-0 transition-transform ${
+                        className={`w-4 h-4 text-stone-500 shrink-0 transition-transform duration-200 ease-out ${
                           open ? 'rotate-180' : ''
                         }`}
                         strokeWidth={1.75}
                       />
                     </button>
                     {open && (
-                      <div className="px-5 pb-4 text-sm text-stone-600 leading-relaxed">
+                      <div className="ka-accordion-enter px-5 pb-4 text-sm text-stone-600 leading-relaxed">
                         {item.a}
                       </div>
                     )}

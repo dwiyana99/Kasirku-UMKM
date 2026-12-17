@@ -63,6 +63,19 @@ function getSessionSecret(): string {
       .update('kasirakun:db-session:v1', 'utf8')
       .digest('hex');
   }
+  const dbUrl = (process.env.DATABASE_URL || '').trim();
+  if (
+    dbUrl &&
+    !dbUrl.includes('USER:PASSWORD') &&
+    !dbUrl.includes('YOUR_PASSWORD') &&
+    !dbUrl.includes('neondb_owner:PASSWORD@ep-xxx') &&
+    !dbUrl.includes('<PASSWORD>')
+  ) {
+    return crypto
+      .createHmac('sha256', dbUrl)
+      .update('kasirakun:db-session:v1', 'utf8')
+      .digest('hex');
+  }
   return getRuntimeSecretHex('db-session-hmac');
 }
 

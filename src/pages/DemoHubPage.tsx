@@ -40,12 +40,9 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import {
-  ADDON_DEFINITIONS,
   HYBRID_PLANS,
-  WA_FONNTE_QUOTA_TIERS,
   calculateHybridPricing,
   getHybridPlan,
-  resolveWaFonnteMonthlyPrice,
 } from '../lib/saas/hybrid-pricing';
 import { formatRupiah } from '../lib/pos/checkout-service';
 import {
@@ -53,6 +50,7 @@ import {
   VERTICAL_GROUP_LABELS,
   type VerticalCategoryGroup,
 } from '../lib/verticals/vertical-registry';
+import { AddOnCatalogSlider } from '../components/addons/AddOnCatalogSlider';
 import { PackageComparisonModal } from '../components/PackageComparisonModal';
 import { useSwipeGesture } from '../lib/ui/useSwipeGesture';
 import type {
@@ -780,7 +778,7 @@ export function DemoHubPage() {
                         setActiveGroup(grp.id);
                         setUmkmSlideIndex(0);
                       }}
-                      className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
+                      className={`ka-press px-2.5 py-1.5 text-xs font-semibold rounded-lg border ${
                         activeGroup === grp.id
                           ? 'bg-slate-900 text-white border-slate-900'
                           : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
@@ -816,7 +814,7 @@ export function DemoHubPage() {
                         data-testid="demo-umkm-prev-btn"
                         disabled={safeUmkmSlideIndex <= 0}
                         onClick={() => setUmkmSlideIndex((p) => Math.max(0, p - 1))}
-                        className="w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
+                        className="ka-press w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
                       >
                         <ChevronLeft className="w-4 h-4" />
                       </button>
@@ -828,7 +826,7 @@ export function DemoHubPage() {
                         onClick={() =>
                           setUmkmSlideIndex((p) => Math.min(verticalSlides.length - 1, p + 1))
                         }
-                        className="w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
+                        className="ka-press w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
                       >
                         <ChevronRight className="w-4 h-4" />
                       </button>
@@ -843,9 +841,7 @@ export function DemoHubPage() {
                   >
                     <div
                       className={`flex will-change-transform ${
-                        umkmSwipe.isDragging
-                          ? 'transition-none'
-                          : 'transition-transform duration-300 ease-out'
+                        umkmSwipe.isDragging ? 'transition-none' : 'ka-slide-track'
                       }`}
                       style={{
                         transform: `translate3d(calc(-${safeUmkmSlideIndex * 100}% + ${umkmSwipe.dragOffsetPx}px), 0, 0)`,
@@ -856,7 +852,7 @@ export function DemoHubPage() {
                           key={sIdx}
                           className="w-full shrink-0 p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5"
                         >
-                          {slideCards.map((card) => {
+                          {slideCards.map((card, cardIdx) => {
                             const Icon = card.icon;
                             const active = selectedVertical === card.id;
                             return (
@@ -864,11 +860,12 @@ export function DemoHubPage() {
                                 key={card.id}
                                 type="button"
                                 data-testid={`demo-select-vertical-${card.id}`}
+                                style={{ '--stagger': cardIdx } as React.CSSProperties}
                                 onClick={() => {
                                   if (umkmSwipe.shouldSuppressClick()) return;
                                   handleSelectVertical(card);
                                 }}
-                                className={`text-left p-4 rounded-2xl border transition-all flex flex-col justify-between ${
+                                className={`ka-stagger ka-card-interactive text-left p-4 rounded-2xl border flex flex-col justify-between ${
                                   active
                                     ? 'bg-emerald-50/70 border-emerald-600 ring-2 ring-emerald-500/15 shadow-xs'
                                     : 'bg-white border-slate-200 hover:border-slate-300'
@@ -954,7 +951,7 @@ export function DemoHubPage() {
                         type="button"
                         data-testid="demo-open-package-comparison-btn"
                         onClick={() => setCompareOpen(true)}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg whitespace-nowrap shrink-0"
+                        className="ka-press inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg whitespace-nowrap shrink-0"
                       >
                         <LayoutGrid className="w-3.5 h-3.5" strokeWidth={1.75} />
                         <span>Bandingkan Paket</span>
@@ -980,7 +977,7 @@ export function DemoHubPage() {
                             data-testid="demo-plan-prev-btn"
                             disabled={safePlanSlideIndex <= 0}
                             onClick={() => setPlanSlideIndex((p) => Math.max(0, p - 1))}
-                            className="w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
+                            className="ka-press w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
                           >
                             <ChevronLeft className="w-4 h-4" />
                           </button>
@@ -992,7 +989,7 @@ export function DemoHubPage() {
                             onClick={() =>
                               setPlanSlideIndex((p) => Math.min(planSlides.length - 1, p + 1))
                             }
-                            className="w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
+                            className="ka-press w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
                           >
                             <ChevronRight className="w-4 h-4" />
                           </button>
@@ -1007,9 +1004,7 @@ export function DemoHubPage() {
                       >
                         <div
                           className={`flex will-change-transform ${
-                            planSwipe.isDragging
-                              ? 'transition-none'
-                              : 'transition-transform duration-300 ease-out'
+                            planSwipe.isDragging ? 'transition-none' : 'ka-slide-track'
                           }`}
                           style={{
                             transform: `translate3d(calc(-${safePlanSlideIndex * 100}% + ${planSwipe.dragOffsetPx}px), 0, 0)`,
@@ -1031,7 +1026,7 @@ export function DemoHubPage() {
                                       if (planSwipe.shouldSuppressClick()) return;
                                       handleSelectPlan(plan.code);
                                     }}
-                                    className={`text-left p-4 rounded-xl border transition-all flex flex-col justify-between ${
+                                    className={`ka-press text-left p-4 rounded-xl border flex flex-col justify-between ${
                                       active
                                         ? 'bg-slate-900 text-white border-slate-900'
                                         : 'bg-white text-slate-900 border-slate-200 hover:border-slate-300'
@@ -1104,97 +1099,28 @@ export function DemoHubPage() {
                       )}
                     </div>
 
-                    {/* Modular Add-On Checkboxes */}
+                    {/* Visual Categorized Slidable Modular Add-Ons */}
                     <div className="pt-2 space-y-3">
-                      <p className="text-xs font-bold text-slate-800">
-                        Fitur Tambahan Opsional
-                      </p>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        {ADDON_DEFINITIONS.filter(
-                          (a) => a.code !== 'ADDON_EXTRA_STAFF'
-                        ).map((addon) => {
-                          const includedInPlan = activePlanObj.includedAddOns.includes(addon.code);
-                          const checked = includedInPlan || selectedAddOns.includes(addon.code);
-                          const effectivePrice =
-                            addon.code === 'ADDON_WA_FONNTE'
-                              ? resolveWaFonnteMonthlyPrice(waFonnteQuotaTier)
-                              : addon.monthlyPrice;
-                          return (
-                            <div
-                              key={addon.code}
-                              className={`p-3.5 rounded-xl border transition-colors ${
-                                includedInPlan
-                                  ? 'bg-emerald-50/60 border-emerald-200'
-                                  : checked
-                                  ? 'bg-sky-50/70 border-sky-300'
-                                  : 'bg-white border-slate-200 hover:bg-slate-50'
-                              }`}
-                            >
-                              <label
-                                className={`flex items-start gap-3 ${
-                                  includedInPlan ? 'cursor-default' : 'cursor-pointer'
-                                }`}
-                              >
-                                <input
-                                  type="checkbox"
-                                  checked={checked}
-                                  disabled={includedInPlan}
-                                  onChange={() => toggleAddOn(addon.code)}
-                                  className="mt-0.5 rounded border-slate-300 text-emerald-600"
-                                />
-                                <div className="flex-1 min-w-0">
-                                  <div className="flex items-center justify-between gap-2">
-                                    <p className="text-xs font-bold text-slate-900">
-                                      {addon.shortLabel}
-                                    </p>
-                                    <span className="text-[11px] font-mono font-semibold text-emerald-700 whitespace-nowrap">
-                                      {includedInPlan
-                                        ? 'Termasuk Paket'
-                                        : `+${formatRupiah(effectivePrice)}/bln`}
-                                    </span>
-                                  </div>
-                                  <p className="text-[11px] text-slate-500 mt-1 leading-snug">
-                                    {addon.description}
-                                  </p>
-                                </div>
-                              </label>
-
-                              {addon.code === 'ADDON_WA_FONNTE' && checked && !includedInPlan && (
-                                <div className="mt-2.5 pt-2 border-t border-sky-200/80 grid grid-cols-2 gap-1.5">
-                                  {(['1000', '10000'] as WaFonnteQuotaTier[]).map((tier) => {
-                                    const tierMeta = WA_FONNTE_QUOTA_TIERS[tier];
-                                    const selectedTier = waFonnteQuotaTier === tier;
-                                    return (
-                                      <button
-                                        key={tier}
-                                        type="button"
-                                        data-testid={`demo-wa-tier-${tier}`}
-                                        onClick={() => setWaFonnteQuotaTier(tier)}
-                                        className={`px-2 py-1.5 rounded-lg border text-left text-[11px] transition-colors ${
-                                          selectedTier
-                                            ? 'bg-emerald-700 text-white border-emerald-700'
-                                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                                        }`}
-                                      >
-                                        <span className="font-semibold block">
-                                          {tier === '1000' ? '1.000 pesan' : '10.000 pesan'}
-                                        </span>
-                                        <span
-                                          className={`font-mono text-[10px] ${
-                                            selectedTier ? 'text-emerald-100' : 'text-slate-500'
-                                          }`}
-                                        >
-                                          {formatRupiah(tierMeta.monthlyPrice)}/bln
-                                        </span>
-                                      </button>
-                                    );
-                                  })}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
+                      <div>
+                        <p className="text-xs font-bold text-slate-900">
+                          Fitur Tambahan Opsional (Bisa Digeser &amp; Difilter)
+                        </p>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          Modul yang sudah termasuk di Paket {activePlanObj.name} otomatis bertanda gratis.
+                        </p>
                       </div>
+                      <AddOnCatalogSlider
+                        mode="select"
+                        testIdPrefix="demo"
+                        planCode={selectedPlan}
+                        includedAddOns={activePlanObj.includedAddOns}
+                        selectedAddOns={selectedAddOns}
+                        onToggleAddOn={toggleAddOn}
+                        excludeCodes={['ADDON_EXTRA_STAFF']}
+                        waFonnteQuotaTier={waFonnteQuotaTier}
+                        onChangeWaTier={setWaFonnteQuotaTier}
+                        maxColsDesktop={2}
+                      />
                     </div>
                   </div>
                 </div>
@@ -1260,7 +1186,7 @@ export function DemoHubPage() {
                     disabled={launching}
                     data-testid="launch-configured-demo-btn"
                     onClick={() => void handleLaunchConfiguredDemo()}
-                    className="w-full py-3 px-4 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-xl flex items-center justify-center gap-2 shadow-xs"
+                    className="ka-press w-full py-3 px-4 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-xl flex items-center justify-center gap-2 shadow-xs"
                   >
                     {launching ? (
                       <>
@@ -1284,7 +1210,7 @@ export function DemoHubPage() {
                       type="button"
                       data-testid="demo-subscribe-real-btn"
                       onClick={() => navigate(buildSubscribeUrl())}
-                      className="w-full py-2.5 px-4 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl flex items-center justify-center gap-1.5"
+                      className="ka-press w-full py-2.5 px-4 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl flex items-center justify-center gap-1.5"
                     >
                       <span>Berlangganan Akun Asli Sesuai Pilihan Ini</span>
                       <ArrowRight className="w-3.5 h-3.5" />

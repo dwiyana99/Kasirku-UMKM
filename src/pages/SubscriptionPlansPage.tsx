@@ -11,12 +11,11 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
+import { AddOnCatalogSlider } from '../components/addons/AddOnCatalogSlider';
 import { useApp } from '../context/AppContext';
 import {
-  ADDON_DEFINITIONS,
   calculateHybridPricing,
   HYBRID_PLANS,
-  resolveWaFonnteMonthlyPrice,
 } from '../lib/saas/hybrid-pricing';
 import { formatRupiah } from '../lib/pos/checkout-service';
 import type {
@@ -292,7 +291,7 @@ export function SubscriptionPlansPage() {
   return (
     <AppShell
       title="Paket Langganan & Fitur Tambahan"
-      subtitle="Mulai Rp49.000/bln dengan harga transparan · Tambahkan modul opsional sesuai kebutuhan usaha Anda"
+      subtitle="Mulai Rp39.000/bln dengan harga transparan · Tambahkan modul opsional sesuai kebutuhan usaha Anda"
     >
       <div className="space-y-6">
         {savedNotice && (
@@ -304,7 +303,7 @@ export function SubscriptionPlansPage() {
             <button
               type="button"
               onClick={() => setSavedNotice(null)}
-              className="font-semibold underline"
+              className="ka-press font-semibold underline"
             >
               Tutup
             </button>
@@ -316,14 +315,14 @@ export function SubscriptionPlansPage() {
           <div>
             <h2 className="text-base font-bold text-slate-900">1. Pilih Paket Dasar</h2>
             <p className="text-xs text-slate-500">
-              Bayar tahunan lebih hemat 15% (LITE Rp41.650/bln, BASIC Rp84.150/bln).
+              Bayar tahunan lebih hemat 15% (LITE Rp32.500/bln, BASIC Rp65.833/bln).
             </p>
           </div>
           <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
             <button
               type="button"
               onClick={() => setBillingCycle('MONTHLY')}
-              className={`px-3.5 py-2 text-xs font-semibold rounded-md transition-colors ${
+              className={`ka-press px-3.5 py-2 text-xs font-semibold rounded-md ${
                 billingCycle === 'MONTHLY'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -334,7 +333,7 @@ export function SubscriptionPlansPage() {
             <button
               type="button"
               onClick={() => setBillingCycle('ANNUAL')}
-              className={`px-3.5 py-2 text-xs font-semibold rounded-md transition-colors ${
+              className={`ka-press px-3.5 py-2 text-xs font-semibold rounded-md ${
                 billingCycle === 'ANNUAL'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -347,14 +346,15 @@ export function SubscriptionPlansPage() {
 
         {/* 4 Core Plan Cards (LITE / BASIC / PRO / EXPERT) */}
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
-          {HYBRID_PLANS.map((plan) => {
+          {HYBRID_PLANS.map((plan, idx) => {
             const isSelected = selectedPlan === plan.code;
             const displayPrice =
               billingCycle === 'ANNUAL' ? plan.annualMonthlyEquivalent : plan.monthlyPrice;
             return (
               <div
                 key={plan.code}
-                className={`rounded-2xl p-6 flex flex-col justify-between gap-5 transition-colors border ${
+                style={{ '--stagger': idx } as React.CSSProperties}
+                className={`ka-stagger ka-card-interactive rounded-2xl p-6 flex flex-col justify-between gap-5 border ${
                   isSelected
                     ? 'bg-emerald-50/40 border-emerald-600 ring-1 ring-emerald-600'
                     : 'bg-white border-slate-200'
@@ -392,7 +392,7 @@ export function SubscriptionPlansPage() {
                     setSelectedPlan(plan.code);
                     setSavedNotice(null);
                   }}
-                  className={`w-full py-2.5 text-xs font-semibold rounded-lg transition-colors ${
+                  className={`ka-press w-full py-2.5 text-xs font-semibold rounded-lg ${
                     isSelected
                       ? 'bg-emerald-600 text-white'
                       : 'bg-slate-900 text-white hover:bg-slate-800'
@@ -414,87 +414,24 @@ export function SubscriptionPlansPage() {
                   2. Tambah Add-On Modular (Opsional)
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Add-On yang sudah tercakup di Paket {selectedPlan} otomatis gratis.
+                  Add-On yang sudah tercakup di Paket {selectedPlan} otomatis gratis. Filter kategori atau geser kartu ke samping.
                 </p>
               </div>
 
-              <div className="divide-y divide-slate-100">
-                {ADDON_DEFINITIONS.map((addon) => {
-                  const included = pricing.includedAddOns.includes(addon.code);
-                  const checked = included || selectedAddOns.includes(addon.code);
-                  const isWaFonnte = addon.code === 'ADDON_WA_FONNTE';
-                  const displayedPrice = isWaFonnte
-                    ? resolveWaFonnteMonthlyPrice(waFonnteQuotaTier)
-                    : addon.monthlyPrice;
-                  return (
-                    <div key={addon.code} className="py-3 space-y-2.5">
-                      <label className="flex items-start justify-between gap-4 cursor-pointer">
-                        <div className="flex items-start gap-3 min-w-0">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            disabled={included}
-                            onChange={() => toggleAddOnSelection(addon.code)}
-                            className="mt-1 rounded border-slate-300 text-emerald-600"
-                          />
-                          <div>
-                            <div className="flex flex-wrap items-center gap-2">
-                              <p className="text-xs font-semibold text-slate-900">{addon.name}</p>
-                              {addon.badgeLabel && (
-                                <span className="text-[10px] font-semibold px-2 py-0.5 rounded border border-emerald-200 bg-emerald-50 text-emerald-800">
-                                  {addon.badgeLabel}
-                                </span>
-                              )}
-                            </div>
-                            <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">
-                              {addon.description}
-                            </p>
-                          </div>
-                        </div>
-                        <span className="text-xs font-mono font-semibold tabular-nums whitespace-nowrap shrink-0 text-slate-800">
-                          {included ? (
-                            <span className="text-emerald-700 font-sans">Termasuk</span>
-                          ) : (
-                            `+${formatRupiah(displayedPrice)}/bln`
-                          )}
-                        </span>
-                      </label>
-
-                      {isWaFonnte && checked && (
-                        <div className="pl-7 flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            data-testid="billing-wa-tier-1000"
-                            onClick={() => setWaFonnteQuotaTier('1000')}
-                            className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition-colors ${
-                              waFonnteQuotaTier === '1000'
-                                ? 'border-emerald-600 bg-emerald-50 text-emerald-900'
-                                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                            }`}
-                          >
-                            1.000 pesan/bln · Rp35.000
-                          </button>
-                          <button
-                            type="button"
-                            data-testid="billing-wa-tier-10000"
-                            onClick={() => setWaFonnteQuotaTier('10000')}
-                            className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition-colors ${
-                              waFonnteQuotaTier === '10000'
-                                ? 'border-emerald-600 bg-emerald-50 text-emerald-900'
-                                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                            }`}
-                          >
-                            10.000 pesan/bln · Rp70.000
-                          </button>
-                          <span className="text-[11px] text-slate-500">
-                            Butuh lebih? Bisa ajukan tambah limit ke Master Admin
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
+              <AddOnCatalogSlider
+                mode="select"
+                testIdPrefix="billing"
+                planCode={selectedPlan}
+                includedAddOns={pricing.includedAddOns}
+                selectedAddOns={selectedAddOns}
+                onToggleAddOn={toggleAddOnSelection}
+                waFonnteQuotaTier={waFonnteQuotaTier}
+                onChangeWaTier={(tier) => {
+                  setWaFonnteQuotaTier(tier);
+                  setSavedNotice(null);
+                }}
+                maxColsDesktop={2}
+              />
             </div>
 
             {/* Request Custom Add-On / Fitur Khusus (Dedicated inside Paket & Add-On page) */}

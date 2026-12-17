@@ -14,6 +14,8 @@
 
 import crypto from 'node:crypto';
 import type { AccountScope } from '../../types/domain.ts';
+import { isPlaceholderEnvValue } from '../configSync.ts';
+import { getRuntimeSecretHex } from '../security/runtime-secret.ts';
 
 export type PasskeyRole = 'MASTER_ADMIN' | 'CUSTOMER' | 'STAFF';
 export type PasskeyLoginTab = 'CUSTOMER' | 'MASTER';
@@ -265,11 +267,74 @@ export interface StoredPasskeyChallenge {
 const DEFAULT_CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const MAX_PENDING_CHALLENGES = 5000;
 
+function resolvePasskeyChallengeSigningKey(): string {
+  const seed =
+    (process.env.KASIRAKUN_DB_SESSION_SECRET || '').trim() ||
+    (process.env.BETTER_AUTH_SECRET || '').trim() ||
+    (process.env.DATABASE_URL || '').trim();
+  if (seed && !isPlaceholderEnvValue(seed)) {
+    return crypto
+      .createHmac('sha256', seed)
+      .update('kasirakun:passkey-challenge:v1', 'utf8')
+      .digest('hex');
+  }
+  return getRuntimeSecretHex('passkey-challenge-v1');
+}
+
+function signChallengeRecord(payload: Omit<StoredPasskeyChallenge, 'challengeId'> & { nonce: string }): string {
+  const b64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', resolvePasskeyChallengeSigningKey())
+    .update(b64, 'utf8')
+    .digest('base64url');
+  return `${b64}.${sig}`;
+}
+
+function verifySignedChallengeRecord(
+  challengeId: string,
+): (Omit<StoredPasskeyChallenge, 'challengeId'> & { nonce: string }) | null {
+  const parts = challengeId.split('.');
+  if (parts.length !== 2) return null;
+  const [b64, sig] = parts;
+  if (!b64 || !sig) return null;
+
+  const expectedSig = crypto
+    .createHmac('sha256', resolvePasskeyChallengeSigningKey())
+    .update(b64, 'utf8')
+    .digest('base64url');
+  const sigBuf = Buffer.from(sig, 'utf8');
+  const expBuf = Buffer.from(expectedSig, 'utf8');
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(Buffer.from(b64, 'base64url').toString('utf8')) as
+      | (Omit<StoredPasskeyChallenge, 'challengeId'> & { nonce?: string })
+      | null;
+    if (
+      !parsed ||
+      typeof parsed.challenge !== 'string' ||
+      typeof parsed.rpId !== 'string' ||
+      !Array.isArray(parsed.expectedOrigins) ||
+      typeof parsed.expiresAt !== 'number' ||
+      typeof parsed.nonce !== 'string'
+    ) {
+      return null;
+    }
+    return parsed as Omit<StoredPasskeyChallenge, 'challengeId'> & { nonce: string };
+  } catch {
+    return null;
+  }
+}
+
 /**
- * In-memory single-use WebAuthn challenge store with TTL expiration and strict replay protection.
+ * Single-use WebAuthn challenge store supporting both local Map state and
+ * cross-instance stateless HMAC verification on Vercel Serverless Functions.
  */
 export class PasskeyChallengeStore {
   private readonly entries = new Map<string, StoredPasskeyChallenge>();
+  private readonly consumedNonces = new Map<string, number>();
   private readonly ttlMs: number;
 
   constructor(ttlMs = DEFAULT_CHALLENGE_TTL_MS) {
@@ -280,6 +345,11 @@ export class PasskeyChallengeStore {
     for (const [id, rec] of this.entries.entries()) {
       if (rec.expiresAt <= nowMs) {
         this.entries.delete(id);
+      }
+    }
+    for (const [nonce, exp] of this.consumedNonces.entries()) {
+      if (exp <= nowMs) {
+        this.consumedNonces.delete(nonce);
       }
     }
   }
@@ -296,7 +366,6 @@ export class PasskeyChallengeStore {
     const nowMs = params.nowMs ?? Date.now();
     this.pruneExpired(nowMs);
 
-    // Cap pending challenges to prevent unbounded memory growth
     if (this.entries.size >= MAX_PENDING_CHALLENGES) {
       const oldestKey = this.entries.keys().next().value;
       if (oldestKey) {
@@ -304,7 +373,18 @@ export class PasskeyChallengeStore {
       }
     }
 
-    const challengeId = crypto.randomBytes(24).toString('base64url');
+    const nonce = crypto.randomBytes(16).toString('base64url');
+    const expiresAt = nowMs + this.ttlMs;
+    const challengeId = signChallengeRecord({
+      nonce,
+      challenge: params.challenge,
+      purpose: params.purpose,
+      rpId: params.rpId,
+      expectedOrigins: params.expectedOrigins,
+      principalKey: params.principalKey,
+      targetTab: params.targetTab,
+      expiresAt,
+    });
     const record: StoredPasskeyChallenge = {
       challengeId,
       challenge: params.challenge,
@@ -313,14 +393,14 @@ export class PasskeyChallengeStore {
       expectedOrigins: params.expectedOrigins,
       principalKey: params.principalKey,
       targetTab: params.targetTab,
-      expiresAt: nowMs + this.ttlMs,
+      expiresAt,
     };
     this.entries.set(challengeId, record);
     return record;
   }
 
   /**
-   * Consumes a challenge atomically (single-use). Any second call with the same challengeId returns null.
+   * Consumes a challenge atomically (single-use). Works both in-process and across Vercel serverless instances.
    */
   public consume(
     challengeId: string,
@@ -328,10 +408,37 @@ export class PasskeyChallengeStore {
     nowMs = Date.now(),
   ): StoredPasskeyChallenge | null {
     if (!challengeId || typeof challengeId !== 'string') return null;
-    const rec = this.entries.get(challengeId);
-    if (!rec) return null;
-    // Always delete immediately so failed or replayed attempts cannot reuse the challenge
+
+    const verified = verifySignedChallengeRecord(challengeId);
+    const localRec = this.entries.get(challengeId);
     this.entries.delete(challengeId);
+
+    const nonceKey = verified?.nonce || challengeId;
+    if (this.consumedNonces.has(nonceKey)) {
+      return null;
+    }
+
+    const rec: StoredPasskeyChallenge | null =
+      localRec ??
+      (verified
+        ? {
+            challengeId,
+            challenge: verified.challenge,
+            purpose: verified.purpose,
+            rpId: verified.rpId,
+            expectedOrigins: verified.expectedOrigins,
+            principalKey: verified.principalKey,
+            targetTab: verified.targetTab,
+            expiresAt: verified.expiresAt,
+          }
+        : null);
+
+    if (!rec) return null;
+    this.consumedNonces.set(nonceKey, rec.expiresAt);
+    if (this.consumedNonces.size > MAX_PENDING_CHALLENGES) {
+      this.pruneExpired(nowMs);
+    }
+
     if (rec.expiresAt <= nowMs) return null;
     if (rec.purpose !== expectedPurpose) return null;
     return rec;

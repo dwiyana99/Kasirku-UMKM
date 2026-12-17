@@ -285,9 +285,17 @@ export function getBetterAuthInstance(requestOrigin?: string): KasirAkunAuthInst
   }
 
   const baseURL = resolveBaseUrl(process.env, requestOrigin);
+  const configuredDbUrl = getStandardEnvValue('DATABASE_URL', { env: process.env });
+  const deterministicDbSecret = configuredDbUrl
+    ? crypto
+        .createHmac('sha256', configuredDbUrl)
+        .update('kasirakun:better-auth-secret:v1', 'utf8')
+        .digest('hex')
+    : '';
   const secret =
     getStandardEnvValue('BETTER_AUTH_SECRET', { env: process.env }) ||
     getStandardEnvValue('SESSION_SIGNING_SECRET', { env: process.env }) ||
+    deterministicDbSecret ||
     EPHEMERAL_FALLBACK_SECRET;
   const googleClientId = getStandardEnvValue('GOOGLE_CLIENT_ID', { env: process.env });
   const googleClientSecret = getStandardEnvValue('GOOGLE_CLIENT_SECRET', { env: process.env });

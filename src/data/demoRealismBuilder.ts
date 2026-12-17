@@ -14,8 +14,8 @@ import {
   buildJournalEntry,
   createExpenseJournalEntry,
   createMonthlyDepreciationBatch,
-} from '../lib/accounting/journal-engine';
-import { processOrderCheckout, type CartLineInput } from '../lib/pos/checkout-service';
+} from '../lib/accounting/journal-engine.ts';
+import { processOrderCheckout, type CartLineInput } from '../lib/pos/checkout-service.ts';
 import type {
   Account,
   CrmCustomer,
@@ -29,7 +29,7 @@ import type {
   Product,
   ProductRecipe,
   Tenant,
-} from '../types/domain';
+} from '../types/domain.ts';
 
 Decimal.set({ precision: 28, rounding: Decimal.ROUND_HALF_UP });
 

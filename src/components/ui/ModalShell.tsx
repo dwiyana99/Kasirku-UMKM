@@ -137,10 +137,10 @@ export function ModalShell({
       role="dialog"
       aria-modal="true"
       aria-labelledby={headerId}
-      className="fixed inset-0 z-50 bg-stone-900/55 backdrop-blur-[1px] flex items-center justify-center p-3 sm:p-5 overscroll-contain"
+      className="ka-backdrop-enter fixed inset-0 z-50 bg-stone-900/55 backdrop-blur-[1px] flex items-center justify-center p-3 sm:p-5 overscroll-contain"
     >
       <div
-        className={`bg-white border border-stone-200 rounded-xl w-full ${maxWidthClass} max-h-[90vh] flex flex-col shadow-2xl overflow-hidden`}
+        className={`ka-modal-enter bg-white border border-stone-200 rounded-xl w-full ${maxWidthClass} max-h-[90vh] flex flex-col shadow-2xl overflow-hidden`}
       >
         {/* Sticky Auto-Focused Header */}
         <div
@@ -158,7 +158,7 @@ export function ModalShell({
             onClick={onClose}
             aria-label="Tutup modal"
             data-testid={testId ? `${testId}-close-btn` : 'modal-close-btn'}
-            className="p-1.5 text-stone-400 hover:text-stone-800 hover:bg-stone-100 rounded-lg transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/40"
+            className="ka-press p-1.5 text-stone-400 hover:text-stone-800 hover:bg-stone-100 rounded-lg shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/40"
           >
             <X className="w-5 h-5" strokeWidth={1.75} />
           </button>

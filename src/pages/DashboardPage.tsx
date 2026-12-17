@@ -376,7 +376,7 @@ export function DashboardPage() {
       <button
         type="button"
         onClick={() => navigate('/kost')}
-        className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors whitespace-nowrap"
+        className="ka-press inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap"
       >
         <BedDouble className="w-4 h-4" strokeWidth={1.75} />
         <span>Kamar &amp; Tagihan Kost</span>
@@ -385,7 +385,7 @@ export function DashboardPage() {
       <button
         type="button"
         onClick={() => navigate('/agro')}
-        className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors whitespace-nowrap"
+        className="ka-press inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap"
       >
         <Sprout className="w-4 h-4" strokeWidth={1.75} />
         <span>Siklus Ternak &amp; Panen</span>
@@ -395,7 +395,7 @@ export function DashboardPage() {
         <button
           type="button"
           onClick={() => navigate('/operations')}
-          className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors whitespace-nowrap"
+          className="ka-press inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap"
         >
           <ClipboardList className="w-4 h-4" strokeWidth={1.75} />
           <span>{activeVerticalMeta.dedicatedMenuLabel || 'Operasional Usaha'}</span>
@@ -404,7 +404,7 @@ export function DashboardPage() {
           <button
             type="button"
             onClick={() => navigate('/pos')}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-medium text-stone-700 bg-white border border-stone-300 hover:bg-stone-50 rounded-lg transition-colors whitespace-nowrap"
+            className="ka-press inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-medium text-stone-700 bg-white border border-stone-300 hover:bg-stone-50 rounded-lg whitespace-nowrap"
           >
             <ShoppingBag className="w-4 h-4" strokeWidth={1.75} />
             <span>Kasir</span>
@@ -417,7 +417,7 @@ export function DashboardPage() {
           type="button"
           data-testid="dashboard-daily-closing-btn"
           onClick={() => setClosingModalOpen(true)}
-          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium text-stone-700 bg-white hover:bg-stone-100 border border-stone-200 rounded-lg transition-colors whitespace-nowrap"
+          className="ka-press inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium text-stone-700 bg-white hover:bg-stone-100 border border-stone-200 rounded-lg whitespace-nowrap"
         >
           <ClipboardCheck className="w-4 h-4 text-emerald-700" strokeWidth={1.75} />
           <span>
@@ -429,7 +429,7 @@ export function DashboardPage() {
         <button
           type="button"
           onClick={() => navigate('/pos')}
-          className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors whitespace-nowrap"
+          className="ka-press inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap"
         >
           <ShoppingBag className="w-4 h-4" strokeWidth={1.75} />
           <span>Buka Kasir</span>
@@ -571,7 +571,7 @@ export function DashboardPage() {
             aria-label="Menu Aksi Utama"
             className="grid grid-cols-3 gap-2 md:gap-3"
           >
-            {dashboardQuickActions.map((action) => {
+            {dashboardQuickActions.map((action, idx) => {
               const Icon = QUICK_ACTION_ICON_MAP[action.iconKey];
               const isPrimary = action.emphasis === 'primary';
               return (
@@ -579,8 +579,9 @@ export function DashboardPage() {
                   key={action.id}
                   type="button"
                   data-testid={`dashboard-action-${action.id}`}
+                  style={{ '--stagger': idx } as React.CSSProperties}
                   onClick={() => navigate(action.path)}
-                  className={`group p-3 md:p-4 rounded-xl border text-center md:text-left flex flex-col md:flex-row items-center justify-center md:justify-between gap-2 md:gap-3 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 ${
+                  className={`ka-stagger ka-card-interactive group p-3 md:p-4 rounded-xl border text-center md:text-left flex flex-col md:flex-row items-center justify-center md:justify-between gap-2 md:gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 ${
                     isPrimary
                       ? 'bg-emerald-50/60 border-emerald-300 hover:bg-emerald-50 hover:border-emerald-500'
                       : 'bg-white border-stone-200 hover:bg-stone-50 hover:border-stone-300'
@@ -609,7 +610,7 @@ export function DashboardPage() {
                     </div>
                   </div>
                   <ArrowRight
-                    className={`hidden md:block w-4 h-4 shrink-0 ${
+                    className={`hidden md:block w-4 h-4 shrink-0 transition-transform duration-200 ease-out group-hover:translate-x-0.5 ${
                       isPrimary
                         ? 'text-emerald-700'
                         : 'text-stone-400 group-hover:text-stone-700'
@@ -651,12 +652,13 @@ export function DashboardPage() {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              {quickStartSteps.map((step) => (
+              {quickStartSteps.map((step, idx) => (
                 <button
                   key={step.id}
                   type="button"
+                  style={{ '--stagger': idx } as React.CSSProperties}
                   onClick={() => navigate(step.path)}
-                  className={`p-3.5 rounded-lg border text-left transition-colors flex items-start gap-3 ${
+                  className={`ka-stagger ka-card-interactive p-3.5 rounded-lg border text-left flex items-start gap-3 ${
                     step.done
                       ? 'border-emerald-200 bg-emerald-50/40'
                       : 'border-stone-200 bg-stone-50/60 hover:border-emerald-400'
@@ -829,7 +831,7 @@ export function DashboardPage() {
             aria-label="Ringkasan Keuangan"
             className="bg-white border border-stone-200 rounded-xl grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-stone-200"
           >
-            <div className="p-5">
+            <div className="ka-stagger p-5" style={{ '--stagger': 0 } as React.CSSProperties}>
               <p className="text-xs font-medium text-stone-500">Total Penjualan</p>
               <p className="text-2xl font-bold font-mono tabular-nums text-stone-900 mt-1.5">
                 {formatRupiah(report.tier1.grossSales)}
@@ -842,14 +844,14 @@ export function DashboardPage() {
                   type="button"
                   data-testid="dashboard-view-sales-breakdown"
                   onClick={() => navigate('/transactions')}
-                  className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 hover:underline whitespace-nowrap"
+                  className="ka-press text-xs font-semibold text-emerald-700 hover:text-emerald-800 hover:underline whitespace-nowrap"
                 >
                   Lihat rincian →
                 </button>
               </div>
             </div>
 
-            <div className="p-5">
+            <div className="ka-stagger p-5" style={{ '--stagger': 1 } as React.CSSProperties}>
               <p className="text-xs font-medium text-stone-500">Untung Bersih</p>
               <p
                 className={`text-2xl font-bold font-mono tabular-nums mt-1.5 ${
@@ -864,7 +866,7 @@ export function DashboardPage() {
               </p>
             </div>
 
-            <div className="p-5">
+            <div className="ka-stagger p-5" style={{ '--stagger': 2 } as React.CSSProperties}>
               <p className="text-xs font-medium text-stone-500">Saldo Uang &amp; Rekening</p>
               <p className="text-2xl font-bold font-mono tabular-nums text-stone-900 mt-1.5">
                 {formatRupiah(report.tier3.endingCashBalance)}
@@ -885,14 +887,14 @@ export function DashboardPage() {
                   type="button"
                   data-testid="dashboard-view-cash-origin"
                   onClick={() => navigate('/accounting')}
-                  className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 hover:underline"
+                  className="ka-press text-xs font-semibold text-emerald-700 hover:text-emerald-800 hover:underline"
                 >
                   Asal saldo →
                 </button>
               </div>
             </div>
 
-            <div className="p-5">
+            <div className="ka-stagger p-5" style={{ '--stagger': 3 } as React.CSSProperties}>
               <p className="text-xs font-medium text-stone-500">Perkiraan Pajak Bulan Ini</p>
               <p className="text-2xl font-bold font-mono tabular-nums text-stone-900 mt-1.5">
                 {formatRupiah(taxSummary.estimatedTaxPayable)}

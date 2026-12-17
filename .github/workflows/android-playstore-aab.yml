@@ -46,9 +46,10 @@ jobs:
 
       - name: Build static local-first bundle for Capacitor
         env:
-          VITE_API_BASE_URL: ${{ inputs.api_base_url }}
+          INPUT_API_BASE_URL: ${{ inputs.api_base_url }}
         run: |
-          CLEAN_API_URL=$(echo "$VITE_API_BASE_URL" | sed 's:/*$::')
+          CLEAN_API_URL=$(echo "$INPUT_API_BASE_URL" | sed 's:/*$::')
+          export VITE_API_BASE_URL="$CLEAN_API_URL"
           echo "VITE_API_BASE_URL=$CLEAN_API_URL" >> "$GITHUB_ENV"
           npm run build:mobile-web
 
@@ -98,13 +99,16 @@ jobs:
           ./gradlew assembleDebug bundleRelease --no-daemon
 
       - name: Sign Release AAB with Play Store Keystore (when secrets provided)
-        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEY_ALIAS != '' }}
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          if [ -z "${ANDROID_KEYSTORE_BASE64:-}" ] || [ -z "${ANDROID_KEY_ALIAS:-}" ]; then
+            echo "Play Store keystore secrets belum dikonfigurasi; menghasilkan AAB unsigned untuk uji build."
+            exit 0
+          fi
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > release.keystore
           jarsigner -verbose -sigalg SHA256withRSA -digestalg SHA-256 \
             -keystore release.keystore \

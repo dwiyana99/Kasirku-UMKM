@@ -58,7 +58,7 @@ export function useSwipeGesture({
     const elapsed = Math.max(1, Date.now() - stateRef.current.startTime);
     const velocity = Math.abs(dx) / elapsed;
     const shouldAdvance =
-      lockedAxis === 'x' && (Math.abs(dx) >= 48 || (Math.abs(dx) >= 22 && velocity >= 0.3));
+      lockedAxis === 'x' && (Math.abs(dx) >= 40 || (Math.abs(dx) >= 18 && velocity >= 0.24));
 
     if (lockedAxis === 'x' && Math.abs(dx) >= 10) {
       suppressNextClickRef.current = true;
@@ -104,7 +104,7 @@ export function useSwipeGesture({
     const dy = e.clientY - st.startY;
 
     if (!st.lockedAxis) {
-      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      if (Math.abs(dx) < 7 && Math.abs(dy) < 7) return;
       st.lockedAxis = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
       if (st.lockedAxis === 'y') {
         resetGesture();
@@ -121,7 +121,7 @@ export function useSwipeGesture({
     if (st.lockedAxis === 'x') {
       const atStartEdge = currentIndex === 0 && dx > 0;
       const atEndEdge = currentIndex === itemCount - 1 && dx < 0;
-      const dampened = atStartEdge || atEndEdge ? dx * 0.25 : dx;
+      const dampened = atStartEdge || atEndEdge ? dx * 0.28 : dx;
       st.lastDx = dx;
       setDragOffsetPx(dampened);
     }

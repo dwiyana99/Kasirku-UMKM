@@ -57,6 +57,10 @@ import {
   listPasskeysByPrincipalWithPostgresFallback,
   syncPasskeyToPostgres,
 } from '../lib/auth/passkey-postgres-sync.ts';
+import {
+  hydrateUserFromPostgresByEmail,
+  hydrateWorkspaceFromPostgresByTenantId,
+} from '../lib/auth/postgres-sync.ts';
 import { isDatabaseConfigured } from '../lib/prisma.ts';
 
 export interface MountPasskeyRoutesDeps {
@@ -66,7 +70,7 @@ export interface MountPasskeyRoutesDeps {
 }
 
 const registerVerifySchema = z.object({
-  challengeId: z.string().trim().min(8).max(200),
+  challengeId: z.string().trim().min(8).max(2048),
   response: z.record(z.string(), z.unknown()),
   deviceLabel: z.string().max(100).optional(),
 });
@@ -77,7 +81,7 @@ const loginOptionsSchema = z.object({
 });
 
 const loginVerifySchema = z.object({
-  challengeId: z.string().trim().min(8).max(200),
+  challengeId: z.string().trim().min(8).max(2048),
   response: z.record(z.string(), z.unknown()),
   targetTab: z.enum(['CUSTOMER', 'MASTER']).optional(),
 });
@@ -688,9 +692,20 @@ export function mountPasskeyRoutes(
       }
 
       if (passkey.role === 'CUSTOMER') {
-        const customer =
+        let customer =
           tenantDb.findCustomerById(passkey.ownerAccountId) ||
           tenantDb.findCustomerByEmail(passkey.email);
+        if (!customer && isDatabaseConfigured()) {
+          const hydrated = await hydrateUserFromPostgresByEmail(passkey.email);
+          if (hydrated?.customer && hydrated.workspaces?.length) {
+            const hydratedScope = resolveAccountScope(hydrated.customer);
+            tenantDb.upsertCustomer(hydrated.customer);
+            for (const ws of hydrated.workspaces) {
+              tenantDb.saveWorkspace(hydratedScope, hydrated.customer.id, ws);
+            }
+            customer = hydrated.customer;
+          }
+        }
         if (!customer) {
           return res.status(403).json({
             error: 'Akun pemilik usaha untuk Passkey ini tidak lagi ditemukan.',
@@ -742,17 +757,47 @@ export function mountPasskeyRoutes(
       }
 
       // STAFF
-      const ownerWorkspaces = tenantDb.listWorkspacesForOwner(
+      let ownerWorkspaces = tenantDb.listWorkspacesForOwner(
         passkey.accountScope,
         passkey.ownerAccountId,
       );
-      const workspace =
+      let workspace =
         (passkey.staffTenantId
           ? ownerWorkspaces.find((w) => w.tenant.id === passkey.staffTenantId)
           : undefined) ||
         ownerWorkspaces.find((w) =>
           (w.staffAccounts ?? []).some((s) => s.id === passkey.staffId),
         );
+      if ((!workspace || !(workspace.staffAccounts ?? []).some((s) => s.id === passkey.staffId)) && isDatabaseConfigured()) {
+        if (passkey.staffTenantId) {
+          const hydratedWs = await hydrateWorkspaceFromPostgresByTenantId(passkey.staffTenantId);
+          if (hydratedWs?.workspace) {
+            if (hydratedWs.customer) {
+              tenantDb.upsertCustomer(hydratedWs.customer);
+            }
+            tenantDb.saveWorkspace(
+              hydratedWs.scope,
+              hydratedWs.ownerAccountId,
+              hydratedWs.workspace,
+            );
+            workspace = hydratedWs.workspace;
+          }
+        }
+        if (!workspace) {
+          const hydratedOwner = await hydrateUserFromPostgresByEmail(passkey.email);
+          if (hydratedOwner?.customer && hydratedOwner.workspaces?.length) {
+            const hydratedScope = resolveAccountScope(hydratedOwner.customer);
+            tenantDb.upsertCustomer(hydratedOwner.customer);
+            for (const ws of hydratedOwner.workspaces) {
+              tenantDb.saveWorkspace(hydratedScope, hydratedOwner.customer.id, ws);
+            }
+            ownerWorkspaces = hydratedOwner.workspaces;
+            workspace = ownerWorkspaces.find((w) =>
+              (w.staffAccounts ?? []).some((s) => s.id === passkey.staffId),
+            );
+          }
+        }
+      }
       const staff = workspace?.staffAccounts?.find((s) => s.id === passkey.staffId);
       if (!workspace || !staff) {
         return res.status(403).json({

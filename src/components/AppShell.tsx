@@ -276,7 +276,7 @@ export function AppShell({
                         [item.path]: !isExpanded,
                       }))
                     }
-                    className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-[13px] font-medium transition-colors whitespace-nowrap ${
+                    className={`ka-press w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-[13px] font-medium transition-colors whitespace-nowrap ${
                       hasActiveChild
                         ? 'text-emerald-900 bg-emerald-50/70 font-semibold'
                         : 'text-stone-700 hover:bg-stone-100/80 hover:text-stone-950'
@@ -292,7 +292,7 @@ export function AppShell({
                       <span className="truncate">{item.label}</span>
                     </span>
                     <ChevronDown
-                      className={`w-3.5 h-3.5 text-stone-400 shrink-0 transition-transform duration-150 ${
+                      className={`w-3.5 h-3.5 text-stone-400 shrink-0 transition-transform duration-200 ease-out ${
                         isExpanded ? 'rotate-180' : ''
                       }`}
                       strokeWidth={1.75}
@@ -300,7 +300,7 @@ export function AppShell({
                   </button>
 
                   {isExpanded && (
-                    <div className="ml-4 pl-3 border-l border-stone-200 space-y-0.5 py-0.5">
+                    <div className="ka-accordion-enter ml-4 pl-3 border-l border-stone-200 space-y-0.5 py-0.5">
                       {item.children.map((sub) => {
                         const subActive = isSubRouteActive(sub.path);
                         return (
@@ -312,7 +312,7 @@ export function AppShell({
                               navigate(sub.path);
                               onSelect?.();
                             }}
-                            className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                            className={`ka-press w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
                               subActive
                                 ? 'bg-emerald-50 text-emerald-900 font-semibold'
                                 : 'text-stone-600 hover:bg-stone-100/80 hover:text-stone-950'
@@ -340,7 +340,7 @@ export function AppShell({
                   navigate(item.path);
                   onSelect?.();
                 }}
-                className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-[13px] font-medium transition-colors whitespace-nowrap ${
+                className={`ka-press w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-[13px] font-medium transition-colors whitespace-nowrap ${
                   active
                     ? 'bg-emerald-50 text-emerald-900 font-semibold'
                     : 'text-stone-700 hover:bg-stone-100/80 hover:text-stone-950'
@@ -422,7 +422,7 @@ export function AppShell({
                 onClick={() => setSwitcherOpen((o) => !o)}
                 aria-expanded={switcherOpen}
                 aria-label="Ganti Usaha UMKM"
-                className="w-full flex items-center justify-between gap-2 px-3 py-2.5 bg-stone-50 hover:bg-stone-100 border border-stone-200 rounded-lg text-left transition-colors"
+                className="ka-press w-full flex items-center justify-between gap-2 px-3 py-2.5 bg-stone-50 hover:bg-stone-100 border border-stone-200 rounded-lg text-left"
               >
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-stone-900 truncate">
@@ -432,26 +432,32 @@ export function AppShell({
                     {VERTICAL_LABELS[activeWorkspace.tenant.vertical]} · {currentPlan}
                   </p>
                 </div>
-                <ChevronDown className="w-4 h-4 text-stone-400 shrink-0" strokeWidth={1.75} />
+                <ChevronDown
+                  className={`w-4 h-4 text-stone-400 shrink-0 transition-transform duration-200 ease-out ${
+                    switcherOpen ? 'rotate-180' : ''
+                  }`}
+                  strokeWidth={1.75}
+                />
               </button>
 
               {switcherOpen && (
                 <div
                   role="menu"
-                  className="absolute left-4 right-4 top-[88px] bg-white border border-stone-200 rounded-xl shadow-lg py-1.5 z-50 max-h-72 overflow-y-auto"
+                  className="ka-menu-origin-t absolute left-4 right-4 top-[88px] bg-white border border-stone-200 rounded-xl shadow-lg py-1.5 z-50 max-h-72 overflow-y-auto"
                 >
-                  {visibleWorkspaces.map((ws) => {
+                  {visibleWorkspaces.map((ws, idx) => {
                     const isSelected = ws.tenant.id === activeWorkspace.tenant.id;
                     return (
                       <button
                         key={ws.tenant.id}
                         type="button"
                         role="menuitem"
+                        style={{ '--stagger': idx } as React.CSSProperties}
                         onClick={() => {
                           switchTenant(ws.tenant.id);
                           setSwitcherOpen(false);
                         }}
-                        className={`w-full px-3 py-2 text-left transition-colors flex items-start justify-between gap-2 ${
+                        className={`ka-stagger ka-press w-full px-3 py-2 text-left flex items-start justify-between gap-2 ${
                           isSelected
                             ? 'bg-emerald-50 text-emerald-900'
                             : 'hover:bg-stone-50 text-stone-700'
@@ -496,7 +502,7 @@ export function AppShell({
           <button
             type="button"
             onClick={() => setAccountModalOpen(true)}
-            className="w-full flex items-center gap-2.5 bg-stone-50 hover:bg-stone-100 border border-stone-200 rounded-lg px-3 py-2 text-left transition-colors"
+            className="ka-press w-full flex items-center gap-2.5 bg-stone-50 hover:bg-stone-100 border border-stone-200 rounded-lg px-3 py-2 text-left"
           >
             <UserCog className="w-4 h-4 text-emerald-700 shrink-0" strokeWidth={1.75} />
             <div className="min-w-0 flex-1">
@@ -508,7 +514,7 @@ export function AppShell({
           <button
             type="button"
             onClick={() => void handleLogout()}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition-colors whitespace-nowrap"
+            className="ka-press w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg whitespace-nowrap"
           >
             <LogOut className="w-3.5 h-3.5" strokeWidth={1.75} />
             <span>Keluar</span>
@@ -611,10 +617,10 @@ export function AppShell({
                 onChange={(e) => switchHybridPlan(e.target.value as SubscriptionPlanCode, [])}
                 className="px-2 py-1 rounded-md text-[11px] font-semibold bg-emerald-900 text-white border border-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-400"
               >
-                <option value="LITE">LITE (49rb)</option>
-                <option value="BASIC">BASIC (99rb)</option>
-                <option value="PRO">PRO (169rb)</option>
-                <option value="EXPERT">EXPERT (269rb)</option>
+                <option value="LITE">LITE (39rb)</option>
+                <option value="BASIC">BASIC (79rb)</option>
+                <option value="PRO">PRO (149rb)</option>
+                <option value="EXPERT">EXPERT (229rb)</option>
               </select>
               <button
                 type="button"
@@ -630,7 +636,7 @@ export function AppShell({
                   if (extras.length > 0) params.set('addons', extras.join(','));
                   navigate(`/onboarding?${params.toString()}`);
                 }}
-                className="px-2.5 py-1 rounded-md text-[11px] font-bold bg-amber-400 hover:bg-amber-300 text-stone-950 transition-colors whitespace-nowrap"
+                className="ka-press px-2.5 py-1 rounded-md text-[11px] font-bold bg-amber-400 hover:bg-amber-300 text-stone-950 whitespace-nowrap"
               >
                 Langganan
               </button>
@@ -642,19 +648,19 @@ export function AppShell({
                 const isSelected = currentPlan === planCode;
                 const priceShort =
                   planCode === 'LITE'
-                    ? '49rb'
+                    ? '39rb'
                     : planCode === 'BASIC'
-                      ? '99rb'
+                      ? '79rb'
                       : planCode === 'PRO'
-                        ? '169rb'
-                        : '269rb';
+                        ? '149rb'
+                        : '229rb';
                 return (
                   <button
                     key={planCode}
                     type="button"
                     data-testid={`demo-sim-plan-${planCode}`}
                     onClick={() => switchHybridPlan(planCode, [])}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                    className={`ka-press px-2.5 py-1 rounded-md text-[11px] font-semibold whitespace-nowrap ${
                       isSelected
                         ? 'bg-emerald-500 text-stone-950'
                         : 'bg-white/10 text-stone-200 hover:bg-white/20'
@@ -705,7 +711,9 @@ export function AppShell({
         >
           {!isKioskFocus && <PasskeySetupPromptBanner />}
           {routeAllowedForStaff ? (
-            children
+            <div key={`${activeWorkspace.tenant.id}:${route}`} className="ka-route-enter">
+              {children}
+            </div>
           ) : (
             <div
               data-testid="staff-permission-denied"
@@ -754,7 +762,7 @@ export function AppShell({
               data-testid={`mobile-nav-${item.id}`}
               onClick={() => navigate(item.path)}
               aria-current={isActive ? 'page' : undefined}
-              className={`flex flex-col items-center justify-center gap-1 px-1 text-[11px] leading-tight transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-600 ${
+              className={`ka-press flex flex-col items-center justify-center gap-1 px-1 text-[11px] leading-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-600 ${
                 isActive
                   ? 'text-emerald-700 font-semibold'
                   : 'text-stone-500 hover:text-stone-900 font-medium'
@@ -774,7 +782,7 @@ export function AppShell({
           type="button"
           data-testid="mobile-nav-menu"
           onClick={() => setMobileMenuOpen(true)}
-          className="flex flex-col items-center justify-center gap-1 px-1 text-[11px] font-medium leading-tight text-stone-500 hover:text-stone-900 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-600"
+          className="ka-press flex flex-col items-center justify-center gap-1 px-1 text-[11px] font-medium leading-tight text-stone-500 hover:text-stone-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-600"
         >
           <Menu className="w-5 h-5 text-stone-400 shrink-0" strokeWidth={1.75} />
           <span className="truncate">Menu</span>
@@ -785,12 +793,12 @@ export function AppShell({
       {mobileMenuOpen && (
         <div className={`fixed inset-0 z-50 flex ${isKioskFocus ? '' : 'lg:hidden'}`}>
           <div
-            className="fixed inset-0 bg-stone-900/40"
+            className="ka-backdrop-enter fixed inset-0 bg-stone-900/40 backdrop-blur-[1px]"
             onClick={() => setMobileMenuOpen(false)}
           />
           <div
             data-testid="mobile-sidebar-drawer"
-            className="relative w-72 max-w-[85vw] bg-white h-full flex flex-col shadow-xl"
+            className="ka-drawer-slide-l relative w-72 max-w-[85vw] bg-white h-full flex flex-col shadow-xl"
           >
             <div className="h-16 px-5 flex items-center justify-between border-b border-stone-200 shrink-0">
               <span className="text-lg font-bold tracking-tight text-stone-900">KasirAkun</span>
@@ -798,7 +806,7 @@ export function AppShell({
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
                 aria-label="Tutup Menu"
-                className="p-2 text-stone-500 hover:text-stone-900"
+                className="ka-press p-2 text-stone-500 hover:text-stone-900 rounded-lg"
               >
                 <X className="w-5 h-5" strokeWidth={1.75} />
               </button>

@@ -16,8 +16,8 @@ import type {
   ManagedCustomerAccount,
   StaffAccount,
   TenantWorkspaceData,
-} from '../../types/domain';
-import type { PasskeyLoginTab, PublicPasskeySummary } from './passkey-service';
+} from '../../types/domain.ts';
+import type { PasskeyLoginTab, PublicPasskeySummary } from './passkey-service.ts';
 
 export interface PasskeyCapability {
   supported: boolean;

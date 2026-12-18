@@ -22,10 +22,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 20
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Setup Java 21 (Capacitor 7 & Android Gradle)
         uses: actions/setup-java@v4
@@ -34,32 +34,83 @@ jobs:
           java-version: '21'
 
       - name: Setup Android SDK & Build Tools
-        uses: android-actions/setup-android@v3
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$SDK_ROOT" ]; then
+            SDK_ROOT="$HOME/android-sdk"
+            mkdir -p "$SDK_ROOT"
+          fi
+          if [ ! -w "$SDK_ROOT" ]; then
+            sudo chown -R "$(id -u):$(id -g)" "$SDK_ROOT"
+          fi
+
+          SDKMANAGER=""
+          for candidate in \
+            "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
+            "$SDK_ROOT"/cmdline-tools/*/bin/sdkmanager; do
+            if [ -x "$candidate" ]; then
+              SDKMANAGER="$candidate"
+              break
+            fi
+          done
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "Downloading Android command-line tools..."
+            TMP_ZIP="/tmp/android-cmdline-tools.zip"
+            curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o "$TMP_ZIP"
+            mkdir -p "$SDK_ROOT/cmdline-tools/latest"
+            unzip -q "$TMP_ZIP" -d "$SDK_ROOT/cmdline-tools"
+            if [ -d "$SDK_ROOT/cmdline-tools/cmdline-tools" ]; then
+              cp -R "$SDK_ROOT/cmdline-tools/cmdline-tools/." "$SDK_ROOT/cmdline-tools/latest/"
+              rm -rf "$SDK_ROOT/cmdline-tools/cmdline-tools"
+            fi
+            rm -f "$TMP_ZIP"
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+            chmod +x "$SDKMANAGER"
+          fi
+
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          set -o pipefail
+
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/build-tools/35.0.0" >> "$GITHUB_PATH"
+          echo "Android SDK ready at $SDK_ROOT"
 
       - name: Install dependencies (client & tools)
         run: |
           if [ -f package-lock.json ]; then
-            npm ci
+            npm ci --no-audit --no-fund
           else
-            npm install --no-audit --no-fund --ignore-scripts
+            npm install --no-audit --no-fund
           fi
 
       - name: Build static local-first bundle for Capacitor
         env:
           INPUT_API_BASE_URL: ${{ inputs.api_base_url }}
         run: |
-          CLEAN_API_URL=$(echo "$INPUT_API_BASE_URL" | sed 's:/*$::')
+          CLEAN_API_URL=$(echo "$INPUT_API_BASE_URL" | xargs | sed 's:/*$::')
+          if [ -n "$CLEAN_API_URL" ] && ! echo "$CLEAN_API_URL" | grep -qE '^https?://'; then
+            CLEAN_API_URL="https://$CLEAN_API_URL"
+          fi
           export VITE_API_BASE_URL="$CLEAN_API_URL"
           echo "VITE_API_BASE_URL=$CLEAN_API_URL" >> "$GITHUB_ENV"
           npm run build:mobile-web
 
       - name: Prepare Capacitor Android project & sync dist/
         run: |
-          npm install --no-save --ignore-scripts @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0
+          npm install --no-save --no-audit --no-fund @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0
           if [ ! -d "android" ]; then
             npx cap add android
           fi
           npx cap sync android
+          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > android/local.properties
 
       - name: Configure Android permissions (Camera & Network) and App Version
         env:
@@ -73,15 +124,15 @@ jobs:
             for (const perm of ["android.permission.CAMERA", "android.permission.ACCESS_NETWORK_STATE"]) {
               if (!manifest.includes(perm)) {
                 manifest = manifest.replace(
-                  "<uses-permission android:name=\"android.permission.INTERNET\" />",
-                  "<uses-permission android:name=\"android.permission.INTERNET\" />\n    <uses-permission android:name=\"" + perm + "\" />"
+                  /<uses-permission\s+android:name="android\.permission\.INTERNET"\s*\/>/,
+                  (match) => `${match}\n    <uses-permission android:name="${perm}" />`
                 );
               }
             }
             fs.writeFileSync(manifestPath, manifest);
 
             const vCode = Math.max(1, parseInt(process.env.APP_VERSION_CODE || "1", 10) || 1);
-            const vName = String(process.env.APP_VERSION_NAME || "1.0.0").replace(/[^0-9A-Za-z._-]/g, "");
+            const vName = String(process.env.APP_VERSION_NAME || "1.0.0").replace(/[^0-9A-Za-z._-]/g, "") || "1.0.0";
             for (const gradlePath of ["android/app/build.gradle", "android/app/build.gradle.kts"]) {
               if (fs.existsSync(gradlePath)) {
                 let g = fs.readFileSync(gradlePath, "utf8");

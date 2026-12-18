@@ -11,6 +11,7 @@ import {
   saveLearnedBarcodeMapping,
 } from './barcode-catalog-lookup.ts';
 import { upgradeWorkspaceRetailPresetsIfNeeded } from './taxonomy-presets.ts';
+import { listPendingMasterContributions } from '../offline/local-master-catalog.ts';
 
 function getWarungWorkspace() {
   const raw = createInitialWorkspaces().find((w) => w.tenant.vertical === 'WARUNG_SEMBAKO');
@@ -209,5 +210,88 @@ describe('Deterministic Factory Barcode Lookup & Taxonomy Mapper', () => {
     );
     assert.equal(mappedCustom.variant, 'Kopi Susu Gula Aren');
     assert.equal(mappedCustom.name, 'Kopiko Kopi Susu Gula Aren 5 gram');
+  });
+
+  it('never calls Neon Master Catalog lookup or contribute API during scan/save by default (even in REALTIME mode)', async () => {
+    const store = new Map<string, string>();
+    store.set('kasirakun_active_sync_mode_v1', 'REALTIME');
+    const prevWindow = (globalThis as Record<string, unknown>).window;
+    const prevFetch = globalThis.fetch;
+    const calledUrls: string[] = [];
+
+    (globalThis as Record<string, unknown>).window = {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          store.set(k, v);
+        },
+      },
+    };
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      calledUrls.push(url);
+      return new Response(JSON.stringify({ found: false }), { status: 200 });
+    }) as typeof fetch;
+
+    try {
+      const ws = getWarungWorkspace();
+      const lookupRes = await lookupBarcodeForAutofill({
+        barcode: '8994444555666',
+        workspace: ws,
+        authToken: 'dummy-token',
+      });
+      assert.equal(lookupRes.found, false);
+      assert.equal(lookupRes.source, 'NONE');
+      assert.equal(
+        calledUrls.some((u) => u.includes('/api/catalog/master/lookup')),
+        false,
+        'Unknown barcode scan must NEVER hit Neon /api/catalog/master/lookup',
+      );
+
+      saveLearnedBarcodeMapping({
+        barcode: '8994444555666',
+        name: 'Kopi Tubruk Nusantara 165 gram',
+        categoryName: 'Minuman Kemasan',
+        productType: 'Kopi & Minuman Serbuk',
+        brand: 'Kapal Api',
+        sizeLabel: '165 gram',
+        unit: 'bungkus',
+        authToken: 'dummy-token',
+      });
+
+      assert.equal(
+        calledUrls.some((u) => u.includes('/api/catalog/master/contribute')),
+        false,
+        'Saving new product must queue locally and NEVER wake Neon immediately unless immediateRemote=true',
+      );
+
+      // Wait a microtask tick for async queuePendingMasterContribution(payload) to persist
+      await new Promise((r) => setTimeout(r, 20));
+      const pendingList = await listPendingMasterContributions();
+      const queued = pendingList.find((p) => p.barcode === '8994444555666');
+      assert.equal(
+        queued?.name,
+        'Kopi Tubruk Nusantara 165 gram',
+        'New barcoded product must be queued in pending contribution store for backup flush',
+      );
+
+      // Re-scanning locally resolves immediately with 0 network calls
+      const beforeSecondScanCount = calledUrls.length;
+      const reScan = await lookupBarcodeForAutofill({
+        barcode: '8994444555666',
+        workspace: ws,
+        authToken: 'dummy-token',
+      });
+      assert.equal(reScan.found, true);
+      assert.equal(reScan.source, 'LEARNED_STORE_CACHE');
+      assert.equal(calledUrls.length, beforeSecondScanCount);
+    } finally {
+      globalThis.fetch = prevFetch;
+      if (prevWindow === undefined) {
+        delete (globalThis as Record<string, unknown>).window;
+      } else {
+        (globalThis as Record<string, unknown>).window = prevWindow;
+      }
+    }
   });
 });

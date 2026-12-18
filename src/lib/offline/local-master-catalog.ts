@@ -511,25 +511,30 @@ export async function flushPendingMasterContributions(authToken?: string | null)
     return { ok: true, flushedCount: 0 };
   }
 
+  let flushedCount = 0;
   try {
-    const res = await fetch('/api/catalog/master/contribute-batch', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        Authorization: `Bearer ${authToken}`,
-      },
-      body: JSON.stringify({
-        items: pending.slice(0, 200),
-      }),
-    });
-    if (!res.ok) {
-      return { ok: false, flushedCount: 0 };
+    for (let i = 0; i < pending.length; i += 200) {
+      const chunk = pending.slice(i, i + 200);
+      const res = await fetch('/api/catalog/master/contribute-batch', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({
+          items: chunk,
+        }),
+      });
+      if (!res.ok) {
+        return { ok: false, flushedCount };
+      }
+      const processed = chunk.map((p) => p.barcode);
+      await clearPendingMasterContributions(processed);
+      flushedCount += processed.length;
     }
-    const processed = pending.slice(0, 200).map((p) => p.barcode);
-    await clearPendingMasterContributions(processed);
-    return { ok: true, flushedCount: processed.length };
+    return { ok: true, flushedCount };
   } catch {
-    return { ok: false, flushedCount: 0 };
+    return { ok: false, flushedCount };
   }
 }

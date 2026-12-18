@@ -253,7 +253,7 @@ export const SyncAndAndroidSettingsCard: React.FC<SyncAndAndroidSettingsCardProp
                 policy.mode === 'REALTIME' ? 'text-stone-300' : 'text-stone-600'
               }`}
             >
-              Setiap transaksi dan perubahan stok langsung dikirim ke server agar semua cabang atau kasir melihat data detik itu juga.
+              Transaksi dan stok dikirim ke server segera setelah tercatat, sementara scan barcode katalog master tetap lokal agar tidak membangunkan database saat kasir memindai barang baru.
             </p>
           </button>
         </div>

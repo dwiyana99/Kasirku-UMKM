@@ -105,6 +105,7 @@ import {
   syncPendingOfflineTransactions,
 } from '../lib/offline/offline-sync-engine';
 import {
+  computeTenantBackupJitterSeconds,
   normalizeWorkspaceSyncPolicy,
   shouldRunDailyBackupNow,
 } from '../lib/offline/daily-backup-scheduler';
@@ -1178,13 +1179,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (typeof navigator !== 'undefined' && !navigator.onLine) return;
       if (!session.token || session.role === 'GUEST') return;
 
-      const pendingTxRecords = await listOfflineTransactionRecords({
-        statuses: ['PENDING', 'FAILED'],
-      });
-      const pendingSnapshots = await listPendingWorkspaceSnapshots();
-      if (pendingTxRecords.length === 0 && pendingSnapshots.length === 0) return;
+      const [pendingTxRecords, pendingSnapshots, pendingContribs] = await Promise.all([
+        listOfflineTransactionRecords({ statuses: ['PENDING', 'FAILED'] }),
+        listPendingWorkspaceSnapshots(),
+        listPendingMasterContributions(),
+      ]);
+      if (
+        pendingTxRecords.length === 0 &&
+        pendingSnapshots.length === 0 &&
+        pendingContribs.length === 0
+      ) {
+        return;
+      }
 
-      const totalPending = Math.max(pendingTxRecords.length, pendingSnapshots.length);
+      const totalPending = Math.max(
+        pendingTxRecords.length,
+        pendingSnapshots.length,
+        pendingContribs.length
+      );
       publishOfflineSyncStatus({
         state: 'SYNCING',
         pendingCount: totalPending,
@@ -1281,6 +1293,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       // 2. Flush queued Master Catalog barcode contributions in 1 batch
       const contribRes = await flushPendingMasterContributions(token);
+
+      // 2b. Pull latest Master Catalog updates if enabled (lightweight ?sinceRevision= check)
+      const currentPolicyWs =
+        workspaces.find((w) => w.tenant.id === activeTenantId) ?? workspaces[0];
+      const currentSyncPolicy = normalizeWorkspaceSyncPolicy(
+        currentPolicyWs?.tenant.settings?.syncPolicy
+      );
+      if (currentSyncPolicy.syncMasterCatalogOnLogin !== false) {
+        await syncLocalMasterCatalogBundleIfNeeded({ authToken: token }).catch(() => null);
+      }
 
       // 3. Sync full workspace snapshots (stock quantities, settings, etc.)
       let snapSyncedCount = 0;
@@ -1384,48 +1406,70 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         });
       }
     },
-    [session.role, session.token, syncWorkspaceToServer]
+    [activeTenantId, session.role, session.token, syncWorkspaceToServer, workspaces]
   );
 
   // Also check pending master contributions inside replay guard
   const masterBundleFetchedForTokenRef = useRef<string | null>(null);
+  const masterBundleInFlightTokenRef = useRef<string | null>(null);
+  const [onlineRetryTick, setOnlineRetryTick] = useState(0);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleOnline = () => setOnlineRetryTick((t) => t + 1);
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, []);
+
   useEffect(() => {
     if (!session.token || session.role === 'GUEST') {
       masterBundleFetchedForTokenRef.current = null;
+      masterBundleInFlightTokenRef.current = null;
       return;
     }
     const currentWs = workspaces.find((w) => w.tenant.id === activeTenantId) ?? workspaces[0];
     const policy = normalizeWorkspaceSyncPolicy(currentWs?.tenant.settings?.syncPolicy);
     if (!policy.syncMasterCatalogOnLogin) return;
     if (masterBundleFetchedForTokenRef.current === session.token) return;
+    if (masterBundleInFlightTokenRef.current === session.token) return;
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
 
-    masterBundleFetchedForTokenRef.current = session.token;
-    void syncLocalMasterCatalogBundleIfNeeded({ authToken: session.token }).then((res) => {
-      if (res.ok && res.revision && !res.upToDate && currentWs) {
-        setWorkspaces((prev) =>
-          prev.map((w) =>
-            w.tenant.id === currentWs.tenant.id
-              ? {
-                  ...w,
-                  tenant: {
-                    ...w.tenant,
-                    settings: {
-                      ...w.tenant.settings,
-                      syncPolicy: {
-                        ...normalizeWorkspaceSyncPolicy(w.tenant.settings?.syncPolicy),
-                        lastMasterCatalogRevision: res.revision,
-                        lastMasterCatalogSyncAt: new Date().toISOString(),
+    const activeToken = session.token;
+    masterBundleInFlightTokenRef.current = activeToken;
+    void syncLocalMasterCatalogBundleIfNeeded({ authToken: activeToken })
+      .then((res) => {
+        if (res.ok) {
+          masterBundleFetchedForTokenRef.current = activeToken;
+        }
+        if (res.ok && res.revision && !res.upToDate && currentWs) {
+          setWorkspaces((prev) =>
+            prev.map((w) =>
+              w.tenant.id === currentWs.tenant.id
+                ? {
+                    ...w,
+                    tenant: {
+                      ...w.tenant,
+                      settings: {
+                        ...w.tenant.settings,
+                        syncPolicy: {
+                          ...normalizeWorkspaceSyncPolicy(w.tenant.settings?.syncPolicy),
+                          lastMasterCatalogRevision: res.revision,
+                          lastMasterCatalogSyncAt: new Date().toISOString(),
+                        },
                       },
                     },
-                  },
-                }
-              : w
-          )
-        );
-      }
-    });
-  }, [activeTenantId, session.role, session.token, workspaces]);
+                  }
+                : w
+            )
+          );
+        }
+      })
+      .finally(() => {
+        if (masterBundleInFlightTokenRef.current === activeToken) {
+          masterBundleInFlightTokenRef.current = null;
+        }
+      });
+  }, [activeTenantId, onlineRetryTick, session.role, session.token, workspaces]);
 
   const activeSyncPolicyForEffect = useMemo(() => {
     const ws = workspaces.find((w) => w.tenant.id === activeTenantId) ?? workspaces[0];
@@ -1468,6 +1512,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               policy: activeSyncPolicyForEffect,
               now: new Date(),
               hasPendingChanges: hasPending,
+              jitterSeconds: computeTenantBackupJitterSeconds(activeTenantId),
             })
           ) {
             await replayPendingOfflineSnapshots({ forceIgnoreBackoff: true });

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_WORKSPACE_SYNC_POLICY,
+  computeTenantBackupJitterSeconds,
   estimateNeonCuSavings,
   formatBackupTimeHHMM,
   getNextScheduledBackupLabel,
@@ -123,4 +124,56 @@ test('getNextScheduledBackupLabel and estimateNeonCuSavings report clear schedul
   const savings = estimateNeonCuSavings('DAILY_SCHEDULED');
   assert.equal(savings.estimatedSavingsPct, 95);
   assert.equal(savings.estimatedDailyWakeups, 2);
+});
+
+test('computeTenantBackupJitterSeconds spreads tenants across window and prevents 22:00 stampede', () => {
+  const jA = computeTenantBackupJitterSeconds('tenant-warung-andi', 300);
+  const jA2 = computeTenantBackupJitterSeconds('tenant-warung-andi', 300);
+  const jB = computeTenantBackupJitterSeconds('tenant-kopi-sejahtera', 300);
+
+  assert.equal(jA, jA2);
+  assert.ok(jA >= 0 && jA < 300);
+  assert.ok(jB >= 0 && jB < 300);
+  assert.notEqual(jA, jB);
+
+  const policy = normalizeWorkspaceSyncPolicy({
+    mode: 'DAILY_SCHEDULED',
+    dailyBackupHour: 22,
+    dailyBackupMinute: 0,
+    lastAutoBackupAt: new Date(2026, 11, 14, 22, 4, 0).toISOString(),
+  });
+
+  // With 180s jitter (22:03:00), does not fire at 22:01:00, fires at 22:03:00
+  assert.equal(
+    shouldRunDailyBackupNow({
+      policy,
+      now: new Date(2026, 11, 15, 22, 1, 0),
+      hasPendingChanges: true,
+      jitterSeconds: 180,
+    }),
+    false
+  );
+  assert.equal(
+    shouldRunDailyBackupNow({
+      policy,
+      now: new Date(2026, 11, 15, 22, 3, 0),
+      hasPendingChanges: true,
+      jitterSeconds: 180,
+    }),
+    true
+  );
+
+  // If user pressed manual backup at 22:01:00, auto-backup at 22:04:00 skips cleanly
+  assert.equal(
+    shouldRunDailyBackupNow({
+      policy: {
+        ...policy,
+        lastAutoBackupAt: new Date(2026, 11, 15, 22, 1, 0).toISOString(),
+      },
+      now: new Date(2026, 11, 15, 22, 4, 0),
+      hasPendingChanges: true,
+      jitterSeconds: 180,
+    }),
+    false
+  );
 });

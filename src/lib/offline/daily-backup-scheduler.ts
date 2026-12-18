@@ -63,16 +63,36 @@ function getLocalDateKey(d: Date): string {
 }
 
 /**
+ * Computes a deterministic per-tenant offset (default 0..299 seconds = 5 minutes)
+ * so thousands of stores backing up at 22:00 spread cleanly without hitting Neon in the same second.
+ */
+export function computeTenantBackupJitterSeconds(
+  tenantId: string,
+  windowSeconds = 300
+): number {
+  const cap = Math.max(1, Math.floor(windowSeconds));
+  const clean = String(tenantId || '').trim().toLowerCase();
+  if (!clean) return 0;
+  let hash = 2166136261;
+  for (let i = 0; i < clean.length; i++) {
+    hash ^= clean.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0) % cap;
+}
+
+/**
  * Determines whether the scheduled daily backup should fire right now.
  * Rules:
  * - Only applies when `mode === 'DAILY_SCHEDULED'` and `hasPendingChanges === true`.
- * - Runs once per local calendar day once current local time >= `dailyBackupHour:dailyBackupMinute`.
- * - Also catches up if the previous day's scheduled backup was missed (lastAutoBackupAt is before yesterday's backup slot or missing).
+ * - Runs once per local calendar day once current local time >= `dailyBackupHour:dailyBackupMinute` + optional `jitterSeconds`.
+ * - Also catches up if the previous day's scheduled backup was missed (lastAutoBackupAt is before yesterday's backup slot).
  */
 export function shouldRunDailyBackupNow(params: {
   policy: WorkspaceSyncPolicy;
   now?: Date;
   hasPendingChanges: boolean;
+  jitterSeconds?: number;
 }): boolean {
   const policy = normalizeWorkspaceSyncPolicy(params.policy);
   if (policy.mode !== 'DAILY_SCHEDULED') return false;
@@ -88,6 +108,7 @@ export function shouldRunDailyBackupNow(params: {
     0,
     0
   );
+  const jitterMs = Math.max(0, Math.floor(params.jitterSeconds ?? 0)) * 1000;
 
   const lastBackup = policy.lastAutoBackupAt ? new Date(policy.lastAutoBackupAt) : null;
   const lastBackupValid = lastBackup && !Number.isNaN(lastBackup.getTime()) ? lastBackup : null;
@@ -97,8 +118,8 @@ export function shouldRunDailyBackupNow(params: {
     return false;
   }
 
-  // Case A: Current time has reached or passed today's scheduled slot
-  if (now.getTime() >= todaySlot.getTime()) {
+  // Case A: Current time has reached or passed today's scheduled slot (+ tenant jitter window)
+  if (now.getTime() >= todaySlot.getTime() + jitterMs) {
     return true;
   }
 

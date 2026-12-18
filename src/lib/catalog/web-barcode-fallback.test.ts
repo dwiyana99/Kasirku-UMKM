@@ -354,6 +354,47 @@ describe('Zero-AI Web/Google Barcode Fallback & Shared Master Catalog Contributi
         assert.equal(existingJson.action, 'ALREADY_EXISTS');
         assert.equal(existingJson.item.name, 'Kopiko Coffee Candy 5 gram');
         assert.equal(existingJson.item.source, 'CURATED_ID');
+
+        // 6. Concurrent submissions of the same barcode (including leading-zero variants) serialize safely without duplicates or overwrites
+        const parallelResults = await Promise.all([
+          store.contributeFromUser({
+            barcode: '8991234567890',
+            name: 'Produk Pertama Masuk',
+            categoryName: 'Bahan Pokok',
+          }),
+          store.contributeFromUser({
+            barcode: '08991234567890',
+            name: 'Produk Kedua Duplikat Leading Zero',
+            categoryName: 'Bahan Pokok',
+          }),
+          store.contributeFromUser({
+            barcode: '8991234567890',
+            name: 'Produk Ketiga Duplikat Persis',
+            categoryName: 'Bahan Pokok',
+          }),
+        ]);
+        const insertedCount = parallelResults.filter((r) => r.action === 'INSERTED').length;
+        const alreadyExistsCount = parallelResults.filter((r) => r.action === 'ALREADY_EXISTS').length;
+        assert.equal(insertedCount, 1);
+        assert.equal(alreadyExistsCount, 2);
+
+        const batchParallel = await Promise.all([
+          store.contributeBatch([
+            { barcode: '8995550001112', name: 'Garam Dapur Halus 250 gram', categoryName: 'Bumbu & Masakan' },
+            { barcode: '8991234567890', name: 'Should Be Skipped Already Present', categoryName: 'Bahan Pokok' },
+          ]),
+          store.contributeBatch([
+            { barcode: '08995550001112', name: 'Duplicate Leading Zero In Batch', categoryName: 'Bumbu & Masakan' },
+            { barcode: '8995550002228', name: 'Gula Pasir Kemasan 1 kg', categoryName: 'Bahan Pokok' },
+          ]),
+        ]);
+        const totalBatchInserted = batchParallel.reduce((s, r) => s + r.inserted, 0);
+        const totalBatchSkipped = batchParallel.reduce((s, r) => s + r.skipped, 0);
+        assert.equal(totalBatchInserted, 2);
+        assert.equal(totalBatchSkipped, 2);
+
+        const winner = await store.lookupByBarcode('8995550001112');
+        assert.equal(winner?.name, 'Garam Dapur Halus 250 gram');
       } finally {
         await new Promise<void>((resolve) => server.close(() => resolve()));
       }

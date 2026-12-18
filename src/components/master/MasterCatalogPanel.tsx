@@ -17,9 +17,27 @@ import type {
   MasterCatalogStats,
 } from '../../lib/catalog/master-catalog-db';
 import type { MasterCatalogVerticalScope } from '../../lib/catalog/master-catalog-seed';
+import { ViewportPortal } from '../ui/ModalShell';
 
 interface MasterCatalogPanelProps {
   authToken?: string | null;
+}
+
+interface MasterCatalogSessionCache {
+  tokenKey: string;
+  stats: MasterCatalogStats | null;
+  pages: Map<string, { items: MasterCatalogRecord[]; total: number; cachedAt: number }>;
+}
+
+const masterCatalogSessionCache: MasterCatalogSessionCache = {
+  tokenKey: '',
+  stats: null,
+  pages: new Map(),
+};
+
+function clearMasterCatalogSessionCache() {
+  masterCatalogSessionCache.stats = null;
+  masterCatalogSessionCache.pages.clear();
 }
 
 const SCOPE_LABELS: Record<MasterCatalogVerticalScope, string> = {
@@ -43,10 +61,20 @@ const SOURCE_BADGES: Record<string, string> = {
 };
 
 export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
-  const [stats, setStats] = useState<MasterCatalogStats | null>(null);
+  const tokenKey = authToken || '__cookie__';
+  if (masterCatalogSessionCache.tokenKey !== tokenKey) {
+    masterCatalogSessionCache.tokenKey = tokenKey;
+    clearMasterCatalogSessionCache();
+  }
+
+  const [stats, setStats] = useState<MasterCatalogStats | null>(
+    () => masterCatalogSessionCache.stats,
+  );
   const [items, setItems] = useState<MasterCatalogRecord[]>([]);
   const [totalMatches, setTotalMatches] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [servedFromCache, setServedFromCache] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [importing, setImporting] = useState(false);
 
@@ -92,12 +120,26 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
   );
 
   const loadData = useCallback(async () => {
+    const queryKey = `${searchQuery.trim()}|${categoryFilter}|${pageSize}|${page}`;
+    const cachedPage = masterCatalogSessionCache.pages.get(queryKey);
+    if (cachedPage && masterCatalogSessionCache.stats) {
+      setStats(masterCatalogSessionCache.stats);
+      setItems(cachedPage.items);
+      setTotalMatches(cachedPage.total);
+      setLoadError(null);
+      setServedFromCache(true);
+      setLoading(false);
+      return;
+    }
+
     abortControllerRef.current?.abort();
     const controller = new AbortController();
     abortControllerRef.current = controller;
     const reqId = ++requestSeqRef.current;
 
     setLoading(true);
+    setLoadError(null);
+    setServedFromCache(false);
     try {
       const qs = new URLSearchParams({
         q: searchQuery.trim(),
@@ -105,48 +147,87 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
         limit: String(pageSize),
         offset: String(page * pageSize),
       });
+      const needStats = !masterCatalogSessionCache.stats;
       const [statsRes, itemsRes] = await Promise.all([
-        fetch('/api/master/catalog/stats', {
-          headers: buildHeaders(),
-          signal: controller.signal,
-        }),
+        needStats
+          ? fetch('/api/master/catalog/stats', {
+              headers: buildHeaders(),
+              credentials: 'include',
+              signal: controller.signal,
+            })
+          : Promise.resolve(null),
         fetch(`/api/master/catalog/items?${qs.toString()}`, {
           headers: buildHeaders(),
+          credentials: 'include',
           signal: controller.signal,
         }),
       ]);
       if (reqId !== requestSeqRef.current) return;
-      if (statsRes.ok) {
+
+      if (statsRes && !statsRes.ok) {
+        const errPayload = (await statsRes.json().catch(() => ({}))) as { error?: string };
+        if (reqId !== requestSeqRef.current) return;
+        setLoadError(
+          errPayload.error ||
+            `Gagal memuat ringkasan Katalog Pusat dari database (HTTP ${statsRes.status}).`,
+        );
+        return;
+      }
+
+      if (!itemsRes.ok) {
+        const errPayload = (await itemsRes.json().catch(() => ({}))) as { error?: string };
+        if (reqId !== requestSeqRef.current) return;
+        setLoadError(
+          errPayload.error ||
+            `Gagal memuat daftar barang Katalog Pusat dari database (HTTP ${itemsRes.status}).`,
+        );
+        return;
+      }
+
+      if (statsRes) {
         const sData = (await statsRes.json()) as MasterCatalogStats;
         if (reqId !== requestSeqRef.current) return;
+        masterCatalogSessionCache.stats = sData;
         setStats(sData);
       }
-      if (itemsRes.ok) {
-        const iData = (await itemsRes.json()) as {
-          items: MasterCatalogRecord[];
-          total: number;
-        };
-        if (reqId !== requestSeqRef.current) return;
-        setItems(iData.items || []);
-        setTotalMatches(iData.total || 0);
-      }
+
+      const iData = (await itemsRes.json()) as {
+        items: MasterCatalogRecord[];
+        total: number;
+      };
+      if (reqId !== requestSeqRef.current) return;
+      const nextItems = iData.items || [];
+      const nextTotal = iData.total || 0;
+      masterCatalogSessionCache.pages.set(queryKey, {
+        items: nextItems,
+        total: nextTotal,
+        cachedAt: Date.now(),
+      });
+      setItems(nextItems);
+      setTotalMatches(nextTotal);
     } catch (err) {
       if ((err as { name?: string })?.name === 'AbortError') return;
       if (reqId !== requestSeqRef.current) return;
-      setFeedback({ type: 'err', text: 'Gagal memuat data Katalog Produk Pusat.' });
+      setLoadError('Koneksi ke server Katalog Produk Pusat gagal atau terputus.');
     } finally {
       if (reqId === requestSeqRef.current) {
         setLoading(false);
       }
     }
-  }, [buildHeaders, searchQuery, categoryFilter, page, refreshTick]);
+  }, [buildHeaders, searchQuery, categoryFilter, page]);
 
   useEffect(() => {
     void loadData();
     return () => {
       abortControllerRef.current?.abort();
     };
-  }, [loadData]);
+  }, [loadData, refreshTick]);
+
+  const handleForceReloadFromDb = () => {
+    clearMasterCatalogSessionCache();
+    setFeedback(null);
+    setRefreshTick((t) => t + 1);
+  };
 
   const handleOneClickSync = async () => {
     setSyncing(true);
@@ -155,6 +236,7 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
       const resp = await fetch('/api/master/catalog/sync', {
         method: 'POST',
         headers: buildHeaders(true),
+        credentials: 'include',
         body: JSON.stringify({ fetchOpenFoodFacts: true, maxRemotePages: 2 }),
       });
       const data = (await resp.json()) as {
@@ -166,7 +248,11 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
       if (!resp.ok) {
         setFeedback({ type: 'err', text: data.error || 'Sinkronisasi gagal.' });
       } else {
-        if (data.stats) setStats(data.stats);
+        clearMasterCatalogSessionCache();
+        if (data.stats) {
+          masterCatalogSessionCache.stats = data.stats;
+          setStats(data.stats);
+        }
         setFeedback({ type: 'ok', text: data.message || 'Katalog Produk Pusat berhasil diperbarui.' });
         setPage(0);
         setRefreshTick((t) => t + 1);
@@ -221,6 +307,7 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
       const resp = await fetch(endpoint, {
         method: editingItem ? 'PATCH' : 'POST',
         headers: buildHeaders(true),
+        credentials: 'include',
         body: JSON.stringify({
           barcode: formBarcode.trim(),
           name: formName.trim(),
@@ -239,6 +326,7 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
       if (!resp.ok) {
         setFeedback({ type: 'err', text: data.error || 'Gagal menyimpan produk pusat.' });
       } else {
+        clearMasterCatalogSessionCache();
         setEditorOpen(false);
         setFeedback({
           type: 'ok',
@@ -261,8 +349,10 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
       const resp = await fetch(`/api/master/catalog/items/${encodeURIComponent(item.id)}`, {
         method: 'DELETE',
         headers: buildHeaders(),
+        credentials: 'include',
       });
       if (resp.ok) {
+        clearMasterCatalogSessionCache();
         setFeedback({ type: 'ok', text: `Produk "${item.name}" dihapus dari Katalog Pusat.` });
         setRefreshTick((t) => t + 1);
       } else {
@@ -327,6 +417,7 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
       const resp = await fetch('/api/master/catalog/import', {
         method: 'POST',
         headers: buildHeaders(true),
+        credentials: 'include',
         body: JSON.stringify({ items: parsedItems, source: 'CSV_IMPORT' }),
       });
       const data = (await resp.json()) as {
@@ -337,6 +428,7 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
       if (!resp.ok) {
         setFeedback({ type: 'err', text: data.error || 'Impor CSV gagal.' });
       } else {
+        clearMasterCatalogSessionCache();
         setImportOpen(false);
         setCsvText('');
         setFeedback({
@@ -377,6 +469,11 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
                   ? 'Neon PostgreSQL Terindeks'
                   : 'Indeks Lokal Cepat (Siap Neon)'}
               </span>
+              {servedFromCache && (
+                <span className="text-[11px] font-medium px-2 py-0.5 rounded border bg-stone-50 text-stone-600 border-stone-200">
+                  Cache Sesi (Mode Hemat DB)
+                </span>
+              )}
             </div>
             <p className="text-xs text-stone-500">
               Rujukan lengkap saat kasir atau pemilik toko memindai barcode / mencari sembako, F&amp;B, ATK, obat bebas, kesehatan, &amp; rumah tangga.
@@ -384,6 +481,16 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              data-testid="master-catalog-reload-btn"
+              disabled={loading || syncing}
+              onClick={handleForceReloadFromDb}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-stone-700 bg-white hover:bg-stone-50 border border-stone-200 rounded-lg disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 text-stone-600 ${loading ? 'animate-spin' : ''}`} strokeWidth={1.75} />
+              <span>Muat Ulang</span>
+            </button>
             <button
               type="button"
               data-testid="master-catalog-import-btn"
@@ -418,6 +525,22 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
             </button>
           </div>
         </div>
+
+        {loadError && (
+          <div
+            data-testid="master-catalog-load-error"
+            className="px-3.5 py-2.5 rounded-lg border bg-rose-50 border-rose-200 text-rose-900 text-xs flex flex-wrap items-center justify-between gap-2"
+          >
+            <span>{loadError}</span>
+            <button
+              type="button"
+              onClick={handleForceReloadFromDb}
+              className="px-2.5 py-1 text-[11px] font-semibold bg-white border border-rose-300 text-rose-800 hover:bg-rose-100 rounded-md"
+            >
+              Coba Muat Ulang dari DB
+            </button>
+          </div>
+        )}
 
         {feedback && (
           <div
@@ -546,6 +669,19 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
                     Memuat katalog produk pusat...
                   </td>
                 </tr>
+              ) : loadError ? (
+                <tr>
+                  <td colSpan={6} className="px-4 py-10 text-center text-rose-700 space-y-2">
+                    <p>{loadError}</p>
+                    <button
+                      type="button"
+                      onClick={handleForceReloadFromDb}
+                      className="px-3 py-1.5 text-xs font-semibold bg-rose-50 border border-rose-200 text-rose-800 hover:bg-rose-100 rounded-lg"
+                    >
+                      Coba Muat Ulang
+                    </button>
+                  </td>
+                </tr>
               ) : items.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="px-4 py-10 text-center text-stone-500">
@@ -640,8 +776,9 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
 
       {/* Add/Edit Master Item Modal */}
       {editorOpen && (
-        <div className="fixed inset-0 z-50 bg-stone-900/50 flex items-center justify-center p-4">
-          <div className="bg-white border border-stone-200 rounded-xl max-w-lg w-full shadow-xl overflow-hidden">
+        <ViewportPortal>
+          <div className="ka-backdrop-enter fixed inset-0 z-[90] bg-stone-900/60 backdrop-blur-[2px] flex items-center justify-center p-2.5 sm:p-5 overscroll-contain">
+            <div className="ka-modal-enter bg-white border border-stone-200 rounded-xl max-w-lg w-full max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden">
             <div className="px-5 py-4 border-b border-stone-200 flex items-center justify-between">
               <h3 className="text-sm font-bold text-stone-900">
                 {editingItem ? 'Edit Produk Katalog Pusat' : 'Tambah Produk ke Katalog Pusat'}
@@ -654,7 +791,7 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
                 Tutup
               </button>
             </div>
-            <form onSubmit={handleSaveItem} className="p-5 space-y-3 text-xs">
+            <form onSubmit={handleSaveItem} className="p-5 space-y-3 text-xs overflow-y-auto flex-1 overscroll-contain">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label htmlFor="mc-barcode" className="block font-semibold text-stone-700 mb-1">
@@ -827,12 +964,14 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
             </form>
           </div>
         </div>
+        </ViewportPortal>
       )}
 
       {/* Bulk CSV Import Modal */}
       {importOpen && (
-        <div className="fixed inset-0 z-50 bg-stone-900/50 flex items-center justify-center p-4">
-          <div className="bg-white border border-stone-200 rounded-xl max-w-lg w-full shadow-xl overflow-hidden">
+        <ViewportPortal>
+          <div className="ka-backdrop-enter fixed inset-0 z-[90] bg-stone-900/60 backdrop-blur-[2px] flex items-center justify-center p-2.5 sm:p-5 overscroll-contain">
+            <div className="ka-modal-enter bg-white border border-stone-200 rounded-xl max-w-lg w-full max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden">
             <div className="px-5 py-4 border-b border-stone-200 flex items-center justify-between">
               <h3 className="text-sm font-bold text-stone-900">
                 Impor Massal Katalog Pusat (CSV)
@@ -880,6 +1019,7 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
             </form>
           </div>
         </div>
+        </ViewportPortal>
       )}
     </div>
   );

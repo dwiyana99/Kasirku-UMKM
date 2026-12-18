@@ -1256,8 +1256,8 @@ export function contributeProductToMasterCatalog(params: {
   unit?: string;
   isTaxExempt?: boolean;
   authToken?: string | null;
+  immediateRemote?: boolean;
 }): void {
-  if (typeof fetch !== 'function' && typeof window === 'undefined') return;
   const clean = normalizeBarcodeCode(params.barcode);
   if (clean.length < 6 || clean.toUpperCase().startsWith('REF-') || !params.name.trim()) return;
 
@@ -1273,9 +1273,10 @@ export function contributeProductToMasterCatalog(params: {
     isTaxExempt: Boolean(params.isTaxExempt),
   };
 
-  // In DAILY_SCHEDULED (Hemat Neon) mode or when offline, queue locally for batch sync at backup hour
+  // Hemat DB & Anti-Thundering-Herd: default behavior ALWAYS queues locally into IndexedDB/fallback
+  // and flushes safely in batch during scheduled backup or explicit DB sync (even in Mode Real-Time).
   const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
-  if (isOffline || isDailyScheduledSyncModeActive()) {
+  if (!params.immediateRemote || isOffline || isDailyScheduledSyncModeActive() || typeof fetch !== 'function') {
     void queuePendingMasterContribution(payload);
     return;
   }
@@ -1299,7 +1300,8 @@ export function contributeProductToMasterCatalog(params: {
 
 /**
  * Remembers a user-confirmed barcode -> product & taxonomy mapping locally (0ms) AND
- * asynchronously contributes it to the central Master Catalog DB so other users can reuse it.
+ * queues it in local IndexedDB for safe, deduplicated batch contribution to Neon Master Catalog
+ * during scheduled backup or explicit database sync (never waking Neon mid-shift).
  */
 export function saveLearnedBarcodeMapping(params: {
   barcode: string;
@@ -1312,6 +1314,7 @@ export function saveLearnedBarcodeMapping(params: {
   unit?: string;
   isTaxExempt?: boolean;
   authToken?: string | null;
+  immediateRemote?: boolean;
 }): void {
   const clean = normalizeBarcodeCode(params.barcode);
   // Only store genuine factory/custom barcodes >= 6 chars with non-empty product name
@@ -1547,23 +1550,24 @@ export async function searchMasterCatalogRemote(params: {
   authToken?: string | null;
   limit?: number;
   signal?: AbortSignal;
+  allowRemoteDbFallback?: boolean;
 }): Promise<MasterCatalogSearchHit[]> {
   const q = params.query.trim();
   if (!q) return [];
 
-  // Prefer local IndexedDB Master Catalog bundle when synced (0 Neon CU-hours)
+  // Prefer local IndexedDB Master Catalog bundle (0ms, 0 Neon CU-hours)
   const localMeta = getLocalMasterCatalogMetaFast();
   if (localMeta.totalItems > 0) {
     const localHits = await searchLocalMasterCatalog({
       query: q,
       limit: params.limit ?? 12,
     });
-    if (localHits.length > 0 || isDailyScheduledSyncModeActive() || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+    if (!params.allowRemoteDbFallback || localHits.length > 0) {
       return localHits;
     }
   }
 
-  if (typeof fetch !== 'function') return [];
+  if (!params.allowRemoteDbFallback || typeof fetch !== 'function') return [];
   try {
     const qs = new URLSearchParams({
       q,
@@ -1608,12 +1612,12 @@ export function mapMasterCatalogHitToAutofill(
 }
 
 /**
- * Full DB-first lookup entry point used by AddEditItemModal and QuickAddBarcodeProductModal.
+ * Local-First lookup entry point used by AddEditItemModal and QuickAddBarcodeProductModal.
  * Tier 0: Store duplicate check
  * Tier 0B: Local IndexedDB Master Catalog bundle cache (0ms, 0 Neon queries)
- * Tier 1: Remote Master Catalog Database (only when online & not cached locally)
+ * Tier 1 (Opt-in only): Remote Master Catalog DB lookup (skipped by default so unknown scans NEVER wake Neon)
  * Tier 1.5: Verified built-in ID registry & learned store cache
- * Tier 2: Live Open Food Facts proxy
+ * Tier 2: Optional public OpenFoodFacts/Web proxy (never wakes Neon)
  */
 export async function lookupBarcodeForAutofill(params: {
   barcode: string;
@@ -1621,6 +1625,7 @@ export async function lookupBarcodeForAutofill(params: {
   excludeProductId?: string | null;
   authToken?: string | null;
   signal?: AbortSignal;
+  allowRemoteMasterDbLookup?: boolean;
 }): Promise<ResolvedBarcodeAutofill> {
   const clean = normalizeBarcodeCode(params.barcode);
   if (clean.length < 4) {
@@ -1655,13 +1660,9 @@ export async function lookupBarcodeForAutofill(params: {
     return mapMasterCatalogHitToAutofill(localCatalogHit, params.workspace);
   }
 
-  // In DAILY_SCHEDULED mode when bundle is already cached locally, skip per-scan remote DB hit
-  const skipRemoteDbLookup =
-    isDailyScheduledSyncModeActive() && getLocalMasterCatalogMetaFast().totalItems > 0;
-
-  // Tier 1: Master Catalog Database Lookup (when authToken provided or browser fetch available)
+  // Tier 1: Opt-in remote DB lookup ONLY when explicitly requested (default: false -> never wake Neon on unknown scan)
   if (
-    !skipRemoteDbLookup &&
+    params.allowRemoteMasterDbLookup === true &&
     typeof fetch === 'function' &&
     (params.authToken || typeof window !== 'undefined') &&
     /^[a-zA-Z0-9._-]{4,40}$/.test(clean)

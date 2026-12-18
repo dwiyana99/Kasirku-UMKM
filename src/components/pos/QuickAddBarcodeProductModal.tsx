@@ -178,7 +178,7 @@ export function QuickAddBarcodeProductModal({
 
     setLookupStatus('NOT_FOUND');
     setLookupMessage(
-      'Barcode tidak ditemukan di Database Master maupun pencarian Web. Silakan lengkapi data barang manual (otomatis tersimpan ke Database Master saat disimpan).'
+      'Barcode belum ada di katalog lokal perangkat. Silakan tambah barang manual — otomatis tersimpan lokal & antre sinkron ke Master Katalog Neon saat backup.'
     );
     window.setTimeout(() => {
       nameInputRef.current?.focus({ preventScroll: true });
@@ -198,7 +198,7 @@ export function QuickAddBarcodeProductModal({
     lookupAbortRef.current = controller;
 
     setLookupStatus('LOADING');
-    setLookupMessage('Mengecek barcode di Database Master Katalog & Web/Google (tanpa kuota AI)...');
+    setLookupMessage('Mengecek barcode di Katalog Master Lokal & Web (hemat DB)...');
 
     const resolved = await lookupBarcodeForAutofill({
       barcode: clean,

@@ -7,10 +7,14 @@ import http from 'node:http';
 import express from 'express';
 import {
   MasterCatalogStore,
+  clampMasterCatalogRecord,
   getMasterCatalogStore,
   normalizeMasterBarcodeKey,
 } from './master-catalog-db.ts';
-import { MASTER_CATALOG_SCALE_TARGET } from './master-catalog-seed.ts';
+import {
+  MASTER_CATALOG_SCALE_TARGET,
+  buildBundledMasterCatalogSeeds,
+} from './master-catalog-seed.ts';
 import {
   lookupBarcodeForAutofill,
   mapMasterCatalogHitToAutofill,
@@ -311,5 +315,60 @@ describe('MasterCatalogStore (50,000-Scale Indexed Master Catalog)', () => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+
+  it('keeps all bundled seeds and clamped records safely within PostgreSQL column limits', () => {
+    const seeds = buildBundledMasterCatalogSeeds();
+    assert.ok(seeds.length >= 2400, `Expected full bundled catalog (>= 2400), got ${seeds.length}`);
+    assert.equal(
+      seeds.some((s) => s.barcode === '9786022504085'),
+      false,
+      'Corrupted OpenFoodFacts spam entry 9786022504085 must not remain in bundled seeds',
+    );
+
+    for (const s of seeds) {
+      assert.ok(s.barcode.length <= 40, `Barcode too long: ${s.barcode}`);
+      assert.ok((s.skuRef || '').length <= 60, `skuRef too long: ${s.barcode}`);
+      assert.ok(s.name.length <= 200, `name too long: ${s.barcode}`);
+      assert.ok(s.categoryName.length <= 120, `categoryName too long: ${s.barcode}`);
+      assert.ok(s.productType.length <= 120, `productType too long: ${s.barcode}`);
+      assert.ok(s.brand.length <= 120, `brand too long: ${s.barcode}`);
+      assert.ok((s.variant || '').length <= 120, `variant too long: ${s.barcode}`);
+      assert.ok(s.sizeLabel.length <= 80, `sizeLabel too long: ${s.barcode}`);
+      assert.ok(s.unit.length <= 30, `unit too long: ${s.barcode}`);
+    }
+
+    const now = new Date().toISOString();
+    const clamped = clampMasterCatalogRecord({
+      id: 'test-clamp-id',
+      barcode: '8'.repeat(60),
+      skuRef: 'S'.repeat(80),
+      name: 'N'.repeat(260),
+      normalizedName: 'n'.repeat(300),
+      categoryName: 'C'.repeat(160),
+      productType: 'P'.repeat(150),
+      brand: 'B'.repeat(150),
+      variant: 'V'.repeat(150),
+      sizeLabel: 'Z'.repeat(280),
+      unit: 'U'.repeat(50),
+      verticalScope: 'RETAIL_SEMBAKO',
+      itemType: 'RETAIL_GOODS',
+      isTaxExempt: false,
+      source: 'USER_CONTRIBUTED',
+      isAdminEdited: false,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    assert.equal(clamped.barcode.length, 40);
+    assert.equal(clamped.skuRef.length, 60);
+    assert.equal(clamped.name.length, 200);
+    assert.equal(clamped.normalizedName.length, 220);
+    assert.equal(clamped.categoryName.length, 120);
+    assert.equal(clamped.productType.length, 120);
+    assert.equal(clamped.brand.length, 120);
+    assert.equal(clamped.variant.length, 120);
+    assert.equal(clamped.sizeLabel.length, 80);
+    assert.equal(clamped.unit.length, 30);
   });
 });

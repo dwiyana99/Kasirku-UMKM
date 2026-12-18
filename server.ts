@@ -69,6 +69,7 @@ import { mountUploadRoutes } from './src/server/upload-routes.ts';
 import { mountMasterAccountsRoutes } from './src/server/master-accounts-routes.ts';
 import { mountBarcodeLookupRoutes } from './src/server/barcode-lookup-routes.ts';
 import { mountMasterCatalogRoutes } from './src/server/master-catalog-routes.ts';
+import { getMasterCatalogStore } from './src/lib/catalog/master-catalog-db.ts';
 import { mountPasskeyRoutes } from './src/server/passkey-routes.ts';
 import { mountRealtimeRoutes, publishRealtimeEvent } from './src/server/realtime-bus.ts';
 import { createSubdomainRewriteMiddleware } from './src/middleware.ts';
@@ -2376,6 +2377,7 @@ export async function createExpressApp(
       const masterRec =
         tenantDb.findMasterAccountById(session.ownerAccountId) ??
         tenantDb.findMasterAccountByEmail(session.email);
+      void getMasterCatalogStore().getStats().catch(() => {});
       return res.status(200).json({
         role: 'MASTER_ADMIN',
         accountScope: 'REAL',

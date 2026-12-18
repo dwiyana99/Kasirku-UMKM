@@ -288,7 +288,7 @@ export function PosPage() {
       if (!normalized) return;
 
       setPrecheckBarcodeLoading(normalized);
-      setScanToast(`Mengecek barcode ${normalized} di Database Master Katalog...`);
+      setScanToast(`Mengecek barcode ${normalized} di Katalog Master Lokal...`);
       try {
         const resolved = await lookupBarcodeForAutofill({
           barcode: normalized,

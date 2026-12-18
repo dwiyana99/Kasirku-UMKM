@@ -234,7 +234,7 @@ export function AddEditItemModal({
 
     setBarcodeLookupStatus('LOADING');
     setBarcodeLookupMessage(
-      'Mencari data produk di Database Pusat & Web/Google (tanpa kuota AI)...'
+      'Mencari data produk di Katalog Master Lokal & Web (tanpa membangunkan DB)...'
     );
     setDuplicateProduct(null);
 
@@ -302,7 +302,7 @@ export function AddEditItemModal({
 
     setBarcodeLookupStatus('NOT_FOUND');
     setBarcodeLookupMessage(
-      `Barcode ${clean} belum ketemu di Database Pusat maupun pencarian Web/Google. Silakan input manual (otomatis disimpan ke Katalog Pusat saat disimpan).`
+      `Barcode ${clean} belum ada di katalog lokal perangkat. Silakan tambah barang manual — data disimpan lokal & otomatis disinkronkan ke Master Katalog Neon saat jadwal backup/koneksi DB aktif.`
     );
   };
 

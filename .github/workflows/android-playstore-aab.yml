@@ -20,15 +20,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: '22'
+          package-manager-cache: false
 
       - name: Setup Java 21 (Capacitor 7 & Android Gradle)
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '21'
@@ -177,14 +178,14 @@ jobs:
           echo "- **Play Store AAB**: \`android/app/build/outputs/bundle/release/app-release.aab\`" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload APK Uji Coba Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: kasirakun-umkm-v${{ inputs.version_name }}-ujicoba-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
       - name: Upload Play Store AAB Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: kasirakun-umkm-v${{ inputs.version_name }}-playstore-aab
           path: android/app/build/outputs/bundle/release/app-release.aab

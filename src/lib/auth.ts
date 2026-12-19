@@ -96,6 +96,9 @@ export function buildTrustedOrigins(
   const origins = new Set<string>([
     'http://localhost:3000',
     'http://127.0.0.1:3000',
+    'https://localhost',
+    'capacitor://localhost',
+    'ionic://localhost',
   ]);
 
   const candidates = [

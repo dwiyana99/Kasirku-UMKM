@@ -7,6 +7,11 @@ import { AppProvider, getAuthenticatedHomeRoute, useApp } from './context/AppCon
 import { LandingPage } from './pages/LandingPage';
 import { LoginPage } from './pages/LoginPage';
 import { AppShell } from './components/AppShell';
+import { MobileSplashScreen } from './components/mobile/MobileSplashScreen';
+import {
+  isAndroidAppMode,
+  shouldShowMobileSplash,
+} from './lib/platform/app-experience';
 
 // Route-level code splitting for faster initial page load without changing any workflow
 const DashboardPage = lazy(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
@@ -41,6 +46,16 @@ const VerticalOperationsPage = lazy(() => import('./pages/VerticalOperationsPage
 const PublicTenantLandingPage = lazy(() => import('./pages/PublicTenantLandingPage').then((m) => ({ default: m.PublicTenantLandingPage })));
 const TenantLandingEditorPage = lazy(() => import('./pages/TenantLandingEditorPage').then((m) => ({ default: m.TenantLandingEditorPage })));
 const LegalDocumentPage = lazy(() => import('./pages/LegalDocumentPage').then((m) => ({ default: m.LegalDocumentPage })));
+const MobileAppLoginScreen = lazy(() =>
+  import('./components/mobile/MobileAppLoginScreen').then((m) => ({
+    default: m.MobileAppLoginScreen,
+  })),
+);
+const MobileDemoFlowScreen = lazy(() =>
+  import('./components/mobile/MobileDemoFlowScreen').then((m) => ({
+    default: m.MobileDemoFlowScreen,
+  })),
+);
 
 function RouteLoadingFallback() {
   return (
@@ -117,6 +132,7 @@ function AuthenticatedLoginRedirect({ targetRoute }: { targetRoute: string }) {
 
 function AppRouter() {
   const { route, session } = useApp();
+  const isAndroidMode = isAndroidAppMode();
 
   // Mode 1: Real-time Customer Facing Display: /customer-display/:branchId
   const customerDisplayMatch = route.match(/^\/customer-display\/([^/]+)\/?$/);
@@ -171,6 +187,12 @@ function AppRouter() {
 
   switch (route) {
     case '/':
+      if (isAndroidMode) {
+        if (session.role !== 'GUEST') {
+          return <AuthenticatedLoginRedirect targetRoute={getAuthenticatedHomeRoute(session)} />;
+        }
+        return <MobileAppLoginScreen initialMode="LOGIN" />;
+      }
       return <LandingPage />;
     case '/syarat-ketentuan':
     case '/terms':
@@ -179,18 +201,26 @@ function AppRouter() {
     case '/privacy':
       return <LegalDocumentPage mode="PRIVACY" />;
     case '/demo':
-      return <DemoHubPage />;
+      return isAndroidMode ? <MobileDemoFlowScreen /> : <DemoHubPage />;
     case '/login':
     case '/master/login':
       if (session.role !== 'GUEST') {
         return <AuthenticatedLoginRedirect targetRoute={getAuthenticatedHomeRoute(session)} />;
       }
-      return <LoginPage initialMode="LOGIN" />;
+      return isAndroidMode ? (
+        <MobileAppLoginScreen initialMode="LOGIN" />
+      ) : (
+        <LoginPage initialMode="LOGIN" />
+      );
     case '/register':
       if (session.role !== 'GUEST') {
         return <AuthenticatedLoginRedirect targetRoute={getAuthenticatedHomeRoute(session)} />;
       }
-      return <LoginPage initialMode="REGISTER" />;
+      return isAndroidMode ? (
+        <MobileAppLoginScreen initialMode="REGISTER" />
+      ) : (
+        <LoginPage initialMode="REGISTER" />
+      );
     case '/master':
     case '/master-admin':
       return <MasterConsolePage />;
@@ -286,14 +316,23 @@ function AppRouter() {
     case '/settings/custom-fields':
       return <SettingsPage />;
     default:
+      if (isAndroidMode) {
+        if (session.role !== 'GUEST') {
+          return <AuthenticatedLoginRedirect targetRoute={getAuthenticatedHomeRoute(session)} />;
+        }
+        return <MobileAppLoginScreen initialMode="LOGIN" />;
+      }
       return <LandingPage />;
   }
 }
 
 export default function App() {
+  const [showSplash, setShowSplash] = useState<boolean>(() => shouldShowMobileSplash());
+
   return (
     <ErrorBoundary>
       <AppProvider>
+        {showSplash && <MobileSplashScreen onComplete={() => setShowSplash(false)} />}
         <Suspense fallback={<RouteLoadingFallback />}>
           <AppRouter />
         </Suspense>

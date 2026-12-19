@@ -131,6 +131,15 @@
   }
 }
 
+@keyframes kaSplashProgress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
 /* Tactile Press + Spring Return (Rule 3 & Rule 4) */
 .ka-press {
   touch-action: manipulation;

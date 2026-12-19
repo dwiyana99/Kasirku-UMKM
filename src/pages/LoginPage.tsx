@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -30,6 +30,19 @@ import {
   type HumanVerificationPayload,
   type NextCaptchaChallenge,
 } from '../components/auth/HumanVerificationField';
+import {
+  buildNativeGoogleStartUrl,
+  closeNativeExternalBrowser,
+  extractOAuthHandoffFromDeepLink,
+  getConfiguredMobileApiBaseUrl,
+  isNativeCapacitorPlatform,
+  openNativeExternalUrl,
+  subscribeNativeOAuthReturn,
+} from '../lib/platform/mobile-fetch-bridge';
+import {
+  detectNativeBiometricStatus,
+  type NativeBiometricStatus,
+} from '../lib/platform/native-biometric';
 
 interface LoginPageProps {
   /** Retained as optional prop for route backwards compatibility; login is now unified across all roles */
@@ -66,6 +79,7 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
   const {
     loginAsCustomer,
     loginWithPasskey,
+    loginWithNativeBiometric,
     hydrateFromBetterAuthSession,
     betterAuthError,
     navigate,
@@ -120,6 +134,12 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
     platformAuthenticator: true,
     isCrossOriginIframe: false,
   });
+  const isNativeApp = isNativeCapacitorPlatform();
+  const [nativeBioStatus, setNativeBioStatus] = useState<NativeBiometricStatus>({
+    supported: false,
+    enrolled: false,
+    meta: null,
+  });
 
   const [authConfig, setAuthConfig] = useState<AuthConfigStatusResponse>({
     googleAuthConfigured: false,
@@ -164,9 +184,15 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
     void fetchAuthConfigStatus().then((cfg) => {
       if (active) setAuthConfig(cfg);
     });
-    void detectPasskeyCapability().then((cap) => {
-      if (active) setPasskeyCap(cap);
-    });
+    if (isNativeApp) {
+      void detectNativeBiometricStatus().then((status) => {
+        if (active) setNativeBioStatus(status);
+      });
+    } else {
+      void detectPasskeyCapability().then((cap) => {
+        if (active) setPasskeyCap(cap);
+      });
+    }
 
     let channel: BroadcastChannel | null = null;
     if (typeof BroadcastChannel !== 'undefined') {
@@ -240,6 +266,89 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
     return () => window.removeEventListener('message', onMessage);
   }, [hydrateFromBetterAuthSession, navigate]);
 
+  const handledNativeHandoffsRef = useRef<Set<string>>(new Set());
+  const nativeBrowserCancelTimerRef = useRef<number | null>(null);
+
+  // Listen for native Android APK deep-link return (`id.kasirakun.umkm://oauth-callback?handoffCode=...`)
+  useEffect(() => {
+    if (!isNativeCapacitorPlatform()) return;
+    let active = true;
+    let cleanup: (() => void) | null = null;
+
+    const handleDeepLinkUrl = async (rawUrl: string) => {
+      if (!active) return;
+      const parsed = extractOAuthHandoffFromDeepLink(rawUrl);
+      if (!parsed.matched) return;
+
+      if (nativeBrowserCancelTimerRef.current !== null) {
+        window.clearTimeout(nativeBrowserCancelTimerRef.current);
+        nativeBrowserCancelTimerRef.current = null;
+      }
+
+      await closeNativeExternalBrowser();
+
+      if (parsed.error) {
+        setIsGoogleLoading(false);
+        setError(parsed.error);
+        return;
+      }
+      if (!parsed.handoffCode) {
+        setIsGoogleLoading(false);
+        setError('Kode verifikasi Google tidak ditemukan saat kembali ke aplikasi. Silakan coba lagi.');
+        return;
+      }
+      if (handledNativeHandoffsRef.current.has(parsed.handoffCode)) {
+        return;
+      }
+      handledNativeHandoffsRef.current.add(parsed.handoffCode);
+
+      setIsGoogleLoading(true);
+      const res = await hydrateFromBetterAuthSession(parsed.handoffCode);
+      if (!active) return;
+      setIsGoogleLoading(false);
+      if (!res.ok) {
+        setError(res.error || 'Gagal memuat sesi Google di aplikasi Android.');
+        return;
+      }
+      if (res.needsOnboarding) {
+        navigate('/onboarding?mode=real&source=oauth', { replace: true });
+      } else if (res.defaultRoute) {
+        navigate(res.defaultRoute, { replace: true });
+      }
+    };
+
+    void subscribeNativeOAuthReturn({
+      onUrl: (url) => {
+        void handleDeepLinkUrl(url);
+      },
+      onBrowserFinished: () => {
+        if (nativeBrowserCancelTimerRef.current !== null) {
+          window.clearTimeout(nativeBrowserCancelTimerRef.current);
+        }
+        // Delay slightly so a deep-link handoff arriving immediately on close can win
+        nativeBrowserCancelTimerRef.current = window.setTimeout(() => {
+          nativeBrowserCancelTimerRef.current = null;
+          if (active) setIsGoogleLoading(false);
+        }, 450);
+      },
+    }).then((unsub) => {
+      if (active) {
+        cleanup = unsub;
+      } else {
+        unsub();
+      }
+    });
+
+    return () => {
+      active = false;
+      if (nativeBrowserCancelTimerRef.current !== null) {
+        window.clearTimeout(nativeBrowserCancelTimerRef.current);
+        nativeBrowserCancelTimerRef.current = null;
+      }
+      cleanup?.();
+    };
+  }, [hydrateFromBetterAuthSession, navigate]);
+
   const handleHumanChange = useCallback((next: HumanVerificationPayload) => {
     setHumanPayload(next);
   }, []);
@@ -293,16 +402,77 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
    */
   const launchGoogleOAuth = async () => {
     setError(null);
+    const isNativeApp = isNativeCapacitorPlatform();
+    const configuredMobileBase = getConfiguredMobileApiBaseUrl();
+
+    if (isNativeApp && !configuredMobileBase) {
+      setError(
+        'Alamat server backend belum terpasang pada build APK ini. Bangun ulang APK dengan mengisi URL Server Vercel.'
+      );
+      return;
+    }
+
     if (!authConfig.googleAuthConfigured || !authConfig.betterAuthReady) {
       setError(
-        'Login Google belum aktif di server ini. Lengkapi GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, dan DATABASE_URL Neon, atau masuk dengan username/email & kata sandi.'
+        isNativeApp
+          ? 'Login Google belum siap atau server belum terjangkau. Pastikan koneksi internet aktif dan GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET / DATABASE_URL sudah terpasang di Vercel.'
+          : 'Login Google belum aktif di server ini. Lengkapi GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, dan DATABASE_URL Neon, atau masuk dengan username/email & kata sandi.'
       );
       return;
     }
 
     setIsGoogleLoading(true);
 
+    const requestSocialUrlWithTimeout = async (callbackURL: string) => {
+      const timeoutMs = 15_000;
+      let timerId: number | null = null;
+      try {
+        return await Promise.race([
+          authClient.signIn.social({
+            provider: 'google',
+            callbackURL,
+            newUserCallbackURL: callbackURL,
+            disableRedirect: true,
+          }),
+          new Promise<never>((_, reject) => {
+            timerId = window.setTimeout(() => {
+              reject(new Error('OAUTH_TIMEOUT'));
+            }, timeoutMs);
+          }),
+        ]);
+      } finally {
+        if (timerId !== null) window.clearTimeout(timerId);
+      }
+    };
+
+    const isSafeHttpUrl = (candidate: string): boolean => {
+      try {
+        const parsed = new URL(candidate);
+        return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+      } catch {
+        return false;
+      }
+    };
+
     try {
+      // 1. Native Android APK (Capacitor): open /api/auth/native-google-start directly in Chrome Custom Tab
+      // so the Better Auth state cookie and Google callback share Chrome's cookie jar (zero state mismatch
+      // and avoids Google's embedded WebView disallowed_useragent block).
+      if (isNativeApp) {
+        const startUrl = buildNativeGoogleStartUrl(configuredMobileBase);
+        if (!startUrl || !isSafeHttpUrl(startUrl)) {
+          setIsGoogleLoading(false);
+          setError('Alamat login Google native tidak valid. Periksa konfigurasi URL Server Vercel.');
+          return;
+        }
+        const openResult = await openNativeExternalUrl(startUrl);
+        if (openResult === 'failed') {
+          setIsGoogleLoading(false);
+          setError('Tidak dapat membuka browser sistem untuk login Google. Pastikan Chrome tersedia di perangkat ini.');
+        }
+        return;
+      }
+
       let inIframe = false;
       try {
         inIframe = window.self !== window.top;
@@ -314,13 +484,9 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
         ? `${window.location.origin}/api/auth/oauth-popup-done`
         : `${window.location.origin}/login?oauth_callback=1`;
 
+      // 2. Sandboxed iframe preview: open popup + receive postMessage handoffCode
       if (inIframe) {
-        const res = await authClient.signIn.social({
-          provider: 'google',
-          callbackURL,
-          newUserCallbackURL: `${window.location.origin}/api/auth/oauth-popup-done`,
-          disableRedirect: true,
-        });
+        const res = await requestSocialUrlWithTimeout(callbackURL);
         if (res.error) {
           setIsGoogleLoading(false);
           setError(res.error.message || 'Gagal memulai login Google.');
@@ -328,7 +494,7 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
           return;
         }
         const authUrl = (res.data as { url?: string } | null)?.url;
-        if (!authUrl) {
+        if (!authUrl || !isSafeHttpUrl(authUrl)) {
           setIsGoogleLoading(false);
           setError('URL otorisasi Google tidak tersedia dari server.');
           setCaptchaRefreshSignal((n) => n + 1);
@@ -353,25 +519,64 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
         return;
       }
 
-      const res = await authClient.signIn.social({
-        provider: 'google',
-        callbackURL,
-        newUserCallbackURL: callbackURL,
-      });
+      // 3. Regular web browser / PWA: fetch auth URL and redirect explicitly (never leave button stuck loading)
+      const res = await requestSocialUrlWithTimeout(callbackURL);
       if (res.error) {
         setIsGoogleLoading(false);
         setError(res.error.message || 'Gagal memulai login Google.');
         setCaptchaRefreshSignal((n) => n + 1);
+        return;
       }
-    } catch {
+      const authUrl = (res.data as { url?: string } | null)?.url;
+      if (!authUrl || !isSafeHttpUrl(authUrl)) {
+        setIsGoogleLoading(false);
+        setError('URL otorisasi Google tidak tersedia dari server.');
+        setCaptchaRefreshSignal((n) => n + 1);
+        return;
+      }
+      window.location.assign(authUrl);
+    } catch (err) {
       setIsGoogleLoading(false);
-      setError('Gagal menghubungi layanan autentikasi Google.');
+      const isTimeout = err instanceof Error && err.message === 'OAUTH_TIMEOUT';
+      setError(
+        isTimeout
+          ? 'Permintaan login Google terlalu lama. Periksa koneksi internet Anda lalu coba lagi.'
+          : 'Gagal menghubungi layanan autentikasi Google.'
+      );
       setCaptchaRefreshSignal((n) => n + 1);
     }
   };
 
   const handlePasskeyLogin = async () => {
     setError(null);
+    if (isNativeApp) {
+      if (!nativeBioStatus.supported) {
+        setError(
+          nativeBioStatus.reason || 'Sensor sidik jari belum tersedia atau belum aktif di HP Android ini.'
+        );
+        return;
+      }
+      if (!nativeBioStatus.enrolled) {
+        setError(
+          'Sidik jari belum diaktifkan di HP ini. Masuk dulu pakai Username/Password atau Google, lalu aktifkan Sidik Jari di menu Akun.'
+        );
+        return;
+      }
+      setIsPasskeyLoading(true);
+      try {
+        const res = await loginWithNativeBiometric();
+        if (!res.ok) {
+          setError(res.error || 'Verifikasi sidik jari gagal.');
+          // Re-read status in case expired/revoked token cleared local enrollment
+          void detectNativeBiometricStatus().then(setNativeBioStatus);
+          return;
+        }
+      } finally {
+        setIsPasskeyLoading(false);
+      }
+      return;
+    }
+
     if (!passkeyCap.supported) {
       setError(passkeyCap.reason || 'Browser ini belum mendukung Passkey / sidik jari.');
       return;
@@ -1025,11 +1230,17 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
 
                 <button
                   type="button"
-                  disabled={busy || !passkeyCap.supported}
+                  disabled={busy || (isNativeApp ? !nativeBioStatus.supported : !passkeyCap.supported)}
                   onClick={() => void handlePasskeyLogin()}
                   className="w-full py-2.5 px-4 rounded-lg border border-stone-200 bg-white hover:bg-stone-50 text-stone-800 text-sm font-medium transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
                   title={
-                    passkeyCap.supported
+                    isNativeApp
+                      ? nativeBioStatus.supported
+                        ? nativeBioStatus.enrolled
+                          ? `Masuk dengan sidik jari sebagai ${nativeBioStatus.meta?.email || ''}`
+                          : 'Aktifkan sidik jari setelah masuk sekali lewat Username/Password atau Google'
+                        : nativeBioStatus.reason
+                      : passkeyCap.supported
                       ? 'Masuk menggunakan sidik jari, Face ID, atau Passkey perangkat'
                       : passkeyCap.reason
                   }
@@ -1039,7 +1250,13 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
                   ) : (
                     <Fingerprint className="w-4 h-4 text-emerald-600" />
                   )}
-                  <span>Masuk dengan Passkey / Sidik Jari</span>
+                  <span className="truncate">
+                    {isNativeApp
+                      ? nativeBioStatus.enrolled && nativeBioStatus.meta
+                        ? `Sidik Jari (${nativeBioStatus.meta.email})`
+                        : 'Masuk dengan Sidik Jari'
+                      : 'Masuk dengan Passkey / Sidik Jari'}
+                  </span>
                 </button>
               </div>
 

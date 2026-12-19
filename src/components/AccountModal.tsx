@@ -21,6 +21,13 @@ import {
   IDLE_TIMEOUT_PRESETS,
   normalizeIdleTimeoutMinutes,
 } from '../lib/auth/session-timeout';
+import { isNativeCapacitorPlatform } from '../lib/platform/mobile-fetch-bridge';
+import {
+  clearNativeBiometricUnlock,
+  detectNativeBiometricStatus,
+  enableNativeBiometricUnlock,
+  type NativeBiometricStatus,
+} from '../lib/platform/native-biometric';
 import {
   detectPasskeyCapability,
   fetchMyPasskeys,
@@ -76,6 +83,12 @@ export function AccountModal({
   const [passkeyLabel, setPasskeyLabel] = useState('');
   const [passkeyError, setPasskeyError] = useState('');
   const [passkeyFeedback, setPasskeyFeedback] = useState('');
+  const isNativeApp = isNativeCapacitorPlatform();
+  const [nativeBioStatus, setNativeBioStatus] = useState<NativeBiometricStatus>({
+    supported: false,
+    enrolled: false,
+    meta: null,
+  });
 
   const isMaster = session.role === 'MASTER_ADMIN';
   const isStaff = session.role === 'STAFF';
@@ -126,13 +139,17 @@ export function AccountModal({
         setTimeoutPreset('CUSTOM');
         setCustomTimeoutMinutes(String(currentEffectiveTimeout));
       }
-      void detectPasskeyCapability().then(setPasskeyCap);
-      void loadPasskeys();
+      if (isNativeApp) {
+        void detectNativeBiometricStatus().then(setNativeBioStatus);
+      } else {
+        void detectPasskeyCapability().then(setPasskeyCap);
+        void loadPasskeys();
+      }
     }
-  }, [open, session.fullName, session.phone, activeCustomer?.phone, currentEffectiveTimeout, loadPasskeys]);
+  }, [open, session.fullName, session.phone, activeCustomer?.phone, currentEffectiveTimeout, isNativeApp, loadPasskeys]);
 
   const handleRegisterPasskey = async () => {
-    if (!session.token) {
+    if (!session.token || session.role === 'GUEST') {
       setPasskeyError('Sesi login tidak ditemukan. Silakan masuk ulang.');
       return;
     }
@@ -140,6 +157,30 @@ export function AccountModal({
     setPasskeyFeedback('');
     setPasskeyRegistering(true);
     try {
+      if (isNativeApp) {
+        if (session.accountScope === 'DEMO') {
+          setPasskeyError('Sidik jari perangkat tidak disimpan untuk akun demo.');
+          return;
+        }
+        const nativeRes = await enableNativeBiometricUnlock({
+          token: session.token,
+          email: session.email,
+          fullName: session.fullName || session.email,
+          role: session.role,
+          deviceLabel: passkeyLabel.trim() || 'HP Android Ini',
+        });
+        if (!nativeRes.ok || !nativeRes.meta) {
+          setPasskeyError(nativeRes.error || 'Gagal mengaktifkan sidik jari di HP ini.');
+          return;
+        }
+        setNativeBioStatus({ supported: true, enrolled: true, meta: nativeRes.meta });
+        setPasskeyLabel('');
+        setPasskeyFeedback(
+          `Sidik jari "${nativeRes.meta.deviceLabel}" aktif untuk ${nativeRes.meta.email}. Saat membuka aplikasi nanti Anda cukup tempelkan sidik jari.`,
+        );
+        return;
+      }
+
       const res = await registerCurrentDevicePasskey(session.token, passkeyLabel);
       if (!res.ok) {
         setPasskeyError(res.error || 'Gagal mendaftarkan Sidik Jari / Passkey.');
@@ -158,6 +199,20 @@ export function AccountModal({
   };
 
   const handleRevokePasskey = async (credentialId: string) => {
+    if (isNativeApp) {
+      setPasskeyError('');
+      setPasskeyFeedback('');
+      setRevokingId(credentialId);
+      try {
+        await clearNativeBiometricUnlock();
+        setNativeBioStatus((prev) => ({ ...prev, enrolled: false, meta: null }));
+        setPasskeyFeedback('Sidik jari pada HP Android ini telah dihapus.');
+      } finally {
+        setRevokingId(null);
+      }
+      return;
+    }
+
     if (!session.token) return;
     setPasskeyError('');
     setPasskeyFeedback('');
@@ -451,7 +506,11 @@ export function AccountModal({
               </p>
             </div>
             <span className="font-mono text-[11px] font-semibold tabular-nums text-stone-700 shrink-0">
-              {passkeys.length} perangkat
+              {isNativeApp
+                ? nativeBioStatus.enrolled
+                  ? '1 perangkat'
+                  : '0 perangkat'
+                : `${passkeys.length} perangkat`}
             </span>
           </div>
 
@@ -501,7 +560,45 @@ export function AccountModal({
           )}
 
           {/* Loading Skeleton */}
-          {passkeyLoading ? (
+          {isNativeApp ? (
+            nativeBioStatus.enrolled && nativeBioStatus.meta ? (
+              <div className="divide-y divide-stone-200 rounded-lg border border-stone-200 bg-stone-50/50">
+                <div className="flex items-center justify-between gap-3 px-3 py-2.5">
+                  <div className="min-w-0 flex items-start gap-2.5">
+                    <Smartphone className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" strokeWidth={1.75} />
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-stone-900 truncate">
+                        {nativeBioStatus.meta.deviceLabel}
+                      </p>
+                      <p className="text-[11px] text-stone-600 truncate">
+                        {nativeBioStatus.meta.email}
+                      </p>
+                      <p className="text-[11px] text-stone-500 tabular-nums">
+                        Diaktifkan: {formatShortDate(nativeBioStatus.meta.enabledAt)}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={revokingId === 'native-biometric'}
+                    onClick={() => void handleRevokePasskey('native-biometric')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 bg-white hover:bg-rose-50 border border-stone-200 hover:border-rose-200 rounded-lg transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 shrink-0"
+                  >
+                    {revokingId === 'native-biometric' ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} />
+                    ) : (
+                      <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    )}
+                    <span>Hapus</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-lg border border-dashed border-stone-300 bg-stone-50 px-3.5 py-3 text-[11px] text-stone-600 leading-relaxed">
+                Sidik jari belum aktif di HP Android ini untuk akun <span className="font-mono text-stone-800">{session.email}</span>. Aktifkan agar saat membuka ulang aplikasi cukup sentuh sensor sidik jari (sesi disimpan terenkripsi di Android Keystore).
+              </div>
+            )
+          ) : passkeyLoading ? (
             <div className="space-y-2 py-1" aria-label="Memuat daftar Passkey">
               <div className="h-11 w-full rounded-lg bg-stone-100 animate-pulse" />
               <div className="h-11 w-full rounded-lg bg-stone-100 animate-pulse" />
@@ -559,7 +656,7 @@ export function AccountModal({
             </div>
           )}
 
-          {/* Register New Passkey Action */}
+          {/* Register New Passkey / Native Biometric Action */}
           <div className="pt-1 flex flex-col sm:flex-row gap-2">
             <input
               type="text"
@@ -573,7 +670,12 @@ export function AccountModal({
             <button
               type="button"
               data-testid="account-register-passkey-btn"
-              disabled={passkeyRegistering || !passkeyCap.supported || !allowPasskeyLogin}
+              disabled={
+                passkeyRegistering ||
+                (isNativeApp
+                  ? !nativeBioStatus.supported || session.accountScope === 'DEMO'
+                  : !passkeyCap.supported || !allowPasskeyLogin)
+              }
               onClick={() => void handleRegisterPasskey()}
               className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 shrink-0"
             >
@@ -582,12 +684,22 @@ export function AccountModal({
               ) : (
                 <Fingerprint className="w-3.5 h-3.5" strokeWidth={1.75} />
               )}
-              <span>{passkeyRegistering ? 'Memindai...' : 'Daftarkan Sidik Jari'}</span>
+              <span>
+                {passkeyRegistering
+                  ? 'Memindai...'
+                  : isNativeApp && nativeBioStatus.enrolled
+                  ? 'Perbarui Sidik Jari'
+                  : 'Daftarkan Sidik Jari'}
+              </span>
             </button>
           </div>
-          {!passkeyCap.supported && passkeyCap.reason && (
-            <p className="text-[11px] text-stone-500">{passkeyCap.reason}</p>
-          )}
+          {isNativeApp
+            ? !nativeBioStatus.supported && nativeBioStatus.reason && (
+                <p className="text-[11px] text-stone-500">{nativeBioStatus.reason}</p>
+              )
+            : !passkeyCap.supported && passkeyCap.reason && (
+                <p className="text-[11px] text-stone-500">{passkeyCap.reason}</p>
+              )}
         </div>
 
         {!isStaff && (

@@ -106,14 +106,14 @@ jobs:
 
       - name: Prepare Capacitor Android project & sync dist/
         run: |
-          npm install --no-save --no-audit --no-fund @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0
+          npm install --no-save --no-audit --no-fund @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0 @capacitor/app@^7.0.0 @capacitor/browser@^7.0.0 @capacitor/splash-screen@^7.0.0 @capgo/capacitor-native-biometric@^7.0.0
           if [ ! -d "android" ]; then
             npx cap add android
           fi
           npx cap sync android
           printf 'sdk.dir=%s\n' "$ANDROID_HOME" > android/local.properties
 
-      - name: Configure Android permissions (Camera & Network) and App Version
+      - name: Configure Android permissions (Camera, Network & Biometric), OAuth Deep Link, and App Version
         env:
           APP_VERSION_NAME: ${{ inputs.version_name }}
           APP_VERSION_CODE: ${{ inputs.version_code }}
@@ -122,13 +122,34 @@ jobs:
             const fs = require("fs");
             const manifestPath = "android/app/src/main/AndroidManifest.xml";
             let manifest = fs.readFileSync(manifestPath, "utf8");
-            for (const perm of ["android.permission.CAMERA", "android.permission.ACCESS_NETWORK_STATE"]) {
+            for (const perm of [
+              "android.permission.CAMERA",
+              "android.permission.ACCESS_NETWORK_STATE",
+              "android.permission.USE_BIOMETRIC",
+            ]) {
               if (!manifest.includes(perm)) {
                 manifest = manifest.replace(
                   /<uses-permission\s+android:name="android\.permission\.INTERNET"\s*\/>/,
                   (match) => `${match}\n    <uses-permission android:name="${perm}" />`
                 );
               }
+            }
+            if (!manifest.includes("android:launchMode=\"singleTask\"")) {
+              manifest = manifest.replace(
+                /<activity\b([^>]*android:name="[^"]*MainActivity"[^>]*)>/,
+                (match, attrs) => attrs.includes("launchMode") ? match : `<activity android:launchMode="singleTask"${attrs}>`
+              );
+            }
+            if (!manifest.includes("android:scheme=\"id.kasirakun.umkm\"")) {
+              const oauthIntentFilter = [
+                "            <intent-filter>",
+                "                <action android:name=\"android.intent.action.VIEW\" />",
+                "                <category android:name=\"android.intent.category.DEFAULT\" />",
+                "                <category android:name=\"android.intent.category.BROWSABLE\" />",
+                "                <data android:scheme=\"id.kasirakun.umkm\" android:host=\"oauth-callback\" />",
+                "            </intent-filter>",
+              ].join("\n");
+              manifest = manifest.replace("</activity>", `${oauthIntentFilter}\n        </activity>`);
             }
             fs.writeFileSync(manifestPath, manifest);
 
@@ -140,6 +161,41 @@ jobs:
                 g = g.replace(/versionCode\s*=?\s*\d+/, (m) => m.includes("=") ? `versionCode = ${vCode}` : `versionCode ${vCode}`);
                 g = g.replace(/versionName\s*=?\s*"[^"]*"/, (m) => m.includes("=") ? `versionName = "${vName}"` : `versionName "${vName}"`);
                 fs.writeFileSync(gradlePath, g);
+              }
+            }
+
+            // Write branded emerald splash background & Android 12+ splash attributes for seamless cold boot
+            const resDir = "android/app/src/main/res";
+            const valuesDir = `${resDir}/values`;
+            const drawableDir = `${resDir}/drawable`;
+            fs.mkdirSync(valuesDir, { recursive: true });
+            fs.mkdirSync(drawableDir, { recursive: true });
+
+            fs.writeFileSync(
+              `${valuesDir}/colors_splash.xml`,
+              `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="kasirakun_emerald">#059669</color>\n</resources>\n`
+            );
+            fs.writeFileSync(
+              `${drawableDir}/splash_emerald_bg.xml`,
+              `<?xml version="1.0" encoding="utf-8"?>\n<layer-list xmlns:android="http://schemas.android.com/apk/res/android">\n    <item android:drawable="@color/kasirakun_emerald" />\n</layer-list>\n`
+            );
+            const stylesPath = `${valuesDir}/styles.xml`;
+            if (fs.existsSync(stylesPath)) {
+              let styles = fs.readFileSync(stylesPath, "utf8");
+              if (!styles.includes("kasirakun_emerald")) {
+                styles = styles.replace(
+                  /<style\s+name="AppTheme\.NoActionBarLaunch"[^>]*>[\s\S]*?<\/style>/,
+                  [
+                    "<style name=\"AppTheme.NoActionBarLaunch\" parent=\"Theme.SplashScreen\">",
+                    "        <item name=\"android:background\">@drawable/splash_emerald_bg</item>",
+                    "        <item name=\"windowSplashScreenBackground\">@color/kasirakun_emerald</item>",
+                    "        <item name=\"android:statusBarColor\">@color/kasirakun_emerald</item>",
+                    "        <item name=\"android:navigationBarColor\">@color/kasirakun_emerald</item>",
+                    "        <item name=\"postSplashScreenTheme\">@style/AppTheme.NoActionBar</item>",
+                    "    </style>",
+                  ].join("\n")
+                );
+                fs.writeFileSync(stylesPath, styles);
               }
             }
           '

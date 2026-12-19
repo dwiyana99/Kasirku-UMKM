@@ -4,9 +4,14 @@
  */
 
 import { createAuthClient } from 'better-auth/react';
+import { getConfiguredMobileApiBaseUrl } from './platform/mobile-fetch-bridge.ts';
+
+const configuredMobileApiBaseUrl = getConfiguredMobileApiBaseUrl();
 
 export const authClient = createAuthClient({
-  baseURL: typeof window !== 'undefined' ? window.location.origin : undefined,
+  baseURL:
+    configuredMobileApiBaseUrl ||
+    (typeof window !== 'undefined' ? window.location.origin : undefined),
   basePath: '/api/auth',
 });
 

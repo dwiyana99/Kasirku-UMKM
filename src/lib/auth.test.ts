@@ -390,6 +390,83 @@ describe('Vercel Serverless Runtime Compatibility', () => {
       const unifiedMasterJson = (await unifiedMasterResp.json()) as Record<string, unknown>;
       assert.equal(unifiedMasterJson.authenticated, true);
       assert.equal(unifiedMasterJson.role, 'MASTER_ADMIN');
+
+      // Android APK/AAB demo-instant MUST require registration + signed trialAuthToken
+      const blockedLaunch = await fetch(`${baseUrl}/api/auth/demo-instant`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          vertical: 'WARUNG_SEMBAKO',
+          selectedPlan: 'PRO',
+          source: 'mobile_apk',
+        }),
+      });
+      assert.equal(blockedLaunch.status, 403);
+      const blockedBody = (await blockedLaunch.json()) as { requiresRegistration?: boolean };
+      assert.equal(blockedBody.requiresRegistration, true);
+
+      // Registering a mobile APK 7-day trial returns a signed trialAuthToken and 7-day duration
+      const regResp = await fetch(`${baseUrl}/api/auth/demo-register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fullName: 'Budi Uji Coba',
+          email: 'budi-apk-trial@example.com',
+          whatsappNumber: '081234567890',
+          password: 'TrialPassword123',
+          source: 'mobile_apk',
+        }),
+      });
+      assert.equal(regResp.status, 201);
+      const regBody = (await regResp.json()) as {
+        registered?: boolean;
+        trialAuthToken?: string;
+        registrant?: { durationDays?: number; demoExpiresAt?: string };
+      };
+      assert.equal(regBody.registered, true);
+      assert.equal(regBody.registrant?.durationDays, 7);
+      assert.ok(regBody.trialAuthToken && regBody.trialAuthToken.includes('.'));
+
+      // Wrong password on existing active trial account must be rejected (401)
+      const hijackAttempt = await fetch(`${baseUrl}/api/auth/demo-register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fullName: 'Penyerang',
+          email: 'budi-apk-trial@example.com',
+          whatsappNumber: '081234567899',
+          password: 'WrongPassword999',
+          source: 'mobile_apk',
+        }),
+      });
+      assert.equal(hijackAttempt.status, 401);
+
+      // Passing valid trialAuthToken launches the isolated 7-day DEMO workspace
+      const launchResp = await fetch(`${baseUrl}/api/auth/demo-instant`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          vertical: 'WARUNG_SEMBAKO',
+          selectedPlan: 'PRO',
+          selectedAddOns: ['ADDON_WA_FONNTE'],
+          waFonnteQuotaTier: '1000',
+          trialAuthToken: regBody.trialAuthToken,
+          source: 'mobile_apk',
+        }),
+      });
+      assert.equal(launchResp.status, 200);
+      const launchBody = (await launchResp.json()) as {
+        authenticated?: boolean;
+        accountScope?: string;
+        token?: string;
+        customer?: { email?: string; demoExpiresAt?: string; passwordDemo?: string };
+      };
+      assert.equal(launchBody.authenticated, true);
+      assert.equal(launchBody.accountScope, 'DEMO');
+      assert.equal(launchBody.customer?.email, 'budi-apk-trial@example.com');
+      assert.equal(launchBody.customer?.passwordDemo, '••••••••');
+      assert.ok(launchBody.customer?.demoExpiresAt);
+      assert.ok(launchBody.token);
     } finally {
       await new Promise<void>((resolve) => srv.close(() => resolve()));
       fs.rmSync(tempRoot, { recursive: true, force: true });
@@ -691,6 +768,60 @@ describe('Environment Mapping, Gateway Env Fallback & Neon Workspace Snapshot Sy
       assert.ok(html.includes('KASIRAKUN_OAUTH_SUCCESS'));
       assert.ok(html.includes('window.opener.postMessage'));
       assert.ok(html.includes('/login?oauth_callback=1'));
+
+      // Native APK callback (?native=1) must return Android deep link redirect page
+      const nativePopupResp = await fetch(
+        `http://127.0.0.1:${port}/api/auth/oauth-popup-done?native=1&error=oauth_failed`,
+      );
+      assert.equal(nativePopupResp.status, 200);
+      const nativeHtml = await nativePopupResp.text();
+      assert.ok(nativeHtml.includes('id.kasirakun.umkm://oauth-callback?error='));
+      assert.ok(nativeHtml.includes('Buka Aplikasi KasirAkun UMKM'));
+
+      // Capacitor CORS preflight must allow x-oauth-handoff for native OAuth exchange
+      const corsResp = await fetch(`http://127.0.0.1:${port}/api/auth/better-auth/exchange`, {
+        method: 'OPTIONS',
+        headers: {
+          Origin: 'https://localhost',
+          'Access-Control-Request-Method': 'GET',
+          'Access-Control-Request-Headers': 'x-oauth-handoff',
+        },
+      });
+      assert.equal(corsResp.status, 204);
+      assert.ok(
+        (corsResp.headers.get('access-control-allow-headers') || '')
+          .toLowerCase()
+          .includes('x-oauth-handoff'),
+      );
+
+      // Native Google start route returns graceful deep-link error page when OAuth/DB not configured
+      const nativeStartResp = await fetch(`http://127.0.0.1:${port}/api/auth/native-google-start`);
+      assert.equal(nativeStartResp.status, 200);
+      const nativeStartHtml = await nativeStartResp.text();
+      assert.ok(nativeStartHtml.includes('id.kasirakun.umkm://oauth-callback?error='));
+
+      // Play Store Digital Asset Links endpoint validates SHA-256 format cleanly
+      const emptyLinksResp = await fetch(`http://127.0.0.1:${port}/.well-known/assetlinks.json`);
+      assert.equal(emptyLinksResp.status, 200);
+      assert.deepEqual(await emptyLinksResp.json(), []);
+
+      const prevFp = process.env.ANDROID_APP_SHA256_FINGERPRINTS;
+      const sampleFp =
+        'AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99';
+      process.env.ANDROID_APP_SHA256_FINGERPRINTS = `${sampleFp}, invalid-fp`;
+      try {
+        const linksResp = await fetch(`http://127.0.0.1:${port}/.well-known/assetlinks.json`);
+        assert.equal(linksResp.status, 200);
+        const linksJson = (await linksResp.json()) as Array<{
+          target?: { package_name?: string; sha256_cert_fingerprints?: string[] };
+        }>;
+        assert.equal(linksJson.length, 1);
+        assert.equal(linksJson[0].target?.package_name, 'id.kasirakun.umkm');
+        assert.deepEqual(linksJson[0].target?.sha256_cert_fingerprints, [sampleFp]);
+      } finally {
+        if (prevFp === undefined) delete process.env.ANDROID_APP_SHA256_FINGERPRINTS;
+        else process.env.ANDROID_APP_SHA256_FINGERPRINTS = prevFp;
+      }
 
       // Invalid/expired handoff code must be rejected with 401
       const badExchange = await fetch(`http://127.0.0.1:${port}/api/auth/better-auth/exchange`, {

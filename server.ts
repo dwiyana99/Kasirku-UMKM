@@ -616,7 +616,7 @@ export async function createExpressApp(
       res.setHeader('Access-Control-Allow-Credentials', 'true');
       res.setHeader(
         'Access-Control-Allow-Headers',
-        'Content-Type, Authorization, Idempotency-Key, x-workspace-version',
+        'Content-Type, Authorization, Idempotency-Key, x-workspace-version, x-oauth-handoff, X-Requested-With',
       );
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
       if (req.method === 'OPTIONS') {
@@ -906,6 +906,39 @@ export async function createExpressApp(
     });
   });
 
+  // Google Play Store Digital Asset Links (App Links & WebAuthn Passkey binding for id.kasirakun.umkm)
+  app.get(
+    [
+      '/.well-known/assetlinks.json',
+      '/api/.well-known/assetlinks.json',
+      '/api/well-known/assetlinks.json',
+    ],
+    (_req, res) => {
+    const raw = (process.env.ANDROID_APP_SHA256_FINGERPRINTS || '').trim();
+    const fingerprints = raw
+      .split(/[,;\s]+/)
+      .map((s) => s.trim().toUpperCase())
+      .filter((s) => /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(s));
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    if (fingerprints.length === 0) {
+      return res.status(200).json([]);
+    }
+    return res.status(200).json([
+      {
+        relation: [
+          'delegate_permission/common.handle_all_urls',
+          'delegate_permission/common.get_login_creds',
+        ],
+        target: {
+          namespace: 'android_app',
+          package_name: 'id.kasirakun.umkm',
+          sha256_cert_fingerprints: fingerprints,
+        },
+      },
+    ]);
+  });
+
   // Safe, non-secret diagnostic endpoint to inspect Better Auth routing, BETTER_AUTH_URL match, and Google OAuth readiness
   app.get('/api/auth/diagnostics', async (req, res) => {
     if (envSecretsHandle) {
@@ -1055,6 +1088,106 @@ export async function createExpressApp(
     });
   });
 
+  // Native Android APK OAuth launcher: starts Better Auth Google OAuth inside Chrome Custom Tab
+  // so the CSRF state cookie lives in the exact same browser cookie jar as Google's callback.
+  app.get(['/api/auth/native-google-start', '/api/auth/native-google-start/'], async (req, res) => {
+    const sendNativeError = (msg: string) => {
+      const deepLink = `id.kasirakun.umkm://oauth-callback?error=${encodeURIComponent(msg)}`;
+      const escAttr = (v: string) =>
+        v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const safeJson = JSON.stringify(deepLink).replace(/</g, '\\u003c');
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      return res.status(200).send(`<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Login Google — KasirAkun UMKM</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; background: #FAFAF9; color: #1C1917; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 24px; }
+    .card { max-width: 420px; width: 100%; background: #FFFFFF; border: 1px solid #E7E5E4; border-radius: 12px; padding: 24px; text-align: center; }
+    h1 { font-size: 16px; margin: 0 0 8px; }
+    p { font-size: 13px; color: #57534E; margin: 0; line-height: 1.5; }
+    .btn { display: inline-block; margin-top: 16px; padding: 10px 18px; border-radius: 8px; background: #059669; color: #FFFFFF; text-decoration: none; font-size: 13px; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Login Google Belum Bisa Dimulai</h1>
+    <p>${escAttr(msg)}</p>
+    <a class="btn" href="${escAttr(deepLink)}">Kembali ke KasirAkun UMKM</a>
+  </div>
+  <script>try { window.location.replace(${safeJson}); } catch (e) {}</script>
+</body>
+</html>`);
+    };
+
+    if (isDatabaseConfigured() && !isGoogleOAuthConfigured()) {
+      await syncPlatformEnvVaultBestEffort('native-google-start');
+    }
+    const reqOrigin = extractRequestOrigin(req);
+    const authStatus = getAuthConfigurationStatus(process.env, reqOrigin);
+    if (!authStatus.googleAuthConfigured || !authStatus.betterAuthReady) {
+      return sendNativeError(
+        'Login Google belum aktif di server. Lengkapi GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, dan DATABASE_URL Neon di Vercel.'
+      );
+    }
+    const authInstance = getBetterAuthInstance(reqOrigin);
+    if (!authInstance) {
+      return sendNativeError('Layanan autentikasi belum siap di server.');
+    }
+
+    const baseURL = authStatus.baseURL.replace(/\/+$/, '');
+    const callbackURL = `${baseURL}/api/auth/oauth-popup-done?native=1`;
+    const errorCallbackURL = `${baseURL}/api/auth/oauth-popup-done?native=1&error=oauth_failed`;
+
+    try {
+      const baResp = await authInstance.api.signInSocial({
+        headers: fromNodeHeaders(req.headers),
+        body: {
+          provider: 'google',
+          callbackURL,
+          newUserCallbackURL: callbackURL,
+          errorCallbackURL,
+          disableRedirect: true,
+        },
+        asResponse: true,
+      });
+
+      const respHeaders = baResp.headers as Headers & { getSetCookie?: () => string[] };
+      const setCookies =
+        typeof respHeaders.getSetCookie === 'function'
+          ? respHeaders.getSetCookie()
+          : baResp.headers.get('set-cookie')
+          ? [baResp.headers.get('set-cookie') as string]
+          : [];
+      for (const cookie of setCookies) {
+        if (cookie) res.append('Set-Cookie', cookie);
+      }
+
+      const data = (await baResp.json().catch(() => ({}))) as { url?: string; message?: string };
+      if (!baResp.ok || !data?.url) {
+        return sendNativeError(data?.message || 'Gagal menyiapkan halaman login Google dari server.');
+      }
+
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(data.url);
+      } catch {
+        return sendNativeError('URL otorisasi Google dari server tidak valid.');
+      }
+      if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+        return sendNativeError('URL otorisasi Google dari server tidak didukung.');
+      }
+
+      res.setHeader('Cache-Control', 'no-store');
+      return res.redirect(302, parsedUrl.toString());
+    } catch {
+      return sendNativeError('Terjadi kendala saat menghubungkan ke layanan login Google.');
+    }
+  });
+
   // Iframe-safe OAuth popup completion page: verifies Better Auth top-level cookie,
   // mints a single-use 90s handoffCode, notifies window.opener via postMessage, and closes the popup.
   app.get(['/api/auth/oauth-popup-done', '/api/auth/oauth-popup-done/'], async (req, res) => {
@@ -1098,6 +1231,18 @@ export async function createExpressApp(
       }
     }
 
+    const isNativeReturn = req.query.native === '1';
+    const nativeDeepLinkUrl = isNativeReturn
+      ? `id.kasirakun.umkm://oauth-callback?${
+          handoffCode
+            ? `handoffCode=${encodeURIComponent(handoffCode)}`
+            : `error=${encodeURIComponent(errorMessage || 'Login Google belum berhasil.')}`
+        }`
+      : '';
+    const escapeHtmlAttr = (val: string) =>
+      val.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const safeNativeDeepLinkJson = JSON.stringify(nativeDeepLinkUrl).replace(/</g, '\\u003c');
+
     const safePayloadJson = JSON.stringify({
       type: 'KASIRAKUN_OAUTH_SUCCESS',
       handoffCode: handoffCode || null,
@@ -1117,16 +1262,37 @@ export async function createExpressApp(
     .card { max-width: 420px; width: 100%; background: #FFFFFF; border: 1px solid #E7E5E4; border-radius: 12px; padding: 24px; text-align: center; }
     h1 { font-size: 16px; margin: 0 0 8px; }
     p { font-size: 13px; color: #57534E; margin: 0; line-height: 1.5; }
+    .btn { display: inline-block; margin-top: 16px; padding: 10px 18px; border-radius: 8px; background: #059669; color: #FFFFFF; text-decoration: none; font-size: 13px; font-weight: 600; }
   </style>
 </head>
 <body>
   <div class="card">
     <h1>${errorMessage ? 'Login Google Belum Berhasil' : 'Login Google Berhasil'}</h1>
-    <p>${errorMessage ? 'Mengirim detail kendala ke jendela utama...' : 'Menghubungkan sesi ke KasirAkun UMKM. Jendela ini akan tertutup otomatis.'}</p>
+    <p>${
+      isNativeReturn
+        ? errorMessage
+          ? 'Mengembalikan Anda ke aplikasi KasirAkun UMKM...'
+          : 'Mengalihkan kembali ke aplikasi KasirAkun UMKM. Jika belum terbuka otomatis, ketuk tombol di bawah.'
+        : errorMessage
+        ? 'Mengirim detail kendala ke jendela utama...'
+        : 'Menghubungkan sesi ke KasirAkun UMKM. Jendela ini akan tertutup otomatis.'
+    }</p>
+    ${
+      isNativeReturn
+        ? `<a class="btn" href="${escapeHtmlAttr(nativeDeepLinkUrl)}">Buka Aplikasi KasirAkun UMKM</a>`
+        : ''
+    }
   </div>
   <script>
     (function () {
       var payload = ${safePayloadJson};
+      var nativeDeepLink = ${safeNativeDeepLinkJson};
+      if (nativeDeepLink) {
+        try {
+          window.location.replace(nativeDeepLink);
+        } catch (e) {}
+        return;
+      }
       if (window.opener && !window.opener.closed) {
         try {
           window.opener.postMessage(payload, window.location.origin);
@@ -1707,7 +1873,10 @@ export async function createExpressApp(
           new Date(customer.demoExpiresAt).getTime() < Date.now()
         ) {
           return res.status(403).json({
-            error: 'Masa uji coba akun demo ini telah berakhir. Hubungi Master Admin untuk perpanjangan.',
+            error:
+              'Masa uji coba 7 hari akun demo Anda telah habis. Silakan pilih dan beli paket langganan untuk melanjutkan.',
+            trialExpired: true,
+            expiresAt: customer.demoExpiresAt,
           });
         }
         const scope = resolveAccountScope(customer);
@@ -2420,9 +2589,16 @@ export async function createExpressApp(
             .filter((w) => customer.tenantIds.includes(w.tenant.id));
         }
       }
+      const demoTrialExpired = Boolean(
+        scope === 'DEMO' &&
+          customer.demoExpiresAt &&
+          new Date(customer.demoExpiresAt).getTime() < Date.now(),
+      );
       return res.status(200).json({
         role: 'CUSTOMER',
         accountScope: scope,
+        demoTrialExpired,
+        demoExpiresAt: scope === 'DEMO' ? customer.demoExpiresAt ?? null : null,
         idleTimeoutMinutes: normalizeIdleTimeoutMinutes(
           customer.idleTimeoutMinutes,
           DEFAULT_USER_IDLE_TIMEOUT_MINUTES,
@@ -3919,73 +4095,202 @@ export async function createExpressApp(
     return res.status(200).json({ request: updatedReq });
   });
 
-  // Demo Trial Registration (Used when Master Admin activates requireRegistrationForDemo)
-  app.post('/api/auth/demo-register', (req, res) => {
-    const schema = z.object({
-      fullName: z.string().min(2).max(120),
-      email: z.string().email(),
-      whatsappNumber: z.string().min(8).max(25),
-      password: z.string().min(6).max(80),
-    });
-    const parsed = schema.safeParse(req.body);
-    if (!parsed.success) {
-      return res.status(400).json({ error: 'Data pendaftaran akun demo belum lengkap.', details: parsed.error.flatten() });
+  const resolveDemoTrialTokenSecret = (): string => {
+    const seed =
+      (process.env.KASIRAKUN_DB_SESSION_SECRET || '').trim() ||
+      (process.env.BETTER_AUTH_SECRET || '').trim() ||
+      (process.env.DATABASE_URL || '').trim();
+    if (seed && !isPlaceholderEnvValue(seed)) {
+      return crypto
+        .createHmac('sha256', seed)
+        .update('kasirakun:demo-trial-token:v1', 'utf8')
+        .digest('hex');
     }
-    const emailClean = parsed.data.email.trim().toLowerCase();
-    const durationDays = systemDemoConfig.defaultDemoDurationDays || 7;
-    const now = new Date();
-    const expiresAt = new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000).toISOString();
+    return getRuntimeSecretHex('demo-trial-token-v1');
+  };
 
-    const existing = tenantDb.findCustomerByEmail(emailClean);
-    if (existing && existing.accountScope === 'REAL') {
-      return res.status(409).json({
-        error: 'Email ini sudah terdaftar sebagai akun usaha aktif. Silakan masuk melalui halaman Login.',
+  const signDemoTrialAuthToken = (payload: {
+    customerId: string;
+    email: string;
+    expiresAt: number;
+  }): string => {
+    const b64 = Buffer.from(
+      JSON.stringify({ ...payload, purpose: 'demo_trial_launch' }),
+      'utf8',
+    ).toString('base64url');
+    const sig = crypto
+      .createHmac('sha256', resolveDemoTrialTokenSecret())
+      .update(b64, 'utf8')
+      .digest('base64url');
+    return `${b64}.${sig}`;
+  };
+
+  const verifyDemoTrialAuthToken = (
+    token?: string | null,
+  ): { customerId: string; email: string } | null => {
+    if (!token || typeof token !== 'string') return null;
+    const parts = token.split('.');
+    if (parts.length !== 2) return null;
+    const [b64, sig] = parts;
+    if (!b64 || !sig) return null;
+    const expectedSig = crypto
+      .createHmac('sha256', resolveDemoTrialTokenSecret())
+      .update(b64, 'utf8')
+      .digest('base64url');
+    const sigBuf = Buffer.from(sig, 'utf8');
+    const expBuf = Buffer.from(expectedSig, 'utf8');
+    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+      return null;
+    }
+    try {
+      const parsed = JSON.parse(Buffer.from(b64, 'base64url').toString('utf8')) as {
+        customerId?: string;
+        email?: string;
+        expiresAt?: number;
+        purpose?: string;
+      } | null;
+      if (
+        !parsed ||
+        parsed.purpose !== 'demo_trial_launch' ||
+        typeof parsed.customerId !== 'string' ||
+        typeof parsed.email !== 'string' ||
+        typeof parsed.expiresAt !== 'number' ||
+        parsed.expiresAt <= Date.now()
+      ) {
+        return null;
+      }
+      return { customerId: parsed.customerId, email: parsed.email };
+    } catch {
+      return null;
+    }
+  };
+
+  // Demo Trial Registration (Used by APK/AAB mandatory 7-day flow & when Master Admin activates requireRegistrationForDemo)
+  app.post('/api/auth/demo-register', async (req, res) => {
+    try {
+      const schema = z.object({
+        fullName: z.string().min(2).max(120),
+        email: z.string().email(),
+        whatsappNumber: z.string().min(8).max(25),
+        password: z.string().min(6).max(80),
+        source: z.enum(['mobile_apk', 'web']).optional(),
       });
-    }
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        return res
+          .status(400)
+          .json({ error: 'Data pendaftaran akun demo belum lengkap.', details: parsed.error.flatten() });
+      }
+      const emailClean = parsed.data.email.trim().toLowerCase();
+      const isMobileApk = parsed.data.source === 'mobile_apk';
+      const durationDays = isMobileApk ? 7 : systemDemoConfig.defaultDemoDurationDays || 7;
+      const now = new Date();
+      const expiresAt = new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000).toISOString();
 
-    const trialId = existing?.id ?? `cust-demo-reg-${Date.now().toString(36)}`;
-    const registrant: ManagedCustomerAccount = existing ?? {
-      id: trialId,
-      fullName: `${parsed.data.fullName.trim()} (Demo Trial)`,
-      email: emailClean,
-      passwordDemo: parsed.data.password.trim(),
-      phone: parsed.data.whatsappNumber.trim(),
-      role: 'OWNER',
-      status: 'TRIAL',
-      billingCycle: 'MONTHLY',
-      activeModules: ['POS_BASIC'],
-      subscriptionPlan: 'BASIC',
-      activeAddOns: [],
-      monthlyRecurringRevenue: '0.0000',
-      maxTenantsAllowed: 1,
-      tenantIds: [],
-      primaryTenantId: '',
-      accountScope: 'DEMO',
-      isDemoAccount: true,
-      demoExpiresAt: expiresAt,
-      onboardingCompleted: true,
-      lastInvoiceNumber: `TRIAL-${Date.now().toString(36).toUpperCase()}`,
-      lastPaidAt: now.toISOString(),
-      validUntil: expiresAt,
-      adminNotes: `Registrasi mandiri Demo Trial (${durationDays} hari)`,
-      createdAt: now.toISOString(),
-    };
+      const existing = tenantDb.findCustomerByEmail(emailClean);
+      if (existing && existing.accountScope === 'REAL') {
+        return res.status(409).json({
+          error: 'Email ini sudah terdaftar sebagai akun usaha aktif. Silakan masuk melalui halaman Login.',
+        });
+      }
 
-    tenantDb.upsertCustomer(registrant);
-    return res.status(201).json({
-      registered: true,
-      registrant: {
-        id: registrant.id,
-        fullName: registrant.fullName,
+      if (existing && existing.accountScope === 'DEMO') {
+        if (existing.demoExpiresAt && new Date(existing.demoExpiresAt).getTime() < Date.now()) {
+          return res.status(403).json({
+            error:
+              'Masa percobaan 7 hari untuk email ini sudah habis. Silakan pilih dan beli paket langganan untuk melanjutkan.',
+            trialExpired: true,
+            expiresAt: existing.demoExpiresAt,
+          });
+        }
+        const passwordOk = await verifyAccountPassword(
+          parsed.data.password.trim(),
+          existing.passwordHash,
+          existing.passwordDemo,
+        );
+        if (!passwordOk) {
+          return res.status(401).json({
+            error:
+              'Email ini sudah terdaftar sebagai akun demo aktif. Masukkan kata sandi yang sama atau login melalui halaman Masuk.',
+          });
+        }
+        const trialAuthToken = signDemoTrialAuthToken({
+          customerId: existing.id,
+          email: existing.email,
+          expiresAt: Date.now() + 30 * 60 * 1000,
+        });
+        return res.status(200).json({
+          registered: true,
+          trialAuthToken,
+          registrant: {
+            id: existing.id,
+            fullName: existing.fullName,
+            email: existing.email,
+            phone: existing.phone,
+            demoExpiresAt: existing.demoExpiresAt ?? expiresAt,
+            durationDays,
+          },
+        });
+      }
+
+      const passwordHash = await hashAccountPassword(parsed.data.password.trim());
+      const trialId = `cust-demo-reg-${Date.now().toString(36)}`;
+      const registrant: ManagedCustomerAccount = {
+        id: trialId,
+        fullName: parsed.data.fullName.trim(),
+        email: emailClean,
+        passwordHash,
+        passwordDemo: '••••••••',
+        allowPasswordLogin: true,
+        phone: parsed.data.whatsappNumber.trim(),
+        role: 'OWNER',
+        status: 'TRIAL',
+        billingCycle: 'MONTHLY',
+        activeModules: ['POS_BASIC'],
+        subscriptionPlan: 'BASIC',
+        activeAddOns: [],
+        monthlyRecurringRevenue: '0.0000',
+        maxTenantsAllowed: 1,
+        tenantIds: [],
+        primaryTenantId: '',
+        accountScope: 'DEMO',
+        isDemoAccount: true,
+        demoExpiresAt: expiresAt,
+        onboardingCompleted: true,
+        lastInvoiceNumber: `TRIAL-${Date.now().toString(36).toUpperCase()}`,
+        lastPaidAt: now.toISOString(),
+        validUntil: expiresAt,
+        adminNotes: isMobileApk
+          ? `Registrasi mandiri Demo Trial APK/AAB (${durationDays} hari)`
+          : `Registrasi mandiri Demo Trial (${durationDays} hari)`,
+        createdAt: now.toISOString(),
+      };
+
+      tenantDb.upsertCustomer(registrant);
+      const trialAuthToken = signDemoTrialAuthToken({
+        customerId: registrant.id,
         email: registrant.email,
-        phone: registrant.phone,
-        demoExpiresAt: registrant.demoExpiresAt ?? expiresAt,
-        durationDays,
-      },
-    });
+        expiresAt: Date.now() + 30 * 60 * 1000,
+      });
+      return res.status(201).json({
+        registered: true,
+        trialAuthToken,
+        registrant: {
+          id: registrant.id,
+          fullName: registrant.fullName,
+          email: registrant.email,
+          phone: registrant.phone,
+          demoExpiresAt: registrant.demoExpiresAt ?? expiresAt,
+          durationDays,
+        },
+      });
+    } catch (err) {
+      console.error('[demo-register] error:', err instanceof Error ? err.message : String(err));
+      return res.status(500).json({ error: 'Terjadi kendala saat membuat akun demo. Silakan coba lagi.' });
+    }
   });
 
-  // 1-Click Instant Demo Entry (Honors globalDemoMode, requireRegistrationForDemo, and User's Selected Plan + Add-Ons!)
+  // 1-Click Instant Demo Entry (Honors globalDemoMode, requireRegistrationForDemo, APK mandatory 7-day trial, and selected Plan + Add-Ons)
   app.post('/api/auth/demo-instant', (req, res) => {
     clearBetterAuthCookies(res);
     const effectiveMode = systemDemoConfig.globalDemoMode ?? systemDemoConfig.demoMode ?? 'PUBLIC_INSTANT';
@@ -4002,22 +4307,29 @@ export async function createExpressApp(
       });
     }
 
-    const registrantEmail = typeof req.body?.registrantEmail === 'string'
-      ? req.body.registrantEmail.trim().toLowerCase()
-      : '';
+    const isMobileApk = req.body?.source === 'mobile_apk';
+    const rawTrialToken =
+      typeof req.body?.trialAuthToken === 'string' ? req.body.trialAuthToken.trim() : '';
+    const verifiedTrial = verifyDemoTrialAuthToken(rawTrialToken);
+    const bearerSession = extractSessionFromRequest(req);
 
     let registeredTrialCustomer: ManagedCustomerAccount | null | undefined;
-    if (systemDemoConfig.requireRegistrationForDemo) {
-      if (!registrantEmail) {
+    if (isMobileApk || systemDemoConfig.requireRegistrationForDemo) {
+      if (verifiedTrial) {
+        registeredTrialCustomer = tenantDb.findCustomerById(verifiedTrial.customerId);
+      } else if (bearerSession && bearerSession.role === 'CUSTOMER' && bearerSession.accountScope === 'DEMO') {
+        registeredTrialCustomer = tenantDb.findCustomerById(bearerSession.ownerAccountId);
+      } else if (typeof req.body?.registrantEmail === 'string' && req.body.registrantEmail.trim()) {
+        // Require cryptographic proof (trialAuthToken or active Bearer session) when launching as registered trial
         return res.status(403).json({
-          error: 'Master Admin mewajibkan pendaftaran akun demo terlebih dahulu sebelum memilih ruang demo.',
+          error: 'Sesi pendaftaran akun demo tidak valid. Silakan buat atau masuk ke akun demo Anda terlebih dahulu.',
           requiresRegistration: true,
         });
       }
-      registeredTrialCustomer = tenantDb.findCustomerByEmail(registrantEmail);
+
       if (!registeredTrialCustomer) {
         return res.status(403).json({
-          error: 'Akun demo belum terdaftar. Silakan selesaikan pendaftaran akun demo gratis terlebih dahulu.',
+          error: 'Buat akun uji coba 7 hari terlebih dahulu sebelum memilih ruang demo.',
           requiresRegistration: true,
         });
       }
@@ -4026,7 +4338,10 @@ export async function createExpressApp(
         new Date(registeredTrialCustomer.demoExpiresAt).getTime() < Date.now()
       ) {
         return res.status(403).json({
-          error: 'Masa uji coba akun demo Anda telah berakhir. Silakan beli paket langganan untuk melanjutkan.',
+          error:
+            'Masa uji coba 7 hari akun demo Anda telah habis. Silakan pilih dan beli paket langganan untuk melanjutkan.',
+          trialExpired: true,
+          expiresAt: registeredTrialCustomer.demoExpiresAt,
         });
       }
     }

@@ -35,7 +35,13 @@ import { AccountModal } from './AccountModal';
 import { Navbar } from './Navbar';
 import { PasskeySetupPromptBanner } from './PasskeySetupPromptBanner';
 import { PWAInstallButton } from './PWAInstallButton';
+import { DemoTrialBanner, TrialExpiredPaywall } from './mobile/DemoTrialBanner';
 import { ViewportPortal } from './ui/ModalShell';
+import {
+  evaluateDemoTrialStatus,
+  isAndroidAppMode,
+  isRouteAllowedWhenTrialExpired,
+} from '../lib/platform/app-experience';
 import { getVerticalCapabilities } from '../lib/catalog/recipe-bom-utils';
 import { evaluateStockAlerts } from '../lib/inventory/stock-monitoring';
 import { computeDueReminders } from '../lib/analytics/owner-insights-engine';
@@ -118,6 +124,7 @@ export function AppShell({
     navigate,
     visibleWorkspaces,
     activeWorkspace,
+    activeCustomer,
     switchTenant,
     session,
     logoutSession,
@@ -137,8 +144,21 @@ export function AppShell({
   const isMaster = session.role === 'MASTER_ADMIN';
   const isDemoWorkspace = activeWorkspace.tenant.accountScope === 'DEMO';
   const isSimulationWorkspace = activeWorkspace.tenant.accountScope === 'SIMULATION';
+  const isAndroidMode = isAndroidAppMode();
   const currentPlan: SubscriptionPlanCode =
     activeWorkspace.tenant.subscriptionPlan ?? 'BASIC';
+  const demoTrialStatus = useMemo(
+    () =>
+      isDemoWorkspace && !isMaster
+        ? evaluateDemoTrialStatus(activeCustomer?.demoExpiresAt)
+        : evaluateDemoTrialStatus(null),
+    [activeCustomer?.demoExpiresAt, isDemoWorkspace, isMaster],
+  );
+  const isTrialBlockedHere =
+    isDemoWorkspace &&
+    !isMaster &&
+    demoTrialStatus.isExpired &&
+    !isRouteAllowedWhenTrialExpired(route);
 
   const notifBadgeCount = useMemo(() => {
     const stockCount = evaluateStockAlerts(activeWorkspace.products).counts.total;
@@ -706,12 +726,33 @@ export function AppShell({
         )}
 
         <main
-          className={`flex-1 p-4 sm:p-6 lg:p-8 pb-24 lg:pb-8 w-full mx-auto ${
+          className={`flex-1 p-4 sm:p-6 lg:p-8 pb-[calc(5.75rem+env(safe-area-inset-bottom))] lg:pb-8 w-full mx-auto ${
             isKioskFocus ? 'max-w-[1440px]' : 'max-w-[1320px]'
           }`}
         >
-          {!isKioskFocus && <PasskeySetupPromptBanner />}
-          {routeAllowedForStaff ? (
+          {!isKioskFocus && !isTrialBlockedHere && <PasskeySetupPromptBanner />}
+          {isDemoWorkspace && !isMaster && demoTrialStatus.hasExpiry && !demoTrialStatus.isExpired && (
+            <DemoTrialBanner
+              evaluation={demoTrialStatus}
+              vertical={vertical}
+              plan={currentPlan}
+              addOns={activeWorkspace.tenant.activeAddOns}
+              waTier={activeWorkspace.tenant.settings?.waFonnteQuotaTier}
+              onUpgrade={(url) => navigate(url)}
+            />
+          )}
+          {isTrialBlockedHere ? (
+            <TrialExpiredPaywall
+              evaluation={demoTrialStatus}
+              businessName={activeWorkspace.tenant.name}
+              vertical={vertical}
+              plan={currentPlan}
+              addOns={activeWorkspace.tenant.activeAddOns}
+              waTier={activeWorkspace.tenant.settings?.waFonnteQuotaTier}
+              onBuyPlan={(url) => navigate(url)}
+              onLogout={handleLogout}
+            />
+          ) : routeAllowedForStaff ? (
             <div key={`${activeWorkspace.tenant.id}:${route}`} className="ka-route-enter">
               {children}
             </div>
@@ -748,7 +789,7 @@ export function AppShell({
       <nav
         data-testid="mobile-bottom-nav"
         aria-label="Navigasi Utama Mobile"
-        className={`lg:hidden fixed bottom-0 inset-x-0 z-40 h-16 bg-white border-t border-stone-200 grid ${mobileBottomColsClass}`}
+        className={`lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-stone-200 bg-white/95 backdrop-blur-xs pb-[env(safe-area-inset-bottom)] h-[calc(4rem+env(safe-area-inset-bottom))] grid ${mobileBottomColsClass}`}
       >
         {mobileBottomItems.map((item) => {
           const Icon = MOBILE_BOTTOM_ICON_MAP[item.iconKey];
@@ -763,12 +804,18 @@ export function AppShell({
               data-testid={`mobile-nav-${item.id}`}
               onClick={() => navigate(item.path)}
               aria-current={isActive ? 'page' : undefined}
-              className={`ka-press flex flex-col items-center justify-center gap-1 px-1 text-[11px] leading-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-600 ${
+              className={`ka-press relative flex flex-col items-center justify-center gap-1 px-1 text-[11px] leading-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-600 ${
                 isActive
                   ? 'text-emerald-700 font-semibold'
                   : 'text-stone-500 hover:text-stone-900 font-medium'
               }`}
             >
+              {isAndroidMode && isActive && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-0 inset-x-3 h-0.5 rounded-b-full bg-emerald-600"
+                />
+              )}
               <Icon
                 className={`w-5 h-5 shrink-0 ${
                   isActive ? 'text-emerald-700' : 'text-stone-400'

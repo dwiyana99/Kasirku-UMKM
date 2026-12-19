@@ -13,6 +13,11 @@ import {
   fetchMyPasskeys,
   registerCurrentDevicePasskey,
 } from '../lib/auth/passkey-client';
+import { isNativeCapacitorPlatform } from '../lib/platform/mobile-fetch-bridge';
+import {
+  detectNativeBiometricStatus,
+  enableNativeBiometricUnlock,
+} from '../lib/platform/native-biometric';
 
 function getDismissStorageKey(email: string, role: string): string {
   return `kasirakun_passkey_prompt_dismissed_v1:${role}:${email.toLowerCase()}`;
@@ -31,7 +36,12 @@ export function PasskeySetupPromptBanner() {
     setActivatedLabel('');
     setErrorMsg('');
 
-    if (session.role === 'GUEST' || !session.token || !session.email) {
+    if (
+      session.role === 'GUEST' ||
+      session.accountScope === 'DEMO' ||
+      !session.token ||
+      !session.email
+    ) {
       return;
     }
 
@@ -45,6 +55,15 @@ export function PasskeySetupPromptBanner() {
     }
 
     const evaluatePrompt = async () => {
+      if (isNativeCapacitorPlatform()) {
+        const status = await detectNativeBiometricStatus();
+        if (cancelled || !status.supported || status.enrolled) {
+          return;
+        }
+        setVisible(true);
+        return;
+      }
+
       const cap = await detectPasskeyCapability();
       if (cancelled || !cap.supported || cap.isCrossOriginIframe) {
         return;
@@ -67,7 +86,7 @@ export function PasskeySetupPromptBanner() {
     return () => {
       cancelled = true;
     };
-  }, [session.email, session.role, session.token]);
+  }, [session.accountScope, session.email, session.role, session.token]);
 
   if (!visible) return null;
 
@@ -84,16 +103,31 @@ export function PasskeySetupPromptBanner() {
   };
 
   const handleActivateNow = async () => {
-    if (!session.token) return;
+    if (!session.token || session.role === 'GUEST') return;
     setRegistering(true);
     setErrorMsg('');
     try {
-      const res = await registerCurrentDevicePasskey(session.token);
-      if (!res.ok) {
-        setErrorMsg(res.error || 'Gagal mendaftarkan Passkey pada perangkat ini.');
-        return;
+      if (isNativeCapacitorPlatform()) {
+        const nativeRes = await enableNativeBiometricUnlock({
+          token: session.token,
+          email: session.email,
+          fullName: session.fullName || session.email,
+          role: session.role,
+          deviceLabel: 'HP Android Ini',
+        });
+        if (!nativeRes.ok) {
+          setErrorMsg(nativeRes.error || 'Gagal mengaktifkan sidik jari di HP ini.');
+          return;
+        }
+        setActivatedLabel(nativeRes.meta?.deviceLabel || 'HP Android Ini');
+      } else {
+        const res = await registerCurrentDevicePasskey(session.token);
+        if (!res.ok) {
+          setErrorMsg(res.error || 'Gagal mendaftarkan Passkey pada perangkat ini.');
+          return;
+        }
+        setActivatedLabel(res.passkey?.deviceLabel || 'Perangkat Ini');
       }
-      setActivatedLabel(res.passkey?.deviceLabel || 'Perangkat Ini');
       try {
         window.sessionStorage.setItem(
           getDismissStorageKey(session.email, session.role),

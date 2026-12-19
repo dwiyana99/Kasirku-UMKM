@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildNativeGoogleStartUrl,
+  buildNativeOAuthCallbackUrl,
+  extractOAuthHandoffFromDeepLink,
   normalizeMobileApiBaseUrl,
   resolveMobileApiUrl,
   resolveMobileRealtimeUrl,
@@ -30,4 +33,31 @@ test('resolveMobileApiUrl rewrites /api routes only when mobile API base URL is 
   // Non-API local bundle assets stay local inside Capacitor
   assert.equal(resolveMobileApiUrl('/pwa-192x192.png', 'https://kasirakun.vercel.app'), '/pwa-192x192.png');
   assert.equal(resolveMobileApiUrl('/assets/app.js', 'https://kasirakun.vercel.app'), '/assets/app.js');
+});
+
+test('native Android OAuth URLs and deep link parser match only id.kasirakun.umkm://oauth-callback', () => {
+  assert.equal(
+    buildNativeGoogleStartUrl('https://kasirku-umkm-psi.vercel.app/'),
+    'https://kasirku-umkm-psi.vercel.app/api/auth/native-google-start',
+  );
+  assert.equal(
+    buildNativeOAuthCallbackUrl('https://kasirku-umkm-psi.vercel.app/'),
+    'https://kasirku-umkm-psi.vercel.app/api/auth/oauth-popup-done?native=1',
+  );
+  assert.deepEqual(
+    extractOAuthHandoffFromDeepLink('id.kasirakun.umkm://oauth-callback?handoffCode=abc.def'),
+    { matched: true, handoffCode: 'abc.def' },
+  );
+  assert.deepEqual(
+    extractOAuthHandoffFromDeepLink('id.kasirakun.umkm://oauth-callback?error=Dibatalkan'),
+    { matched: true, error: 'Dibatalkan' },
+  );
+  assert.deepEqual(
+    extractOAuthHandoffFromDeepLink('https://evil.example/oauth-callback?handoffCode=abc'),
+    { matched: false },
+  );
+  assert.deepEqual(
+    extractOAuthHandoffFromDeepLink('id.kasirakun.umkm://other-host?handoffCode=abc'),
+    { matched: false },
+  );
 });

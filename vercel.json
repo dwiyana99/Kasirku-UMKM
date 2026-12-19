@@ -6,11 +6,15 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
+      "source": "/.well-known/assetlinks.json",
+      "destination": "/api/index?__vercel_path=well-known/assetlinks.json"
+    },
+    {
       "source": "/api/:path*",
       "destination": "/api/index?__vercel_path=:path*"
     },
     {
-      "source": "/((?!api(?:/|$)).*)",
+      "source": "/((?!api(?:/|$)|\\.well-known/assetlinks\\.json$).*)",
       "destination": "/index.html"
     }
   ],

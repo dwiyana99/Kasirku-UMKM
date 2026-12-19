@@ -118,6 +118,10 @@ import {
   listPendingMasterContributions,
   syncLocalMasterCatalogBundleIfNeeded,
 } from '../lib/offline/local-master-catalog';
+import {
+  clearNativeBiometricUnlock,
+  unlockNativeBiometricSession,
+} from '../lib/platform/native-biometric';
 import { ACTIVE_SYNC_MODE_STORAGE_KEY } from '../lib/catalog/barcode-catalog-lookup';
 import { calculateWithholdingTax } from '../lib/tax/indonesia-tax-engine';
 import {
@@ -435,12 +439,15 @@ interface AppContextValue {
     role?: 'MASTER_ADMIN' | 'CUSTOMER' | 'STAFF';
     customer?: ManagedCustomerAccount;
     defaultRoute?: string;
+    trialExpired?: boolean;
+    expiresAt?: string;
     nextChallenge?: { challengeToken: string; svgDataUrl: string; expiresAt: string };
   }>;
   loginWithPasskey: (params?: {
     targetTab?: PasskeyLoginTab;
     identifier?: string;
   }) => Promise<{ ok: boolean; error?: string; defaultRoute?: string }>;
+  loginWithNativeBiometric: () => Promise<{ ok: boolean; error?: string; defaultRoute?: string }>;
   impersonateCustomer: (customerId: string) => void;
   exitImpersonation: () => void;
   updateOwnAccountProfile: (patch: {
@@ -504,8 +511,12 @@ interface AppContextValue {
     email: string;
     whatsappNumber: string;
     password: string;
+    source?: 'mobile_apk' | 'web';
   }) => Promise<{
     ok: boolean;
+    trialAuthToken?: string;
+    trialExpired?: boolean;
+    expiresAt?: string;
     registrant?: {
       id: string;
       fullName: string;
@@ -523,8 +534,16 @@ interface AppContextValue {
       selectedAddOns?: AddOnModuleCode[];
       waFonnteQuotaTier?: '1000' | '10000';
       registrantEmail?: string;
+      trialAuthToken?: string;
+      source?: 'mobile_apk' | 'web';
     }
-  ) => Promise<{ ok: boolean; error?: string; requiresRegistration?: boolean }>;
+  ) => Promise<{
+    ok: boolean;
+    error?: string;
+    requiresRegistration?: boolean;
+    trialExpired?: boolean;
+    expiresAt?: string;
+  }>;
   enterMagicDemo: (magicToken: string) => Promise<{ ok: boolean; error?: string }>;
   // Kost & Kontrakan
   addBoardingRoom: (input: {
@@ -2156,6 +2175,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ownerAccount?: ManagedCustomerAccount | null;
           workspaces?: TenantWorkspaceData[];
           error?: string;
+          trialExpired?: boolean;
+          expiresAt?: string;
           nextChallenge?: { challengeToken: string; svgDataUrl: string; expiresAt: string };
         };
 
@@ -2163,6 +2184,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           return {
             ok: false,
             error: data.error || 'Username/email atau kata sandi tidak sesuai.',
+            trialExpired: data.trialExpired,
+            expiresAt: data.expiresAt,
             nextChallenge: data.nextChallenge,
           };
         }
@@ -2385,6 +2408,154 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return { ok: false, error: 'Gagal memuat sesi akun dari Passkey.' };
     },
     [navigate, syncWorkspaceToServer]
+  );
+
+  const loginWithNativeBiometric: AppContextValue['loginWithNativeBiometric'] = useCallback(
+    async () => {
+      const unlockRes = await unlockNativeBiometricSession();
+      if (!unlockRes.ok || !unlockRes.token || !unlockRes.meta) {
+        return { ok: false, error: unlockRes.error || 'Verifikasi sidik jari gagal.' };
+      }
+
+      const token = unlockRes.token;
+      const meta = unlockRes.meta;
+
+      try {
+        const [bootRes, meRes] = await Promise.all([
+          fetch('/api/db/bootstrap', {
+            headers: { Authorization: `Bearer ${token}` },
+          }),
+          fetch('/api/auth/me', {
+            headers: { Authorization: `Bearer ${token}` },
+          }).catch(() => null),
+        ]);
+
+        if (bootRes.status === 401 || bootRes.status === 403 || bootRes.status === 404) {
+          await clearNativeBiometricUnlock();
+          return {
+            ok: false,
+            error: 'Sesi sidik jari sudah kedaluwarsa atau dicabut. Silakan masuk ulang pakai Username/Password atau Google.',
+          };
+        }
+        if (!bootRes.ok) {
+          return {
+            ok: false,
+            error: 'Tidak dapat memverifikasi sesi ke server. Periksa koneksi internet Anda lalu coba lagi.',
+          };
+        }
+
+        const data = (await bootRes.json()) as {
+          role?: 'MASTER_ADMIN' | 'CUSTOMER' | 'STAFF';
+          accountScope?: AccountScope;
+          idleTimeoutMinutes?: number;
+          customers?: ManagedCustomerAccount[];
+          workspaces?: TenantWorkspaceData[];
+        };
+        const meJson = meRes && meRes.ok
+          ? ((await meRes.json().catch(() => null)) as {
+              user?: { email?: string; fullName?: string };
+            } | null)
+          : null;
+
+        const verifiedEmail = meJson?.user?.email || meta.email;
+        const verifiedName = meJson?.user?.fullName || meta.fullName;
+
+        if (data.role === 'MASTER_ADMIN') {
+          if (Array.isArray(data.customers)) setCustomers(data.customers);
+          if (Array.isArray(data.workspaces) && data.workspaces.length > 0) {
+            const upgraded = normalizeAndUpgradeWorkspaces(data.workspaces);
+            setWorkspaces(upgraded);
+            setActiveTenantId(upgraded[0].tenant.id);
+          }
+          justLoggedOutRef.current = false;
+          setSession({
+            role: 'MASTER_ADMIN',
+            accountScope: 'REAL',
+            email: verifiedEmail,
+            fullName: verifiedName,
+            idleTimeoutMinutes: data.idleTimeoutMinutes ?? 30,
+            token,
+          });
+          setSyncStatus('synced');
+          navigate('/master', { replace: true });
+          return { ok: true, defaultRoute: '/master' };
+        }
+
+        if (data.role === 'CUSTOMER') {
+          const cust = Array.isArray(data.customers) ? data.customers[0] : undefined;
+          const wss = Array.isArray(data.workspaces) ? normalizeAndUpgradeWorkspaces(data.workspaces) : [];
+          if (!cust || wss.length === 0) {
+            await clearNativeBiometricUnlock();
+            return { ok: false, error: 'Data usaha tidak ditemukan. Silakan masuk ulang.' };
+          }
+          setCustomers([cust]);
+          setWorkspaces(wss);
+          const primaryId =
+            wss.find((w) => w.tenant.id === cust.primaryTenantId)?.tenant.id || wss[0].tenant.id;
+          setActiveTenantId(primaryId);
+          const nextSession: AppSession = {
+            role: 'CUSTOMER',
+            accountScope: data.accountScope ?? 'REAL',
+            customerId: cust.id,
+            username: cust.username,
+            email: cust.email || verifiedEmail,
+            fullName: cust.fullName || verifiedName,
+            phone: cust.phone,
+            idleTimeoutMinutes: data.idleTimeoutMinutes ?? cust.idleTimeoutMinutes ?? 0,
+            token,
+          };
+          justLoggedOutRef.current = false;
+          setSession(nextSession);
+          setSyncStatus('synced');
+          const home = getDefaultHomeRouteForSession(nextSession);
+          navigate(home, { replace: true });
+          return { ok: true, defaultRoute: home };
+        }
+
+        if (data.role === 'STAFF') {
+          const wss = Array.isArray(data.workspaces) ? normalizeAndUpgradeWorkspaces(data.workspaces) : [];
+          const staffWs = wss[0];
+          const staffRec = (staffWs?.staffAccounts ?? []).find(
+            (s) => s.email.trim().toLowerCase() === verifiedEmail.trim().toLowerCase(),
+          );
+          if (!staffWs || !staffRec) {
+            await clearNativeBiometricUnlock();
+            return { ok: false, error: 'Akun pegawai sudah tidak aktif. Hubungi pemilik usaha.' };
+          }
+          setCustomers(Array.isArray(data.customers) ? data.customers : []);
+          setWorkspaces([staffWs]);
+          setActiveTenantId(staffWs.tenant.id);
+          const nextSession: AppSession = {
+            role: 'STAFF',
+            accountScope: data.accountScope ?? staffWs.tenant.accountScope ?? 'REAL',
+            username: staffRec.username,
+            email: staffRec.email,
+            fullName: staffRec.fullName,
+            phone: staffRec.phone,
+            staffId: staffRec.id,
+            staffTenantId: staffWs.tenant.id,
+            staffRoleTitle: staffRec.roleTitle,
+            staffPermissions: staffRec.permissions,
+            idleTimeoutMinutes: data.idleTimeoutMinutes ?? staffRec.idleTimeoutMinutes ?? 0,
+            token,
+          };
+          justLoggedOutRef.current = false;
+          setSession(nextSession);
+          setSyncStatus('synced');
+          const staffHome = getDefaultHomeRouteForSession(nextSession);
+          navigate(staffHome, { replace: true });
+          return { ok: true, defaultRoute: staffHome };
+        }
+
+        return { ok: false, error: 'Peran akun tidak dikenali oleh server.' };
+      } catch {
+        return {
+          ok: false,
+          error: 'Gagal menghubungi server untuk memverifikasi sesi sidik jari. Periksa koneksi internet Anda.',
+        };
+      }
+    },
+    [navigate]
   );
 
   const impersonateCustomer = useCallback(
@@ -5106,6 +5277,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         });
         const data = (await res.json()) as {
           registered?: boolean;
+          trialAuthToken?: string;
+          trialExpired?: boolean;
+          expiresAt?: string;
           registrant?: {
             id: string;
             fullName: string;
@@ -5117,9 +5291,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           error?: string;
         };
         if (!res.ok || !data.registered || !data.registrant) {
-          return { ok: false, error: data.error || 'Gagal mendaftarkan akun demo.' };
+          return {
+            ok: false,
+            error: data.error || 'Gagal mendaftarkan akun demo.',
+            trialExpired: data.trialExpired,
+            expiresAt: data.expiresAt,
+          };
         }
-        return { ok: true, registrant: data.registrant };
+        return {
+          ok: true,
+          trialAuthToken: data.trialAuthToken,
+          registrant: data.registrant,
+        };
       } catch {
         return { ok: false, error: 'Gagal terhubung ke server pendaftaran demo.' };
       }
@@ -5140,6 +5323,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             selectedAddOns: options?.selectedAddOns,
             waFonnteQuotaTier: options?.waFonnteQuotaTier,
             registrantEmail: options?.registrantEmail,
+            trialAuthToken: options?.trialAuthToken,
+            source: options?.source,
           }),
         });
         const data = (await res.json()) as {
@@ -5149,12 +5334,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           workspaces?: TenantWorkspaceData[];
           error?: string;
           requiresRegistration?: boolean;
+          trialExpired?: boolean;
+          expiresAt?: string;
         };
         if (!res.ok || !data.authenticated || !data.customer || !data.workspaces?.length) {
           return {
             ok: false,
             error: data.error || 'Gagal membuka demo instan.',
             requiresRegistration: data.requiresRegistration,
+            trialExpired: data.trialExpired,
+            expiresAt: data.expiresAt,
           };
         }
         const upgradedDemoWorkspaces = normalizeAndUpgradeWorkspaces(data.workspaces);
@@ -7052,6 +7241,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     loginAsMaster,
     loginAsCustomer,
     loginWithPasskey,
+    loginWithNativeBiometric,
     impersonateCustomer,
     exitImpersonation,
     updateOwnAccountProfile,

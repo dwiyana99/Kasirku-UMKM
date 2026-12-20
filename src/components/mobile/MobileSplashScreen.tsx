@@ -1,6 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Store } from 'lucide-react';
-import { markMobileSplashShown } from '../../lib/platform/app-experience';
+import {
+  getAppExperienceLabel,
+  markMobileSplashShown,
+} from '../../lib/platform/app-experience';
 
 interface MobileSplashScreenProps {
   onComplete: () => void;
@@ -8,12 +11,13 @@ interface MobileSplashScreenProps {
 }
 
 /**
- * Animated cold-start splash screen shown exclusively inside the Android APK/AAB
- * experience (and `?platform=android` preview). Matches the native Android
- * SplashScreen background (#059669) for a seamless handoff from OS launch.
+ * Animated cold-start splash screen shown inside Android APK/AAB builds and
+ * installed PWA standalone mode (plus `?platform=android` / `?platform=pwa`
+ * previews). Matches the native splash background (#059669).
  */
 export function MobileSplashScreen({ onComplete, durationMs = 1050 }: MobileSplashScreenProps) {
   const [phase, setPhase] = useState<'enter' | 'exit'>('enter');
+  const experienceLabel = getAppExperienceLabel();
 
   useEffect(() => {
     const prefersReduced =
@@ -73,7 +77,7 @@ export function MobileSplashScreen({ onComplete, durationMs = 1050 }: MobileSpla
         <div className="h-1 w-24 overflow-hidden rounded-full bg-white/25">
           <div className="h-full w-full origin-left animate-[kaSplashProgress_900ms_ease-out_forwards] rounded-full bg-white" />
         </div>
-        <span className="text-xs font-medium text-emerald-100">Versi Aplikasi Android</span>
+        <span className="text-xs font-medium text-emerald-100">{experienceLabel}</span>
       </div>
     </div>
   );

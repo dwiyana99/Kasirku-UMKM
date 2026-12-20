@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildUpgradeFromTrialUrl,
+  detectStandalonePwaMode,
   evaluateDemoTrialStatus,
   isRouteAllowedWhenTrialExpired,
   MOBILE_TRIAL_DURATION_DAYS,
@@ -9,6 +10,41 @@ import {
 
 test('MOBILE_TRIAL_DURATION_DAYS is 7 days', () => {
   assert.equal(MOBILE_TRIAL_DURATION_DAYS, 7);
+});
+
+test('detectStandalonePwaMode detects installed PWA across display-mode, iOS, and TWA', () => {
+  assert.equal(
+    detectStandalonePwaMode({
+      matchMedia: (q) => ({ matches: q === '(display-mode: standalone)' }),
+      navigator: { standalone: false },
+      documentReferrer: '',
+    }),
+    true,
+  );
+  assert.equal(
+    detectStandalonePwaMode({
+      matchMedia: () => ({ matches: false }),
+      navigator: { standalone: true },
+      documentReferrer: '',
+    }),
+    true,
+  );
+  assert.equal(
+    detectStandalonePwaMode({
+      matchMedia: () => ({ matches: false }),
+      navigator: { standalone: false },
+      documentReferrer: 'android-app://com.android.chrome/',
+    }),
+    true,
+  );
+  assert.equal(
+    detectStandalonePwaMode({
+      matchMedia: () => ({ matches: false }),
+      navigator: { standalone: false },
+      documentReferrer: 'https://google.com/',
+    }),
+    false,
+  );
 });
 
 test('evaluateDemoTrialStatus returns ok state for active 7-day trial', () => {

@@ -140,33 +140,46 @@ export type BetterAuthExchangeResponse =
 export async function exchangeBetterAuthSession(
   handoffCode?: string,
 ): Promise<BetterAuthExchangeResponse> {
-  try {
-    const headers: Record<string, string> = {};
-    if (handoffCode && handoffCode.trim()) {
-      headers['x-oauth-handoff'] = handoffCode.trim();
-    }
-    const res = await fetch('/api/auth/better-auth/exchange', {
-      credentials: 'include',
-      headers,
-    });
-    const data = (await res.json()) as BetterAuthExchangeResponse & {
-      trialExpired?: boolean;
-      expiresAt?: string;
-    };
-    if (!res.ok) {
-      return {
-        authenticated: false,
-        trialExpired: data.trialExpired === true,
-        expiresAt: typeof data.expiresAt === 'string' ? data.expiresAt : undefined,
-        error:
-          'error' in data && typeof data.error === 'string'
-            ? data.error
-            : 'Gagal memverifikasi sesi Better Auth.',
-      };
-    }
-    return data;
-  } catch {
-    return { authenticated: false };
+  const headers: Record<string, string> = {};
+  if (handoffCode && handoffCode.trim()) {
+    headers['x-oauth-handoff'] = handoffCode.trim();
   }
+
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const res = await fetch('/api/auth/better-auth/exchange', {
+        credentials: 'include',
+        headers,
+      });
+      // Transient cold-start 5xx while Neon PostgreSQL wakes from sleep: retry once
+      if (res.status >= 500 && attempt === 1) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 700));
+        continue;
+      }
+      const data = (await res.json()) as BetterAuthExchangeResponse & {
+        trialExpired?: boolean;
+        expiresAt?: string;
+      };
+      if (!res.ok) {
+        return {
+          authenticated: false,
+          trialExpired: data.trialExpired === true,
+          expiresAt: typeof data.expiresAt === 'string' ? data.expiresAt : undefined,
+          error:
+            'error' in data && typeof data.error === 'string'
+              ? data.error
+              : 'Gagal memverifikasi sesi Better Auth.',
+        };
+      }
+      return data;
+    } catch {
+      if (attempt === 1) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 700));
+        continue;
+      }
+      return { authenticated: false };
+    }
+  }
+  return { authenticated: false };
 }
 

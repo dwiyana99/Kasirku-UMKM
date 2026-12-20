@@ -347,12 +347,21 @@ export function DemoAccountRegisterCard({
         ? `${window.location.origin}/api/auth/oauth-popup-done`
         : `${window.location.origin}/demo?google_demo=1`;
 
-      const res = await authClient.signIn.social({
-        provider: 'google',
-        callbackURL,
-        newUserCallbackURL: callbackURL,
-        disableRedirect: true,
-      });
+      const callSocialOnce = () =>
+        authClient.signIn.social({
+          provider: 'google',
+          callbackURL,
+          newUserCallbackURL: callbackURL,
+          disableRedirect: true,
+        });
+      let res = await callSocialOnce();
+      let authUrl = (res.data as { url?: string } | null)?.url;
+      const errStatus = (res.error as { status?: number } | null)?.status;
+      if ((res.error || !authUrl) && (!errStatus || errStatus >= 500)) {
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 700));
+        res = await callSocialOnce();
+        authUrl = (res.data as { url?: string } | null)?.url;
+      }
 
       if (res.error) {
         setGoogleLoading(false);
@@ -360,7 +369,6 @@ export function DemoAccountRegisterCard({
         return;
       }
 
-      const authUrl = (res.data as { url?: string } | null)?.url;
       if (!authUrl) {
         setGoogleLoading(false);
         setError('Tautan otorisasi Google tidak tersedia.');

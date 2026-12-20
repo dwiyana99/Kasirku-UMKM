@@ -10,7 +10,11 @@ import {
   resolveBaseUrl,
 } from './auth.ts';
 import { resolveDefaultDataRoot } from './db/tenant-db.ts';
-import { isDatabaseConfigured } from './prisma.ts';
+import {
+  isDatabaseConfigured,
+  isTransientNeonConnectionError,
+  normalizeNeonDatabaseUrl,
+} from './prisma.ts';
 import {
   buildInitialMasterAdminAccounts,
   buildMasterProvisionedAccountAndWorkspace,
@@ -93,6 +97,34 @@ describe('Better Auth & Neon Deployment Configuration Helpers', () => {
     assert.equal(status.betterAuthSecretConfigured, true);
     assert.equal(status.databaseConfigured, true);
     assert.equal(status.betterAuthReady, true);
+  });
+
+  it('normalizes Neon DATABASE_URL with safe cold-start timeouts and classifies transient errors', () => {
+    const normalized = normalizeNeonDatabaseUrl(
+      'postgresql://user:pass@ep-demo-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require',
+    );
+    const parsed = new URL(normalized);
+    assert.equal(parsed.searchParams.get('sslmode'), 'require');
+    assert.equal(parsed.searchParams.get('connect_timeout'), '15');
+    assert.equal(parsed.searchParams.get('pool_timeout'), '20');
+
+    const preserved = normalizeNeonDatabaseUrl(
+      'postgresql://user:pass@ep-demo.aws.neon.tech/neondb?connect_timeout=30&pool_timeout=45',
+    );
+    const parsedPreserved = new URL(preserved);
+    assert.equal(parsedPreserved.searchParams.get('connect_timeout'), '30');
+    assert.equal(parsedPreserved.searchParams.get('pool_timeout'), '45');
+
+    assert.equal(isTransientNeonConnectionError({ code: 'P1001' }), true);
+    assert.equal(isTransientNeonConnectionError({ code: 'P1017' }), true);
+    assert.equal(
+      isTransientNeonConnectionError(new Error('Server has closed the connection.')),
+      true,
+    );
+    assert.equal(
+      isTransientNeonConnectionError(new Error('Unique constraint failed on email')),
+      false,
+    );
   });
 });
 

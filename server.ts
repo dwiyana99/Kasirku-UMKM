@@ -158,7 +158,12 @@ import {
   validateWorkspaceAcidInvariants,
   withTenantLock,
 } from './src/lib/db/acid-transaction-manager.ts';
-import { checkDatabaseHealth, getPrismaClient, isDatabaseConfigured } from './src/lib/prisma.ts';
+import {
+  checkDatabaseHealth,
+  ensureNeonAwake,
+  getPrismaClient,
+  isDatabaseConfigured,
+} from './src/lib/prisma.ts';
 import { isPlaceholderEnvValue } from './src/lib/configSync.ts';
 import { isS3StorageConfigured } from './src/lib/storage/s3-client.ts';
 import type {
@@ -874,8 +879,11 @@ export async function createExpressApp(
     }
 
     void (async () => {
-      if (isDatabaseConfigured() && !isGoogleOAuthConfigured()) {
-        await syncPlatformEnvVaultBestEffort('better-auth-middleware');
+      if (isDatabaseConfigured()) {
+        await ensureNeonAwake();
+        if (!isGoogleOAuthConfigured()) {
+          await syncPlatformEnvVaultBestEffort('better-auth-middleware');
+        }
       }
 
       const reqOrigin = extractRequestOrigin(req);
@@ -1237,8 +1245,11 @@ export async function createExpressApp(
 </html>`);
     };
 
-    if (isDatabaseConfigured() && !isGoogleOAuthConfigured()) {
-      await syncPlatformEnvVaultBestEffort('native-google-start');
+    if (isDatabaseConfigured()) {
+      await ensureNeonAwake();
+      if (!isGoogleOAuthConfigured()) {
+        await syncPlatformEnvVaultBestEffort('native-google-start');
+      }
     }
     const reqOrigin = extractRequestOrigin(req);
     const authStatus = getAuthConfigurationStatus(process.env, reqOrigin);
@@ -1315,8 +1326,11 @@ export async function createExpressApp(
       : '';
 
     if (!errorMessage) {
-      if (isDatabaseConfigured() && !isGoogleOAuthConfigured()) {
-        await syncPlatformEnvVaultBestEffort('oauth-popup-done');
+      if (isDatabaseConfigured()) {
+        await ensureNeonAwake();
+        if (!isGoogleOAuthConfigured()) {
+          await syncPlatformEnvVaultBestEffort('oauth-popup-done');
+        }
       }
       const authInstance = getBetterAuthInstance(extractRequestOrigin(req));
       if (!authInstance) {
@@ -1513,8 +1527,11 @@ export async function createExpressApp(
       }
     }
 
-    if (!resolvedIdentity && isDatabaseConfigured() && !isGoogleOAuthConfigured()) {
-      await syncPlatformEnvVaultBestEffort('better-auth-exchange');
+    if (isDatabaseConfigured()) {
+      await ensureNeonAwake();
+      if (!resolvedIdentity && !isGoogleOAuthConfigured()) {
+        await syncPlatformEnvVaultBestEffort('better-auth-exchange');
+      }
     }
 
     const authInstance = getBetterAuthInstance(extractRequestOrigin(req));
@@ -3070,7 +3087,7 @@ export async function createExpressApp(
     try {
       await Promise.race([
         envSecretsHandle.ensureSynced(reason),
-        new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+        new Promise<void>((resolve) => setTimeout(resolve, 7500)),
       ]);
     } catch {
       // non-fatal

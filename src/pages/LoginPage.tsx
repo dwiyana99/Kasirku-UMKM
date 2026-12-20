@@ -439,24 +439,47 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
     setIsGoogleLoading(true);
 
     const requestSocialUrlWithTimeout = async (callbackURL: string) => {
-      const timeoutMs = 15_000;
-      let timerId: number | null = null;
+      const attemptOnce = async () => {
+        const timeoutMs = 25_000;
+        let timerId: number | null = null;
+        try {
+          return await Promise.race([
+            authClient.signIn.social({
+              provider: 'google',
+              callbackURL,
+              newUserCallbackURL: callbackURL,
+              disableRedirect: true,
+            }),
+            new Promise<never>((_, reject) => {
+              timerId = window.setTimeout(() => {
+                reject(new Error('OAUTH_TIMEOUT'));
+              }, timeoutMs);
+            }),
+          ]);
+        } finally {
+          if (timerId !== null) window.clearTimeout(timerId);
+        }
+      };
+
       try {
-        return await Promise.race([
-          authClient.signIn.social({
-            provider: 'google',
-            callbackURL,
-            newUserCallbackURL: callbackURL,
-            disableRedirect: true,
-          }),
-          new Promise<never>((_, reject) => {
-            timerId = window.setTimeout(() => {
-              reject(new Error('OAUTH_TIMEOUT'));
-            }, timeoutMs);
-          }),
-        ]);
-      } finally {
-        if (timerId !== null) window.clearTimeout(timerId);
+        const first = await attemptOnce();
+        const authUrl = (first.data as { url?: string } | null)?.url;
+        if (!first.error && authUrl) {
+          return first;
+        }
+        const status = (first.error as { status?: number } | null)?.status;
+        if (status && status >= 400 && status < 500) {
+          return first;
+        }
+        // Neon cold-start / transient server wakeup: wait briefly and retry once automatically
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 700));
+        return await attemptOnce();
+      } catch (err) {
+        if (err instanceof Error && err.message === 'OAUTH_TIMEOUT') {
+          throw err;
+        }
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 700));
+        return await attemptOnce();
       }
     };
 

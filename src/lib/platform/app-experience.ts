@@ -40,7 +40,64 @@ const ROUTES_ALLOWED_WHEN_TRIAL_EXPIRED = new Set<string>([
   '/privacy',
 ]);
 
-export function syncPlatformPreviewFromUrl(): 'android' | 'web' | null {
+export interface StandalonePwaEnvironment {
+  matchMedia?: (query: string) => { matches: boolean };
+  navigator?: { standalone?: boolean };
+  documentReferrer?: string;
+}
+
+/**
+ * Pure detector for an installed PWA launched from the user's home screen,
+ * app drawer, or desktop dock (Chrome/Edge/Android WebAPK, iOS Safari
+ * Add-to-Home-Screen, or Trusted Web Activity).
+ * Returns false for regular browser tabs.
+ */
+export function detectStandalonePwaMode(env?: StandalonePwaEnvironment): boolean {
+  const target: StandalonePwaEnvironment | null =
+    env ??
+    (typeof window !== 'undefined'
+      ? {
+          matchMedia:
+            typeof window.matchMedia === 'function'
+              ? (q: string) => window.matchMedia(q)
+              : undefined,
+          navigator: window.navigator as { standalone?: boolean },
+          documentReferrer: typeof document !== 'undefined' ? document.referrer : '',
+        }
+      : null);
+
+  if (!target) return false;
+
+  try {
+    if (typeof target.matchMedia === 'function') {
+      if (
+        target.matchMedia('(display-mode: standalone)').matches ||
+        target.matchMedia('(display-mode: fullscreen)').matches ||
+        target.matchMedia('(display-mode: minimal-ui)').matches
+      ) {
+        return true;
+      }
+    }
+    if (target.navigator?.standalone === true) {
+      return true;
+    }
+    if (
+      typeof target.documentReferrer === 'string' &&
+      target.documentReferrer.startsWith('android-app://')
+    ) {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+export function isInstalledPwaMode(): boolean {
+  return detectStandalonePwaMode();
+}
+
+export function syncPlatformPreviewFromUrl(): 'android' | 'pwa' | 'web' | null {
   if (typeof window === 'undefined') return null;
   try {
     const params = new URLSearchParams(window.location.search);
@@ -49,23 +106,48 @@ export function syncPlatformPreviewFromUrl(): 'android' | 'web' | null {
       window.sessionStorage.setItem(PLATFORM_PREVIEW_STORAGE_KEY, 'android');
       return 'android';
     }
+    if (param === 'pwa') {
+      window.sessionStorage.setItem(PLATFORM_PREVIEW_STORAGE_KEY, 'pwa');
+      return 'pwa';
+    }
     if (param === 'web') {
       window.sessionStorage.removeItem(PLATFORM_PREVIEW_STORAGE_KEY);
       window.sessionStorage.removeItem(SPLASH_SHOWN_SESSION_KEY);
       return 'web';
     }
-    return window.sessionStorage.getItem(PLATFORM_PREVIEW_STORAGE_KEY) === 'android'
-      ? 'android'
-      : null;
+    const stored = window.sessionStorage.getItem(PLATFORM_PREVIEW_STORAGE_KEY);
+    if (stored === 'android' || stored === 'pwa') {
+      return stored;
+    }
+    return null;
   } catch {
     return null;
   }
 }
 
+/**
+ * Returns true when running inside an installed app experience:
+ * - Native Android APK / AAB (Capacitor),
+ * - Installed PWA launched in standalone mode, or
+ * - Explicit preview via `?platform=android` / `?platform=apk` / `?platform=pwa`.
+ * Regular browser tabs return false and see the standard Web Landing Page.
+ */
 export function isAndroidAppMode(): boolean {
   if (isNativeCapacitorPlatform()) return true;
   if (typeof window === 'undefined') return false;
-  return syncPlatformPreviewFromUrl() === 'android';
+  const preview = syncPlatformPreviewFromUrl();
+  if (preview === 'web') return false;
+  if (preview === 'android' || preview === 'pwa') return true;
+  return isInstalledPwaMode();
+}
+
+export const isInstalledAppMode = isAndroidAppMode;
+
+export function getAppExperienceLabel(): string {
+  if (isNativeCapacitorPlatform()) return 'Versi Aplikasi Android';
+  const preview = syncPlatformPreviewFromUrl();
+  if (preview === 'android') return 'Versi Aplikasi Android';
+  return 'Versi Aplikasi';
 }
 
 export function shouldShowMobileSplash(): boolean {

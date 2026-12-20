@@ -308,13 +308,21 @@ export function MobileAppLoginScreen({ initialMode = 'LOGIN' }: MobileAppLoginSc
       }
 
       const callbackURL = `${window.location.origin}/login?oauth_callback=1`;
-      const res = await authClient.signIn.social({
-        provider: 'google',
-        callbackURL,
-        newUserCallbackURL: callbackURL,
-        disableRedirect: true,
-      });
-      const authUrl = (res.data as { url?: string } | null)?.url;
+      const callSocialOnce = () =>
+        authClient.signIn.social({
+          provider: 'google',
+          callbackURL,
+          newUserCallbackURL: callbackURL,
+          disableRedirect: true,
+        });
+      let res = await callSocialOnce();
+      let authUrl = (res.data as { url?: string } | null)?.url;
+      const errStatus = (res.error as { status?: number } | null)?.status;
+      if ((res.error || !authUrl) && (!errStatus || errStatus >= 500)) {
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 700));
+        res = await callSocialOnce();
+        authUrl = (res.data as { url?: string } | null)?.url;
+      }
       if (res.error || !authUrl) {
         setIsGoogleLoading(false);
         setError(res.error?.message || 'Gagal memulai login Google.');
@@ -986,23 +994,25 @@ export function MobileAppLoginScreen({ initialMode = 'LOGIN' }: MobileAppLoginSc
                   <span>Lanjutkan dengan Google</span>
                 </button>
 
-                <button
-                  type="button"
-                  disabled={busy || (isNativeApp && !nativeBioStatus.supported)}
-                  onClick={() => void handleFingerprintLogin()}
-                  className="ka-press flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-[#E7E5E4] bg-white px-4 text-sm font-semibold text-[#1C1917] hover:bg-stone-50 disabled:opacity-50"
-                >
-                  {isBioLoading ? (
-                    <Loader2 className="h-4 w-4 animate-spin text-[#059669]" />
-                  ) : (
-                    <Fingerprint className="h-4 w-4 text-[#059669]" strokeWidth={1.75} />
-                  )}
-                  <span className="truncate">
-                    {isNativeApp && nativeBioStatus.enrolled && nativeBioStatus.meta
-                      ? `Sidik Jari (${nativeBioStatus.meta.email})`
-                      : 'Masuk dengan Sidik Jari'}
-                  </span>
-                </button>
+                {isNativeApp && (
+                  <button
+                    type="button"
+                    disabled={busy || !nativeBioStatus.supported}
+                    onClick={() => void handleFingerprintLogin()}
+                    className="ka-press flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-[#E7E5E4] bg-white px-4 text-sm font-semibold text-[#1C1917] hover:bg-stone-50 disabled:opacity-50"
+                  >
+                    {isBioLoading ? (
+                      <Loader2 className="h-4 w-4 animate-spin text-[#059669]" />
+                    ) : (
+                      <Fingerprint className="h-4 w-4 text-[#059669]" strokeWidth={1.75} />
+                    )}
+                    <span className="truncate">
+                      {nativeBioStatus.enrolled && nativeBioStatus.meta
+                        ? `Sidik Jari (${nativeBioStatus.meta.email})`
+                        : 'Masuk dengan Sidik Jari'}
+                    </span>
+                  </button>
+                )}
               </div>
             </div>
           )}

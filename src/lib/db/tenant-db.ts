@@ -16,12 +16,18 @@ import os from 'node:os';
 import path from 'node:path';
 import type {
   AccountScope,
+  AddOnModuleCode,
   ManagedCustomerAccount,
   TenantWorkspaceData,
 } from '../../types/domain.ts';
 import type { MasterAdminAccountRecord } from '../auth/account-management.ts';
 import type { UserPasskeyRecord } from '../auth/passkey-service.ts';
 import { getRuntimeSecretHex } from '../security/runtime-secret.ts';
+import {
+  createDefaultPlatformModuleConfig,
+  normalizeFrozenAddOnCodes,
+  type PlatformModuleConfig,
+} from '../saas/platform-modules.ts';
 
 export function resolveDefaultDataRoot(env: NodeJS.ProcessEnv = process.env): string {
   const custom = (env.KASIRAKUN_DATA_ROOT || '').trim();
@@ -494,6 +500,7 @@ export class PartitionedTenantDatabase {
             (s) =>
               (s.email.trim().toLowerCase() === norm ||
                 (s.username && s.username.trim().toLowerCase() === norm)) &&
+              s.password !== '••••••••' &&
               s.password === password,
           );
           if (staff) {
@@ -506,6 +513,69 @@ export class PartitionedTenantDatabase {
               ownerAccount,
             };
           }
+        }
+      }
+    }
+    return null;
+  }
+
+  public async findStaffLoginAsync(identifier: string, password: string): Promise<{
+    scope: AccountScope;
+    ownerAccountId: string;
+    workspace: TenantWorkspaceData;
+    staff: NonNullable<TenantWorkspaceData['staffAccounts']>[number];
+    ownerAccount: ManagedCustomerAccount | null;
+    upgradedPasswordHash?: boolean;
+  } | null> {
+    const { verifyStaffAccountPassword } = await import('../auth/staff-password.ts');
+    const { hashAccountPassword } = await import('../auth/account-management.ts');
+    const norm = identifier.trim().toLowerCase().replace(/^@/, '');
+    if (!norm || !password) return null;
+
+    for (const sc of ['DEMO', 'REAL', 'SIMULATION'] as const) {
+      const scopeDir = path.join(this.rootDir, sc.toLowerCase());
+      if (!fs.existsSync(scopeDir)) continue;
+      for (const entry of fs.readdirSync(scopeDir, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const ownerWorkspaces = this.listWorkspacesForOwner(sc, entry.name);
+        for (const ws of ownerWorkspaces) {
+          const candidate = (ws.staffAccounts ?? []).find(
+            (s) =>
+              s.email.trim().toLowerCase() === norm ||
+              (s.username && s.username.trim().toLowerCase() === norm),
+          );
+          if (!candidate) continue;
+
+          const check = await verifyStaffAccountPassword(password, candidate);
+          if (!check.valid) continue;
+
+          let finalWorkspace = ws;
+          let finalStaff = candidate;
+          if (check.needsRehash) {
+            const hashed = await hashAccountPassword(password);
+            finalStaff = {
+              ...candidate,
+              password: '••••••••',
+              passwordHash: hashed,
+            };
+            finalWorkspace = {
+              ...ws,
+              staffAccounts: (ws.staffAccounts ?? []).map((s) =>
+                s.id === candidate.id ? finalStaff : s,
+              ),
+            };
+            this.saveWorkspace(sc, entry.name, finalWorkspace);
+          }
+
+          const ownerAccount = this.findCustomerById(entry.name);
+          return {
+            scope: sc,
+            ownerAccountId: entry.name,
+            workspace: finalWorkspace,
+            staff: finalStaff,
+            ownerAccount,
+            upgradedPasswordHash: check.needsRehash,
+          };
         }
       }
     }
@@ -770,6 +840,40 @@ export class PartitionedTenantDatabase {
       version: 1,
       records: next,
     });
+  }
+
+  // ==================== PLATFORM GLOBAL MODULE VISIBILITY ====================
+
+  private getPlatformModulesPath(): string {
+    return path.join(this.rootDir, '_platform-modules.json');
+  }
+
+  public getPlatformModuleConfig(): PlatformModuleConfig {
+    const stored = this.readJsonSafe<PlatformModuleConfig>(this.getPlatformModulesPath());
+    if (!stored || !Array.isArray(stored.frozenAddOnCodes)) {
+      return createDefaultPlatformModuleConfig();
+    }
+    return {
+      frozenAddOnCodes: normalizeFrozenAddOnCodes(stored.frozenAddOnCodes, false),
+      updatedAt: stored.updatedAt || new Date().toISOString(),
+      updatedBy: stored.updatedBy,
+      note: stored.note,
+    };
+  }
+
+  public savePlatformModuleConfig(input: {
+    frozenAddOnCodes: AddOnModuleCode[];
+    updatedBy?: string;
+    note?: string;
+  }): PlatformModuleConfig {
+    const next: PlatformModuleConfig = {
+      frozenAddOnCodes: normalizeFrozenAddOnCodes(input.frozenAddOnCodes, false),
+      updatedAt: new Date().toISOString(),
+      updatedBy: input.updatedBy?.trim() || 'Master Admin',
+      note: input.note?.trim() || undefined,
+    };
+    this.writeJsonAtomic(this.getPlatformModulesPath(), next);
+    return next;
   }
 }
 

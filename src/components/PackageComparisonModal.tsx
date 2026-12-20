@@ -1,7 +1,11 @@
 import React from 'react';
-import { Check, Minus, X, MessageCircle } from 'lucide-react';
-import { ADDON_DEFINITIONS, HYBRID_PLANS } from '../lib/saas/hybrid-pricing';
-import { PLAN_COMPARISON_ROWS } from '../lib/saas/plan-comparison';
+import { Check, Minus, X, FileText } from 'lucide-react';
+import { useApp } from '../context/AppContext';
+import {
+  getVisibleAddOnDefinitions,
+  getVisibleHybridPlans,
+  getVisiblePlanComparisonRows,
+} from '../lib/saas/platform-modules';
 import { formatRupiah } from '../lib/pos/checkout-service';
 import { ViewportPortal, useBodyScrollLock } from './ui/ModalShell';
 
@@ -45,11 +49,15 @@ export function PackageComparisonModal({
   onClose,
   onSelectDemo,
 }: PackageComparisonModalProps) {
+  const { frozenAddOnCodes, isQrisFrozen } = useApp();
   useBodyScrollLock(open);
 
   if (!open) return null;
 
-  const groupedCategories = Array.from(new Set(PLAN_COMPARISON_ROWS.map((r) => r.category)));
+  const visiblePlans = getVisibleHybridPlans(frozenAddOnCodes);
+  const visibleRows = getVisiblePlanComparisonRows(frozenAddOnCodes);
+  const visibleAddOns = getVisibleAddOnDefinitions(frozenAddOnCodes);
+  const groupedCategories = Array.from(new Set(visibleRows.map((r) => r.category)));
 
   return (
     <ViewportPortal>
@@ -70,7 +78,7 @@ export function PackageComparisonModal({
               Perbandingan Lengkap Paket KasirAkun UMKM
             </h2>
             <p className="mt-1 text-sm text-stone-600">
-              Setiap paket bundling selalu lebih hemat dibanding membeli Add-On secara terpisah.
+              Pilih paket sesuai skala usaha Anda. Setiap paket lebih hemat dibanding membeli fitur terpisah.
             </p>
           </div>
           <button
@@ -85,13 +93,12 @@ export function PackageComparisonModal({
 
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto px-5 py-5 sm:px-6">
-          {/* Free WA note */}
+          {/* Free PDF & WA share note */}
           <div className="mb-5 flex items-start gap-2.5 rounded-lg border border-emerald-200 bg-emerald-50/70 p-3.5 text-emerald-950">
-            <MessageCircle className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" strokeWidth={1.75} />
+            <FileText className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" strokeWidth={1.75} />
             <p className="text-xs leading-relaxed sm:text-sm">
-              <strong className="font-semibold">Gratis Kirim WhatsApp mulai Paket LITE:</strong>{' '}
-              Simpan nomor WA usaha Anda di Pengaturan untuk mengirim nota, status pesanan, dan pengingat tagihan lewat{' '}
-              <span className="font-mono font-semibold">wa.me</span> tanpa biaya tambahan.
+              <strong className="font-semibold">Gratis Bukti Transaksi &amp; Laporan PDF di Semua Paket:</strong>{' '}
+              Unduh struk dan laporan dalam bentuk PDF atau bagikan langsung ke WhatsApp pelanggan tanpa biaya tambahan.
             </p>
           </div>
 
@@ -103,7 +110,7 @@ export function PackageComparisonModal({
                   <th className="w-[34%] px-4 py-3.5 text-xs font-semibold text-stone-600">
                     Fitur &amp; Kemampuan
                   </th>
-                  {HYBRID_PLANS.map((plan) => {
+                  {visiblePlans.map((plan) => {
                     const isPopular = plan.code === 'PRO';
                     return (
                       <th
@@ -121,10 +128,12 @@ export function PackageComparisonModal({
                           {plan.code === 'LITE'
                             ? 'Usaha Perorangan'
                             : plan.code === 'BASIC'
-                            ? 'QRIS & Tim Kecil'
+                            ? isQrisFrozen
+                              ? 'Toko & Tim Kecil'
+                              : 'QRIS & Tim Kecil'
                             : plan.code === 'PRO'
                             ? 'Paling Populer'
-                            : 'SAK EMKM & Pajak'}
+                            : 'Laporan & Pajak Lengkap'}
                         </div>
                       </th>
                     );
@@ -142,7 +151,7 @@ export function PackageComparisonModal({
                         {cat}
                       </td>
                     </tr>
-                    {PLAN_COMPARISON_ROWS.filter((r) => r.category === cat).map((row) => (
+                    {visibleRows.filter((r) => r.category === cat).map((row) => (
                       <tr key={row.label} className="hover:bg-stone-50/60">
                         <td className="px-4 py-3">
                           <div className="text-sm font-medium text-stone-900">{row.label}</div>
@@ -167,13 +176,13 @@ export function PackageComparisonModal({
           {/* Optional Add-Ons Section */}
           <div className="mt-6">
             <h3 className="text-sm font-bold text-stone-900">
-              Daftar Fitur Tambahan (Add-On Modular)
+              Daftar Fitur Tambahan
             </h3>
             <p className="mt-0.5 text-xs text-stone-600">
-              Aktifkan hanya modul yang Anda butuhkan. Bila sudah menggunakan beberapa Add-On sekaligus, sistem otomatis menyarankan paket yang lebih hemat.
+              Pasang hanya fitur yang benar-benar Anda perlukan. Bisa ditambah atau diubah kapan saja.
             </p>
             <div className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-              {ADDON_DEFINITIONS.map((addon) => (
+              {visibleAddOns.map((addon) => (
                 <div
                   key={addon.code}
                   className="flex flex-col justify-between rounded-lg border border-stone-200 bg-stone-50/50 p-3"
@@ -200,7 +209,7 @@ export function PackageComparisonModal({
         {/* Footer */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-stone-200 bg-stone-50 px-5 py-3.5 sm:px-6">
           <p className="text-xs text-stone-600">
-            Harga belum termasuk PPN sesuai PMK 131/2024. Hemat 15% untuk langganan tahunan.
+            Harga belum termasuk PPN. Paket tahunan gratis 2 bulan &amp; tersedia pilihan sekali bayar (Lifetime).
           </p>
           <div className="flex items-center gap-2.5">
             {onSelectDemo && (

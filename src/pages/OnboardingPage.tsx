@@ -21,7 +21,9 @@ import {
   Landmark,
   LocateFixed,
   MapPin,
+  Minus,
   PawPrint,
+  Plus,
   RefreshCw,
   Scissors,
   Search,
@@ -37,15 +39,20 @@ import {
   Warehouse,
   WashingMachine,
 } from 'lucide-react';
-import { AddOnCatalogSlider } from '../components/addons/AddOnCatalogSlider';
 import { useApp } from '../context/AppContext';
 import { formatRupiah } from '../lib/pos/checkout-service';
 import {
   ADDON_DEFINITIONS,
-  HYBRID_PLANS,
+  WA_FONNTE_QUOTA_TIERS,
   calculateHybridPricing,
   deriveLegacyModulesFromHybrid,
+  resolveWaFonnteMonthlyPrice,
 } from '../lib/saas/hybrid-pricing';
+import {
+  getVisibleAddOnDefinitions,
+  getVisibleHybridPlans,
+  sanitizeSelectedAddOns,
+} from '../lib/saas/platform-modules';
 import {
   NON_CASH_PAYMENT_CHANNELS,
   getPaymentChannelMeta,
@@ -195,7 +202,23 @@ function parseInitialOnboardingQuery(): {
 }
 
 export function OnboardingPage() {
-  const { navigate, completeCustomerOnboarding, regionalTaxRegistry, oauthPendingUser } = useApp();
+  const {
+    navigate,
+    completeCustomerOnboarding,
+    regionalTaxRegistry,
+    oauthPendingUser,
+    frozenAddOnCodes,
+    isQrisFrozen,
+  } = useApp();
+
+  const visiblePlans = useMemo(
+    () => getVisibleHybridPlans(frozenAddOnCodes),
+    [frozenAddOnCodes]
+  );
+  const visibleAddOns = useMemo(
+    () => getVisibleAddOnDefinitions(frozenAddOnCodes),
+    [frozenAddOnCodes]
+  );
 
   const initialQuery = useMemo(() => parseInitialOnboardingQuery(), []);
   const isSimulationMode = initialQuery.isSimulationMode;
@@ -216,17 +239,27 @@ export function OnboardingPage() {
   const [vertical, setVertical] = useState<BusinessVertical>(initialQuery.vertical);
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('MONTHLY');
   const [planCode, setPlanCode] = useState<SubscriptionPlanCode>(initialQuery.planCode);
-  const [selectedAddOns, setSelectedAddOns] = useState<AddOnModuleCode[]>(initialQuery.addOns);
+  const [selectedAddOns, setSelectedAddOns] = useState<AddOnModuleCode[]>(() =>
+    sanitizeSelectedAddOns(initialQuery.addOns, frozenAddOnCodes)
+  );
   const [waFonnteQuotaTier, setWaFonnteQuotaTier] = useState<WaFonnteQuotaTier>(
     initialQuery.waTier
   );
   const [planSlideIndex, setPlanSlideIndex] = useState<number>(() => {
-    const idx = HYBRID_PLANS.findIndex((p) => p.code === initialQuery.planCode);
+    const idx = visiblePlans.findIndex((p) => p.code === initialQuery.planCode);
     return idx >= 0 ? Math.floor(idx / 2) : 0;
   });
   const [extraBranchQty, setExtraBranchQty] = useState<number>(1);
   const [extraStaffQty, setExtraStaffQty] = useState<number>(1);
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('QRIS_DYNAMIC');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(() =>
+    isQrisFrozen ? 'BANK_TRANSFER' : 'QRIS_DYNAMIC'
+  );
+
+  useEffect(() => {
+    if (isQrisFrozen) {
+      setPaymentMethod('BANK_TRANSFER');
+    }
+  }, [isQrisFrozen]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -397,12 +430,12 @@ export function OnboardingPage() {
   }, [filteredVerticalOptions, umkmCardsPerSlide]);
 
   const planSlides = useMemo(() => {
-    const pages: typeof HYBRID_PLANS[] = [];
-    for (let i = 0; i < HYBRID_PLANS.length; i += planCardsPerSlide) {
-      pages.push(HYBRID_PLANS.slice(i, i + planCardsPerSlide));
+    const pages: typeof visiblePlans[] = [];
+    for (let i = 0; i < visiblePlans.length; i += planCardsPerSlide) {
+      pages.push(visiblePlans.slice(i, i + planCardsPerSlide));
     }
     return pages;
-  }, [planCardsPerSlide]);
+  }, [planCardsPerSlide, visiblePlans]);
 
   const safeUmkmSlideIndex = Math.min(
     Math.max(0, umkmSlideIndex),
@@ -454,22 +487,27 @@ export function OnboardingPage() {
   const [newCfEntity, setNewCfEntity] = useState<'products' | 'orders' | 'expenses'>('products');
   const [finishError, setFinishError] = useState('');
 
+  const sanitizedSelectedAddOns = useMemo(
+    () => sanitizeSelectedAddOns(selectedAddOns, frozenAddOnCodes),
+    [selectedAddOns, frozenAddOnCodes]
+  );
+
   const pricing = useMemo(
     () =>
       calculateHybridPricing({
         planCode,
-        selectedAddOns,
+        selectedAddOns: sanitizedSelectedAddOns,
         billingCycle,
         extraBranchQty,
         extraStaffQty,
         waFonnteQuotaTier,
       }),
-    [planCode, selectedAddOns, billingCycle, extraBranchQty, extraStaffQty, waFonnteQuotaTier]
+    [planCode, sanitizedSelectedAddOns, billingCycle, extraBranchQty, extraStaffQty, waFonnteQuotaTier]
   );
 
   const selectedLegacyModules = useMemo(
-    () => deriveLegacyModulesFromHybrid(planCode, selectedAddOns),
-    [planCode, selectedAddOns]
+    () => deriveLegacyModulesFromHybrid(planCode, sanitizedSelectedAddOns),
+    [planCode, sanitizedSelectedAddOns]
   );
 
   const toggleAddOn = (code: AddOnModuleCode) => {
@@ -484,7 +522,7 @@ export function OnboardingPage() {
 
   const handleSelectPlanCard = (code: SubscriptionPlanCode) => {
     setPlanCode(code);
-    const idx = HYBRID_PLANS.findIndex((p) => p.code === code);
+    const idx = visiblePlans.findIndex((p) => p.code === code);
     if (idx >= 0) {
       setPlanSlideIndex(Math.floor(idx / planCardsPerSlide));
     }
@@ -537,12 +575,12 @@ export function OnboardingPage() {
           customerEmail: email.trim() || 'calon.user@umkm.id',
           billingCycle,
           planCode,
-          selectedAddOns,
+          selectedAddOns: sanitizedSelectedAddOns,
           extraBranchQty,
           extraStaffQty,
           waFonnteQuotaTier,
           selectedModules: selectedLegacyModules,
-          paymentMethod,
+          paymentMethod: isQrisFrozen ? 'BANK_TRANSFER' : paymentMethod,
         }),
       });
       const data = await res.json();
@@ -987,7 +1025,7 @@ export function OnboardingPage() {
                         setVerticalGroupFilter(grp.id);
                         setUmkmSlideIndex(0);
                       }}
-                      className={`ka-press px-2.5 py-1.5 text-xs font-semibold rounded-lg border ${
+                      className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
                         verticalGroupFilter === grp.id
                           ? 'bg-slate-900 text-white border-slate-900'
                           : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
@@ -1016,7 +1054,7 @@ export function OnboardingPage() {
                         data-testid="onb-umkm-prev-btn"
                         disabled={safeUmkmSlideIndex <= 0}
                         onClick={() => setUmkmSlideIndex((p) => Math.max(0, p - 1))}
-                        className="ka-press w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
+                        className="w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
                       >
                         <ChevronLeft className="w-4 h-4" />
                       </button>
@@ -1028,7 +1066,7 @@ export function OnboardingPage() {
                         onClick={() =>
                           setUmkmSlideIndex((p) => Math.min(verticalSlides.length - 1, p + 1))
                         }
-                        className="ka-press w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
+                        className="w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
                       >
                         <ChevronRight className="w-4 h-4" />
                       </button>
@@ -1043,7 +1081,9 @@ export function OnboardingPage() {
                   >
                     <div
                       className={`flex will-change-transform ${
-                        umkmSwipe.isDragging ? 'transition-none' : 'ka-slide-track'
+                        umkmSwipe.isDragging
+                          ? 'transition-none'
+                          : 'transition-transform duration-300 ease-out'
                       }`}
                       style={{
                         transform: `translate3d(calc(-${safeUmkmSlideIndex * 100}% + ${umkmSwipe.dragOffsetPx}px), 0, 0)`,
@@ -1066,7 +1106,7 @@ export function OnboardingPage() {
                                   if (umkmSwipe.shouldSuppressClick()) return;
                                   handleSelectVertical(v.id);
                                 }}
-                                className={`ka-press ka-card-interactive text-left p-3.5 rounded-xl border ${
+                                className={`text-left p-3.5 rounded-xl border transition-colors ${
                                   active
                                     ? 'border-emerald-600 bg-emerald-50/70 ring-1 ring-emerald-500/20'
                                     : 'border-slate-200 hover:border-slate-300 bg-white'
@@ -1137,7 +1177,7 @@ export function OnboardingPage() {
                       Pilih paket yang paling pas dengan skala usaha Anda. Bisa diubah kapan saja.
                     </p>
                   </div>
-                  <div className="inline-flex p-1 bg-slate-100 rounded-lg self-start">
+                  <div className="inline-flex flex-wrap p-1 bg-slate-100 rounded-lg self-start gap-1">
                     <button
                       type="button"
                       onClick={() => setBillingCycle('MONTHLY')}
@@ -1158,7 +1198,18 @@ export function OnboardingPage() {
                           : 'text-slate-600'
                       }`}
                     >
-                      Tahunan (Hemat 15%)
+                      Tahunan (Gratis 2 Bln)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBillingCycle('LIFETIME')}
+                      className={`px-3 py-1 text-xs font-semibold rounded-md transition-colors ${
+                        billingCycle === 'LIFETIME'
+                          ? 'bg-stone-900 text-white shadow-xs'
+                          : 'text-slate-600'
+                      }`}
+                    >
+                      Lifetime (1x Bayar)
                     </button>
                   </div>
                 </div>
@@ -1181,7 +1232,7 @@ export function OnboardingPage() {
                         data-testid="onb-plan-prev-btn"
                         disabled={safePlanSlideIndex <= 0}
                         onClick={() => setPlanSlideIndex((p) => Math.max(0, p - 1))}
-                        className="ka-press w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
+                        className="w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
                       >
                         <ChevronLeft className="w-4 h-4" />
                       </button>
@@ -1193,7 +1244,7 @@ export function OnboardingPage() {
                         onClick={() =>
                           setPlanSlideIndex((p) => Math.min(planSlides.length - 1, p + 1))
                         }
-                        className="ka-press w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
+                        className="w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
                       >
                         <ChevronRight className="w-4 h-4" />
                       </button>
@@ -1208,7 +1259,9 @@ export function OnboardingPage() {
                   >
                     <div
                       className={`flex will-change-transform ${
-                        planSwipe.isDragging ? 'transition-none' : 'ka-slide-track'
+                        planSwipe.isDragging
+                          ? 'transition-none'
+                          : 'transition-transform duration-300 ease-out'
                       }`}
                       style={{
                         transform: `translate3d(calc(-${safePlanSlideIndex * 100}% + ${planSwipe.dragOffsetPx}px), 0, 0)`,
@@ -1222,7 +1275,9 @@ export function OnboardingPage() {
                           {slidePlans.map((plan) => {
                             const active = planCode === plan.code;
                             const priceShown =
-                              billingCycle === 'ANNUAL'
+                              billingCycle === 'LIFETIME'
+                                ? plan.lifetimePrice
+                                : billingCycle === 'ANNUAL'
                                 ? plan.annualMonthlyEquivalent
                                 : plan.monthlyPrice;
                             return (
@@ -1234,7 +1289,7 @@ export function OnboardingPage() {
                                   if (planSwipe.shouldSuppressClick()) return;
                                   handleSelectPlanCard(plan.code);
                                 }}
-                                className={`ka-press ka-card-interactive w-full text-left p-4 rounded-xl border flex flex-col justify-between space-y-3 ${
+                                className={`w-full text-left p-4 rounded-xl border transition-all flex flex-col justify-between space-y-3 ${
                                   active
                                     ? 'border-emerald-600 bg-emerald-50/70 ring-1 ring-emerald-600/20'
                                     : 'border-slate-200 bg-white hover:border-slate-300'
@@ -1266,7 +1321,9 @@ export function OnboardingPage() {
                                     <span className="text-lg font-bold font-mono tabular-nums text-slate-900">
                                       {formatRupiah(priceShown)}
                                     </span>
-                                    <span className="text-xs text-slate-500">/bln</span>
+                                    <span className="text-xs text-slate-500">
+                                      {billingCycle === 'LIFETIME' ? ' 1x bayar' : '/bln'}
+                                    </span>
                                   </div>
                                   <p className="text-xs text-slate-600 leading-snug">{plan.tagline}</p>
                                 </div>
@@ -1315,32 +1372,168 @@ export function OnboardingPage() {
                 </div>
               </div>
 
-              {/* Modular Add-On Selector — Categorized Slidable Cards */}
+              {/* Modular Add-On Selector */}
               <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
                 <div>
                   <h2 className="text-base font-bold text-slate-900">
                     Tambah Fitur Tambahan (Opsional)
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Pilih modul tambahan di luar Paket {planCode} sesuai kebutuhan operasional toko Anda. Filter kategori atau geser kartu ke samping.
+                    Pilih modul tambahan di luar Paket {planCode} sesuai kebutuhan operasional toko Anda.
                   </p>
                 </div>
 
-                <AddOnCatalogSlider
-                  mode="select"
-                  testIdPrefix="onb"
-                  planCode={planCode}
-                  includedAddOns={pricing.includedAddOns}
-                  selectedAddOns={selectedAddOns}
-                  onToggleAddOn={toggleAddOn}
-                  waFonnteQuotaTier={waFonnteQuotaTier}
-                  onChangeWaTier={setWaFonnteQuotaTier}
-                  extraBranchQty={extraBranchQty}
-                  onChangeExtraBranchQty={setExtraBranchQty}
-                  extraStaffQty={extraStaffQty}
-                  onChangeExtraStaffQty={setExtraStaffQty}
-                  maxColsDesktop={2}
-                />
+                <div className="grid sm:grid-cols-2 gap-3">
+                  {visibleAddOns.map((addon) => {
+                    const included = pricing.includedAddOns.includes(addon.code);
+                    const checked = included || sanitizedSelectedAddOns.includes(addon.code);
+                    const effectivePrice =
+                      billingCycle === 'LIFETIME' && addon.supportsLifetime && addon.lifetimePrice
+                        ? addon.lifetimePrice
+                        : billingCycle === 'ANNUAL'
+                        ? addon.annualPrice
+                        : addon.code === 'ADDON_WA_FONNTE'
+                        ? resolveWaFonnteMonthlyPrice(waFonnteQuotaTier)
+                        : addon.monthlyPrice;
+                    const priceSuffix =
+                      billingCycle === 'LIFETIME' && addon.supportsLifetime
+                        ? ' (1x)'
+                        : billingCycle === 'ANNUAL' && addon.supportsLifetime
+                        ? '/thn'
+                        : '/bln';
+                    return (
+                      <div
+                        key={addon.code}
+                        data-testid={`onb-addon-${addon.code}`}
+                        className={`p-4 rounded-xl border transition-colors ${
+                          included
+                            ? 'bg-emerald-50/50 border-emerald-200'
+                            : checked
+                            ? 'bg-slate-50 border-slate-900'
+                            : 'bg-white border-slate-200 hover:border-slate-300'
+                        }`}
+                      >
+                        <label className="flex items-start gap-2.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            disabled={included}
+                            onChange={() => toggleAddOn(addon.code)}
+                            className="mt-1 rounded border-slate-300 text-emerald-600 focus:ring-emerald-600"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-bold text-slate-900">
+                                {addon.shortLabel}
+                              </span>
+                              <span className="text-xs font-mono font-bold tabular-nums whitespace-nowrap text-emerald-700">
+                                {included
+                                  ? 'Termasuk'
+                                  : `+${formatRupiah(effectivePrice)}${priceSuffix}`}
+                              </span>
+                            </div>
+                            <p className="text-[11px] mt-1 leading-snug text-slate-600">
+                              {addon.description}
+                            </p>
+                            {billingCycle === 'LIFETIME' && !addon.supportsLifetime && addon.lifetimeNote && (
+                              <p className="text-[10px] font-medium mt-1 text-amber-800">
+                                {addon.lifetimeNote}
+                              </p>
+                            )}
+                          </div>
+                        </label>
+
+                        {addon.code === 'ADDON_WA_FONNTE' && checked && !included && (
+                          <div className="mt-3 pt-2.5 border-t border-slate-200 space-y-1.5">
+                            <p className="text-[11px] font-medium text-slate-600">
+                              Pilih Kuota Pesan/Bulan
+                            </p>
+                            <div className="grid grid-cols-2 gap-1.5">
+                              {(['1000', '10000'] as WaFonnteQuotaTier[]).map((tier) => {
+                                const tierMeta = WA_FONNTE_QUOTA_TIERS[tier];
+                                const activeTier = waFonnteQuotaTier === tier;
+                                return (
+                                  <button
+                                    key={tier}
+                                    type="button"
+                                    data-testid={`onb-wa-tier-${tier}`}
+                                    onClick={() => setWaFonnteQuotaTier(tier)}
+                                    className={`px-2.5 py-1.5 rounded-lg border text-left text-[11px] transition-colors ${
+                                      activeTier
+                                        ? 'bg-emerald-700 text-white border-emerald-700'
+                                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                                    }`}
+                                  >
+                                    <span className="font-semibold block">
+                                      {tier === '1000' ? '1.000 pesan' : '10.000 pesan'}
+                                    </span>
+                                    <span
+                                      className={`font-mono text-[10px] ${
+                                        activeTier ? 'text-emerald-100' : 'text-slate-500'
+                                      }`}
+                                    >
+                                      {formatRupiah(tierMeta.monthlyPrice)}/bln
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        {addon.code === 'ADDON_EXTRA_BRANCH' && checked && !included && (
+                          <div className="mt-3 pt-2.5 border-t border-slate-200 flex items-center justify-between text-xs">
+                            <span className="text-slate-600">Jumlah Cabang Ekstra</span>
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setExtraBranchQty((q) => Math.max(1, q - 1))}
+                                className="w-6 h-6 flex items-center justify-center rounded border border-slate-300 bg-white"
+                              >
+                                <Minus className="w-3 h-3" />
+                              </button>
+                              <span className="w-6 text-center font-mono font-bold">
+                                {extraBranchQty}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setExtraBranchQty((q) => Math.min(20, q + 1))}
+                                className="w-6 h-6 flex items-center justify-center rounded border border-slate-300 bg-white"
+                              >
+                                <Plus className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {addon.code === 'ADDON_EXTRA_STAFF' && checked && !included && (
+                          <div className="mt-3 pt-2.5 border-t border-slate-200 flex items-center justify-between text-xs">
+                            <span className="text-slate-600">Jumlah Slot Staf</span>
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setExtraStaffQty((q) => Math.max(1, q - 1))}
+                                className="w-6 h-6 flex items-center justify-center rounded border border-slate-300 bg-white"
+                              >
+                                <Minus className="w-3 h-3" />
+                              </button>
+                              <span className="w-6 text-center font-mono font-bold">
+                                {extraStaffQty}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setExtraStaffQty((q) => Math.min(50, q + 1))}
+                                className="w-6 h-6 flex items-center justify-center rounded border border-slate-300 bg-white"
+                              >
+                                <Plus className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             </section>
 
@@ -1367,7 +1560,7 @@ export function OnboardingPage() {
                         planCode === 'LITE' ? 'BASIC' : planCode === 'BASIC' ? 'PRO' : 'EXPERT'
                       )
                     }
-                    className="ka-press font-semibold underline text-amber-900"
+                    className="font-semibold underline text-amber-900"
                   >
                     {planCode === 'LITE'
                       ? 'Pindah ke Paket BASIC (Rp79.000/bln) →'
@@ -1379,28 +1572,56 @@ export function OnboardingPage() {
               )}
 
               <div className="space-y-2 text-xs">
-                <div className="flex justify-between text-slate-600">
-                  <span>Paket Inti ({planCode})</span>
-                  <span className="font-mono tabular-nums text-slate-900">
-                    {formatRupiah(pricing.basePlanMonthly)}/bln
-                  </span>
-                </div>
-                <div className="flex justify-between text-slate-600">
-                  <span>Add-On Berbayar ({pricing.billableAddOns.length} modul)</span>
-                  <span className="font-mono tabular-nums text-slate-900">
-                    {formatRupiah(pricing.paidAddOnsMonthly)}/bln
-                  </span>
-                </div>
-                {billingCycle === 'ANNUAL' && (
-                  <div className="flex justify-between text-emerald-700 font-medium">
-                    <span>Diskon Tahunan (15%)</span>
-                    <span className="font-mono tabular-nums">
-                      -{formatRupiah(pricing.annualDiscountAmount)}
-                    </span>
-                  </div>
+                {billingCycle === 'LIFETIME' ? (
+                  <>
+                    <div className="flex justify-between text-slate-600">
+                      <span>Paket &amp; Modul Lifetime (1x Bayar)</span>
+                      <span className="font-mono tabular-nums text-slate-900">
+                        {formatRupiah(pricing.lifetimeBaseSubtotal)}
+                      </span>
+                    </div>
+                    {pricing.recurringOnlyAddOns.length > 0 && (
+                      <div className="flex justify-between text-amber-800 font-medium">
+                        <span>Add-On Server Bulanan (Bln 1)</span>
+                        <span className="font-mono tabular-nums">
+                          +{formatRupiah(pricing.recurringAddOnsMonthly)}/bln
+                        </span>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <div className="flex justify-between text-slate-600">
+                      <span>Paket Inti ({planCode})</span>
+                      <span className="font-mono tabular-nums text-slate-900">
+                        {formatRupiah(pricing.basePlanMonthly)}/bln
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-slate-600">
+                      <span>Add-On Berbayar ({pricing.billableAddOns.length} modul)</span>
+                      <span className="font-mono tabular-nums text-slate-900">
+                        {formatRupiah(pricing.paidAddOnsMonthly)}/bln
+                      </span>
+                    </div>
+                    {billingCycle === 'ANNUAL' && (
+                      <div className="flex justify-between text-emerald-700 font-medium">
+                        <span>Gratis 2 Bulan (Hemat Tahunan)</span>
+                        <span className="font-mono tabular-nums">
+                          -{formatRupiah(pricing.annualDiscountAmount)}
+                        </span>
+                      </div>
+                    )}
+                  </>
                 )}
                 <div className="flex justify-between text-slate-600 pt-1 border-t border-slate-100">
-                  <span>Subtotal {billingCycle === 'ANNUAL' ? '(12 Bulan)' : '(1 Bulan)'}</span>
+                  <span>
+                    Subtotal{' '}
+                    {billingCycle === 'LIFETIME'
+                      ? '(Lifetime 1x)'
+                      : billingCycle === 'ANNUAL'
+                      ? '(12 Bulan)'
+                      : '(1 Bulan)'}
+                  </span>
                   <span className="font-mono tabular-nums text-slate-900">
                     {formatRupiah(pricing.billingSubtotal)}
                   </span>
@@ -1439,9 +1660,9 @@ export function OnboardingPage() {
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-xs font-medium text-slate-700">
-                    Metode Pembayaran (QRIS · DOKU)
+                    {isQrisFrozen ? 'Metode Pembayaran Paket' : 'Metode Pembayaran (QRIS · DOKU)'}
                   </p>
-                  {!isSimulationMode && (
+                  {!isSimulationMode && !isQrisFrozen && (
                     <span
                       data-testid="onb-gateway-mode-badge"
                       className={`text-[11px] font-semibold px-2 py-0.5 rounded border whitespace-nowrap shrink-0 ${
@@ -1456,28 +1677,38 @@ export function OnboardingPage() {
                     </span>
                   )}
                 </div>
-                <div className="grid grid-cols-1 gap-1.5">
-                  {NON_CASH_PAYMENT_CHANNELS.map((ch) => (
-                    <button
-                      key={ch.id}
-                      type="button"
-                      data-testid={`onb-pay-${ch.id}`}
-                      onClick={() => setPaymentMethod(ch.id)}
-                      className={`py-2.5 px-3 text-xs font-semibold rounded-lg border text-center transition-colors ${
-                        paymentMethod === ch.id
-                          ? 'border-slate-900 bg-slate-900 text-white'
-                          : 'border-slate-200 text-slate-700 hover:bg-slate-50'
-                      }`}
-                    >
-                      {ch.label}
-                    </button>
-                  ))}
-                </div>
-                {!isSimulationMode && gatewayMode === 'SIMULATOR' && (
-                  <p className="text-[11px] text-slate-500 leading-relaxed">
-                    Pembayaran QRIS saat ini berjalan dalam mode simulasi karena integrasi DOKU
-                    Master belum diaktifkan.
-                  </p>
+                {isQrisFrozen ? (
+                  <div className="p-3 rounded-lg border border-stone-200 bg-stone-50 text-xs text-stone-700">
+                    <p className="font-semibold text-stone-900">Transfer Bank / Konfirmasi Manual</p>
+                    <p className="text-[11px] text-stone-500 mt-0.5">
+                      Lanjutkan untuk membuat nomor tagihan dan aktivasi akun usaha Anda.
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-1 gap-1.5">
+                      {NON_CASH_PAYMENT_CHANNELS.map((ch) => (
+                        <button
+                          key={ch.id}
+                          type="button"
+                          data-testid={`onb-pay-${ch.id}`}
+                          onClick={() => setPaymentMethod(ch.id)}
+                          className={`py-2.5 px-3 text-xs font-semibold rounded-lg border text-center transition-colors ${
+                            paymentMethod === ch.id
+                              ? 'border-slate-900 bg-slate-900 text-white'
+                              : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          {ch.label}
+                        </button>
+                      ))}
+                    </div>
+                    {!isSimulationMode && gatewayMode === 'SIMULATOR' && (
+                      <p className="text-[11px] text-slate-500 leading-relaxed">
+                        Pembayaran QRIS saat ini berjalan dalam mode simulasi.
+                      </p>
+                    )}
+                  </>
                 )}
               </div>
 
@@ -1576,9 +1807,12 @@ export function OnboardingPage() {
                 <div className="bg-slate-50 border border-slate-200 rounded-2xl p-6 flex flex-col items-center text-center space-y-4">
                   <div className="flex items-center gap-2">
                     <p className="text-xs font-medium text-slate-500">
-                      Total Tagihan · {getPaymentChannelMeta(paymentMethod).label}
+                      Total Tagihan ·{' '}
+                      {isQrisFrozen
+                        ? 'Transfer Bank / Konfirmasi Manual'
+                        : getPaymentChannelMeta(paymentMethod).label}
                     </p>
-                    {!isSimulationMode && (
+                    {!isSimulationMode && !isQrisFrozen && (
                       <span
                         className={`text-[11px] font-semibold px-2 py-0.5 rounded border ${
                           gatewayMode === 'DOKU'
@@ -1594,11 +1828,13 @@ export function OnboardingPage() {
                     {formatRupiah(invoice.grandTotal)}
                   </p>
 
-                  <div className="p-4 bg-white border border-slate-200 rounded-xl">
-                    <QRCodeSVG value={qrisString || invoice.invoiceNumber} size={184} />
-                  </div>
+                  {!isQrisFrozen && (
+                    <div className="p-4 bg-white border border-slate-200 rounded-xl">
+                      <QRCodeSVG value={qrisString || invoice.invoiceNumber} size={184} />
+                    </div>
+                  )}
 
-                  {!isSimulationMode && gatewayMode === 'DOKU' && dokuCheckoutUrl && (
+                  {!isSimulationMode && !isQrisFrozen && gatewayMode === 'DOKU' && dokuCheckoutUrl && (
                     <a
                       href={dokuCheckoutUrl}
                       target="_blank"
@@ -1614,9 +1850,11 @@ export function OnboardingPage() {
                   <p className="text-xs text-slate-500 max-w-sm">
                     {isSimulationMode
                       ? 'Mode simulasi Rp 0 aktif. Klik konfirmasi untuk langsung melanjutkan pembuatan akun usaha.'
+                      : isQrisFrozen
+                      ? 'Klik tombol konfirmasi di bawah setelah menyelesaikan transfer bank agar akun usaha Anda langsung aktif.'
                       : gatewayMode === 'DOKU'
-                      ? 'Scan QRIS DOKU di atas (GoPay, OVO, DANA, ShopeePay, atau Mobile Banking). Sistem mengecek status lunas otomatis setiap 4 detik.'
-                      : 'Integrasi DOKU Master belum aktif. Klik tombol di bawah untuk mengonfirmasi pembayaran simulasi secara otomatis.'}
+                      ? 'Scan QRIS DOKU di atas. Sistem mengecek status lunas otomatis setiap 4 detik.'
+                      : 'Klik tombol di bawah untuk mengonfirmasi pembayaran simulasi secara otomatis.'}
                   </p>
                 </div>
 

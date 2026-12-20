@@ -596,7 +596,7 @@ export function TenantSettings({ onSaved }: TenantSettingsProps) {
                 htmlFor="tenant-npwp"
                 className="block text-xs font-medium text-slate-700 mb-1"
               >
-                NPWP / NIK 16-Digit (Coretax)
+                NPWP / NIK 16-Digit (Opsional)
               </label>
               <input
                 id="tenant-npwp"
@@ -946,7 +946,7 @@ export function TenantSettings({ onSaved }: TenantSettingsProps) {
             <div>
               <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 mb-1">
                 <MessageCircle className="w-3.5 h-3.5 text-emerald-700" strokeWidth={1.75} />
-                Nomor WhatsApp Usaha (Kirim WA Langsung / wa.me)
+                Nomor WhatsApp Usaha
               </label>
               <input
                 type="text"
@@ -956,7 +956,7 @@ export function TenantSettings({ onSaved }: TenantSettingsProps) {
                 className="w-full px-3 py-2 font-mono text-sm border border-slate-200 rounded-lg text-slate-900 focus:border-emerald-600 focus:outline-none"
               />
               <p className="mt-1.5 text-[11px] text-slate-500 leading-relaxed">
-                Gratis mulai Paket LITE tanpa perlu Add-On Fonnte. Dipakai untuk tombol Kirim WA langsung (info cucian siap, pengingat SPP/garasi, dan konfirmasi booking).
+                Tersedia di semua paket untuk berbagi bukti transaksi PDF, laporan, pengingat tagihan, dan konfirmasi pesanan langsung lewat WhatsApp.
               </p>
             </div>
           </div>

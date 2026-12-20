@@ -489,6 +489,7 @@ export function buildProductionEnvSnippet(config: InfraMigrationConfig): string 
     `BETTER_AUTH_SECRET="<ISI_HASIL_openssl_rand_hex_32>"`,
     `BETTER_AUTH_URL="https://nama-app-anda.vercel.app"`,
     `MASTER_ADMIN_EMAIL="master@kasirakun.id"`,
+    `MASTER_ADMIN_GOOGLE_EMAIL="dwiyana99@gmail.com"`,
     `MASTER_ADMIN_PASSWORD="<GANTI_PASSWORD_MASTER_KUAT>"`,
     ``,
     `# 3. Neon Object Storage — S3 Compatible (WAJIB)`,
@@ -513,5 +514,9 @@ export function buildProductionEnvSnippet(config: InfraMigrationConfig): string 
     `# 7. Anti-Bot Login Cloudflare Turnstile (OPSIONAL — kosongkan untuk CAPTCHA kode acak bawaan)`,
     `TURNSTILE_SITE_KEY=""`,
     `TURNSTILE_SECRET_KEY=""`,
+    ``,
+    `# 8. Upstash Redis REST (OPSIONAL — SSE multi-perangkat & Customer Display tanpa membangunkan Neon DB)`,
+    `UPSTASH_REDIS_REST_URL=""`,
+    `UPSTASH_REDIS_REST_TOKEN=""`,
   ].join('\n');
 }

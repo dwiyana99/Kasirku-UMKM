@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import Decimal from 'decimal.js';
 import { QRCodeSVG } from 'qrcode.react';
-import { Printer, Bluetooth, Check, MessageCircle } from 'lucide-react';
+import { Printer, Bluetooth, Check, MessageCircle, FileDown, Share2 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import type { Order, Tenant } from '../types/domain';
 import { buildEscPosReceiptCommands, formatRupiah } from '../lib/pos/checkout-service';
@@ -14,9 +14,13 @@ import {
   evaluateWhatsappSendingPolicy,
   formatPaymentMethodIndonesian,
 } from '../lib/messaging/whatsapp-policy';
+import {
+  buildTransactionReceiptPdfDoc,
+  deliverPdfDocument,
+  slugifyPdfFilenamePart,
+} from '../lib/pdf/pdf-share-service';
 import { ModalShell } from './ui/ModalShell';
 import { FonnteSendModal } from './whatsapp/FonnteSendModal';
-import { DirectWaCustomerModal } from './whatsapp/DirectWaCustomerModal';
 
 interface ThermalReceiptModalProps {
   order: Order;
@@ -31,7 +35,8 @@ export function ThermalReceiptModal({
   onClose,
   onPrinted,
 }: ThermalReceiptModalProps) {
-  const { hasAddOn } = useApp();
+  const { hasAddOn, session } = useApp();
+  const canUseThermalPrint = hasAddOn('ADDON_THERMAL_RECEIPT');
   const waPolicy = evaluateWhatsappSendingPolicy({
     businessWhatsappNumber: tenant.settings.businessWhatsappNumber,
     hasFonnte: hasAddOn('ADDON_WA_FONNTE'),
@@ -41,10 +46,38 @@ export function ThermalReceiptModal({
     tenant.settings.thermalPaperWidth || '80mm'
   );
   const [btStatus, setBtStatus] = useState<string | null>(null);
+  const [customerWaPhone, setCustomerWaPhone] = useState<string>(order.customerPhoneWa ?? '');
+  const [pdfBusy, setPdfBusy] = useState(false);
   const [fonnteOpen, setFonnteOpen] = useState(false);
-  const [directWaOpen, setDirectWaOpen] = useState(false);
 
   const waReceiptMessage = buildCustomerReceiptWaMessage({ tenant, order });
+
+  const handleDeliverReceiptPdf = async (mode: 'download' | 'share_wa') => {
+    if (pdfBusy) return;
+    setPdfBusy(true);
+    try {
+      const doc = buildTransactionReceiptPdfDoc({
+        tenant,
+        order,
+        cashierName: session.fullName,
+        footerNote: tenant.receiptFooter,
+      });
+      const fileName = `Bukti-${slugifyPdfFilenamePart(order.orderNumber || order.id)}.pdf`;
+      const result = await deliverPdfDocument({
+        doc,
+        fileName,
+        title: `Bukti Transaksi ${order.orderNumber}`,
+        shareText: waReceiptMessage,
+        customerWhatsapp: customerWaPhone.trim() || order.customerPhoneWa || undefined,
+        mode,
+      });
+      setBtStatus(result.message);
+    } catch {
+      setBtStatus('Gagal membuat file PDF bukti transaksi. Silakan coba lagi.');
+    } finally {
+      setPdfBusy(false);
+    }
+  };
 
   const design = getEffectiveReceiptDesign(tenant);
   const dividerClass = getDividerBorderClass(design.dividerStyle);
@@ -133,69 +166,105 @@ export function ThermalReceiptModal({
       closeOnEscape={true}
       headerId="thermal-receipt-modal-header"
       testId="thermal-receipt-modal"
-      title="Struk Thermal POS"
-      subtitle="Format 58mm / 80mm kompatibel ESC/POS · Mengikuti pengaturan Desainer Struk"
+      title="Bukti Transaksi & Struk"
+      subtitle="Unduh PDF, bagikan PDF ke WhatsApp pelanggan, atau cetak ke printer struk"
       maxWidthClass="max-w-lg"
       footer={
         <div className="flex flex-wrap items-center justify-end gap-2">
-          {waPolicy.canSendCustomerMessage && (
+          <button
+            type="button"
+            disabled={pdfBusy}
+            onClick={() => void handleDeliverReceiptPdf('download')}
+            data-testid="receipt-download-pdf-btn"
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-stone-700 bg-white hover:bg-stone-50 border border-stone-200 rounded-lg transition-colors whitespace-nowrap disabled:opacity-60"
+          >
+            <FileDown className="w-3.5 h-3.5 text-emerald-700" strokeWidth={1.75} />
+            <span>Unduh PDF</span>
+          </button>
+          <button
+            type="button"
+            disabled={pdfBusy}
+            onClick={() => void handleDeliverReceiptPdf('share_wa')}
+            data-testid="receipt-share-pdf-wa-btn"
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors whitespace-nowrap disabled:opacity-60"
+          >
+            <Share2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+            <span>Bagikan PDF ke WA</span>
+          </button>
+          {waPolicy.canSendCustomerMessage && waPolicy.channel === 'FONNTE' && (
             <button
               type="button"
-              onClick={() =>
-                waPolicy.channel === 'FONNTE' ? setFonnteOpen(true) : setDirectWaOpen(true)
-              }
+              onClick={() => setFonnteOpen(true)}
               data-testid="receipt-send-whatsapp-btn"
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors whitespace-nowrap"
             >
               <MessageCircle className="w-3.5 h-3.5" strokeWidth={1.75} />
-              <span>
-                {waPolicy.channel === 'FONNTE' ? 'Kirim WA (Fonnte)' : 'Kirim WA ke Pelanggan'}
-              </span>
+              <span>Kirim WA Otomatis</span>
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => void handleBluetoothEscPos()}
-            className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-stone-700 bg-white border border-stone-200 hover:bg-stone-50 rounded-lg transition-colors whitespace-nowrap"
-          >
-            <Bluetooth className="w-3.5 h-3.5" strokeWidth={1.75} />
-            <span>Bluetooth</span>
-          </button>
+          {canUseThermalPrint && (
+            <>
+              <button
+                type="button"
+                onClick={() => void handleBluetoothEscPos()}
+                className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-stone-700 bg-white border border-stone-200 hover:bg-stone-50 rounded-lg transition-colors whitespace-nowrap"
+              >
+                <Bluetooth className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <span>Bluetooth</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleBrowserPrint}
+                className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors whitespace-nowrap"
+              >
+                <Printer className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <span>Cetak ({paperWidth})</span>
+              </button>
+            </>
+          )}
           <button
             type="button"
             data-testid="receipt-skip-print-btn"
             onClick={onClose}
             className="inline-flex items-center gap-2 px-3 py-2 text-xs font-semibold text-stone-700 bg-stone-100 hover:bg-stone-200 border border-stone-200 rounded-lg transition-colors whitespace-nowrap"
           >
-            <span>Selesai Tanpa Cetak</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleBrowserPrint}
-            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors whitespace-nowrap"
-          >
-            <Printer className="w-3.5 h-3.5" strokeWidth={1.75} />
-            <span>Cetak ({paperWidth})</span>
+            <span>Tutup</span>
           </button>
         </div>
       }
     >
       <div className="flex flex-col items-center gap-4 p-5">
-        {/* Paper Width Segmented Control */}
-        <div className="flex items-center gap-1 p-1 bg-stone-200/70 rounded-lg">
-          {(['58mm', '80mm'] as const).map((w) => (
-            <button
-              key={w}
-              type="button"
-              onClick={() => setPaperWidth(w)}
-              className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${
-                paperWidth === w ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600'
-              }`}
-            >
-              Kertas {w}
-            </button>
-          ))}
+        <div className="w-full flex flex-wrap items-center justify-between gap-2 bg-stone-50 border border-stone-200 rounded-lg px-3 py-2">
+          <label htmlFor="receipt-customer-wa-input" className="text-[11px] font-medium text-stone-600">
+            No. WA Pelanggan (opsional untuk kirim PDF):
+          </label>
+          <input
+            id="receipt-customer-wa-input"
+            type="tel"
+            value={customerWaPhone}
+            onChange={(e) => setCustomerWaPhone(e.target.value)}
+            placeholder="08xxxxxxxxxx"
+            className="w-40 px-2.5 py-1 text-xs font-mono bg-white border border-stone-200 rounded-md focus:outline-none focus:border-emerald-600"
+          />
         </div>
+
+        {/* Paper Width Segmented Control */}
+        {canUseThermalPrint && (
+          <div className="flex items-center gap-1 p-1 bg-stone-200/70 rounded-lg">
+            {(['58mm', '80mm'] as const).map((w) => (
+              <button
+                key={w}
+                type="button"
+                onClick={() => setPaperWidth(w)}
+                className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${
+                  paperWidth === w ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600'
+                }`}
+              >
+                Kertas {w}
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* Printable Thermal Receipt Surface */}
         <div
@@ -380,23 +449,11 @@ export function ThermalReceiptModal({
         <FonnteSendModal
           open={fonnteOpen}
           onClose={() => setFonnteOpen(false)}
-          title={`Kirim Struk ${order.orderNumber} via WhatsApp (Fonnte)`}
+          title={`Kirim Struk ${order.orderNumber} via WhatsApp`}
           defaultPhone={order.customerPhoneWa ?? ''}
           defaultMessage={waReceiptMessage}
           documentType="RECEIPT"
           referenceNo={order.orderNumber}
-        />
-      )}
-
-      {waPolicy.channel === 'WA_ME_DIRECT' && (
-        <DirectWaCustomerModal
-          open={directWaOpen}
-          onClose={() => setDirectWaOpen(false)}
-          title={`Kirim Rincian Nota ${order.orderNumber} ke WA Pelanggan`}
-          businessWhatsappNumber={tenant.settings.businessWhatsappNumber}
-          defaultCustomerPhone={order.customerPhoneWa ?? ''}
-          defaultCustomerName={order.customerName}
-          defaultMessage={waReceiptMessage}
         />
       )}
     </ModalShell>

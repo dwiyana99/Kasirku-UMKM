@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   LayoutDashboard,
   ShoppingBag,
@@ -14,6 +14,9 @@ import {
   Package,
   Receipt,
   Lock,
+  Moon,
+  RefreshCw,
+  Sun,
   UserCog,
   Users,
   BedDouble,
@@ -32,11 +35,16 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { AccountModal } from './AccountModal';
+import { QuickPinLockOverlay } from './auth/QuickPinLockOverlay';
 import { Navbar } from './Navbar';
 import { PasskeySetupPromptBanner } from './PasskeySetupPromptBanner';
 import { PWAInstallButton } from './PWAInstallButton';
 import { DemoTrialBanner, TrialExpiredPaywall } from './mobile/DemoTrialBanner';
 import { ViewportPortal } from './ui/ModalShell';
+import { usePullToRefresh } from '../lib/ui/usePullToRefresh';
+import { triggerHaptic } from '../lib/platform/haptics';
+import { isNativeCapacitorPlatform } from '../lib/platform/mobile-fetch-bridge';
+import { detectNativeBiometricStatus } from '../lib/platform/native-biometric';
 import {
   evaluateDemoTrialStatus,
   isAndroidAppMode,
@@ -130,14 +138,87 @@ export function AppShell({
     logoutSession,
     hasAddOn,
     switchHybridPlan,
-    activateAddOn,
-    deactivateAddOn,
+    updateTenantUiPreferences,
+    loginWithNativeBiometric,
   } = useApp();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [openDropdowns, setOpenDropdowns] = useState<Record<string, boolean>>({});
+  const [quickPinModalMode, setQuickPinModalMode] = useState<'LOCKED' | 'SETUP' | null>(null);
+  const [nativeBioEnrolled, setNativeBioEnrolled] = useState(false);
+
+  const tenantDefaultDark = Boolean(activeWorkspace.tenant.settings?.nightModeDefault);
+  const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const saved = window.localStorage.getItem('ka_theme_mode');
+    if (saved === 'dark') return true;
+    if (saved === 'light') return false;
+    return tenantDefaultDark;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const saved = window.localStorage.getItem('ka_theme_mode');
+    if (!saved) {
+      setIsDarkMode(tenantDefaultDark);
+    }
+  }, [tenantDefaultDark]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.classList.toggle('dark', isDarkMode);
+  }, [isDarkMode]);
+
+  const handleToggleDarkMode = useCallback(() => {
+    triggerHaptic('light');
+    setIsDarkMode((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('ka_theme_mode', next ? 'dark' : 'light');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  const quickPinHash = useMemo(() => {
+    if (activeWorkspace.tenant.settings?.quickLockPinHash) {
+      return activeWorkspace.tenant.settings.quickLockPinHash;
+    }
+    if (typeof window !== 'undefined') {
+      try {
+        return window.localStorage.getItem(`ka_quick_pin_${activeWorkspace.tenant.id}`);
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }, [activeWorkspace.tenant.id, activeWorkspace.tenant.settings?.quickLockPinHash]);
+
+  useEffect(() => {
+    if (!isNativeCapacitorPlatform()) return;
+    void detectNativeBiometricStatus().then((st) => setNativeBioEnrolled(st.supported && st.enrolled));
+  }, []);
+
+  const handleRequestQuickLock = useCallback(() => {
+    triggerHaptic('medium');
+    setQuickPinModalMode(quickPinHash ? 'LOCKED' : 'SETUP');
+  }, [quickPinHash]);
+
+  const handlePullRefresh = useCallback(async () => {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('kasirakun-pull-refresh'));
+    }
+    await new Promise((r) => window.setTimeout(r, 320));
+  }, []);
+
+  const { pullDistance, refreshing: isPullRefreshing } = usePullToRefresh({
+    onRefresh: handlePullRefresh,
+    enabled: session.role !== 'GUEST' && quickPinModalMode === null,
+  });
 
   const vertical = activeWorkspace.tenant.vertical;
   const verticalCaps = useMemo(() => getVerticalCapabilities(vertical), [vertical]);
@@ -412,15 +493,15 @@ export function AppShell({
   );
 
   return (
-    <div className="min-h-screen bg-[#FAFAF9] text-stone-900 flex overflow-x-hidden">
+    <div className="min-h-screen bg-[#FAFAF9] dark:bg-[#141312] text-stone-900 dark:text-stone-100 flex overflow-x-hidden">
       {/* Desktop Sidebar (Hidden in Cashier Kiosk Focus Mode so cashier gets full POS screen) */}
       {!isKioskFocus && (
-      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-white border-r border-stone-200 z-30">
-        <div className="h-16 px-6 flex items-center justify-between border-b border-stone-200">
+      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-white dark:bg-[#1C1917] border-r border-stone-200 dark:border-stone-800 z-30">
+        <div className="h-16 px-6 flex items-center justify-between border-b border-stone-200 dark:border-stone-800">
           <button
             type="button"
             onClick={() => navigate('/dashboard')}
-            className="text-lg font-bold tracking-tight text-stone-900 hover:text-emerald-700 transition-colors whitespace-nowrap"
+            className="text-lg font-bold tracking-tight text-stone-900 dark:text-stone-100 hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors whitespace-nowrap"
           >
             KasirAkun
           </button>
@@ -550,27 +631,43 @@ export function AppShell({
         {isKioskFocus && (
           <div
             data-testid="cashier-kiosk-header"
-            className="bg-white border-b border-stone-200 px-4 sm:px-6 h-14 flex items-center justify-between gap-3"
+            className="bg-white dark:bg-[#1C1917] border-b border-stone-200 dark:border-stone-800 px-4 sm:px-6 h-14 flex items-center justify-between gap-3"
           >
             <div className="flex items-center gap-3 min-w-0">
               <span className="w-8 h-8 rounded-lg bg-emerald-600 text-white text-xs font-bold flex items-center justify-center shrink-0">
                 KA
               </span>
               <div className="min-w-0">
-                <p className="text-sm font-bold text-stone-900 truncate">
+                <p className="text-sm font-bold text-stone-900 dark:text-stone-100 truncate">
                   {activeWorkspace.tenant.name}
                 </p>
-                <p className="text-[11px] text-stone-500 truncate">
-                  Mode Fokus Kasir · {session.fullName}
+                <p className="text-[11px] text-stone-500 dark:text-stone-400 truncate">
+                  Kasir · {session.fullName}
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
               {primaryAction}
               <button
                 type="button"
+                onClick={handleToggleDarkMode}
+                aria-label={isDarkMode ? 'Mode Terang' : 'Mode Malam'}
+                className="p-2 text-stone-700 dark:text-stone-200 bg-stone-50 dark:bg-stone-800 hover:bg-stone-100 dark:hover:bg-stone-700 border border-stone-200 dark:border-stone-700 rounded-lg"
+              >
+                {isDarkMode ? <Sun className="w-3.5 h-3.5 text-amber-400" strokeWidth={1.75} /> : <Moon className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              </button>
+              <button
+                type="button"
+                onClick={handleRequestQuickLock}
+                aria-label="Kunci Layar PIN"
+                className="p-2 text-stone-700 dark:text-stone-200 bg-stone-50 dark:bg-stone-800 hover:bg-stone-100 dark:hover:bg-stone-700 border border-stone-200 dark:border-stone-700 rounded-lg"
+              >
+                <Lock className="w-3.5 h-3.5" strokeWidth={1.75} />
+              </button>
+              <button
+                type="button"
                 onClick={() => navigate('/transactions')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-stone-700 bg-stone-50 hover:bg-stone-100 border border-stone-200 rounded-lg whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-200 bg-stone-50 dark:bg-stone-800 hover:bg-stone-100 dark:hover:bg-stone-700 border border-stone-200 dark:border-stone-700 rounded-lg whitespace-nowrap"
               >
                 <History className="w-3.5 h-3.5" strokeWidth={1.75} />
                 <span className="hidden sm:inline">Riwayat</span>
@@ -578,7 +675,7 @@ export function AppShell({
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-stone-700 bg-white hover:bg-stone-100 border border-stone-200 rounded-lg whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-200 bg-white dark:bg-stone-800 hover:bg-stone-100 dark:hover:bg-stone-700 border border-stone-200 dark:border-stone-700 rounded-lg whitespace-nowrap"
               >
                 <Menu className="w-3.5 h-3.5" strokeWidth={1.75} />
                 <span className="hidden sm:inline">Menu</span>
@@ -594,40 +691,30 @@ export function AppShell({
             </div>
           </div>
         )}
-        {/* Simulation Account Banner (Setara Akun Real, Terisolasi, Tanpa Tagihan) */}
+        {/* Simulation Account Banner */}
         {isSimulationWorkspace && (
           <div
             data-testid="simulation-mode-banner"
-            className="bg-amber-950 text-amber-50 px-4 sm:px-6 lg:px-8 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+            className="bg-amber-950 text-amber-50 px-4 sm:px-6 lg:px-8 py-1.5 flex items-center justify-between gap-2 text-xs"
           >
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="font-semibold text-amber-300 whitespace-nowrap">
-                Akun Simulasi
-              </span>
-              <span className="text-amber-100/90 truncate">
-                Lingkungan latihan penuh setara Akun Real, terisolasi dari data usaha asli dan tanpa tagihan bulanan.
-              </span>
-            </div>
-            <span className="text-[11px] font-mono text-amber-200 shrink-0">
-              Paket {currentPlan} · Data Dapat Direset
+            <span className="font-semibold text-amber-300 truncate">
+              Akun Simulasi · Paket {currentPlan}
+            </span>
+            <span className="text-[11px] text-amber-200 shrink-0">
+              Data latihan terisolasi
             </span>
           </div>
         )}
 
-        {/* Demo Mode Top Simulator Banner (Compact dropdown on mobile, full quick-switch on md+) */}
+        {/* Demo Mode Top Simulator Banner */}
         {isDemoWorkspace && (
           <div
             data-testid="demo-mode-plan-banner"
-            className="bg-emerald-950 text-white px-4 sm:px-6 lg:px-8 py-2 flex items-center justify-between gap-2 text-xs"
+            className="bg-emerald-950 text-white px-4 sm:px-6 lg:px-8 py-1.5 flex items-center justify-between gap-2 text-xs"
           >
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="font-semibold text-emerald-300 whitespace-nowrap">
-                Mode Demo
-              </span>
-              <span className="text-stone-300 hidden lg:inline truncate">
-                Simulasikan paket langganan secara langsung:
-              </span>
-            </div>
+            <span className="font-semibold text-emerald-300 whitespace-nowrap">
+              Mode Demo
+            </span>
 
             {/* Mobile compact selector */}
             <div className="flex md:hidden items-center gap-1.5 shrink-0">
@@ -722,7 +809,25 @@ export function AppShell({
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
             onOpenAccountModal={() => setAccountModalOpen(true)}
             onLogout={handleLogout}
+            isDarkMode={isDarkMode}
+            onToggleDarkMode={handleToggleDarkMode}
+            onRequestQuickLock={handleRequestQuickLock}
+            hasQuickPin={Boolean(quickPinHash)}
           />
+        )}
+
+        {/* Pull-to-refresh subtle mobile indicator */}
+        {(pullDistance > 16 || isPullRefreshing) && (
+          <div
+            aria-live="polite"
+            className="lg:hidden flex items-center justify-center gap-2 py-2 text-xs font-medium text-emerald-700 dark:text-emerald-400"
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${isPullRefreshing ? 'animate-spin' : ''}`}
+              strokeWidth={2}
+            />
+            <span>{isPullRefreshing ? 'Memuat ulang...' : 'Lepas untuk memuat ulang'}</span>
+          </div>
         )}
 
         <main
@@ -730,7 +835,9 @@ export function AppShell({
             isKioskFocus ? 'max-w-[1440px]' : 'max-w-[1320px]'
           }`}
         >
-          {!isKioskFocus && !isTrialBlockedHere && <PasskeySetupPromptBanner />}
+          {!isKioskFocus && !isTrialBlockedHere && route !== '/pos' && route !== '/kitchen' && (
+            <PasskeySetupPromptBanner />
+          )}
           {isDemoWorkspace && !isMaster && demoTrialStatus.hasExpiry && !demoTrialStatus.isExpired && (
             <DemoTrialBanner
               evaluation={demoTrialStatus}
@@ -789,7 +896,7 @@ export function AppShell({
       <nav
         data-testid="mobile-bottom-nav"
         aria-label="Navigasi Utama Mobile"
-        className={`lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-stone-200 bg-white/95 backdrop-blur-xs pb-[env(safe-area-inset-bottom)] h-[calc(4rem+env(safe-area-inset-bottom))] grid ${mobileBottomColsClass}`}
+        className={`lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-stone-200 dark:border-stone-800 bg-white/95 dark:bg-[#1C1917]/95 backdrop-blur-xs pb-[env(safe-area-inset-bottom)] h-[calc(4rem+env(safe-area-inset-bottom))] grid ${mobileBottomColsClass}`}
       >
         {mobileBottomItems.map((item) => {
           const Icon = MOBILE_BOTTOM_ICON_MAP[item.iconKey];
@@ -925,6 +1032,36 @@ export function AppShell({
 
       {/* Account Management & Logout Modal */}
       <AccountModal open={accountModalOpen} onClose={() => setAccountModalOpen(false)} />
+
+      {/* Quick 4-6 Digit PIN & Biometric Cashier Lock Overlay */}
+      <QuickPinLockOverlay
+        open={quickPinModalMode !== null}
+        mode={quickPinModalMode ?? 'LOCKED'}
+        tenantId={activeWorkspace.tenant.id}
+        tenantName={activeWorkspace.tenant.name}
+        userName={session.fullName || session.email}
+        pinHash={quickPinHash}
+        canUseNativeBiometric={nativeBioEnrolled}
+        onUnlock={() => setQuickPinModalMode(null)}
+        onSavePin={(newHash) => {
+          try {
+            window.localStorage.setItem(`ka_quick_pin_${activeWorkspace.tenant.id}`, newHash);
+          } catch {
+            // ignore
+          }
+          updateTenantUiPreferences({ quickLockPinHash: newHash });
+          setQuickPinModalMode('LOCKED');
+        }}
+        onCloseSetup={() => setQuickPinModalMode(null)}
+        onLogout={() => {
+          setQuickPinModalMode(null);
+          void handleLogout();
+        }}
+        onBiometricUnlock={async () => {
+          const res = await loginWithNativeBiometric();
+          return res.ok;
+        }}
+      />
     </div>
   );
 }

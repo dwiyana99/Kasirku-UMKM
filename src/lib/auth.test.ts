@@ -346,6 +346,58 @@ describe('Vercel Serverless Runtime Compatibility', () => {
       assert.equal(loginJson.role, 'MASTER_ADMIN');
       assert.ok(typeof loginJson.token === 'string' && loginJson.token.length > 10);
 
+      // Verify Master Admin API & Env Keys includes all recommended keys and secure .env backup export
+      const masterAuthHeaders = {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${String(loginJson.token)}`,
+      };
+      const envListResp = await fetch(`${baseUrl}/api/master/env-secrets`, {
+        headers: masterAuthHeaders,
+      });
+      assert.equal(envListResp.status, 200);
+      const envListJson = (await envListResp.json()) as { items?: Array<{ key: string }> };
+      const catalogKeys = new Set((envListJson.items ?? []).map((item) => item.key));
+      for (const requiredKey of [
+        'UPSTASH_REDIS_REST_URL',
+        'UPSTASH_REDIS_REST_TOKEN',
+        'MASTER_ADMIN_PASSWORD',
+        'MASTER_ADMIN_GOOGLE_EMAIL',
+      ]) {
+        assert.ok(catalogKeys.has(requiredKey), `Master Admin env catalog missing ${requiredKey}`);
+      }
+
+      const unauthBackupResp = await fetch(`${baseUrl}/api/master/env-secrets/export-backup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ confirmMasterBackup: true }),
+      });
+      assert.equal(unauthBackupResp.status, 403);
+
+      const unconfirmedBackupResp = await fetch(`${baseUrl}/api/master/env-secrets/export-backup`, {
+        method: 'POST',
+        headers: masterAuthHeaders,
+        body: JSON.stringify({}),
+      });
+      assert.equal(unconfirmedBackupResp.status, 400);
+
+      const confirmedBackupResp = await fetch(`${baseUrl}/api/master/env-secrets/export-backup`, {
+        method: 'POST',
+        headers: masterAuthHeaders,
+        body: JSON.stringify({ confirmMasterBackup: true }),
+      });
+      assert.equal(confirmedBackupResp.status, 200);
+      assert.ok(
+        String(confirmedBackupResp.headers.get('cache-control') || '').includes('no-store'),
+      );
+      const confirmedBackupJson = (await confirmedBackupResp.json()) as {
+        ok?: boolean;
+        fileName?: string;
+        envContent?: string;
+      };
+      assert.equal(confirmedBackupJson.ok, true);
+      assert.match(String(confirmedBackupJson.fileName || ''), /^kasirakun-env-backup-\d{4}-\d{2}-\d{2}\.env$/);
+      assert.ok(String(confirmedBackupJson.envContent || '').includes('KasirAkun UMKM'));
+
       // Unified /api/auth/login must reject missing/invalid CAPTCHA with 400
       const noCaptchaResp = await fetch(`${baseUrl}/api/auth/login`, {
         method: 'POST',
@@ -467,6 +519,180 @@ describe('Vercel Serverless Runtime Compatibility', () => {
       assert.equal(launchBody.customer?.passwordDemo, '••••••••');
       assert.ok(launchBody.customer?.demoExpiresAt);
       assert.ok(launchBody.token);
+
+      // Verify /api/auth/check-availability flags master collision and already-registered active demo
+      const availMasterResp = await fetch(`${baseUrl}/api/auth/check-availability`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'master', email: 'master@kasirakun.id' }),
+      });
+      assert.equal(availMasterResp.status, 200);
+      const availMaster = (await availMasterResp.json()) as {
+        usernameStatus?: string;
+        emailStatus?: string;
+        canRegister?: boolean;
+      };
+      assert.equal(availMaster.usernameStatus, 'INVALID');
+      assert.equal(availMaster.emailStatus, 'MASTER_EXISTS');
+      assert.equal(availMaster.canRegister, false);
+
+      const availDupResp = await fetch(`${baseUrl}/api/auth/check-availability`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'budi-apk-trial@example.com' }),
+      });
+      assert.equal(availDupResp.status, 200);
+      const availDup = (await availDupResp.json()) as {
+        emailStatus?: string;
+        suggestLogin?: boolean;
+      };
+      assert.equal(availDup.emailStatus, 'DEMO_ACTIVE');
+      assert.equal(availDup.suggestLogin, true);
+
+      // Verify CUSTOM_BLANK demo starts with 0 dummy products and custom business name
+      const customLaunchResp = await fetch(`${baseUrl}/api/auth/demo-instant`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          vertical: 'KEDAI_MAKAN',
+          selectedPlan: 'STARTER',
+          selectedAddOns: [],
+          trialAuthToken: regBody.trialAuthToken,
+          demoStyle: 'CUSTOM_BLANK',
+          customBusinessName: 'Kopi Mandiri Budi',
+          initialCapital: '3500000',
+          source: 'web',
+        }),
+      });
+      assert.equal(customLaunchResp.status, 200);
+      const customLaunchBody = (await customLaunchResp.json()) as {
+        customer?: { demoStyle?: string };
+        workspaces?: Array<{ tenant?: { name?: string }; products?: unknown[] }>;
+      };
+      assert.equal(customLaunchBody.customer?.demoStyle, 'CUSTOM_BLANK');
+      assert.equal(customLaunchBody.workspaces?.[0]?.tenant?.name, 'Kopi Mandiri Budi');
+      assert.equal(customLaunchBody.workspaces?.[0]?.products?.length, 0);
+
+      // Verify Master Admin can list registered 7-day demo accounts, extend +7d, impersonate, and bypass demo registration
+      const demoAccountsResp = await fetch(`${baseUrl}/api/master/demo-accounts`, {
+        headers: masterAuthHeaders,
+      });
+      assert.equal(demoAccountsResp.status, 200);
+      const demoAccountsBody = (await demoAccountsResp.json()) as {
+        accounts?: Array<{
+          id: string;
+          email: string;
+          passwordDemo?: string;
+          demoStyle?: string;
+        }>;
+      };
+      const budiRow = (demoAccountsBody.accounts || []).find(
+        (acc) => acc.email === 'budi-apk-trial@example.com',
+      );
+      assert.ok(budiRow?.id);
+      assert.equal(budiRow?.passwordDemo, '••••••••');
+
+      const extendResp = await fetch(
+        `${baseUrl}/api/master/demo-accounts/${budiRow.id}/extend`,
+        {
+          method: 'POST',
+          headers: masterAuthHeaders,
+          body: JSON.stringify({ days: 7 }),
+        },
+      );
+      assert.equal(extendResp.status, 200);
+
+      const impersonateResp = await fetch(
+        `${baseUrl}/api/master/demo-accounts/${budiRow.id}/impersonate`,
+        {
+          method: 'POST',
+          headers: masterAuthHeaders,
+          body: JSON.stringify({}),
+        },
+      );
+      assert.equal(impersonateResp.status, 200);
+      const impersonateBody = (await impersonateResp.json()) as {
+        authenticated?: boolean;
+        customer?: { email?: string };
+      };
+      assert.equal(impersonateBody.authenticated, true);
+      assert.equal(impersonateBody.customer?.email, 'budi-apk-trial@example.com');
+
+      const masterBypassResp = await fetch(`${baseUrl}/api/auth/demo-instant`, {
+        method: 'POST',
+        headers: masterAuthHeaders,
+        body: JSON.stringify({
+          vertical: 'CUCI_KENDARAAN',
+          selectedPlan: 'PRO',
+          selectedAddOns: [],
+          demoStyle: 'PRESET_DATA',
+        }),
+      });
+      assert.equal(masterBypassResp.status, 200);
+      const masterBypassBody = (await masterBypassResp.json()) as {
+        authenticated?: boolean;
+        workspaces?: Array<{ products?: unknown[] }>;
+      };
+      assert.equal(masterBypassBody.authenticated, true);
+      assert.ok((masterBypassBody.workspaces?.[0]?.products?.length ?? 0) > 0);
+
+      // Platform module freeze controls: defaults to freezing WhatsApp Otomatis & QRIS Dinamis/DOKU
+      const modResp = await fetch(`${baseUrl}/api/platform/modules`);
+      assert.equal(modResp.status, 200);
+      const modJson = (await modResp.json()) as {
+        frozenAddOnCodes?: string[];
+        qrisDokuFrozen?: boolean;
+        whatsappAutoFrozen?: boolean;
+      };
+      assert.equal(modJson.qrisDokuFrozen, true);
+      assert.equal(modJson.whatsappAutoFrozen, true);
+      assert.ok(modJson.frozenAddOnCodes?.includes('ADDON_WA_FONNTE'));
+      assert.ok(modJson.frozenAddOnCodes?.includes('ADDON_NON_CASH_PAYMENT'));
+
+      // Unauthenticated caller cannot mutate Master Admin module freeze config
+      const unauthMutate = await fetch(`${baseUrl}/api/master/platform-modules`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ frozenAddOnCodes: [] }),
+      });
+      assert.ok(unauthMutate.status === 401 || unauthMutate.status === 403);
+
+      // Authenticated calls to frozen QRIS & WhatsApp Fonnte endpoints must be blocked server-side with 403
+      const qrisBlocked = await fetch(`${baseUrl}/api/qris/generate`, {
+        method: 'POST',
+        headers: masterAuthHeaders,
+        body: JSON.stringify({ tenantId: 't-1', orderId: 'o-1', amount: 25000 }),
+      });
+      assert.equal(qrisBlocked.status, 403);
+
+      const waBlocked = await fetch(`${baseUrl}/api/whatsapp/fonnte/send`, {
+        method: 'POST',
+        headers: masterAuthHeaders,
+        body: JSON.stringify({ tenantId: 't-1', targetPhone: '081234567890', message: 'Halo' }),
+      });
+      assert.equal(waBlocked.status, 403);
+
+      // Master Admin can unfreeze QRIS and then restore default freeze cleanly
+      const updateResp = await fetch(`${baseUrl}/api/master/platform-modules`, {
+        method: 'POST',
+        headers: masterAuthHeaders,
+        body: JSON.stringify({ frozenAddOnCodes: ['ADDON_WA_FONNTE'] }),
+      });
+      assert.equal(updateResp.status, 200);
+      const updatedJson = (await updateResp.json()) as {
+        frozenAddOnCodes?: string[];
+        qrisDokuFrozen?: boolean;
+        whatsappAutoFrozen?: boolean;
+      };
+      assert.equal(updatedJson.qrisDokuFrozen, false);
+      assert.equal(updatedJson.whatsappAutoFrozen, true);
+
+      const restoreResp = await fetch(`${baseUrl}/api/master/platform-modules`, {
+        method: 'POST',
+        headers: masterAuthHeaders,
+        body: JSON.stringify({ frozenAddOnCodes: ['ADDON_WA_FONNTE', 'ADDON_NON_CASH_PAYMENT'] }),
+      });
+      assert.equal(restoreResp.status, 200);
     } finally {
       await new Promise<void>((resolve) => srv.close(() => resolve()));
       fs.rmSync(tempRoot, { recursive: true, force: true });
@@ -494,6 +720,7 @@ describe('Environment Mapping, Gateway Env Fallback & Neon Workspace Snapshot Sy
       'BETTER_AUTH_SECRET',
       'BETTER_AUTH_URL',
       'MASTER_ADMIN_EMAIL',
+      'MASTER_ADMIN_GOOGLE_EMAIL',
       'MASTER_ADMIN_PASSWORD',
       'DOKU_CLIENT_ID',
       'DOKU_SECRET_KEY',
@@ -540,6 +767,7 @@ describe('Environment Mapping, Gateway Env Fallback & Neon Workspace Snapshot Sy
       'BETTER_AUTH_SECRET=',
       'BETTER_AUTH_URL=',
       'MASTER_ADMIN_EMAIL=',
+      'MASTER_ADMIN_GOOGLE_EMAIL=',
       'MASTER_ADMIN_PASSWORD=',
       'AWS_ENDPOINT_URL_S3=',
       'AWS_REGION=',
@@ -554,6 +782,8 @@ describe('Environment Mapping, Gateway Env Fallback & Neon Workspace Snapshot Sy
       'GOOGLE_CLIENT_SECRET=',
       'TURNSTILE_SITE_KEY=',
       'TURNSTILE_SECRET_KEY=',
+      'UPSTASH_REDIS_REST_URL=',
+      'UPSTASH_REDIS_REST_TOKEN=',
     ]) {
       assert.ok(snippet.includes(token), `Missing ${token} in buildProductionEnvSnippet`);
     }
@@ -852,5 +1082,6 @@ describe('Environment Mapping, Gateway Env Fallback & Neon Workspace Snapshot Sy
     }
   });
 });
+
 
 

@@ -12,6 +12,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import express from 'express';
 import { z } from 'zod';
 import Decimal from 'decimal.js';
@@ -37,6 +38,20 @@ import {
   resolveWaFonnteMonthlyLimit,
   tenantHasAddOn,
 } from './src/lib/saas/hybrid-pricing.ts';
+import {
+  ALL_ADDON_MODULE_CODES,
+  isQrisDokuFrozen,
+  isWhatsAppAutoFrozen,
+  sanitizeSelectedAddOns,
+} from './src/lib/saas/platform-modules.ts';
+import { provisionOnboardedCustomer } from './src/lib/saas/onboarding-service.ts';
+import {
+  computeNewTrialExpiryIso,
+  deriveDefaultUsernameFromEmail,
+  evaluateAccountAvailability,
+  isDemoTrialExpired,
+  validateDemoUsername,
+} from './src/lib/auth/demo-trial-service.ts';
 import {
   createAutoPaymentChallenge,
   verifyAutoPaymentCallback,
@@ -88,6 +103,15 @@ import {
 } from './src/lib/payments/crypto.ts';
 import { formatMasterRelayMessage } from './src/lib/messaging/whatsapp-policy.ts';
 import { mergeOfflineTransactionsIdempotently } from './src/lib/offline/offline-sync-engine.ts';
+import {
+  applyWorkspaceDelta,
+  type WorkspaceDeltaPayload,
+} from './src/lib/offline/workspace-delta-sync.ts';
+import {
+  hashStaffAccountsInWorkspace,
+  sanitizeStaffAccountForApi,
+  sanitizeWorkspaceStaffForApi,
+} from './src/lib/auth/staff-password.ts';
 import { processOrderCheckout } from './src/lib/pos/checkout-service.ts';
 import { normalizeIndonesianWhatsApp } from './src/lib/payments/qr-cashier-guard.ts';
 import {
@@ -347,13 +371,18 @@ if (loadedDemoSeedMeta.version !== DEMO_SEED_VERSION) {
   });
 }
 
-const loadedDemoConfig = loadJsonFile<Partial<SystemDemoConfig>>(
+const loadedDemoConfig = loadJsonFile<Partial<SystemDemoConfig> & { policyVersion?: number }>(
   DEMO_CONFIG_PATH,
   DEFAULT_SYSTEM_DEMO_CONFIG
 );
-let systemDemoConfig: SystemDemoConfig = {
+const needsDemoPolicyUpgrade = (loadedDemoConfig.policyVersion ?? 0) < 3;
+let systemDemoConfig: SystemDemoConfig & { policyVersion?: number } = {
   ...DEFAULT_SYSTEM_DEMO_CONFIG,
   ...loadedDemoConfig,
+  requireRegistrationForDemo: needsDemoPolicyUpgrade
+    ? true
+    : (loadedDemoConfig.requireRegistrationForDemo ?? true),
+  policyVersion: 3,
   demoVisibility: {
     ...DEFAULT_SYSTEM_DEMO_CONFIG.demoVisibility,
     ...(loadedDemoConfig.demoVisibility ?? {}),
@@ -362,6 +391,9 @@ let systemDemoConfig: SystemDemoConfig = {
 systemDemoConfig.visibleDemoVerticals = (
   Object.keys(systemDemoConfig.demoVisibility) as BusinessVertical[]
 ).filter((v) => systemDemoConfig.demoVisibility[v] !== false);
+if (needsDemoPolicyUpgrade) {
+  saveJsonFile(DEMO_CONFIG_PATH, systemDemoConfig);
+}
 
 const LEGACY_DUMMY_DEMO_REQUEST_IDS = new Set(['req-demo-001', 'req-demo-002']);
 let demoAppointmentRequests: DemoAppointmentRequest[] = loadJsonFile<DemoAppointmentRequest[]>(
@@ -461,6 +493,11 @@ const customFieldSchema = z.object({
 
 const MASTER_LOGIN_EMAIL = process.env.MASTER_ADMIN_EMAIL || 'master@kasirakun.id';
 const MASTER_LOGIN_PASSWORD = process.env.MASTER_ADMIN_PASSWORD || 'Master2026!';
+const MASTER_GOOGLE_ADMIN_EMAIL = (
+  process.env.MASTER_ADMIN_GOOGLE_EMAIL || 'dwiyana99@gmail.com'
+)
+  .trim()
+  .toLowerCase();
 
 const MODULE_PRICES: Record<string, string> = {
   POS_BASIC: '0',
@@ -637,7 +674,9 @@ export async function createExpressApp(
     '/api/auth/forgot-password',
     '/api/auth/reset-password-confirm',
     '/api/auth/recover-account',
+    '/api/auth/check-availability',
     '/api/auth/demo-register',
+    '/api/auth/demo-register-google',
     '/api/qr-orders/cashier-submit',
   ]);
   app.use((req, res, next) => {
@@ -680,7 +719,7 @@ export async function createExpressApp(
     const initialMasters = await buildInitialMasterAdminAccounts({
       primaryEmail: MASTER_LOGIN_EMAIL,
       primaryPassword: MASTER_LOGIN_PASSWORD,
-      secondaryOwnerEmail: 'dwiyana99@gmail.com',
+      secondaryOwnerEmail: MASTER_GOOGLE_ADMIN_EMAIL,
     });
     tenantDb.saveMasterAccounts(initialMasters);
   }
@@ -863,14 +902,88 @@ export async function createExpressApp(
     });
   });
 
-  app.use(
-    express.json({
+  // Transparent Gzip request body decompression (cuts sync payloads 80–88% to stay well under Vercel 4.5MB limit)
+  app.use((req, res, next) => {
+    const enc = String(req.headers['content-encoding'] || '').trim().toLowerCase();
+    if (enc !== 'gzip') return next();
+    const chunks: Buffer[] = [];
+    let totalCompressed = 0;
+    const MAX_COMPRESSED_BYTES = 4_200_000;
+    const MAX_DECOMPRESSED_BYTES = 15_000_000;
+    let aborted = false;
+
+    req.on('data', (chunk: Buffer) => {
+      if (aborted) return;
+      totalCompressed += chunk.length;
+      if (totalCompressed > MAX_COMPRESSED_BYTES) {
+        aborted = true;
+        res.status(413).json({ error: 'Payload terkompresi melebihi batas maksimal server.' });
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (aborted) return;
+      try {
+        const compressed = Buffer.concat(chunks);
+        const decompressed = zlib.gunzipSync(compressed, {
+          maxOutputLength: MAX_DECOMPRESSED_BYTES,
+        });
+        const text = decompressed.toString('utf8');
+        (req as express.Request & { rawBody?: string }).rawBody = text;
+        const contentType = String(req.headers['content-type'] || '').toLowerCase();
+        if (contentType.includes('application/json') || text.trim().startsWith('{') || text.trim().startsWith('[')) {
+          req.body = JSON.parse(text);
+        } else {
+          req.body = text;
+        }
+        delete req.headers['content-encoding'];
+        next();
+      } catch {
+        res.status(400).json({ error: 'Gagal mendekode payload gzip yang dikirim klien.' });
+      }
+    });
+    req.on('error', () => {
+      if (!aborted && !res.headersSent) {
+        res.status(400).json({ error: 'Aliran data terkompresi terputus.' });
+      }
+    });
+  });
+
+  app.use((req, res, next) => {
+    // Skip express.json() if already parsed by the gzip middleware above
+    if (req.body && typeof req.body === 'object' && Object.keys(req.body as Record<string, unknown>).length > 0) {
+      return next();
+    }
+    return express.json({
       limit: '10mb',
-      verify: (req, _res, buf) => {
-        (req as express.Request & { rawBody?: string }).rawBody = buf.toString('utf8');
+      verify: (r, _rs, buf) => {
+        (r as express.Request & { rawBody?: string }).rawBody = buf.toString('utf8');
       },
-    })
-  );
+    })(req, res, (err) => {
+      if (err) return next(err);
+      // Transparently unpack CapacitorHttp-safe `{ __gzipBase64: "..." }` envelope (Android APK/AAB)
+      if (
+        req.body &&
+        typeof req.body === 'object' &&
+        !Array.isArray(req.body) &&
+        typeof (req.body as { __gzipBase64?: unknown }).__gzipBase64 === 'string' &&
+        Object.keys(req.body as Record<string, unknown>).length === 1
+      ) {
+        try {
+          const b64 = (req.body as { __gzipBase64: string }).__gzipBase64;
+          const compressed = Buffer.from(b64, 'base64');
+          const decompressed = zlib.gunzipSync(compressed, { maxOutputLength: 15_000_000 });
+          const text = decompressed.toString('utf8');
+          (req as express.Request & { rawBody?: string }).rawBody = text;
+          req.body = JSON.parse(text);
+        } catch {
+          return res.status(400).json({ error: 'Gagal mendekode amplop backup gzip dari aplikasi mobile.' });
+        }
+      }
+      return next();
+    });
+  });
 
   // Zero-DB lightweight liveness & network stability probe (never wakes Neon PostgreSQL)
   app.get('/api/ping', (_req, res) => {
@@ -1009,7 +1122,8 @@ export async function createExpressApp(
       googleAuthConfigured: authStatus.googleAuthConfigured,
       googleCallbackUrl: `${authStatus.baseURL}/api/auth/callback/google`,
       storageConfigured: isS3StorageConfigured(),
-      masterGoogleAdminEmail: 'dwiyana99@gmail.com',
+      masterGoogleAdminEmail: MASTER_GOOGLE_ADMIN_EMAIL,
+      masterPasswordCustomConfigured: Boolean(process.env.MASTER_ADMIN_PASSWORD?.trim()),
       newUserGoogleOnboardingEnabled: true,
       vercelEnv: process.env.VERCEL_ENV || (process.env.VERCEL ? 'vercel' : 'local'),
       hints,
@@ -1520,6 +1634,15 @@ export async function createExpressApp(
 
       if (resolution.targetRole === 'CUSTOMER' && resolution.customer) {
         const cust = resolution.customer;
+        if (isDemoTrialExpired(cust)) {
+          return res.status(403).json({
+            authenticated: false,
+            trialExpired: true,
+            expiresAt: cust.demoExpiresAt,
+            error:
+              'Masa uji coba 7 hari akun demo Anda telah habis. Silakan pilih dan beli paket langganan untuk melanjutkan.',
+          });
+        }
         const scope = resolveAccountScope(cust);
         const workspaces = tenantDb.listWorkspacesForOwner(scope, cust.id);
         const token = signSessionToken({
@@ -1534,6 +1657,7 @@ export async function createExpressApp(
           authenticated: true,
           role: 'CUSTOMER',
           accountScope: scope,
+          needsDemoSetup: scope === 'DEMO' && workspaces.length === 0,
           authProvider: authMethod === 'GOOGLE' ? 'BETTER_AUTH_GOOGLE' : 'BETTER_AUTH_EMAIL',
           idleTimeoutMinutes: normalizeIdleTimeoutMinutes(
             cust.idleTimeoutMinutes,
@@ -1906,8 +2030,8 @@ export async function createExpressApp(
       }
     }
 
-    // 2. Check Staff accounts within any tenant (email OR username)
-    const staffHit = tenantDb.findStaffLogin(identifierNorm, password);
+    // 2. Check Staff accounts within any tenant (email OR username) with scrypt hash verification
+    const staffHit = await tenantDb.findStaffLoginAsync(identifierNorm, password);
     if (staffHit) {
       if (!staffHit.staff.isActive) {
         return res.status(403).json({
@@ -1921,6 +2045,12 @@ export async function createExpressApp(
         return res.status(403).json({
           error: 'Akun pemilik usaha sedang nonaktif. Hubungi pemilik usaha.',
         });
+      }
+      if (staffHit.upgradedPasswordHash) {
+        void syncTenantWorkspaceOnlyToPostgres(
+          staffHit.workspace,
+          staffHit.ownerAccount?.email,
+        ).catch(() => {});
       }
       const token = signSessionToken({
         role: 'STAFF',
@@ -1943,9 +2073,9 @@ export async function createExpressApp(
           DEFAULT_STAFF_IDLE_TIMEOUT_MINUTES,
         ),
         token,
-        staff: staffHit.staff,
+        staff: sanitizeStaffAccountForApi(staffHit.staff),
         ownerAccount: staffHit.ownerAccount ? sanitizeCustomerForApi(staffHit.ownerAccount) : null,
-        workspaces: [staffHit.workspace],
+        workspaces: [sanitizeWorkspaceStaffForApi(staffHit.workspace)],
       });
     }
 
@@ -2036,11 +2166,11 @@ export async function createExpressApp(
           DEFAULT_STAFF_IDLE_TIMEOUT_MINUTES,
         ),
         token,
-        staff: hydratedStaff.staff,
+        staff: sanitizeStaffAccountForApi(hydratedStaff.staff),
         ownerAccount: hydratedStaff.ownerAccount
           ? sanitizeCustomerForApi(hydratedStaff.ownerAccount)
           : null,
-        workspaces: [hydratedStaff.workspace],
+        workspaces: [sanitizeWorkspaceStaffForApi(hydratedStaff.workspace)],
       });
     }
 
@@ -2300,11 +2430,10 @@ export async function createExpressApp(
     }
 
     const nextHash = await hashAccountPassword(newPassword);
-    const isDemo = customer.isDemoAccount || customer.accountScope === 'DEMO';
     tenantDb.upsertCustomer({
       ...customer,
       passwordHash: nextHash,
-      passwordDemo: isDemo ? newPassword : '••••••••',
+      passwordDemo: '••••••••',
       allowPasswordLogin: true,
     });
     await syncUserAccountToPostgres({
@@ -2735,11 +2864,17 @@ export async function createExpressApp(
     const ownerCust = tenantDb.findCustomerById(targetOwnerId);
     const ownerEmail = ownerCust?.email || session.email;
 
+    // Hash any newly added/edited plaintext staff passwords before persisting to disk & Neon
+    const hashedWorkspace = await hashStaffAccountsInWorkspace(
+      incoming.workspace,
+      existingRecord?.workspace ?? null,
+    );
+
     const commitRes = await commitWorkspaceAcid({
       tenantDb,
       scope: targetScope,
       ownerAccountId: targetOwnerId,
-      incomingWorkspace: incoming.workspace,
+      incomingWorkspace: hashedWorkspace,
       expectedVersion,
       idempotencyKey,
       syncToPostgres: (wsToSync, expVer) =>
@@ -2760,7 +2895,9 @@ export async function createExpressApp(
         code: commitRes.code,
         error: commitRes.error,
         currentVersion: commitRes.currentVersion,
-        latestWorkspace: commitRes.latestWorkspace,
+        latestWorkspace: commitRes.latestWorkspace
+          ? sanitizeWorkspaceStaffForApi(commitRes.latestWorkspace)
+          : null,
       });
     }
 
@@ -2768,7 +2905,109 @@ export async function createExpressApp(
       saved: true,
       workspaceVersion: commitRes.workspaceVersion,
       idempotencyReplayed: commitRes.idempotencyReplayed,
-      workspace: commitRes.workspace,
+      workspace: sanitizeWorkspaceStaffForApi(commitRes.workspace),
+    });
+  });
+
+  // 0a-5b. Incremental Delta + Atomic Offline Backup Endpoint (1x Neon Write + Vercel <4.5MB Safe)
+  // Merges offline POS transactions + incremental workspace delta + lastAutoBackupAt in ONE atomic Neon write.
+  app.post('/api/db/workspace/:tenantId/delta', async (req, res) => {
+    const session = extractSessionFromRequest(req);
+    if (!session) {
+      return res.status(401).json({ saved: false, error: 'Autentikasi diperlukan untuk sinkronisasi delta.' });
+    }
+    const tenantId = String(req.params.tenantId || '');
+    const body = (req.body ?? {}) as {
+      delta?: WorkspaceDeltaPayload;
+      expectedVersion?: number | null;
+      idempotencyKey?: string | null;
+    };
+    if (!body.delta || body.delta.kind !== 'DELTA_V1' || body.delta.tenantId !== tenantId) {
+      return res.status(400).json({ saved: false, error: 'Payload delta workspace tidak valid.' });
+    }
+
+    let existingRecord = tenantDb.findWorkspaceByTenantId(tenantId);
+    if (!existingRecord) {
+      const hydrated = await hydrateWorkspaceFromPostgresByTenantId(tenantId);
+      if (hydrated) {
+        if (hydrated.customer) tenantDb.upsertCustomer(hydrated.customer);
+        tenantDb.saveWorkspace(hydrated.scope, hydrated.ownerAccountId, hydrated.workspace);
+        existingRecord = {
+          scope: hydrated.scope,
+          ownerAccountId: hydrated.ownerAccountId,
+          workspace: hydrated.workspace,
+        };
+      }
+    }
+    if (!existingRecord) {
+      return res.status(404).json({
+        saved: false,
+        code: 'BASE_SNAPSHOT_MISSING',
+        error: 'Workspace dasar belum tersedia di server; lakukan sinkronisasi penuh.',
+      });
+    }
+
+    if (!assertTenantAccess(session, tenantId, existingRecord.scope)) {
+      return res.status(403).json({
+        saved: false,
+        error: 'Akses ditolak: Anda tidak memiliki izin mengubah data usaha pengguna lain.',
+      });
+    }
+    if (session.role === 'CUSTOMER' && existingRecord.ownerAccountId !== session.ownerAccountId) {
+      return res.status(403).json({
+        saved: false,
+        error: 'Akses ditolak: Kepemilikan tenant tidak sesuai dengan akun aktif.',
+      });
+    }
+
+    const mergedRaw = applyWorkspaceDelta(existingRecord.workspace, body.delta);
+    const mergedWorkspace = await hashStaffAccountsInWorkspace(mergedRaw, existingRecord.workspace);
+
+    const headerIdempotencyKey =
+      typeof req.headers['idempotency-key'] === 'string' ? req.headers['idempotency-key'] : null;
+    const idempotencyKey = body.idempotencyKey || headerIdempotencyKey;
+    const ownerCust = tenantDb.findCustomerById(existingRecord.ownerAccountId);
+    const ownerEmail = ownerCust?.email || session.email;
+
+    const commitRes = await commitWorkspaceAcid({
+      tenantDb,
+      scope: existingRecord.scope,
+      ownerAccountId: existingRecord.ownerAccountId,
+      incomingWorkspace: mergedWorkspace,
+      expectedVersion:
+        typeof body.expectedVersion === 'number' && Number.isInteger(body.expectedVersion)
+          ? body.expectedVersion
+          : null,
+      idempotencyKey,
+      syncToPostgres: (wsToSync, expVer) =>
+        syncTenantWorkspaceOnlyToPostgresAcid(wsToSync, ownerEmail, expVer),
+    });
+
+    if (!commitRes.ok) {
+      if (commitRes.status === 422) {
+        return res.status(422).json({
+          saved: false,
+          code: commitRes.code,
+          error: commitRes.error,
+          details: commitRes.details,
+        });
+      }
+      return res.status(409).json({
+        saved: false,
+        code: commitRes.code,
+        error: commitRes.error,
+        currentVersion: commitRes.currentVersion,
+        latestWorkspace: commitRes.latestWorkspace
+          ? sanitizeWorkspaceStaffForApi(commitRes.latestWorkspace)
+          : null,
+      });
+    }
+
+    return res.status(200).json({
+      saved: true,
+      deltaApplied: true,
+      workspaceVersion: commitRes.workspaceVersion,
+      idempotencyReplayed: commitRes.idempotencyReplayed,
     });
   });
 
@@ -3020,29 +3259,75 @@ export async function createExpressApp(
     };
   }
 
-  // 0b-0. Safe non-secret status of Platform SaaS Subscription Gateway (DOKU vs Simulator)
+  // 0b-00. Global Platform Module Visibility (Public Read + Master Admin Write)
+  app.get('/api/platform/modules', (_req, res) => {
+    const cfg = tenantDb.getPlatformModuleConfig();
+    return res.status(200).json({
+      ...cfg,
+      qrisDokuFrozen: isQrisDokuFrozen(cfg.frozenAddOnCodes),
+      whatsappAutoFrozen: isWhatsAppAutoFrozen(cfg.frozenAddOnCodes),
+    });
+  });
+
+  app.post('/api/master/platform-modules', (req, res) => {
+    const session = extractSessionFromRequest(req);
+    if (!session || session.role !== 'MASTER_ADMIN') {
+      return res.status(403).json({
+        error: 'Hanya Master Admin yang dapat mengatur aktif/beku modul aplikasi.',
+      });
+    }
+    const schema = z.object({
+      frozenAddOnCodes: z.array(z.enum(ALL_ADDON_MODULE_CODES as [string, ...string[]])).max(30),
+      note: z.string().max(240).optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: 'Daftar modul tidak valid.',
+        details: parsed.error.flatten(),
+      });
+    }
+    const saved = tenantDb.savePlatformModuleConfig({
+      frozenAddOnCodes: parsed.data.frozenAddOnCodes as typeof ALL_ADDON_MODULE_CODES,
+      updatedBy: session.email || 'Master Admin',
+      note: parsed.data.note,
+    });
+    return res.status(200).json({
+      ok: true,
+      ...saved,
+      qrisDokuFrozen: isQrisDokuFrozen(saved.frozenAddOnCodes),
+      whatsappAutoFrozen: isWhatsAppAutoFrozen(saved.frozenAddOnCodes),
+    });
+  });
+
+  // 0b-0. Safe non-secret status of Platform SaaS Subscription Gateway (DOKU vs Manual/Simulator)
   app.get('/api/subscriptions/gateway-status', async (_req, res) => {
     await syncPlatformEnvVaultBestEffort('subscription-gateway-status');
+    const moduleCfg = tenantDb.getPlatformModuleConfig();
+    const qrisFrozen = isQrisDokuFrozen(moduleCfg.frozenAddOnCodes);
     const platformDoku = resolvePlatformDokuCredentials(process.env);
     return res.status(200).json({
-      gatewayMode: platformDoku.configured ? 'DOKU' : 'SIMULATOR',
+      gatewayMode: qrisFrozen ? 'MANUAL_TRANSFER' : platformDoku.configured ? 'DOKU' : 'SIMULATOR',
+      qrisDokuFrozen: qrisFrozen,
       dokuEnvironment: platformDoku.credentials.environment,
-      paymentMethod: 'QRIS_DYNAMIC',
+      paymentMethod: qrisFrozen ? 'BANK_TRANSFER' : 'QRIS_DYNAMIC',
       notificationUrlPath: '/api/webhooks/payment/doku/master',
       subscriptionWebhookPath: '/api/webhooks/subscription',
     });
   });
 
-  // 0b. SaaS Subscription Checkout (Hybrid Plan LITE/BASIC/PRO/EXPERT + Modular Add-Ons + DOKU QRIS Dinamis + PMK 131/2024 PPN 11/12)
+  // 0b. SaaS Subscription Checkout (Hybrid Plan LITE/BASIC/PRO/EXPERT + Modular Add-Ons + PMK 131/2024 PPN 11/12)
   app.post('/api/subscriptions/checkout', async (req, res) => {
     await syncPlatformEnvVaultBestEffort('subscription-checkout');
     const parsed = subscriptionCheckoutSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ error: 'Pilihan paket langganan tidak valid.', details: parsed.error.flatten() });
     }
+    const moduleCfg = tenantDb.getPlatformModuleConfig();
+    const qrisFrozen = isQrisDokuFrozen(moduleCfg.frozenAddOnCodes);
     const {
       planCode,
-      selectedAddOns,
+      selectedAddOns: rawSelectedAddOns,
       waFonnteQuotaTier,
       billingCycle,
       extraBranchQty,
@@ -3051,8 +3336,9 @@ export async function createExpressApp(
       customerPhone,
       tenantId,
     } = parsed.data;
-    // SaaS non-cash checkout is standardized strictly on QRIS Dinamis
-    const paymentMethod: PaymentMethod = 'QRIS_DYNAMIC';
+    // Strip any module currently frozen by Master Admin so invoices never charge disabled modules
+    const selectedAddOns = sanitizeSelectedAddOns(rawSelectedAddOns, moduleCfg.frozenAddOnCodes);
+    const paymentMethod: PaymentMethod = qrisFrozen ? 'BANK_TRANSFER' : 'QRIS_DYNAMIC';
 
     const pricing = calculateHybridPricing({
       planCode,
@@ -3080,7 +3366,7 @@ export async function createExpressApp(
       extractRequestOrigin(req) || `http://${req.headers.host || `localhost:${PORT}`}`;
     const platformDoku = resolvePlatformDokuCredentials(process.env);
 
-    if (platformDoku.configured) {
+    if (!qrisFrozen && platformDoku.configured) {
       try {
         const dokuAdapter = new DokuAdapter();
         const callbackUrl = `${originBase}/api/webhooks/payment/doku/master`;
@@ -3335,6 +3621,14 @@ export async function createExpressApp(
     if (!parsed.success) {
       return res.status(400).json({ error: 'Parameter pembayaran tidak valid.', details: parsed.error.flatten() });
     }
+    if (
+      parsed.data.paymentMethod === 'QRIS_DYNAMIC' &&
+      isQrisDokuFrozen(tenantDb.getPlatformModuleConfig().frozenAddOnCodes)
+    ) {
+      return res.status(403).json({
+        error: 'Pembayaran QRIS Dinamis sedang dibekukan sementara. Gunakan pembayaran Tunai.',
+      });
+    }
     const sessionObj = createAutoPaymentChallenge(parsed.data);
     autoPaymentSessions.set(sessionObj.sessionId, sessionObj);
     return res.status(201).json({ session: sessionObj });
@@ -3434,6 +3728,11 @@ export async function createExpressApp(
     const session = extractSessionFromRequest(req);
     if (!session) {
       return res.status(401).json({ error: 'Autentikasi diperlukan untuk membuat QRIS.' });
+    }
+    if (isQrisDokuFrozen(tenantDb.getPlatformModuleConfig().frozenAddOnCodes)) {
+      return res.status(403).json({
+        error: 'Pembayaran QRIS Dinamis sedang dibekukan sementara. Gunakan pembayaran Tunai.',
+      });
     }
     const parsed = generateQrisSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -3908,7 +4207,7 @@ export async function createExpressApp(
     const days = parsed.data.defaultDemoDurationDays ?? parsed.data.defaultDurationDays ?? systemDemoConfig.defaultDemoDurationDays;
     const plan = parsed.data.customEnabledPlan ?? parsed.data.allowedDemoPlan ?? systemDemoConfig.customEnabledPlan;
     const reqReg =
-      parsed.data.requireRegistrationForDemo ?? systemDemoConfig.requireRegistrationForDemo ?? false;
+      parsed.data.requireRegistrationForDemo ?? systemDemoConfig.requireRegistrationForDemo ?? true;
     const vis = (parsed.data.demoVisibility as Record<BusinessVertical, boolean> | undefined) ?? systemDemoConfig.demoVisibility;
     const visibleVerticals: BusinessVertical[] =
       parsed.data.visibleDemoVerticals ??
@@ -3919,6 +4218,7 @@ export async function createExpressApp(
       globalDemoMode: mode,
       demoMode: mode,
       requireRegistrationForDemo: reqReg,
+      policyVersion: 3,
       defaultDemoDurationDays: days,
       defaultDurationDays: days,
       customEnabledPlan: plan,
@@ -4165,11 +4465,59 @@ export async function createExpressApp(
     }
   };
 
-  // Demo Trial Registration (Used by APK/AAB mandatory 7-day flow & when Master Admin activates requireRegistrationForDemo)
+  // Live Account Availability Check (Username & Email) before Demo / Trial Registration
+  app.post('/api/auth/check-availability', async (req, res) => {
+    try {
+      const schema = z.object({
+        username: z.string().max(60).optional(),
+        email: z.string().max(160).optional(),
+      });
+      const parsed = schema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        return res.status(400).json({ error: 'Format pengecekan akun tidak valid.' });
+      }
+      const emailNorm = (parsed.data.email || '').trim().toLowerCase();
+      let hasPostgresUserByEmail = false;
+      if (emailNorm && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailNorm)) {
+        const prismaClient = getPrismaClient();
+        if (prismaClient) {
+          try {
+            const pgUser = await prismaClient.user.findUnique({
+              where: { email: emailNorm },
+              select: { id: true },
+            });
+            hasPostgresUserByEmail = Boolean(pgUser);
+          } catch {
+            hasPostgresUserByEmail = false;
+          }
+        }
+      }
+
+      const evaluation = evaluateAccountAvailability({
+        username: parsed.data.username,
+        email: parsed.data.email,
+        findMasterByEmail: (e) => tenantDb.findMasterAccountByUsernameOrEmail(e),
+        findCustomerByEmail: (e) => tenantDb.findCustomerByEmail(e),
+        isUsernameTaken: (u) => {
+          if (tenantDb.isUsernameTaken(u)) return true;
+          return Boolean(tenantDb.findCustomerByUsernameOrEmail(u));
+        },
+        hasPostgresUserByEmail,
+      });
+
+      return res.status(200).json(evaluation);
+    } catch (err) {
+      console.error('[check-availability] error:', err instanceof Error ? err.message : String(err));
+      return res.status(500).json({ error: 'Gagal memeriksa ketersediaan akun.' });
+    }
+  });
+
+  // Demo Trial Registration via Username + Email + Password (Saved to local DB + Neon PostgreSQL for 7-day trial)
   app.post('/api/auth/demo-register', async (req, res) => {
     try {
       const schema = z.object({
         fullName: z.string().min(2).max(120),
+        username: z.string().min(3).max(40).optional(),
         email: z.string().email(),
         whatsappNumber: z.string().min(8).max(25),
         password: z.string().min(6).max(80),
@@ -4185,17 +4533,26 @@ export async function createExpressApp(
       const isMobileApk = parsed.data.source === 'mobile_apk';
       const durationDays = isMobileApk ? 7 : systemDemoConfig.defaultDemoDurationDays || 7;
       const now = new Date();
-      const expiresAt = new Date(now.getTime() + durationDays * 24 * 60 * 60 * 1000).toISOString();
+      const expiresAt = computeNewTrialExpiryIso(durationDays, now.getTime());
 
-      const existing = tenantDb.findCustomerByEmail(emailClean);
-      if (existing && existing.accountScope === 'REAL') {
+      // Check Master Admin collision
+      if (tenantDb.findMasterAccountByUsernameOrEmail(emailClean)) {
         return res.status(409).json({
-          error: 'Email ini sudah terdaftar sebagai akun usaha aktif. Silakan masuk melalui halaman Login.',
+          error: 'Email ini terdaftar sebagai akun Master Admin. Silakan masuk melalui halaman Login.',
+          code: 'ACCOUNT_EXISTS_MASTER',
         });
       }
 
-      if (existing && existing.accountScope === 'DEMO') {
-        if (existing.demoExpiresAt && new Date(existing.demoExpiresAt).getTime() < Date.now()) {
+      const existing = tenantDb.findCustomerByEmail(emailClean);
+      if (existing && existing.accountScope !== 'DEMO' && !existing.isDemoAccount) {
+        return res.status(409).json({
+          error: 'Email ini sudah terdaftar sebagai akun usaha aktif. Silakan masuk melalui halaman Login.',
+          code: 'ACCOUNT_EXISTS_REAL',
+        });
+      }
+
+      if (existing && (existing.accountScope === 'DEMO' || existing.isDemoAccount)) {
+        if (isDemoTrialExpired(existing)) {
           return res.status(403).json({
             error:
               'Masa percobaan 7 hari untuk email ini sudah habis. Silakan pilih dan beli paket langganan untuk melanjutkan.',
@@ -4211,7 +4568,8 @@ export async function createExpressApp(
         if (!passwordOk) {
           return res.status(401).json({
             error:
-              'Email ini sudah terdaftar sebagai akun demo aktif. Masukkan kata sandi yang sama atau login melalui halaman Masuk.',
+              'Email ini sudah terdaftar sebagai akun demo aktif, tetapi kata sandi tidak sesuai. Masuk lewat halaman Login atau gunakan Lupa Kata Sandi.',
+            code: 'ACCOUNT_EXISTS_DEMO',
           });
         }
         const trialAuthToken = signDemoTrialAuthToken({
@@ -4221,16 +4579,43 @@ export async function createExpressApp(
         });
         return res.status(200).json({
           registered: true,
+          resumed: true,
           trialAuthToken,
           registrant: {
             id: existing.id,
             fullName: existing.fullName,
+            username: existing.username ?? '',
             email: existing.email,
             phone: existing.phone,
             demoExpiresAt: existing.demoExpiresAt ?? expiresAt,
+            demoAuthMethod: existing.demoAuthMethod ?? 'PASSWORD',
             durationDays,
           },
         });
+      }
+
+      // Validate explicit username (or derive cleanly if omitted by legacy caller)
+      let finalUsername = '';
+      if (parsed.data.username && parsed.data.username.trim()) {
+        const uCheck = validateDemoUsername(parsed.data.username);
+        if (!uCheck.valid) {
+          return res.status(400).json({ error: uCheck.error || 'Format username tidak valid.' });
+        }
+        if (
+          tenantDb.isUsernameTaken(uCheck.normalized) ||
+          tenantDb.findCustomerByUsernameOrEmail(uCheck.normalized)
+        ) {
+          return res.status(409).json({
+            error: `Username @${uCheck.normalized} sudah digunakan. Pilih username lain atau masuk lewat halaman Login.`,
+            code: 'USERNAME_TAKEN',
+          });
+        }
+        finalUsername = uCheck.normalized;
+      } else {
+        finalUsername = deriveDefaultUsernameFromEmail(
+          emailClean,
+          (cand) => tenantDb.isUsernameTaken(cand) || Boolean(tenantDb.findCustomerByUsernameOrEmail(cand)),
+        );
       }
 
       const passwordHash = await hashAccountPassword(parsed.data.password.trim());
@@ -4238,9 +4623,11 @@ export async function createExpressApp(
       const registrant: ManagedCustomerAccount = {
         id: trialId,
         fullName: parsed.data.fullName.trim(),
+        username: finalUsername,
         email: emailClean,
         passwordHash,
         passwordDemo: '••••••••',
+        allowGoogleLogin: true,
         allowPasswordLogin: true,
         phone: parsed.data.whatsappNumber.trim(),
         role: 'OWNER',
@@ -4256,17 +4643,28 @@ export async function createExpressApp(
         accountScope: 'DEMO',
         isDemoAccount: true,
         demoExpiresAt: expiresAt,
+        demoAuthMethod: 'PASSWORD',
         onboardingCompleted: true,
         lastInvoiceNumber: `TRIAL-${Date.now().toString(36).toUpperCase()}`,
         lastPaidAt: now.toISOString(),
         validUntil: expiresAt,
         adminNotes: isMobileApk
-          ? `Registrasi mandiri Demo Trial APK/AAB (${durationDays} hari)`
-          : `Registrasi mandiri Demo Trial (${durationDays} hari)`,
+          ? `Registrasi mandiri Demo Trial APK/AAB @${finalUsername} (${durationDays} hari)`
+          : `Registrasi mandiri Demo Trial Web @${finalUsername} (${durationDays} hari)`,
         createdAt: now.toISOString(),
       };
 
       tenantDb.upsertCustomer(registrant);
+      void syncUserAccountToPostgres({
+        email: registrant.email,
+        fullName: registrant.fullName,
+        phone: registrant.phone,
+        passwordHash,
+        isSuperAdmin: false,
+        accountStatus: 'TRIAL',
+        maxTenantsAllowed: 1,
+      }).catch(() => {});
+
       const trialAuthToken = signDemoTrialAuthToken({
         customerId: registrant.id,
         email: registrant.email,
@@ -4278,9 +4676,11 @@ export async function createExpressApp(
         registrant: {
           id: registrant.id,
           fullName: registrant.fullName,
+          username: finalUsername,
           email: registrant.email,
           phone: registrant.phone,
           demoExpiresAt: registrant.demoExpiresAt ?? expiresAt,
+          demoAuthMethod: 'PASSWORD',
           durationDays,
         },
       });
@@ -4290,53 +4690,230 @@ export async function createExpressApp(
     }
   });
 
-  // 1-Click Instant Demo Entry (Honors globalDemoMode, requireRegistrationForDemo, APK mandatory 7-day trial, and selected Plan + Add-Ons)
+  // Demo Trial Registration via Verified Google OAuth Session (Better Auth)
+  app.post('/api/auth/demo-register-google', async (req, res) => {
+    try {
+      const handoffCode = String(req.headers['x-oauth-handoff'] || req.body?.handoffCode || '').trim();
+      let resolvedEmail = '';
+      let resolvedName = '';
+
+      if (handoffCode) {
+        const rec = verifyAndConsumeOAuthHandoffCode(handoffCode);
+        if (!rec) {
+          return res.status(401).json({
+            error: 'Kode sesi Google sudah kedaluwarsa. Klik tombol Daftar dengan Google kembali.',
+          });
+        }
+        resolvedEmail = rec.email.trim().toLowerCase();
+        resolvedName = rec.fullName;
+      } else {
+        const authInstance = getBetterAuthInstance(extractRequestOrigin(req));
+        if (!authInstance) {
+          return res.status(503).json({
+            error: 'Layanan Login Google belum terkonfigurasi. Silakan daftar menggunakan Username & Kata Sandi.',
+          });
+        }
+        const baSession = await authInstance.api.getSession({
+          headers: fromNodeHeaders(req.headers),
+        });
+        if (!baSession?.user?.email) {
+          return res.status(401).json({
+            error: 'Sesi Google tidak ditemukan. Silakan masuk dengan akun Google terlebih dahulu.',
+          });
+        }
+        resolvedEmail = baSession.user.email.trim().toLowerCase();
+        resolvedName = baSession.user.name || resolvedEmail.split('@')[0] || 'Pengguna Demo';
+      }
+
+      // Master Admin Google shortcut -> bypass registration
+      const masterHit = tenantDb.findMasterAccountByUsernameOrEmail(resolvedEmail);
+      if (masterHit) {
+        return res.status(200).json({
+          registered: true,
+          masterBypass: true,
+          isMasterBypass: true,
+          registrant: {
+            id: masterHit.id,
+            fullName: masterHit.fullName,
+            username: masterHit.username ?? 'master',
+            email: masterHit.email,
+            phone: masterHit.phone,
+            demoExpiresAt: computeNewTrialExpiryIso(30),
+            demoAuthMethod: 'GOOGLE',
+            durationDays: 30,
+          },
+        });
+      }
+
+      const isMobileApk = req.body?.source === 'mobile_apk';
+      const durationDays = isMobileApk ? 7 : systemDemoConfig.defaultDemoDurationDays || 7;
+      const now = new Date();
+      const expiresAt = computeNewTrialExpiryIso(durationDays, now.getTime());
+
+      const existing = tenantDb.findCustomerByEmail(resolvedEmail);
+      if (existing && existing.accountScope !== 'DEMO' && !existing.isDemoAccount) {
+        return res.status(409).json({
+          error: 'Akun Google ini sudah terdaftar sebagai akun usaha aktif. Silakan masuk di halaman Login.',
+          code: 'ACCOUNT_EXISTS_REAL',
+        });
+      }
+
+      if (existing && (existing.accountScope === 'DEMO' || existing.isDemoAccount)) {
+        if (isDemoTrialExpired(existing)) {
+          return res.status(403).json({
+            error:
+              'Masa uji coba 7 hari untuk akun Google ini sudah habis. Silakan pilih dan beli paket langganan untuk melanjutkan.',
+            trialExpired: true,
+            expiresAt: existing.demoExpiresAt,
+          });
+        }
+        const trialAuthToken = signDemoTrialAuthToken({
+          customerId: existing.id,
+          email: existing.email,
+          expiresAt: Date.now() + 30 * 60 * 1000,
+        });
+        const existingWs = tenantDb.listWorkspacesForOwner('DEMO', existing.id);
+        return res.status(200).json({
+          registered: true,
+          resumed: true,
+          existingWorkspacesCount: existingWs.length,
+          trialAuthToken,
+          registrant: {
+            id: existing.id,
+            fullName: existing.fullName,
+            username: existing.username ?? '',
+            email: existing.email,
+            phone: existing.phone,
+            demoExpiresAt: existing.demoExpiresAt ?? expiresAt,
+            demoAuthMethod: existing.demoAuthMethod ?? 'GOOGLE',
+            durationDays,
+          },
+        });
+      }
+
+      const derivedUsername = deriveDefaultUsernameFromEmail(
+        resolvedEmail,
+        (cand) => tenantDb.isUsernameTaken(cand) || Boolean(tenantDb.findCustomerByUsernameOrEmail(cand)),
+      );
+      const trialId = `cust-demo-reg-${Date.now().toString(36)}`;
+      const registrant: ManagedCustomerAccount = {
+        id: trialId,
+        fullName: resolvedName.trim(),
+        username: derivedUsername,
+        email: resolvedEmail,
+        passwordDemo: '••••••••',
+        allowGoogleLogin: true,
+        allowPasswordLogin: true,
+        phone: '',
+        role: 'OWNER',
+        status: 'TRIAL',
+        billingCycle: 'MONTHLY',
+        activeModules: ['POS_BASIC'],
+        subscriptionPlan: 'BASIC',
+        activeAddOns: [],
+        monthlyRecurringRevenue: '0.0000',
+        maxTenantsAllowed: 1,
+        tenantIds: [],
+        primaryTenantId: '',
+        accountScope: 'DEMO',
+        isDemoAccount: true,
+        demoExpiresAt: expiresAt,
+        demoAuthMethod: 'GOOGLE',
+        onboardingCompleted: true,
+        lastInvoiceNumber: `TRIAL-G-${Date.now().toString(36).toUpperCase()}`,
+        lastPaidAt: now.toISOString(),
+        validUntil: expiresAt,
+        adminNotes: `Registrasi mandiri Demo Trial via Google @${derivedUsername} (${durationDays} hari)`,
+        createdAt: now.toISOString(),
+      };
+
+      tenantDb.upsertCustomer(registrant);
+      void syncUserAccountToPostgres({
+        email: registrant.email,
+        fullName: registrant.fullName,
+        phone: registrant.phone,
+        isSuperAdmin: false,
+        accountStatus: 'TRIAL',
+        maxTenantsAllowed: 1,
+      }).catch(() => {});
+
+      const trialAuthToken = signDemoTrialAuthToken({
+        customerId: registrant.id,
+        email: registrant.email,
+        expiresAt: Date.now() + 30 * 60 * 1000,
+      });
+
+      return res.status(201).json({
+        registered: true,
+        existingWorkspacesCount: 0,
+        trialAuthToken,
+        registrant: {
+          id: registrant.id,
+          fullName: registrant.fullName,
+          username: derivedUsername,
+          email: registrant.email,
+          phone: registrant.phone,
+          demoExpiresAt: registrant.demoExpiresAt ?? expiresAt,
+          demoAuthMethod: 'GOOGLE',
+          durationDays,
+        },
+      });
+    } catch (err) {
+      console.error('[demo-register-google] error:', err instanceof Error ? err.message : String(err));
+      return res.status(500).json({ error: 'Gagal memproses pendaftaran demo via Google.' });
+    }
+  });
+
+  // 1-Click / Registered Demo Launch (Supports Preset Demo Data OR Custom Blank Workspace, 7-day trial, and Master Admin bypass)
   app.post('/api/auth/demo-instant', (req, res) => {
     clearBetterAuthCookies(res);
+    const bearerSession = extractSessionFromRequest(req);
+    const isMasterAdminBypass = bearerSession?.role === 'MASTER_ADMIN';
+
     const effectiveMode = systemDemoConfig.globalDemoMode ?? systemDemoConfig.demoMode ?? 'PUBLIC_INSTANT';
-    if (effectiveMode !== 'PUBLIC_INSTANT') {
+    if (effectiveMode !== 'PUBLIC_INSTANT' && !isMasterAdminBypass) {
       return res.status(403).json({
         error: 'Mode Demo Instan sedang ditutup oleh admin. Silakan jadwalkan demo melalui formulir.',
       });
     }
 
     const vertical = String(req.body?.vertical || 'WARUNG_SEMBAKO') as BusinessVertical;
-    if (systemDemoConfig.demoVisibility?.[vertical] === false) {
+    if (systemDemoConfig.demoVisibility?.[vertical] === false && !isMasterAdminBypass) {
       return res.status(403).json({
         error: `Demo untuk kategori ${vertical} sedang dinonaktifkan oleh Master Admin.`,
       });
     }
 
+    const demoStyle: 'PRESET_DATA' | 'CUSTOM_BLANK' =
+      req.body?.demoStyle === 'CUSTOM_BLANK' ? 'CUSTOM_BLANK' : 'PRESET_DATA';
+    const customBusinessName =
+      typeof req.body?.customBusinessName === 'string' ? req.body.customBusinessName.trim().slice(0, 120) : '';
+    const initialCapitalRaw =
+      typeof req.body?.initialCapital === 'string' || typeof req.body?.initialCapital === 'number'
+        ? String(req.body.initialCapital).replace(/[^\d.]/g, '') || '0'
+        : '0';
+
     const isMobileApk = req.body?.source === 'mobile_apk';
     const rawTrialToken =
       typeof req.body?.trialAuthToken === 'string' ? req.body.trialAuthToken.trim() : '';
     const verifiedTrial = verifyDemoTrialAuthToken(rawTrialToken);
-    const bearerSession = extractSessionFromRequest(req);
 
     let registeredTrialCustomer: ManagedCustomerAccount | null | undefined;
-    if (isMobileApk || systemDemoConfig.requireRegistrationForDemo) {
-      if (verifiedTrial) {
-        registeredTrialCustomer = tenantDb.findCustomerById(verifiedTrial.customerId);
-      } else if (bearerSession && bearerSession.role === 'CUSTOMER' && bearerSession.accountScope === 'DEMO') {
-        registeredTrialCustomer = tenantDb.findCustomerById(bearerSession.ownerAccountId);
-      } else if (typeof req.body?.registrantEmail === 'string' && req.body.registrantEmail.trim()) {
-        // Require cryptographic proof (trialAuthToken or active Bearer session) when launching as registered trial
-        return res.status(403).json({
-          error: 'Sesi pendaftaran akun demo tidak valid. Silakan buat atau masuk ke akun demo Anda terlebih dahulu.',
-          requiresRegistration: true,
-        });
-      }
+    if (verifiedTrial) {
+      registeredTrialCustomer = tenantDb.findCustomerById(verifiedTrial.customerId);
+    } else if (bearerSession && bearerSession.role === 'CUSTOMER' && bearerSession.accountScope === 'DEMO') {
+      registeredTrialCustomer = tenantDb.findCustomerById(bearerSession.ownerAccountId);
+    }
 
-      if (!registeredTrialCustomer) {
+    const registrationRequired = !isMasterAdminBypass && (isMobileApk || systemDemoConfig.requireRegistrationForDemo);
+    if (registrationRequired || demoStyle === 'CUSTOM_BLANK') {
+      if (!isMasterAdminBypass && !registeredTrialCustomer) {
         return res.status(403).json({
-          error: 'Buat akun uji coba 7 hari terlebih dahulu sebelum memilih ruang demo.',
+          error: 'Daftar akun uji coba 7 hari terlebih dahulu (via Google atau Username & Sandi) sebelum masuk ruang demo.',
           requiresRegistration: true,
         });
       }
-      if (
-        registeredTrialCustomer.demoExpiresAt &&
-        new Date(registeredTrialCustomer.demoExpiresAt).getTime() < Date.now()
-      ) {
+      if (registeredTrialCustomer && isDemoTrialExpired(registeredTrialCustomer)) {
         return res.status(403).json({
           error:
             'Masa uji coba 7 hari akun demo Anda telah habis. Silakan pilih dan beli paket langganan untuk melanjutkan.',
@@ -4381,6 +4958,103 @@ export async function createExpressApp(
           : undefined;
 
     const effectiveLegacyModules = deriveLegacyModulesFromHybrid(requestedPlan, requestedAddOns);
+
+    // Branch A: Registered 7-day Demo User chooses CUSTOM_BLANK (build their own business from scratch, 0 dummy products)
+    if (registeredTrialCustomer && demoStyle === 'CUSTOM_BLANK') {
+      const bizName = customBusinessName || `Usaha ${registeredTrialCustomer.fullName}`;
+      const nowIso = new Date().toISOString();
+      const provisioned = provisionOnboardedCustomer({
+        invoice: {
+          id: `inv-trial-${Date.now().toString(36)}`,
+          invoiceNumber: `TRIAL-${Date.now().toString(36).toUpperCase()}`,
+          customerEmail: registeredTrialCustomer.email,
+          billingCycle: 'MONTHLY',
+          planCode: requestedPlan,
+          selectedAddOns: requestedAddOns,
+          selectedModules: effectiveLegacyModules,
+          subtotalAmount: '0.0000',
+          dppNilaiLain: '0.0000',
+          ppnAmount: '0.0000',
+          grandTotal: '0.0000',
+          paymentMethod: 'QRIS_DYNAMIC',
+          paymentStatus: 'VERIFIED_PAID',
+          gatewayRefId: null,
+          paidAt: nowIso,
+          createdAt: nowIso,
+        },
+        fullName: registeredTrialCustomer.fullName,
+        email: registeredTrialCustomer.email,
+        username: registeredTrialCustomer.username,
+        accountScope: 'REAL',
+        passwordDemo: '••••••••',
+        phone: registeredTrialCustomer.phone || '',
+        businessName: bizName,
+        vertical,
+        taxEntity: 'WP_OP',
+        isPkp: false,
+        npwp16: '',
+        nitku22: '',
+        address: '',
+        receiptFooter: 'Terima kasih telah berbelanja!',
+        thermalPaperWidth: '58mm',
+        autoPrintQrOrders: false,
+        tableCount: vertical === 'RESTORAN' || vertical === 'KEDAI_MAKAN' ? 6 : 0,
+        initialCapital: initialCapitalRaw,
+        menuDrafts: [],
+        customFields: [],
+        waFonnteQuotaTier: requestedWaTier ?? '1000',
+      });
+
+      const customTenantId = `demo-custom-${registeredTrialCustomer.id.slice(-6)}-${Date.now().toString(36).slice(-4)}`;
+      const customWorkspace = enforceWorkspacePlanEntitlements({
+        ...provisioned.workspace,
+        tenant: {
+          ...provisioned.workspace.tenant,
+          id: customTenantId,
+          ownerAccountId: registeredTrialCustomer.id,
+          accountScope: 'DEMO',
+          subscriptionPlan: requestedPlan,
+          activeAddOns: requestedAddOns,
+          activeModules: effectiveLegacyModules,
+        },
+      });
+
+      const updatedTrial: ManagedCustomerAccount = {
+        ...registeredTrialCustomer,
+        demoVertical: vertical,
+        demoStyle: 'CUSTOM_BLANK',
+        subscriptionPlan: requestedPlan,
+        activeAddOns: requestedAddOns,
+        activeModules: effectiveLegacyModules,
+        primaryTenantId: customTenantId,
+        tenantIds: Array.from(new Set([customTenantId, ...registeredTrialCustomer.tenantIds])),
+      };
+      tenantDb.upsertCustomer(updatedTrial);
+      tenantDb.saveWorkspace('DEMO', updatedTrial.id, customWorkspace);
+      void syncTenantWorkspaceToPostgres({
+        email: updatedTrial.email,
+        customer: updatedTrial,
+        workspace: customWorkspace,
+      }).catch(() => {});
+
+      const token = signSessionToken({
+        role: 'CUSTOMER',
+        accountScope: 'DEMO',
+        ownerAccountId: updatedTrial.id,
+        email: updatedTrial.email,
+        allowedTenantIds: updatedTrial.tenantIds,
+        issuedAt: Date.now(),
+      });
+      return res.status(200).json({
+        authenticated: true,
+        role: 'CUSTOMER',
+        accountScope: 'DEMO',
+        token,
+        customer: sanitizeCustomerForApi(updatedTrial),
+        workspaces: [customWorkspace],
+      });
+    }
+
     const baseWorkspaces = tenantDb.listWorkspacesForOwner('DEMO', demoCust.id);
     const configuredWorkspaces: TenantWorkspaceData[] = baseWorkspaces.map((w) => {
       const nextTier = requestedWaTier ?? w.tenant.settings?.waFonnteQuotaTier ?? '1000';
@@ -4405,7 +5079,7 @@ export async function createExpressApp(
       });
     });
 
-    // If user registered a demo trial account, link the cloned/configured demo workspace to their trial account
+    // Branch B: Registered 7-day Demo User chooses PRESET_DATA (pre-seeded vertical data cloned into their personal 7-day account)
     if (registeredTrialCustomer && configuredWorkspaces.length > 0) {
       const clonedTenantId = `demo-usr-${registeredTrialCustomer.id.slice(-6)}-${vertical.toLowerCase().slice(0, 6)}`;
       const primaryConfigured: TenantWorkspaceData = {
@@ -4420,6 +5094,7 @@ export async function createExpressApp(
       const updatedTrial: ManagedCustomerAccount = {
         ...registeredTrialCustomer,
         demoVertical: vertical,
+        demoStyle: 'PRESET_DATA',
         subscriptionPlan: requestedPlan,
         activeAddOns: requestedAddOns,
         activeModules: effectiveLegacyModules,
@@ -4428,6 +5103,12 @@ export async function createExpressApp(
       };
       tenantDb.upsertCustomer(updatedTrial);
       tenantDb.saveWorkspace('DEMO', updatedTrial.id, primaryConfigured);
+      void syncTenantWorkspaceToPostgres({
+        email: updatedTrial.email,
+        customer: updatedTrial,
+        workspace: primaryConfigured,
+      }).catch(() => {});
+
       const token = signSessionToken({
         role: 'CUSTOMER',
         accountScope: 'DEMO',
@@ -4446,7 +5127,7 @@ export async function createExpressApp(
       });
     }
 
-    // Persist chosen plan & add-ons onto the demo customer session so FeatureGuard reflects their exact simulation!
+    // Branch C: Master Admin direct bypass OR public un-gated demo (only if Master Admin toggled requireRegistrationForDemo = false)
     const configuredCustomer: ManagedCustomerAccount = {
       ...demoCust,
       subscriptionPlan: requestedPlan,
@@ -4473,6 +5154,89 @@ export async function createExpressApp(
       token,
       customer: sanitizeCustomerForApi(configuredCustomer),
       workspaces: configuredWorkspaces,
+    });
+  });
+
+  // Master Admin: List Registered 7-Day Demo User Accounts
+  app.get('/api/master/demo-accounts', (req, res) => {
+    const session = extractSessionFromRequest(req);
+    if (!session || session.role !== 'MASTER_ADMIN') {
+      return res.status(403).json({ error: 'Hanya Master Admin yang dapat melihat daftar akun demo.' });
+    }
+    const allDemo = tenantDb.listCustomers('DEMO');
+    const registeredUsers = allDemo
+      .filter((c) => c.id.startsWith('cust-demo-reg-') || c.id.startsWith('cust-demo-apv-'))
+      .map((c) => {
+        const sanitized = sanitizeCustomerForApi(c);
+        const ws = tenantDb.listWorkspacesForOwner('DEMO', c.id);
+        return {
+          ...sanitized,
+          businessName: ws[0]?.tenant.name || (c.demoVertical ? c.demoVertical.replace(/_/g, ' ') : 'Belum pilih usaha'),
+          isExpired: isDemoTrialExpired(c),
+        };
+      });
+    return res.status(200).json({ accounts: registeredUsers });
+  });
+
+  // Master Admin: Extend a Demo User's Trial Period (+7 days default)
+  app.post('/api/master/demo-accounts/:id/extend', (req, res) => {
+    const session = extractSessionFromRequest(req);
+    if (!session || session.role !== 'MASTER_ADMIN') {
+      return res.status(403).json({ error: 'Hanya Master Admin yang dapat memperpanjang masa uji coba.' });
+    }
+    const cust = tenantDb.findCustomerById(req.params.id);
+    if (!cust || (cust.accountScope !== 'DEMO' && !cust.isDemoAccount)) {
+      return res.status(404).json({ error: 'Akun demo tidak ditemukan.' });
+    }
+    const extraDays = Math.max(1, Math.min(30, Number(req.body?.days || 7)));
+    const baseMs =
+      cust.demoExpiresAt && Date.parse(cust.demoExpiresAt) > Date.now()
+        ? Date.parse(cust.demoExpiresAt)
+        : Date.now();
+    const nextExpiry = computeNewTrialExpiryIso(extraDays, baseMs);
+    const updated: ManagedCustomerAccount = {
+      ...cust,
+      status: 'TRIAL',
+      demoExpiresAt: nextExpiry,
+      validUntil: nextExpiry,
+    };
+    tenantDb.upsertCustomer(updated);
+    return res.status(200).json({
+      ok: true,
+      customer: sanitizeCustomerForApi(updated),
+      demoExpiresAt: nextExpiry,
+    });
+  });
+
+  // Master Admin: Direct 1-Click Preview / Impersonate any Demo Account without registering
+  app.post('/api/master/demo-accounts/:id/impersonate', (req, res) => {
+    const session = extractSessionFromRequest(req);
+    if (!session || session.role !== 'MASTER_ADMIN') {
+      return res.status(403).json({ error: 'Hanya Master Admin yang dapat membuka preview akun demo.' });
+    }
+    const cust = tenantDb.findCustomerById(req.params.id);
+    if (!cust || (cust.accountScope !== 'DEMO' && !cust.isDemoAccount)) {
+      return res.status(404).json({ error: 'Akun demo tidak ditemukan.' });
+    }
+    const workspaces = tenantDb.listWorkspacesForOwner('DEMO', cust.id);
+    if (workspaces.length === 0) {
+      return res.status(400).json({ error: 'Pengguna demo ini belum memilih jenis usaha/workspace.' });
+    }
+    const token = signSessionToken({
+      role: 'CUSTOMER',
+      accountScope: 'DEMO',
+      ownerAccountId: cust.id,
+      email: cust.email,
+      allowedTenantIds: cust.tenantIds,
+      issuedAt: Date.now(),
+    });
+    return res.status(200).json({
+      authenticated: true,
+      role: 'CUSTOMER',
+      accountScope: 'DEMO',
+      token,
+      customer: sanitizeCustomerForApi(cust),
+      workspaces,
     });
   });
 
@@ -5167,6 +5931,13 @@ export async function createExpressApp(
     if (!session) {
       return res.status(401).json({ ok: false, error: 'Autentikasi diperlukan untuk mengirim pesan WhatsApp.' });
     }
+    if (isWhatsAppAutoFrozen(tenantDb.getPlatformModuleConfig().frozenAddOnCodes)) {
+      return res.status(403).json({
+        ok: false,
+        error:
+          'Modul WhatsApp Otomatis sedang dibekukan sementara. Gunakan fitur Unduh & Bagikan PDF ke WhatsApp pelanggan.',
+      });
+    }
     const parsed = fonnteSendSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({
@@ -5484,7 +6255,22 @@ export async function createExpressApp(
     }
 
     const { tenantId, transactions } = parsed.data;
-    const record = tenantDb.findWorkspaceByTenantId(tenantId);
+    let record = tenantDb.findWorkspaceByTenantId(tenantId);
+    // Cold-start Vercel resilience: hydrate workspace from Neon PostgreSQL if ephemeral /tmp is empty
+    if (!record) {
+      const hydrated = await hydrateWorkspaceFromPostgresByTenantId(tenantId);
+      if (hydrated) {
+        if (hydrated.customer) {
+          tenantDb.upsertCustomer(hydrated.customer);
+        }
+        tenantDb.saveWorkspace(hydrated.scope, hydrated.ownerAccountId, hydrated.workspace);
+        record = {
+          scope: hydrated.scope,
+          ownerAccountId: hydrated.ownerAccountId,
+          workspace: hydrated.workspace,
+        };
+      }
+    }
     if (!record) {
       return res.status(404).json({ ok: false, error: 'Workspace usaha tidak ditemukan.' });
     }
@@ -5508,6 +6294,8 @@ export async function createExpressApp(
         validBatch.push(item);
       }
     }
+
+    const skipPostgresSync = Boolean((req.body as { deferPostgresWrite?: boolean })?.deferPostgresWrite);
 
     const syncResult = await withTenantLock(tenantId, async () => {
       const freshRecord = tenantDb.findWorkspaceByTenantId(tenantId);
@@ -5553,8 +6341,10 @@ export async function createExpressApp(
           nextWorkspace,
         );
         committedVersion = saved.tenant.workspaceVersion ?? nextVersion;
-        const ownerCust = tenantDb.findCustomerById(freshRecord.ownerAccountId);
-        await syncTenantWorkspaceOnlyToPostgres(saved, ownerCust?.email || session.email);
+        if (!skipPostgresSync) {
+          const ownerCust = tenantDb.findCustomerById(freshRecord.ownerAccountId);
+          await syncTenantWorkspaceOnlyToPostgres(saved, ownerCust?.email || session.email);
+        }
       }
 
       return { merged, workspaceVersion: committedVersion };

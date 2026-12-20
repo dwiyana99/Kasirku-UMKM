@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Activity,
   CheckCircle2,
+  Copy,
   Edit3,
   KeyRound,
   Plus,
@@ -86,6 +87,7 @@ export function StaffManagementPage() {
       (s) =>
         s.fullName.toLowerCase().includes(q) ||
         s.email.toLowerCase().includes(q) ||
+        (s.username && s.username.toLowerCase().includes(q)) ||
         s.roleTitle.toLowerCase().includes(q)
     );
   }, [staffList, staffSearch]);
@@ -111,6 +113,7 @@ export function StaffManagementPage() {
   const [editingStaff, setEditingStaff] = useState<StaffAccount | null>(null);
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('Staff2026!');
   const [phone, setPhone] = useState('');
   const [roleTitle, setRoleTitle] = useState('Kasir');
@@ -123,10 +126,27 @@ export function StaffManagementPage() {
     window.setTimeout(() => setNotice(null), 5000);
   };
 
+  const handleCopyStaffCredentials = (staff: StaffAccount) => {
+    const loginUrl =
+      typeof window !== 'undefined' ? `${window.location.origin}/login` : '/login';
+    const hasPlainPassword = staff.password && staff.password !== '••••••••';
+    const lines = [
+      `Info Login Pegawai — ${activeWorkspace.tenant.name}`,
+      `Nama: ${staff.fullName} (${staff.roleTitle})`,
+      ...(staff.username ? [`Username: ${staff.username}`] : []),
+      `Email: ${staff.email}`,
+      `Kata Sandi: ${hasPlainPassword ? staff.password : '(Gunakan kata sandi yang dibuat pemilik usaha; ubah lewat tombol Edit jika lupa)'}`,
+      `Masuk di aplikasi atau: ${loginUrl}`,
+    ];
+    navigator.clipboard?.writeText(lines.join('\n')).catch(() => {});
+    flashNotice(`Info login "${staff.fullName}" berhasil disalin. Siap dikirim ke HP pegawai.`);
+  };
+
   const openAddStaffModal = () => {
     setEditingStaff(null);
     setFullName('');
     setEmail('');
+    setUsername('');
     setPassword('Staff2026!');
     setPhone('');
     setRoleTitle('Kasir');
@@ -140,7 +160,8 @@ export function StaffManagementPage() {
     setEditingStaff(staff);
     setFullName(staff.fullName);
     setEmail(staff.email);
-    setPassword(staff.password);
+    setUsername(staff.username ?? '');
+    setPassword(staff.password && staff.password !== '••••••••' ? staff.password : '');
     setPhone(staff.phone ?? '');
     setRoleTitle(staff.roleTitle);
     setSelectedPerms([...staff.permissions]);
@@ -175,20 +196,26 @@ export function StaffManagementPage() {
       idleTimeoutMinutes <= 0 ? 0 : Math.min(1440, Math.max(5, Math.round(idleTimeoutMinutes)));
 
     if (editingStaff) {
+      if (password.trim() && password.trim().length < 6) {
+        setFormError('Kata sandi baru minimal 6 karakter (atau kosongkan jika tidak ingin mengubah sandi).');
+        return;
+      }
       updateStaffAccount(editingStaff.id, {
         fullName: fullName.trim(),
+        username: username.trim() || undefined,
         phone: phone.trim(),
-        password: password.trim() || editingStaff.password,
+        password: password.trim() || '••••••••',
         roleTitle: roleTitle.trim() || 'Pegawai',
         permissions: selectedPerms,
         idleTimeoutMinutes: normalizedTimeout,
       });
-      flashNotice(`Hak akses & batas waktu sesi pegawai "${fullName.trim()}" berhasil diperbarui.`);
+      flashNotice(`Hak akses & batas waktu sesi pegawai "${fullName.trim()}" langsung tersinkron ke server.`);
       setModalOpen(false);
     } else {
       const res = addStaffAccount({
         fullName,
         email,
+        username: username.trim() || undefined,
         password,
         phone,
         roleTitle,
@@ -200,7 +227,7 @@ export function StaffManagementPage() {
         return;
       }
       flashNotice(
-        `Akun pegawai "${res.staff?.fullName}" (${res.staff?.email}) berhasil dibuat dan siap dipakai login.`
+        `Akun pegawai "${res.staff?.fullName}" (${res.staff?.username ? `@${res.staff.username} / ` : ''}${res.staff?.email}) langsung tersinkron & siap dipakai login di HP pegawai.`
       );
       setModalOpen(false);
     }
@@ -224,9 +251,14 @@ export function StaffManagementPage() {
       key: 'credentials',
       header: 'Login Pegawai',
       render: (staff) => (
-        <div className="font-mono text-[11px]">
+        <div className="font-mono text-[11px] space-y-0.5">
+          {staff.username && (
+            <p className="font-semibold text-emerald-800">@{staff.username}</p>
+          )}
           <p className="text-slate-800">{staff.email}</p>
-          <p className="text-slate-500">Sandi: {staff.password}</p>
+          <p className="text-slate-500">
+            Sandi: •••••••• <span className="font-sans text-[10px] text-emerald-700">(Terenkripsi)</span>
+          </p>
         </div>
       ),
     },
@@ -269,6 +301,16 @@ export function StaffManagementPage() {
       align: 'right',
       render: (staff) => (
         <div className="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
+          <button
+            type="button"
+            data-testid={`copy-staff-login-${staff.id}`}
+            onClick={() => handleCopyStaffCredentials(staff)}
+            title="Salin Email, Username & Sandi untuk dikirim ke HP Pegawai"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            <span>Salin Login</span>
+          </button>
           <button
             type="button"
             onClick={() => openEditStaffModal(staff)}
@@ -479,8 +521,8 @@ export function StaffManagementPage() {
                   Akun Pegawai &amp; Batasan Hak Akses
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Pegawai masuk lewat halaman Login biasa dengan email &amp; sandi masing-masing,
-                  dan hanya melihat menu sesuai wewenang yang diberikan.
+                  Pegawai masuk lewat halaman Login menggunakan email atau username &amp; sandi masing-masing.
+                  Setiap tambah/ubah pegawai langsung disinkronkan ke server meski Mode Hemat DB aktif agar HP kasir bisa langsung login.
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -660,7 +702,7 @@ export function StaffManagementPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label htmlFor="staff-email" className="block text-xs font-semibold text-slate-700 mb-1">
                 Email Login Pegawai *
@@ -674,6 +716,21 @@ export function StaffManagementPage() {
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="kasir2@tokoku.id"
                 className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg disabled:bg-slate-100 disabled:text-slate-500 focus:outline-none focus:border-emerald-600"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="staff-username" className="block text-xs font-semibold text-slate-700 mb-1">
+                Username Singkat (Opsional · Memudahkan Kasir)
+              </label>
+              <input
+                id="staff-username"
+                data-testid="staff-username-input"
+                type="text"
+                value={username}
+                onChange={(e) => setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9._-]/g, ''))}
+                placeholder="mis. kasir_rina"
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600"
               />
             </div>
 

@@ -4,11 +4,13 @@ import {
   CheckCircle2,
   CreditCard,
   Eye,
+  FileDown,
   MessageCircle,
   Printer,
   Receipt,
   Search,
   Settings,
+  Share2,
   Wallet,
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
@@ -21,12 +23,17 @@ import {
 } from '../components/whatsapp/OwnerWaReminderModal';
 import { useApp } from '../context/AppContext';
 import { formatRupiah } from '../lib/pos/checkout-service';
-import { tenantHasAddOn } from '../lib/saas/hybrid-pricing';
 import { canAccessRouteWithStaffPermissions } from '../lib/rbac/staff-rbac';
 import {
   buildCustomerReceiptWaMessage,
   evaluateWhatsappSendingPolicy,
 } from '../lib/messaging/whatsapp-policy';
+import {
+  buildStructuredReportPdfDoc,
+  buildTransactionReceiptPdfDoc,
+  deliverPdfDocument,
+  slugifyPdfFilenamePart,
+} from '../lib/pdf/pdf-share-service';
 import type { Order, PaymentMethod } from '../types/domain';
 
 type MethodFilter = 'ALL' | 'CASH' | 'NON_CASH';
@@ -56,10 +63,10 @@ function formatDateTimeId(iso: string): string {
 }
 
 export function TransactionHistoryPage() {
-  const { activeWorkspace, navigate, session } = useApp();
-  const hasThermalReceipt = tenantHasAddOn(activeWorkspace.tenant, 'ADDON_THERMAL_RECEIPT');
-  const hasNonCash = tenantHasAddOn(activeWorkspace.tenant, 'ADDON_NON_CASH_PAYMENT');
-  const hasWaFonnte = tenantHasAddOn(activeWorkspace.tenant, 'ADDON_WA_FONNTE');
+  const { activeWorkspace, navigate, session, hasAddOn, isQrisFrozen } = useApp();
+  const hasThermalReceipt = hasAddOn('ADDON_THERMAL_RECEIPT');
+  const hasNonCash = hasAddOn('ADDON_NON_CASH_PAYMENT');
+  const hasWaFonnte = hasAddOn('ADDON_WA_FONNTE');
   const canOpenSettings = canAccessRouteWithStaffPermissions('/settings/custom-fields', session);
   const waPolicy = useMemo(
     () =>
@@ -158,6 +165,95 @@ export function TransactionHistoryPage() {
     };
   }, [filteredOrders]);
 
+  const showNoticeMessage = (msg: string) => {
+    setNotice(msg);
+    window.setTimeout(() => setNotice(null), 4500);
+  };
+
+  const handleDeliverHistoryPdf = async (mode: 'download' | 'share_wa') => {
+    const periodLabel =
+      periodFilter === 'TODAY'
+        ? 'Hari Ini'
+        : periodFilter === '7D'
+        ? '7 Hari Terakhir'
+        : periodFilter === '30D'
+        ? '30 Hari Terakhir'
+        : 'Semua Periode';
+
+    const doc = buildStructuredReportPdfDoc({
+      tenantName: activeWorkspace.tenant.name,
+      reportTitle: 'Laporan Riwayat Transaksi',
+      periodLabel,
+      kpis: [
+        {
+          label: 'Total Penjualan',
+          value: formatRupiah(totals.totalAmount),
+          sub: `${totals.paidCount} transaksi lunas`,
+        },
+        {
+          label: 'Pembayaran Tunai',
+          value: formatRupiah(totals.cashAmount),
+          sub: 'Masuk laci kasir',
+        },
+        ...(!isQrisFrozen
+          ? [
+              {
+                label: 'Non-Tunai',
+                value: formatRupiah(totals.nonCashAmount),
+              },
+            ]
+          : []),
+      ],
+      sections: [
+        {
+          title: `Daftar Transaksi (${filteredOrders.length} nota)`,
+          rows:
+            filteredOrders.length === 0
+              ? [{ label: 'Belum ada transaksi pada filter ini.', value: '-' }]
+              : filteredOrders.slice(0, 60).map((ord) => ({
+                  label: `${ord.orderNumber} · ${ord.customerName} (${formatDateTimeId(ord.createdAt)})`,
+                  value: formatRupiah(ord.grandTotal),
+                })),
+        },
+      ],
+    });
+
+    const fileName = `Riwayat-Transaksi-${slugifyPdfFilenamePart(activeWorkspace.tenant.name)}-${new Date().toISOString().slice(0, 10)}.pdf`;
+    const shareText = `Halo, berikut Laporan Riwayat Transaksi ${activeWorkspace.tenant.name} (${periodLabel}). Total ${totals.paidCount} transaksi senilai ${formatRupiah(totals.totalAmount)}.`;
+    const res = await deliverPdfDocument({
+      doc,
+      fileName,
+      title: `Laporan Transaksi ${activeWorkspace.tenant.name}`,
+      shareText,
+      customerWhatsapp: activeWorkspace.tenant.settings?.businessWhatsappNumber || undefined,
+      mode,
+    });
+    showNoticeMessage(res.message);
+  };
+
+  const handleDeliverOrderReceiptPdf = async (order: Order, mode: 'download' | 'share_wa') => {
+    const doc = buildTransactionReceiptPdfDoc({
+      tenant: activeWorkspace.tenant,
+      order,
+      cashierName: session.fullName,
+      footerNote: activeWorkspace.tenant.receiptFooter,
+    });
+    const fileName = `Bukti-${slugifyPdfFilenamePart(order.orderNumber || order.id)}.pdf`;
+    const shareText = buildCustomerReceiptWaMessage({
+      tenant: activeWorkspace.tenant,
+      order,
+    });
+    const res = await deliverPdfDocument({
+      doc,
+      fileName,
+      title: `Bukti Transaksi ${order.orderNumber}`,
+      shareText,
+      customerWhatsapp: order.customerPhoneWa || undefined,
+      mode,
+    });
+    showNoticeMessage(res.message);
+  };
+
   return (
     <AppShell
       title="Riwayat Transaksi"
@@ -241,7 +337,7 @@ export function TransactionHistoryPage() {
         )}
 
         {/* Summary KPI Strip */}
-        <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <section className={`grid grid-cols-1 ${isQrisFrozen ? 'sm:grid-cols-2' : 'sm:grid-cols-3'} gap-4`}>
           <div className="bg-white border border-stone-200 rounded-xl p-4">
             <p className="text-xs text-stone-500">Total Penjualan (Filter Aktif)</p>
             <p className="text-2xl font-bold font-mono tabular-nums text-stone-900 mt-1">
@@ -259,20 +355,20 @@ export function TransactionHistoryPage() {
             </p>
             <p className="text-xs text-stone-500 mt-1">Masuk langsung ke laci kasir</p>
           </div>
-          <div className="bg-white border border-stone-200 rounded-xl p-4">
-            <div className="flex items-center gap-1.5 text-xs text-stone-500">
-              <CreditCard className="w-3.5 h-3.5 text-stone-600" strokeWidth={1.75} />
-              <span>Pembayaran Non-Tunai</span>
+          {!isQrisFrozen && (
+            <div className="bg-white border border-stone-200 rounded-xl p-4">
+              <div className="flex items-center gap-1.5 text-xs text-stone-500">
+                <CreditCard className="w-3.5 h-3.5 text-stone-600" strokeWidth={1.75} />
+                <span>Pembayaran Non-Tunai</span>
+              </div>
+              <p className="text-2xl font-bold font-mono tabular-nums text-stone-900 mt-1">
+                {formatRupiah(totals.nonCashAmount)}
+              </p>
+              <p className="text-xs text-stone-500 mt-1">
+                {hasNonCash ? 'Pembayaran non-tunai otomatis' : 'Riwayat pembayaran non-tunai'}
+              </p>
             </div>
-            <p className="text-2xl font-bold font-mono tabular-nums text-stone-900 mt-1">
-              {formatRupiah(totals.nonCashAmount)}
-            </p>
-            <p className="text-xs text-stone-500 mt-1">
-              {hasNonCash
-                ? 'QRIS Dinamis (Validasi Otomatis DOKU)'
-                : 'Riwayat pembayaran non-tunai'}
-            </p>
-          </div>
+          )}
         </section>
 
         {/* Filters + Table */}
@@ -330,6 +426,26 @@ export function TransactionHistoryPage() {
                   <option value="NON_CASH">Non-Tunai saja</option>
                 </select>
               )}
+
+              <button
+                type="button"
+                data-testid="tx-history-download-pdf-btn"
+                onClick={() => void handleDeliverHistoryPdf('download')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-stone-700 bg-white hover:bg-stone-50 border border-stone-200 rounded-lg whitespace-nowrap"
+              >
+                <FileDown className="w-3.5 h-3.5 text-emerald-700" strokeWidth={1.75} />
+                <span>Unduh PDF</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="tx-history-share-pdf-wa-btn"
+                onClick={() => void handleDeliverHistoryPdf('share_wa')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg whitespace-nowrap"
+              >
+                <Share2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <span>Bagikan PDF ke WA</span>
+              </button>
             </div>
           </div>
 
@@ -435,57 +551,53 @@ export function TransactionHistoryPage() {
         maxWidthClass="max-w-lg"
         footer={
           selectedOrder ? (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              {!waPolicy.canSendCustomerMessage && canOpenSettings ? (
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                data-testid="tx-detail-download-pdf-btn"
+                onClick={() => void handleDeliverOrderReceiptPdf(selectedOrder, 'download')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-stone-700 bg-white hover:bg-stone-50 border border-stone-200 rounded-lg"
+              >
+                <FileDown className="w-3.5 h-3.5 text-emerald-700" strokeWidth={1.75} />
+                <span>Unduh PDF</span>
+              </button>
+              <button
+                type="button"
+                data-testid="tx-detail-share-pdf-wa-btn"
+                onClick={() => void handleDeliverOrderReceiptPdf(selectedOrder, 'share_wa')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg"
+              >
+                <Share2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <span>Bagikan PDF ke WA</span>
+              </button>
+              {waPolicy.canSendCustomerMessage && waPolicy.channel === 'FONNTE' && (
                 <button
                   type="button"
-                  data-testid="tx-detail-setup-wa-btn"
-                  onClick={() => setWaReminderModalOpen(true)}
-                  className="text-xs font-medium text-amber-800 hover:text-amber-950 hover:underline"
+                  data-testid="tx-detail-send-wa-btn"
+                  onClick={() => setFonnteOrder(selectedOrder)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg"
                 >
-                  Aktifkan kirim rincian ke WA
+                  <MessageCircle className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  <span>Kirim WA Otomatis</span>
                 </button>
-              ) : (
-                <span />
               )}
-              <div className="flex flex-wrap items-center justify-end gap-2">
-                {waPolicy.canSendCustomerMessage && (
-                  <button
-                    type="button"
-                    data-testid="tx-detail-send-wa-btn"
-                    onClick={() => {
-                      if (waPolicy.channel === 'FONNTE') {
-                        setFonnteOrder(selectedOrder);
-                      } else {
-                        setDirectWaOrder(selectedOrder);
-                      }
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg"
-                  >
-                    <MessageCircle className="w-3.5 h-3.5" strokeWidth={1.75} />
-                    <span>
-                      {waPolicy.channel === 'FONNTE' ? 'Kirim WA (Fonnte)' : 'Kirim WA ke Pelanggan'}
-                    </span>
-                  </button>
-                )}
-                {hasThermalReceipt && (
-                  <button
-                    type="button"
-                    onClick={() => window.print()}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg"
-                  >
-                    <Printer className="w-3.5 h-3.5" strokeWidth={1.75} />
-                    <span>Cetak Ulang Struk</span>
-                  </button>
-                )}
+              {hasThermalReceipt && (
                 <button
                   type="button"
-                  onClick={() => setSelectedOrder(null)}
-                  className="px-3.5 py-2 text-xs font-medium text-stone-700 bg-stone-100 hover:bg-stone-200 rounded-lg"
+                  onClick={() => window.print()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg"
                 >
-                  Tutup
+                  <Printer className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  <span>Cetak Struk</span>
                 </button>
-              </div>
+              )}
+              <button
+                type="button"
+                onClick={() => setSelectedOrder(null)}
+                className="px-3.5 py-2 text-xs font-medium text-stone-700 bg-stone-100 hover:bg-stone-200 rounded-lg"
+              >
+                Tutup
+              </button>
             </div>
           ) : null
         }

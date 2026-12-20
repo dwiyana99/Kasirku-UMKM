@@ -220,11 +220,13 @@ export interface TenantFonntePublicConfig {
 }
 
 export type SyncScheduleMode = 'REALTIME' | 'DAILY_SCHEDULED';
+export type BackupTimezoneId = 'Asia/Makassar' | 'Asia/Jakarta' | 'Asia/Jayapura';
 
 export interface WorkspaceSyncPolicy {
   mode: SyncScheduleMode;
-  dailyBackupHour: number; // 0..23, e.g. 22 for 22:00
-  dailyBackupMinute: number; // 0..59, e.g. 0 for 22:00
+  dailyBackupHour: number; // 0..23, default 0 (00:00 WITA / jam 12 malam WITA)
+  dailyBackupMinute: number; // 0..59, default 0
+  timezone?: BackupTimezoneId; // default 'Asia/Makassar' (WITA / UTC+8)
   syncMasterCatalogOnLogin: boolean;
   lastAutoBackupAt?: string | null;
   lastMasterCatalogRevision?: string | null;
@@ -269,6 +271,8 @@ export interface Tenant {
     manualMonthlyTurnoverAdjustments?: Record<string, string>; // Optional off-app monthly omzet adjustments keyed by YYYY-MM
     enableCashierShiftMode?: boolean; // Optional override: true = tampilkan Buka/Tutup Shift Kasir di POS, false = sembunyikan (hitung manual)
     syncPolicy?: WorkspaceSyncPolicy;
+    nightModeDefault?: boolean; // Optional default Dark/Night mode for Cashier & KDS
+    quickLockPinHash?: string | null; // Optional hashed 4-6 digit PIN for fast shift lock/unlock
   };
   createdAt: string;
 }
@@ -1045,6 +1049,8 @@ export interface StaffAccount {
   username?: string;
   email: string;
   password: string;
+  /** Server-side scrypt password hash; plaintext `password` is masked to '••••••••' once stored */
+  passwordHash?: string;
   phone?: string;
   roleTitle: string;
   permissions: StaffPermission[];
@@ -1190,6 +1196,8 @@ export interface ManagedCustomerAccount {
   isDemoAccount?: boolean;
   demoVertical?: BusinessVertical;
   demoExpiresAt?: string | null;
+  demoAuthMethod?: 'PASSWORD' | 'GOOGLE';
+  demoStyle?: 'PRESET_DATA' | 'CUSTOM_BLANK';
   onboardingCompleted: boolean;
   lastInvoiceNumber: string;
   lastPaidAt: string;

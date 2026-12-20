@@ -11,12 +11,16 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
-import { AddOnCatalogSlider } from '../components/addons/AddOnCatalogSlider';
 import { useApp } from '../context/AppContext';
 import {
   calculateHybridPricing,
-  HYBRID_PLANS,
+  resolveWaFonnteMonthlyPrice,
 } from '../lib/saas/hybrid-pricing';
+import {
+  getVisibleAddOnDefinitions,
+  getVisibleHybridPlans,
+  sanitizeSelectedAddOns,
+} from '../lib/saas/platform-modules';
 import { formatRupiah } from '../lib/pos/checkout-service';
 import type {
   AddOnModuleCode,
@@ -27,7 +31,15 @@ import type {
 } from '../types/domain';
 
 export function SubscriptionPlansPage() {
-  const { activeWorkspace, switchHybridPlan, session } = useApp();
+  const { activeWorkspace, switchHybridPlan, session, frozenAddOnCodes, isQrisFrozen } = useApp();
+  const visiblePlans = useMemo(
+    () => getVisibleHybridPlans(frozenAddOnCodes),
+    [frozenAddOnCodes]
+  );
+  const visibleAddOns = useMemo(
+    () => getVisibleAddOnDefinitions(frozenAddOnCodes),
+    [frozenAddOnCodes]
+  );
   const isFreeSwitchScope =
     activeWorkspace.tenant.accountScope === 'DEMO' ||
     activeWorkspace.tenant.accountScope === 'SIMULATION' ||
@@ -36,8 +48,8 @@ export function SubscriptionPlansPage() {
   const [selectedPlan, setSelectedPlan] = useState<SubscriptionPlanCode>(
     activeWorkspace.tenant.subscriptionPlan ?? 'BASIC'
   );
-  const [selectedAddOns, setSelectedAddOns] = useState<AddOnModuleCode[]>(
-    activeWorkspace.tenant.activeAddOns ?? []
+  const [selectedAddOns, setSelectedAddOns] = useState<AddOnModuleCode[]>(() =>
+    sanitizeSelectedAddOns(activeWorkspace.tenant.activeAddOns ?? [], frozenAddOnCodes)
   );
   const [waFonnteQuotaTier, setWaFonnteQuotaTier] = useState<WaFonnteQuotaTier>(
     activeWorkspace.tenant.settings?.waFonnteQuotaTier ?? '1000'
@@ -128,15 +140,20 @@ export function SubscriptionPlansPage() {
     window.setTimeout(() => setCustomReqSuccess(null), 5000);
   };
 
+  const sanitizedSelectedAddOns = useMemo(
+    () => sanitizeSelectedAddOns(selectedAddOns, frozenAddOnCodes),
+    [selectedAddOns, frozenAddOnCodes]
+  );
+
   const pricing = useMemo(
     () =>
       calculateHybridPricing({
         planCode: selectedPlan,
-        selectedAddOns,
+        selectedAddOns: sanitizedSelectedAddOns,
         billingCycle,
         waFonnteQuotaTier,
       }),
-    [selectedPlan, selectedAddOns, billingCycle, waFonnteQuotaTier]
+    [selectedPlan, sanitizedSelectedAddOns, billingCycle, waFonnteQuotaTier]
   );
 
   const toggleAddOnSelection = (code: AddOnModuleCode) => {
@@ -157,12 +174,16 @@ export function SubscriptionPlansPage() {
         body: JSON.stringify({ tenantId: activeWorkspace.tenant.id }),
       }).catch(() => {});
     }
-    switchHybridPlan(paidInv.planCode ?? selectedPlan, paidInv.selectedAddOns ?? selectedAddOns, {
-      waFonnteQuotaTier: paidInv.waFonnteQuotaTier ?? waFonnteQuotaTier,
-    });
+    switchHybridPlan(
+      paidInv.planCode ?? selectedPlan,
+      sanitizeSelectedAddOns(paidInv.selectedAddOns ?? sanitizedSelectedAddOns, frozenAddOnCodes),
+      {
+        waFonnteQuotaTier: paidInv.waFonnteQuotaTier ?? waFonnteQuotaTier,
+      }
+    );
     setPendingInvoice(null);
     setSavedNotice(
-      `Pembayaran QRIS DOKU (${paidInv.invoiceNumber}) terverifikasi lunas. Paket ${paidInv.planCode ?? selectedPlan} aktif di ${activeWorkspace.tenant.name}.`
+      `Pembayaran (${paidInv.invoiceNumber}) terverifikasi lunas. Paket ${paidInv.planCode ?? selectedPlan} aktif di ${activeWorkspace.tenant.name}.`
     );
   };
 
@@ -242,9 +263,9 @@ export function SubscriptionPlansPage() {
   const handleApplyPlan = async () => {
     setCheckoutError(null);
     if (isFreeSwitchScope) {
-      switchHybridPlan(selectedPlan, selectedAddOns, { waFonnteQuotaTier });
+      switchHybridPlan(selectedPlan, sanitizedSelectedAddOns, { waFonnteQuotaTier });
       setSavedNotice(
-        `Langganan ${activeWorkspace.tenant.name} berhasil diperbarui ke Paket ${selectedPlan} (${selectedAddOns.length} add-on aktif).`
+        `Langganan ${activeWorkspace.tenant.name} berhasil diperbarui ke Paket ${selectedPlan} (${sanitizedSelectedAddOns.length} fitur tambahan aktif).`
       );
       return;
     }
@@ -261,16 +282,16 @@ export function SubscriptionPlansPage() {
           tenantId: activeWorkspace.tenant.id,
           billingCycle,
           planCode: selectedPlan,
-          selectedAddOns,
-          waFonnteQuotaTier: selectedAddOns.includes('ADDON_WA_FONNTE')
+          selectedAddOns: sanitizedSelectedAddOns,
+          waFonnteQuotaTier: sanitizedSelectedAddOns.includes('ADDON_WA_FONNTE')
             ? waFonnteQuotaTier
             : undefined,
-          paymentMethod: 'QRIS_DYNAMIC',
+          paymentMethod: isQrisFrozen ? 'BANK_TRANSFER' : 'QRIS_DYNAMIC',
         }),
       });
       const data = await res.json();
       if (!res.ok || !data.invoice) {
-        setCheckoutError(data.error || 'Gagal membuat tagihan QRIS Dinamis DOKU.');
+        setCheckoutError(data.error || 'Gagal membuat tagihan langganan.');
         return;
       }
       setPendingInvoice(data.invoice);
@@ -278,11 +299,11 @@ export function SubscriptionPlansPage() {
       setDokuCheckoutUrl(typeof data.dokuCheckoutUrl === 'string' ? data.dokuCheckoutUrl : null);
       setSimWebhookBody(data.simulationWebhookBody || null);
       setSimSignature(data.simulationSignature || '');
-      if (data.gatewayMode === 'DOKU') {
+      if (data.gatewayMode === 'DOKU' && !isQrisFrozen) {
         setGatewayMode('DOKU');
       }
     } catch {
-      setCheckoutError('Tidak dapat terhubung ke gateway pembayaran DOKU.');
+      setCheckoutError('Tidak dapat terhubung ke layanan pembayaran.');
     } finally {
       setCheckoutLoading(false);
     }
@@ -291,7 +312,7 @@ export function SubscriptionPlansPage() {
   return (
     <AppShell
       title="Paket Langganan & Fitur Tambahan"
-      subtitle="Mulai Rp39.000/bln dengan harga transparan · Tambahkan modul opsional sesuai kebutuhan usaha Anda"
+      subtitle="Mulai Rp39.000/bln dengan harga transparan · Pilih Bulanan, Tahunan (Gratis 2 Bln), atau Lifetime 1x Bayar"
     >
       <div className="space-y-6">
         {savedNotice && (
@@ -303,7 +324,7 @@ export function SubscriptionPlansPage() {
             <button
               type="button"
               onClick={() => setSavedNotice(null)}
-              className="ka-press font-semibold underline"
+              className="font-semibold underline"
             >
               Tutup
             </button>
@@ -315,14 +336,15 @@ export function SubscriptionPlansPage() {
           <div>
             <h2 className="text-base font-bold text-slate-900">1. Pilih Paket Dasar</h2>
             <p className="text-xs text-slate-500">
-              Bayar tahunan lebih hemat 15% (LITE Rp32.500/bln, BASIC Rp65.833/bln).
+              Bayar tahunan gratis 2 bulan (LITE Rp32.500/bln, BASIC Rp65.833/bln) atau pilih Lifetime 1x bayar (BASIC Rekomendasi Lifetime).
             </p>
           </div>
-          <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+          <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
             <button
               type="button"
+              data-testid="billing-cycle-MONTHLY"
               onClick={() => setBillingCycle('MONTHLY')}
-              className={`ka-press px-3.5 py-2 text-xs font-semibold rounded-md ${
+              className={`px-3.5 py-2 text-xs font-semibold rounded-md transition-colors ${
                 billingCycle === 'MONTHLY'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -332,29 +354,45 @@ export function SubscriptionPlansPage() {
             </button>
             <button
               type="button"
+              data-testid="billing-cycle-ANNUAL"
               onClick={() => setBillingCycle('ANNUAL')}
-              className={`ka-press px-3.5 py-2 text-xs font-semibold rounded-md ${
+              className={`px-3.5 py-2 text-xs font-semibold rounded-md transition-colors ${
                 billingCycle === 'ANNUAL'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Tahunan (Hemat 15%)
+              Tahunan (Gratis 2 Bln)
+            </button>
+            <button
+              type="button"
+              data-testid="billing-cycle-LIFETIME"
+              onClick={() => setBillingCycle('LIFETIME')}
+              className={`px-3.5 py-2 text-xs font-semibold rounded-md transition-colors ${
+                billingCycle === 'LIFETIME'
+                  ? 'bg-emerald-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Lifetime (1x Bayar)
             </button>
           </div>
         </div>
 
         {/* 4 Core Plan Cards (LITE / BASIC / PRO / EXPERT) */}
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
-          {HYBRID_PLANS.map((plan, idx) => {
+          {visiblePlans.map((plan) => {
             const isSelected = selectedPlan === plan.code;
             const displayPrice =
-              billingCycle === 'ANNUAL' ? plan.annualMonthlyEquivalent : plan.monthlyPrice;
+              billingCycle === 'LIFETIME'
+                ? plan.lifetimePrice
+                : billingCycle === 'ANNUAL'
+                ? plan.annualMonthlyEquivalent
+                : plan.monthlyPrice;
             return (
               <div
                 key={plan.code}
-                style={{ '--stagger': idx } as React.CSSProperties}
-                className={`ka-stagger ka-card-interactive rounded-2xl p-6 flex flex-col justify-between gap-5 border ${
+                className={`rounded-2xl p-6 flex flex-col justify-between gap-5 transition-colors border ${
                   isSelected
                     ? 'bg-emerald-50/40 border-emerald-600 ring-1 ring-emerald-600'
                     : 'bg-white border-slate-200'
@@ -373,7 +411,16 @@ export function SubscriptionPlansPage() {
                   <div>
                     <p className="text-2xl font-bold font-mono tabular-nums text-slate-900">
                       {formatRupiah(displayPrice)}
-                      <span className="text-xs font-sans font-normal text-slate-500">/bulan</span>
+                      <span className="text-xs font-sans font-normal text-slate-500">
+                        {billingCycle === 'LIFETIME' ? ' 1x bayar' : '/bulan'}
+                      </span>
+                    </p>
+                    <p className="text-[11px] font-mono text-slate-500 mt-0.5 tabular-nums">
+                      {billingCycle === 'LIFETIME'
+                        ? `Aktif selamanya (setara bulanan ${formatRupiah(plan.monthlyPrice)}/bln)`
+                        : billingCycle === 'ANNUAL'
+                        ? `Ditagih ${formatRupiah(plan.annualPrice)}/thn (Gratis 2 bulan)`
+                        : `Opsi Lifetime: ${formatRupiah(plan.lifetimePrice)}`}
                     </p>
                   </div>
                   <ul className="space-y-2 pt-3 border-t border-slate-100 text-xs text-slate-700">
@@ -392,7 +439,7 @@ export function SubscriptionPlansPage() {
                     setSelectedPlan(plan.code);
                     setSavedNotice(null);
                   }}
-                  className={`ka-press w-full py-2.5 text-xs font-semibold rounded-lg ${
+                  className={`w-full py-2.5 text-xs font-semibold rounded-lg transition-colors ${
                     isSelected
                       ? 'bg-emerald-600 text-white'
                       : 'bg-slate-900 text-white hover:bg-slate-800'
@@ -414,24 +461,103 @@ export function SubscriptionPlansPage() {
                   2. Tambah Add-On Modular (Opsional)
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Add-On yang sudah tercakup di Paket {selectedPlan} otomatis gratis. Filter kategori atau geser kartu ke samping.
+                  Add-On yang sudah tercakup di Paket {selectedPlan} otomatis gratis.
                 </p>
               </div>
 
-              <AddOnCatalogSlider
-                mode="select"
-                testIdPrefix="billing"
-                planCode={selectedPlan}
-                includedAddOns={pricing.includedAddOns}
-                selectedAddOns={selectedAddOns}
-                onToggleAddOn={toggleAddOnSelection}
-                waFonnteQuotaTier={waFonnteQuotaTier}
-                onChangeWaTier={(tier) => {
-                  setWaFonnteQuotaTier(tier);
-                  setSavedNotice(null);
-                }}
-                maxColsDesktop={2}
-              />
+              <div className="divide-y divide-slate-100">
+                {visibleAddOns.map((addon) => {
+                  const included = pricing.includedAddOns.includes(addon.code);
+                  const checked = included || sanitizedSelectedAddOns.includes(addon.code);
+                  const isWaFonnte = addon.code === 'ADDON_WA_FONNTE';
+                  const displayedPrice =
+                    billingCycle === 'LIFETIME' && addon.supportsLifetime && addon.lifetimePrice
+                      ? addon.lifetimePrice
+                      : billingCycle === 'ANNUAL'
+                      ? addon.annualPrice
+                      : isWaFonnte
+                      ? resolveWaFonnteMonthlyPrice(waFonnteQuotaTier)
+                      : addon.monthlyPrice;
+                  const priceSuffix =
+                    billingCycle === 'LIFETIME' && addon.supportsLifetime
+                      ? ' (1x bayar)'
+                      : billingCycle === 'ANNUAL' && addon.supportsLifetime
+                      ? '/thn'
+                      : '/bln';
+                  return (
+                    <div key={addon.code} className="py-3 space-y-2.5">
+                      <label className="flex items-start justify-between gap-4 cursor-pointer">
+                        <div className="flex items-start gap-3 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            disabled={included}
+                            onChange={() => toggleAddOnSelection(addon.code)}
+                            className="mt-1 rounded border-slate-300 text-emerald-600"
+                          />
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="text-xs font-semibold text-slate-900">{addon.name}</p>
+                              {addon.badgeLabel && (
+                                <span className="text-[10px] font-semibold px-2 py-0.5 rounded border border-emerald-200 bg-emerald-50 text-emerald-800">
+                                  {addon.badgeLabel}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">
+                              {addon.description}
+                            </p>
+                            {billingCycle === 'LIFETIME' && !addon.supportsLifetime && addon.lifetimeNote && (
+                              <p className="text-[11px] font-medium text-amber-800 mt-1">
+                                {addon.lifetimeNote}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                        <span className="text-xs font-mono font-semibold tabular-nums whitespace-nowrap shrink-0 text-slate-800">
+                          {included ? (
+                            <span className="text-emerald-700 font-sans">Termasuk</span>
+                          ) : (
+                            `+${formatRupiah(displayedPrice)}${priceSuffix}`
+                          )}
+                        </span>
+                      </label>
+
+                      {isWaFonnte && checked && (
+                        <div className="pl-7 flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            data-testid="billing-wa-tier-1000"
+                            onClick={() => setWaFonnteQuotaTier('1000')}
+                            className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition-colors ${
+                              waFonnteQuotaTier === '1000'
+                                ? 'border-emerald-600 bg-emerald-50 text-emerald-900'
+                                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            1.000 pesan/bln · Rp35.000
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="billing-wa-tier-10000"
+                            onClick={() => setWaFonnteQuotaTier('10000')}
+                            className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition-colors ${
+                              waFonnteQuotaTier === '10000'
+                                ? 'border-emerald-600 bg-emerald-50 text-emerald-900'
+                                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            10.000 pesan/bln · Rp70.000
+                          </button>
+                          <span className="text-[11px] text-slate-500">
+                            Butuh lebih? Bisa ajukan tambah limit ke Master Admin
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
 
             {/* Request Custom Add-On / Fitur Khusus (Dedicated inside Paket & Add-On page) */}
@@ -581,31 +707,52 @@ export function SubscriptionPlansPage() {
             )}
 
             <div className="space-y-2 text-xs border-t border-b border-slate-100 py-4">
-              <div className="flex justify-between">
-                <span className="text-slate-600">Paket Dasar ({selectedPlan})</span>
-                <span className="font-mono font-semibold tabular-nums text-slate-900">
-                  {formatRupiah(pricing.basePlanMonthly)}/bln
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-600">
-                  Add-On Tambahan ({pricing.billableAddOns.length} aktif)
-                </span>
-                <span className="font-mono font-semibold tabular-nums text-slate-900">
-                  {formatRupiah(pricing.paidAddOnsMonthly)}/bln
-                </span>
-              </div>
-              {billingCycle === 'ANNUAL' && (
-                <div className="flex justify-between text-emerald-700">
-                  <span>Diskon Tahunan (15%)</span>
-                  <span className="font-mono font-semibold tabular-nums">
-                    -{formatRupiah(pricing.annualDiscountAmount)}
-                  </span>
-                </div>
+              {billingCycle === 'LIFETIME' ? (
+                <>
+                  <div className="flex justify-between">
+                    <span className="text-slate-600">Paket &amp; Modul Lifetime (1x Bayar)</span>
+                    <span className="font-mono font-semibold tabular-nums text-slate-900">
+                      {formatRupiah(pricing.lifetimeBaseSubtotal)}
+                    </span>
+                  </div>
+                  {pricing.recurringOnlyAddOns.length > 0 && (
+                    <div className="flex justify-between text-amber-800">
+                      <span>Add-On Server/Kuota Bulanan (Bln 1)</span>
+                      <span className="font-mono font-semibold tabular-nums">
+                        +{formatRupiah(pricing.recurringAddOnsMonthly)}/bln
+                      </span>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <div className="flex justify-between">
+                    <span className="text-slate-600">Paket Dasar ({selectedPlan})</span>
+                    <span className="font-mono font-semibold tabular-nums text-slate-900">
+                      {formatRupiah(pricing.basePlanMonthly)}/bln
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-600">
+                      Add-On Tambahan ({pricing.billableAddOns.length} aktif)
+                    </span>
+                    <span className="font-mono font-semibold tabular-nums text-slate-900">
+                      {formatRupiah(pricing.paidAddOnsMonthly)}/bln
+                    </span>
+                  </div>
+                  {billingCycle === 'ANNUAL' && (
+                    <div className="flex justify-between text-emerald-700">
+                      <span>Gratis 2 Bulan (Hemat Tahunan)</span>
+                      <span className="font-mono font-semibold tabular-nums">
+                        -{formatRupiah(pricing.annualDiscountAmount)}
+                      </span>
+                    </div>
+                  )}
+                </>
               )}
               <div className="flex justify-between pt-2 border-t border-slate-100">
                 <span className="text-slate-600">
-                  Subtotal ({billingCycle === 'ANNUAL' ? '12 Bulan' : '1 Bulan'})
+                  Subtotal ({billingCycle === 'LIFETIME' ? 'Lifetime 1x' : billingCycle === 'ANNUAL' ? '12 Bulan' : '1 Bulan'})
                 </span>
                 <span className="font-mono font-semibold tabular-nums text-slate-900">
                   {formatRupiah(pricing.billingSubtotal)}
@@ -628,7 +775,7 @@ export function SubscriptionPlansPage() {
               </span>
             </div>
 
-            {!isFreeSwitchScope && (
+            {!isFreeSwitchScope && !isQrisFrozen && (
               <div className="flex items-center justify-between text-[11px] bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
                 <span className="inline-flex items-center gap-1.5 text-slate-700 font-medium">
                   <QrCode className="w-3.5 h-3.5 text-emerald-700" />
@@ -654,9 +801,11 @@ export function SubscriptionPlansPage() {
               className="w-full py-3 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl transition-colors disabled:opacity-60"
             >
               {checkoutLoading
-                ? 'Membuat Tagihan QRIS DOKU...'
+                ? 'Membuat Tagihan...'
                 : isFreeSwitchScope
-                ? `Terapkan Paket & Add-On ke ${activeWorkspace.tenant.name}`
+                ? `Terapkan Paket & Fitur ke ${activeWorkspace.tenant.name}`
+                : isQrisFrozen
+                ? 'Buat Tagihan & Aktifkan Paket'
                 : 'Bayar & Aktifkan via QRIS Dinamis (DOKU)'}
             </button>
 
@@ -670,12 +819,14 @@ export function SubscriptionPlansPage() {
                     {pendingInvoice.invoiceNumber}
                   </span>
                   <span className="px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 font-semibold text-[11px]">
-                    MENUNGGU QRIS DOKU
+                    {isQrisFrozen ? 'MENUNGGU KONFIRMASI' : 'MENUNGGU QRIS DOKU'}
                   </span>
                 </div>
-                <div className="inline-block p-3 bg-white border border-slate-200 rounded-xl">
-                  <QRCodeSVG value={qrisString || pendingInvoice.invoiceNumber} size={156} />
-                </div>
+                {!isQrisFrozen && (
+                  <div className="inline-block p-3 bg-white border border-slate-200 rounded-xl">
+                    <QRCodeSVG value={qrisString || pendingInvoice.invoiceNumber} size={156} />
+                  </div>
+                )}
                 {dokuCheckoutUrl && (
                   <div>
                     <a

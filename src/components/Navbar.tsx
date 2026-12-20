@@ -9,8 +9,11 @@ import {
   CheckCircle2,
   ChevronDown,
   GitBranch,
+  Lock,
   Menu,
+  Moon,
   ShieldCheck,
+  Sun,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { evaluateStockAlerts } from '../lib/inventory/stock-monitoring';
@@ -24,6 +27,10 @@ export interface NavbarProps {
   onOpenMobileMenu?: () => void;
   onOpenAccountModal: () => void;
   onLogout: () => Promise<void> | void;
+  isDarkMode?: boolean;
+  onToggleDarkMode?: () => void;
+  onRequestQuickLock?: () => void;
+  hasQuickPin?: boolean;
 }
 
 /**
@@ -37,6 +44,10 @@ export function Navbar({
   subtitle,
   primaryAction,
   onOpenMobileMenu,
+  isDarkMode = false,
+  onToggleDarkMode,
+  onRequestQuickLock,
+  hasQuickPin = false,
 }: NavbarProps) {
   const {
     activeWorkspace,
@@ -69,7 +80,8 @@ export function Navbar({
   );
 
   const totalNotifCount = stockEvaluation.counts.total + dueReminders.length;
-  const showNotifBell = stockEvaluation.totalTrackedCount > 0 || dueReminders.length > 0;
+  // Declutter: show bell only when there is an actionable alert
+  const showNotifBell = totalNotifCount > 0;
 
   // Close branch dropdown on outside click or Escape key
   useEffect(() => {
@@ -124,7 +136,7 @@ export function Navbar({
       {/* Unified Dashboard Navbar (Single-DOM primaryAction wraps neatly on mobile without duplication) */}
       <header
         data-testid="unified-dashboard-navbar"
-        className="min-h-14 sm:min-h-16 bg-white border-b border-stone-200 px-3 sm:px-6 lg:px-8 py-2 sm:py-0 flex flex-wrap items-center justify-between gap-x-2 sm:gap-x-4 gap-y-2 w-full max-w-full"
+        className="min-h-14 sm:min-h-16 bg-white dark:bg-[#1C1917] border-b border-stone-200 dark:border-stone-800 px-3 sm:px-6 lg:px-8 py-2 sm:py-0 flex flex-wrap items-center justify-between gap-x-2 sm:gap-x-4 gap-y-2 w-full max-w-full"
       >
         {/* Left Zone: Mobile Toggle + Breadcrumb Title */}
         <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
@@ -134,32 +146,61 @@ export function Navbar({
               onClick={onOpenMobileMenu}
               aria-label="Buka Menu Navigasi"
               data-testid="mobile-menu-open-btn"
-              className="ka-press lg:hidden p-2 -ml-1 text-stone-700 hover:text-stone-950 hover:bg-stone-100 rounded-lg shrink-0"
+              className="ka-press lg:hidden p-2 -ml-1 text-stone-700 dark:text-stone-200 hover:text-stone-950 dark:hover:text-white hover:bg-stone-100 dark:hover:bg-stone-800 rounded-lg shrink-0"
             >
               <Menu className="w-5 h-5" strokeWidth={1.75} />
             </button>
           )}
           <div className="min-w-0 flex-1">
-            <h1 className="text-sm sm:text-base font-bold text-stone-900 truncate leading-tight">
+            <h1 className="text-sm sm:text-base font-bold text-stone-900 dark:text-stone-100 truncate leading-tight">
               {title}
             </h1>
             {subtitle && (
-              <p className="text-xs text-stone-500 hidden md:block truncate">{subtitle}</p>
+              <p className="text-xs text-stone-500 dark:text-stone-400 hidden lg:block truncate">{subtitle}</p>
             )}
           </div>
         </div>
 
         {/* Single-DOM Primary Action (wraps cleanly to second row on narrow phones, stays inline on sm+) */}
         {primaryAction && (
-          <div className="order-last basis-full pt-2 border-t border-stone-100 flex flex-wrap items-center gap-2 sm:order-none sm:basis-auto sm:pt-0 sm:border-t-0">
+          <div className="order-last basis-full pt-2 border-t border-stone-100 dark:border-stone-800 flex flex-wrap items-center gap-2 sm:order-none sm:basis-auto sm:pt-0 sm:border-t-0">
             {primaryAction}
           </div>
         )}
 
-        {/* Right Zone: Notification Bell + Branch Selector (Desktop lg+) */}
+        {/* Right Zone: Night Mode + Quick PIN Lock + Notification Bell + Branch Selector */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {onToggleDarkMode && (
+            <button
+              type="button"
+              onClick={onToggleDarkMode}
+              data-testid="navbar-dark-mode-toggle"
+              aria-label={isDarkMode ? 'Aktifkan Mode Terang' : 'Aktifkan Mode Malam'}
+              title={isDarkMode ? 'Mode Terang' : 'Mode Malam'}
+              className="ka-press inline-flex items-center justify-center min-h-[38px] min-w-[38px] p-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 text-stone-600 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-700 shrink-0"
+            >
+              {isDarkMode ? (
+                <Sun className="w-4 h-4 text-amber-400" strokeWidth={1.75} />
+              ) : (
+                <Moon className="w-4 h-4" strokeWidth={1.75} />
+              )}
+            </button>
+          )}
 
-          {/* Persistent Notification Bell (opens responsive centered ModalShell on mobile & desktop) */}
+          {onRequestQuickLock && (
+            <button
+              type="button"
+              onClick={onRequestQuickLock}
+              data-testid="navbar-quick-lock-btn"
+              aria-label={hasQuickPin ? 'Kunci Layar Kasir (PIN)' : 'Atur PIN Kunci Layar'}
+              title={hasQuickPin ? 'Kunci Layar (PIN)' : 'Atur PIN Cepat'}
+              className="ka-press inline-flex items-center justify-center min-h-[38px] min-w-[38px] p-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 text-stone-600 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-700 shrink-0"
+            >
+              <Lock className="w-4 h-4" strokeWidth={1.75} />
+            </button>
+          )}
+
+          {/* Actionable Notification Bell (only shown when alerts > 0) */}
           {showNotifBell && (
             <button
               type="button"
@@ -171,21 +212,15 @@ export function Navbar({
               aria-expanded={notifModalOpen}
               aria-label={`Notifikasi usaha (${totalNotifCount})`}
               data-testid="navbar-stock-notifications-btn"
-              className={`ka-press relative inline-flex items-center justify-center px-2.5 py-2 rounded-lg border shrink-0 ${
-                totalNotifCount > 0
-                  ? 'bg-amber-50 hover:bg-amber-100 border-amber-200 text-amber-800'
-                  : 'bg-stone-50 hover:bg-stone-100 border-stone-200 text-stone-600'
-              }`}
+              className="ka-press relative inline-flex items-center justify-center min-h-[38px] px-2.5 py-2 rounded-lg border shrink-0 bg-amber-50 dark:bg-amber-950/50 hover:bg-amber-100 dark:hover:bg-amber-950 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300"
             >
               <Bell className="w-4 h-4 shrink-0" strokeWidth={1.75} />
-              {totalNotifCount > 0 && (
-                <span
-                  data-testid="navbar-stock-alert-count"
-                  className="ml-1 text-[11px] font-mono font-bold tabular-nums text-rose-700"
-                >
-                  {totalNotifCount}
-                </span>
-              )}
+              <span
+                data-testid="navbar-stock-alert-count"
+                className="ml-1 text-[11px] font-mono font-bold tabular-nums text-rose-700 dark:text-rose-400"
+              >
+                {totalNotifCount}
+              </span>
             </button>
           )}
 

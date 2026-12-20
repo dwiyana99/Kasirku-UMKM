@@ -80,7 +80,7 @@ export const ALL_VERTICAL_DEFINITIONS: VerticalDefinition[] = [
     keyBenefitTitle: 'Manfaat untuk Pemilik Warung',
     keyBenefits: [
       'Beli barang per dus lalu jual eceran per bungkus atau satuan, sisa stok tetap terhitung rapi.',
-      'Paket awal Rp39rb sudah cukup untuk jualan tunai harian tanpa perlu printer struk, dan bisa ditambah QRIS kapan saja.',
+      'Paket awal Rp39rb sudah cukup untuk jualan tunai harian tanpa perlu printer struk, lengkap dengan bukti PDF ke WhatsApp pembeli.',
       'Ada pengingat otomatis saat barang laris mulai hampir habis di rak.',
     ],
     features: [
@@ -117,7 +117,7 @@ export const ALL_VERTICAL_DEFINITIONS: VerticalDefinition[] = [
       'Langsung tahu barang mana yang paling cepat laku dan mana yang lama menumpuk di rak.',
     ],
     features: [
-      { title: 'Kasir Barcode & QRIS Otomatis', detail: 'Terima pembayaran tunai maupun QRIS dengan konfirmasi lunas otomatis saat pembeli selesai membayar.' },
+      { title: 'Kasir Barcode & Bukti PDF Cepat', detail: 'Scan kemasan barang dan terima pembayaran cepat, lengkap dengan unduh atau bagikan bukti transaksi PDF ke WhatsApp pembeli.' },
       { title: 'Catatan Belanja Pemasok & Tempo', detail: 'Catat tagihan belanja tempo ke distributor lengkap dengan ongkos kirim yang masuk hitungan modal.' },
       { title: 'Kirim Stok Antar Cabang', detail: 'Pindahkan barang dari gudang utama ke cabang lain dengan catatan pengiriman yang jelas.' },
     ],
@@ -296,7 +296,7 @@ export const ALL_VERTICAL_DEFINITIONS: VerticalDefinition[] = [
       'Pajak makan dan minum daerah (jika berlaku di kota Anda) dicatat terpisah supaya tidak tercampur dengan hasil jualan.',
     ],
     features: [
-      { title: 'Kasir Cepat & Catatan Pesanan', detail: 'Pilih menu, tambahkan catatan seperti level pedas atau sedikit es, lalu terima bayar tunai maupun QRIS dalam hitungan detik.' },
+      { title: 'Kasir Cepat & Catatan Pesanan', detail: 'Pilih menu, tambahkan catatan seperti level pedas atau sedikit es, lalu selesaikan pembayaran dan kirim bukti PDF dalam hitungan detik.' },
       { title: 'Takaran Bahan & Modal per Porsi', detail: 'Atur takaran tiap menu agar sisa bahan di dapur dan modal per porsi selalu akurat.' },
       { title: 'QR Meja & Layar Dapur (Opsional)', detail: 'Bisa ditambahkan kapan saja saat kedai makin ramai agar pesanan langsung masuk ke bagian dapur.' },
     ],

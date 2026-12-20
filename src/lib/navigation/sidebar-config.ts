@@ -125,7 +125,7 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
     hasPromoCrm && supportsPromoMenu
       ? {
           path: 'dd-pelanggan-crm',
-          label: 'Pelanggan & CRM',
+          label: 'Pelanggan & Promo',
           iconKey: 'users',
           children: [
             { path: '/crm', label: crmCopy.sidebarLabelPro },
@@ -177,8 +177,8 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
         label: 'Meja QR & Dapur',
         iconKey: 'qr',
         children: [
-          { path: '/tables', label: 'Meja QR Self-Order' },
-          { path: '/kitchen', label: 'Layar Dapur (KDS)' },
+          { path: '/tables', label: 'QR Meja Pesan Mandiri' },
+          { path: '/kitchen', label: 'Layar Dapur' },
         ],
       });
     }
@@ -276,7 +276,7 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
                 },
                 {
                   path: '/catalog/recipes',
-                  label: isManufaktur ? 'Formula Bahan & HPP' : 'Resep BOM & HPP',
+                  label: isManufaktur ? 'Formula Bahan & Modal' : 'Resep & Modal Barang',
                 },
               ]
             : []),
@@ -363,9 +363,9 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
       { path: '/inventory/restock-monitor', label: 'Monitor Stok & Restok' },
       { path: '/purchasing/restock', label: restockLabel },
       ...(hasPurchaseOrder
-        ? [{ path: '/purchasing/po', label: 'Purchase Order (PO)' }]
+        ? [{ path: '/purchasing/po', label: 'Pesanan Supplier' }]
         : []),
-      ...(hasInventoryPro ? [{ path: '/opname', label: 'Stock Opname' }] : []),
+      ...(hasInventoryPro ? [{ path: '/opname', label: 'Cek Fisik Stok' }] : []),
       ...(hasExtraBranch
         ? [
             { path: '/branches/matrix', label: 'Stok per Cabang' },
@@ -413,10 +413,10 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
     ...(plan !== 'LITE'
       ? [{ path: '/staff', label: 'Pegawai & Hak Akses', iconKey: 'staff' as const }]
       : []),
-    { path: '/settings/landing-page', label: 'Landing Page Usaha', iconKey: 'globe' },
-    { path: '/billing', label: 'Paket & Add-On', iconKey: 'billing' },
+    { path: '/settings/landing-page', label: 'Halaman Profil Usaha', iconKey: 'globe' },
+    { path: '/billing', label: 'Paket & Fitur', iconKey: 'billing' },
     ...(plan !== 'LITE' || isMaster
-      ? [{ path: '/activity-log', label: 'Log Aktivitas', iconKey: 'activity' as const }]
+      ? [{ path: '/activity-log', label: 'Catatan Aktivitas', iconKey: 'activity' as const }]
       : []),
   ];
 

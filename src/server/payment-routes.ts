@@ -16,9 +16,11 @@ import {
 import { withTenantLock } from '../lib/db/acid-transaction-manager.ts';
 import { syncTenantWorkspaceOnlyToPostgres } from '../lib/auth/postgres-sync.ts';
 import {
+  getUpstashJsonValue,
   hasRealtimeListeners,
   isUpstashRealtimeConfigured,
   publishRealtimeEvent,
+  setUpstashJsonValue,
 } from './realtime-bus.ts';
 import { encryptSecret, decryptSecret, maskSecretKey } from '../lib/payments/crypto.ts';
 import {
@@ -501,6 +503,7 @@ export function mountPaymentAndWaRoutes(app: express.Express, deps: PaymentRoute
         updatedAt: paidAt,
       };
       customerDisplayByBranch.set(displayKey, paidSnapshot);
+      void setUpstashJsonValue(`display:${displayKey}`, paidSnapshot, 3600);
       publishRealtimeEvent(`display:${displayKey}`, 'CUSTOMER_DISPLAY_UPDATE', {
         snapshot: paidSnapshot,
       });
@@ -966,6 +969,7 @@ export function mountPaymentAndWaRoutes(app: express.Express, deps: PaymentRoute
         updatedAt: nowIso,
       };
       customerDisplayByBranch.set(displayKey, waitingSnapshot);
+      void setUpstashJsonValue(`display:${displayKey}`, waitingSnapshot, 3600);
       publishRealtimeEvent(`display:${displayKey}`, 'CUSTOMER_DISPLAY_UPDATE', {
         snapshot: waitingSnapshot,
       });
@@ -984,9 +988,16 @@ export function mountPaymentAndWaRoutes(app: express.Express, deps: PaymentRoute
   // 3. CUSTOMER FACING DISPLAY LIVE SYNC (/customer-display/:branchId)
   // =========================================================================
 
-  app.get('/api/payments/customer-display/:branchId', (req, res) => {
+  app.get('/api/payments/customer-display/:branchId', async (req, res) => {
     const branchId = String(req.params.branchId || '');
-    const snapshot = customerDisplayByBranch.get(branchId);
+    let snapshot = customerDisplayByBranch.get(branchId);
+    if (!snapshot && isUpstashRealtimeConfigured()) {
+      const remoteSnap = await getUpstashJsonValue<CustomerDisplaySnapshot>(`display:${branchId}`);
+      if (remoteSnap) {
+        customerDisplayByBranch.set(branchId, remoteSnap);
+        snapshot = remoteSnap;
+      }
+    }
     if (snapshot) {
       return res.status(200).json({ snapshot });
     }
@@ -1035,6 +1046,7 @@ export function mountPaymentAndWaRoutes(app: express.Express, deps: PaymentRoute
         updatedAt: new Date().toISOString(),
       };
       customerDisplayByBranch.set(branchId, idleSnapshot);
+      void setUpstashJsonValue(`display:${branchId}`, idleSnapshot, 3600);
       publishRealtimeEvent(`display:${branchId}`, 'CUSTOMER_DISPLAY_UPDATE', {
         snapshot: idleSnapshot,
       });

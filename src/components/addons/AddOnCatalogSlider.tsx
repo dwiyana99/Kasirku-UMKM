@@ -32,6 +32,7 @@ import {
   type AddOnUiCategory,
 } from '../../lib/saas/addon-catalog-ui';
 import { useSwipeGesture } from '../../lib/ui/useSwipeGesture';
+import { useApp } from '../../context/AppContext';
 import type {
   AddOnModuleCode,
   SubscriptionPlanCode,
@@ -90,6 +91,7 @@ export function AddOnCatalogSlider({
   onChangeExtraStaffQty,
   maxColsDesktop = 2,
 }: AddOnCatalogSliderProps) {
+  const { frozenAddOnCodes } = useApp();
   const [category, setCategory] = useState<AddOnUiCategory>('ALL');
   const [slideIndex, setSlideIndex] = useState(0);
   const [viewportWidth, setViewportWidth] = useState<number>(() =>
@@ -103,9 +105,14 @@ export function AddOnCatalogSlider({
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
+  const effectiveExcluded = useMemo(
+    () => Array.from(new Set([...excludeCodes, ...frozenAddOnCodes])),
+    [excludeCodes, frozenAddOnCodes]
+  );
+
   const filteredItems = useMemo(
-    () => filterAddOnsByCategory(category, { excludeCodes }),
-    [category, excludeCodes]
+    () => filterAddOnsByCategory(category, { excludeCodes: effectiveExcluded }),
+    [category, effectiveExcluded]
   );
 
   const cardsPerSlide =

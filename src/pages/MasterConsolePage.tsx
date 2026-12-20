@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import Decimal from 'decimal.js';
 import {
   ArrowUpRight,
+  BookOpen,
   Check,
   CheckCircle2,
   Database,
@@ -31,11 +32,13 @@ import { DemoControlPanel } from '../components/master/DemoControlPanel';
 import { EnvSecretsPanel } from '../components/master/EnvSecretsPanel';
 import { InfraMigrationPanel } from '../components/master/InfraMigrationPanel';
 import { MasterCatalogPanel } from '../components/master/MasterCatalogPanel';
+import { MasterDocumentationPanel } from '../components/master/MasterDocumentationPanel';
 import { MasterLandingPagesPanel } from '../components/master/MasterLandingPagesPanel';
 import { RegionalTaxPanel } from '../components/master/RegionalTaxPanel';
 import { WaFonnteGatewayPanel } from '../components/master/WaFonnteGatewayPanel';
 import { WaTemplatesPanel } from '../components/master/WaTemplatesPanel';
 import { PaymentAssistancePanel } from '../components/master/PaymentAssistancePanel';
+import { PlatformModulesPanel } from '../components/master/PlatformModulesPanel';
 import { DataTable, type DataTableColumn } from '../components/ui/DataTable';
 import { getAuthenticatedHomeRoute, useApp } from '../context/AppContext';
 import { FEATURE_MODULES } from '../data/seedData';
@@ -48,11 +51,18 @@ import {
   calculatePlatformMrrSummary,
   calculateSubscriptionPricing,
 } from '../lib/saas/onboarding-service';
+import {
+  formatBackupTimeHHMM,
+  normalizeWorkspaceSyncPolicy,
+  parseBackupTimeInput,
+} from '../lib/offline/daily-backup-scheduler';
 import type {
+  BackupTimezoneId,
   BillingCycle,
   CustomerAccountStatus,
   FeatureModule,
   ManagedCustomerAccount,
+  SyncScheduleMode,
   TaxEntityType,
 } from '../types/domain';
 
@@ -100,6 +110,7 @@ export function MasterConsolePage() {
   const [masterTab, setMasterTab] = useState<
     | 'CUSTOMERS'
     | 'ACCOUNTS'
+    | 'PLATFORM_MODULES'
     | 'MASTER_CATALOG'
     | 'LANDING_PAGES'
     | 'DEMO_CONTROL'
@@ -110,6 +121,7 @@ export function MasterConsolePage() {
     | 'WA_TEMPLATES'
     | 'ENV_SECRETS'
     | 'INFRA_MIGRATION'
+    | 'DOCS_GUIDE'
   >('CUSTOMERS');
   const [pendingLandingAssistCount, setPendingLandingAssistCount] = useState(0);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -135,6 +147,14 @@ export function MasterConsolePage() {
   const [editAutoPrint, setEditAutoPrint] = useState(true);
   const [editMdrPct, setEditMdrPct] = useState('0.7');
   const [editServicePct, setEditServicePct] = useState('0');
+  const [editSyncMode, setEditSyncMode] = useState<SyncScheduleMode>('DAILY_SCHEDULED');
+  const [editBackupTime, setEditBackupTime] = useState('00:00');
+  const [editBackupTimezone, setEditBackupTimezone] = useState<BackupTimezoneId>('Asia/Makassar');
+  const [editSyncCatalogOnLogin, setEditSyncCatalogOnLogin] = useState(true);
+  const [editNightModeDefault, setEditNightModeDefault] = useState(false);
+  const [editEnableShiftMode, setEditEnableShiftMode] = useState(true);
+  const [editHasQuickPin, setEditHasQuickPin] = useState(false);
+  const [editResetQuickPin, setEditResetQuickPin] = useState(false);
 
   const realCustomers = useMemo(
     () => customers.filter((c) => c.accountScope === 'REAL' && !c.isDemoAccount),
@@ -185,6 +205,15 @@ export function MasterConsolePage() {
       setEditAutoPrint(ws.tenant.settings.autoPrintQrOrders);
       setEditMdrPct(new Decimal(ws.tenant.settings.qrisMdrRate || '0.007').times(100).toFixed(2));
       setEditServicePct(new Decimal(ws.tenant.serviceChargeRate || '0').times(100).toFixed(1));
+      const sp = normalizeWorkspaceSyncPolicy(ws.tenant.settings.syncPolicy);
+      setEditSyncMode(sp.mode);
+      setEditBackupTime(formatBackupTimeHHMM(sp));
+      setEditBackupTimezone(sp.timezone || 'Asia/Makassar');
+      setEditSyncCatalogOnLogin(sp.syncMasterCatalogOnLogin !== false);
+      setEditNightModeDefault(Boolean(ws.tenant.settings.nightModeDefault));
+      setEditEnableShiftMode(ws.tenant.settings.enableCashierShiftMode !== false);
+      setEditHasQuickPin(Boolean(ws.tenant.settings.quickLockPinHash));
+      setEditResetQuickPin(false);
     }
     setSaveFeedback('');
   };
@@ -213,6 +242,8 @@ export function MasterConsolePage() {
       Decimal.min(new Decimal('0.25'), new Decimal(editServicePct || '0').div(100))
     );
 
+    const parsedBackupTime = parseBackupTimeInput(editBackupTime);
+
     updateManagedCustomer(
       selectedCustomer.id,
       {
@@ -232,8 +263,23 @@ export function MasterConsolePage() {
         autoPrintQrOrders: editAutoPrint,
         qrisMdrRate: mdrRateDec.toFixed(4),
         serviceChargeRate: serviceRateDec.toFixed(4),
+        syncPolicy: {
+          mode: editSyncMode,
+          dailyBackupHour: parsedBackupTime.hour,
+          dailyBackupMinute: parsedBackupTime.minute,
+          timezone: editBackupTimezone,
+          syncMasterCatalogOnLogin: editSyncCatalogOnLogin,
+        },
+        nightModeDefault: editNightModeDefault,
+        enableCashierShiftMode: editEnableShiftMode,
+        ...(editResetQuickPin ? { quickLockPinHash: null } : {}),
       }
     );
+
+    if (editResetQuickPin) {
+      setEditHasQuickPin(false);
+      setEditResetQuickPin(false);
+    }
 
     setSaveFeedback(`Pengaturan akun ${editFullName} berhasil disimpan dan langsung aktif.`);
   };
@@ -294,6 +340,11 @@ export function MasterConsolePage() {
       subtitle:
         'Kelola tiket bantuan kustomisasi gratis dari UMKM atau bantu menyetel, pratinjau, dan menerbitkan Landing Page secara proaktif.',
     },
+    PLATFORM_MODULES: {
+      title: 'Kontrol Aktif & Bekukan Modul Aplikasi',
+      subtitle:
+        'Atur modul mana saja (QRIS Dinamis/DOKU, WhatsApp Otomatis, dan modul tambahan lain) yang aktif atau dibekukan di seluruh aplikasi.',
+    },
     DEMO_CONTROL: {
       title: 'Kontrol Demo & Persetujuan Jadwal',
       subtitle:
@@ -333,6 +384,11 @@ export function MasterConsolePage() {
       title: 'Migrasi Database, Storage & Sinkronisasi',
       subtitle:
         'Kelola kesiapan Neon PostgreSQL, Object Storage, Better Auth, Google OAuth, dan pemindahan server ke VPS atau cloud lain.',
+    },
+    DOCS_GUIDE: {
+      title: 'Dokumentasi Master & Panduan Setup',
+      subtitle:
+        'Cetak biru prompt awal hingga akhir, katalog 22 API Keys, panduan setting otomatis, Google Apps Script backup, dan hasil audit 22 UMKM.',
     },
   };
 
@@ -416,6 +472,23 @@ export function MasterConsolePage() {
               <UserCheck className="w-4 h-4 shrink-0 text-emerald-700" strokeWidth={1.75} />
               <span className="truncate">Akun Login &amp; Simulasi</span>
             </span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="master-tab-platform-modules"
+            onClick={() => {
+              setMasterTab('PLATFORM_MODULES');
+              setMobileMenuOpen(false);
+            }}
+            className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors ${
+              masterTab === 'PLATFORM_MODULES'
+                ? 'bg-emerald-50 text-emerald-900 border border-emerald-200/80'
+                : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900 border border-transparent'
+            }`}
+          >
+            <Settings2 className="w-4 h-4 shrink-0 text-emerald-700" strokeWidth={1.75} />
+            <span className="truncate">Aktif / Bekukan Modul</span>
           </button>
 
           <button
@@ -603,6 +676,22 @@ export function MasterConsolePage() {
             <Database className="w-4 h-4 shrink-0 text-emerald-700" strokeWidth={1.75} />
             <span className="truncate">Migrasi DB, Storage &amp; Sync</span>
           </button>
+          <button
+            type="button"
+            data-testid="master-tab-docs-guide"
+            onClick={() => {
+              setMasterTab('DOCS_GUIDE');
+              setMobileMenuOpen(false);
+            }}
+            className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors ${
+              masterTab === 'DOCS_GUIDE'
+                ? 'bg-emerald-50 text-emerald-900 border border-emerald-200/80'
+                : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900 border border-transparent'
+            }`}
+          >
+            <BookOpen className="w-4 h-4 shrink-0 text-emerald-700" strokeWidth={1.75} />
+            <span className="truncate">Dokumentasi &amp; Panduan</span>
+          </button>
         </div>
       </nav>
 
@@ -744,6 +833,8 @@ export function MasterConsolePage() {
             <MasterCatalogPanel authToken={session.token} />
           ) : masterTab === 'LANDING_PAGES' ? (
             <MasterLandingPagesPanel onPendingCountChange={setPendingLandingAssistCount} />
+          ) : masterTab === 'PLATFORM_MODULES' ? (
+            <PlatformModulesPanel />
           ) : masterTab === 'DEMO_CONTROL' ? (
             <DemoControlPanel />
           ) : masterTab === 'REGIONAL_TAX' ? (
@@ -760,6 +851,8 @@ export function MasterConsolePage() {
             <EnvSecretsPanel />
           ) : masterTab === 'INFRA_MIGRATION' ? (
             <InfraMigrationPanel />
+          ) : masterTab === 'DOCS_GUIDE' ? (
+            <MasterDocumentationPanel onOpenEnvSecrets={() => setMasterTab('ENV_SECRETS')} />
           ) : (
         /* Main Workspace Split: Customers DataTable + Per-User Settings Panel */
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
@@ -888,7 +981,11 @@ export function MasterConsolePage() {
                           {formatRupiah(cust.monthlyRecurringRevenue)}
                         </p>
                         <p className="text-[11px] text-slate-500">
-                          {cust.billingCycle === 'ANNUAL' ? 'Tahunan (-15%)' : 'Bulanan'}
+                          {cust.billingCycle === 'LIFETIME'
+                            ? 'Lifetime (1x Bayar)'
+                            : cust.billingCycle === 'ANNUAL'
+                            ? 'Tahunan (Gratis 2 Bln)'
+                            : 'Bulanan'}
                         </p>
                       </div>
                     ),
@@ -1073,7 +1170,8 @@ export function MasterConsolePage() {
                       className="text-xs border border-slate-200 rounded-md px-2 py-1 bg-white"
                     >
                       <option value="MONTHLY">Bulanan</option>
-                      <option value="ANNUAL">Tahunan (-15%)</option>
+                      <option value="ANNUAL">Tahunan (Gratis 2 Bln)</option>
+                      <option value="LIFETIME">Lifetime (1x Bayar)</option>
                     </select>
                   </div>
 
@@ -1356,6 +1454,137 @@ export function MasterConsolePage() {
                       </div>
                     );
                   })()}
+                </div>
+
+                {/* 3c. Jadwal Backup Neon & Preferensi Kasir Per User */}
+                <div
+                  data-testid="master-user-backup-settings"
+                  className="space-y-3 pt-2 border-t border-stone-100"
+                >
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-stone-500">
+                    3c. Jadwal Backup Neon &amp; Preferensi Kasir
+                  </h3>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div>
+                      <label
+                        htmlFor="master-user-sync-mode"
+                        className="block text-xs font-medium text-stone-700 mb-1"
+                      >
+                        Mode Database
+                      </label>
+                      <select
+                        id="master-user-sync-mode"
+                        data-testid="master-user-sync-mode-select"
+                        value={editSyncMode}
+                        onChange={(e) => setEditSyncMode(e.target.value as SyncScheduleMode)}
+                        className="w-full px-2.5 py-2 text-xs bg-white border border-stone-200 rounded-lg"
+                      >
+                        <option value="DAILY_SCHEDULED">Hemat Neon (Terjadwal)</option>
+                        <option value="REALTIME">Real-Time Langsung</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="master-user-backup-time"
+                        className="block text-xs font-medium text-stone-700 mb-1"
+                      >
+                        Jam Backup Harian
+                      </label>
+                      <input
+                        id="master-user-backup-time"
+                        data-testid="master-user-backup-time-input"
+                        type="time"
+                        value={editBackupTime}
+                        onChange={(e) => setEditBackupTime(e.target.value)}
+                        className="w-full px-2.5 py-2 text-xs font-mono tabular-nums bg-white border border-stone-200 rounded-lg"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="master-user-backup-tz"
+                        className="block text-xs font-medium text-stone-700 mb-1"
+                      >
+                        Zona Waktu
+                      </label>
+                      <select
+                        id="master-user-backup-tz"
+                        data-testid="master-user-backup-tz-select"
+                        value={editBackupTimezone}
+                        onChange={(e) => setEditBackupTimezone(e.target.value as BackupTimezoneId)}
+                        className="w-full px-2.5 py-2 text-xs bg-white border border-stone-200 rounded-lg"
+                      >
+                        <option value="Asia/Makassar">WITA (UTC+8)</option>
+                        <option value="Asia/Jakarta">WIB (UTC+7)</option>
+                        <option value="Asia/Jayapura">WIT (UTC+9)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {[
+                      { label: '00:00 (Default)', val: '00:00' },
+                      { label: '22:00', val: '22:00' },
+                      { label: '23:00', val: '23:00' },
+                    ].map((preset) => (
+                      <button
+                        key={preset.val}
+                        type="button"
+                        onClick={() => setEditBackupTime(preset.val)}
+                        className={`px-2 py-1 text-[11px] font-semibold rounded-md border transition-colors ${
+                          editBackupTime === preset.val
+                            ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                            : 'bg-white border-stone-200 text-stone-600 hover:bg-stone-50'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                    <label className="inline-flex items-center gap-2 text-xs text-stone-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={editSyncCatalogOnLogin}
+                        onChange={(e) => setEditSyncCatalogOnLogin(e.target.checked)}
+                        className="rounded border-stone-300 text-emerald-600 focus:ring-emerald-600"
+                      />
+                      <span>Impor Katalog Pusat Saat Login</span>
+                    </label>
+                    <label className="inline-flex items-center gap-2 text-xs text-stone-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={editEnableShiftMode}
+                        onChange={(e) => setEditEnableShiftMode(e.target.checked)}
+                        className="rounded border-stone-300 text-emerald-600 focus:ring-emerald-600"
+                      />
+                      <span>Aktifkan Shift Kasir (Buka/Tutup)</span>
+                    </label>
+                    <label className="inline-flex items-center gap-2 text-xs text-stone-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        data-testid="master-user-night-mode-checkbox"
+                        checked={editNightModeDefault}
+                        onChange={(e) => setEditNightModeDefault(e.target.checked)}
+                        className="rounded border-stone-300 text-emerald-600 focus:ring-emerald-600"
+                      />
+                      <span>Mode Malam Default (Kasir/KDS)</span>
+                    </label>
+                    {editHasQuickPin && (
+                      <label className="inline-flex items-center gap-2 text-xs text-rose-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={editResetQuickPin}
+                          onChange={(e) => setEditResetQuickPin(e.target.checked)}
+                          className="rounded border-rose-300 text-rose-600 focus:ring-rose-600"
+                        />
+                        <span>Reset PIN Kunci Layar Kasir</span>
+                      </label>
+                    )}
+                  </div>
                 </div>
 
                 {/* 4. Associated Tenants & Account Deactivation Lifecycle */}

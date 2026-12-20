@@ -33,6 +33,8 @@ import {
   ChevronUp,
   Banknote,
   Play,
+  FileDown,
+  Share2,
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
 import {
@@ -46,11 +48,17 @@ import { QuickAddBarcodeProductModal } from '../components/pos/QuickAddBarcodePr
 import { DirectWaCustomerModal } from '../components/whatsapp/DirectWaCustomerModal';
 import { FonnteSendModal } from '../components/whatsapp/FonnteSendModal';
 import { OwnerWaReminderModal } from '../components/whatsapp/OwnerWaReminderModal';
-import { ModalShell } from '../components/ui/ModalShell';
+import { ModalShell, ViewportPortal } from '../components/ui/ModalShell';
+import { triggerHaptic } from '../lib/platform/haptics';
 import {
   buildCustomerReceiptWaMessage,
   evaluateWhatsappSendingPolicy,
 } from '../lib/messaging/whatsapp-policy';
+import {
+  buildTransactionReceiptPdfDoc,
+  deliverPdfDocument,
+  slugifyPdfFilenamePart,
+} from '../lib/pdf/pdf-share-service';
 import { canAccessRouteWithStaffPermissions } from '../lib/rbac/staff-rbac';
 import { useApp } from '../context/AppContext';
 import { useOnlineStatus } from '../hooks/usePWAInstall';
@@ -193,6 +201,7 @@ export function PosPage() {
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [cart, setCart] = useState<LocalCartItem[]>([]);
+  const [mobileCartSheetOpen, setMobileCartSheetOpen] = useState(false);
   const [cartQtyDrafts, setCartQtyDrafts] = useState<Record<string, string>>({});
   const [draftQtys, setDraftQtys] = useState<Record<string, number>>({});
   const [customerName, setCustomerName] = useState('');
@@ -431,6 +440,7 @@ export function PosPage() {
       });
 
       if (live.tracksStock && live.exceedsStock) {
+        triggerHaptic('warning');
         const msg = `Stok "${product.name}" tidak cukup (tersisa ${live.availableAfterCart.toFixed(0)} ${live.unitLabel}).`;
         showTimedToast(msg, 3500);
         return { ok: false, newQty: existingItem?.qty ?? 0, reason: msg };
@@ -440,6 +450,7 @@ export function PosPage() {
 
       setCart((prev) => upsertCartItemNewestFirst(prev, product, safeQty));
       setLastScannedProductId(product.id);
+      triggerHaptic('light');
 
       // Reset draft qty back to 1 after adding to cart
       setDraftQtys((prev) => ({ ...prev, [product.id]: 1 }));
@@ -455,6 +466,9 @@ export function PosPage() {
 
       if (matched) {
         const added = addToCart(matched, 1);
+        if (added.ok) {
+          triggerHaptic('success');
+        }
         if (!added.ok) {
           return {
             ok: false,
@@ -760,6 +774,7 @@ export function PosPage() {
     keepChangeAmount?: string | null;
   }) => {
     setCart([]);
+    setMobileCartSheetOpen(false);
     setCartQtyDrafts({});
     setDraftQtys({});
     setSearchQuery('');
@@ -849,6 +864,7 @@ export function PosPage() {
     });
 
     playCashierChime();
+    triggerHaptic('success');
 
     // Reset ALL POS fields so cashier immediately returns to a fresh initial transaction screen
     const shouldPrint = canUseThermalPrint && autoPrintReceipt;
@@ -1139,12 +1155,12 @@ export function PosPage() {
                 4000
               );
             }}
-            className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-stone-700 bg-white hover:bg-stone-50 border border-stone-200 rounded-lg transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+            className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-stone-700 dark:text-stone-200 bg-white dark:bg-[#1C1917] hover:bg-stone-50 dark:hover:bg-stone-800 border border-stone-200 dark:border-stone-800 rounded-lg transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
           >
             <span
               aria-hidden="true"
               className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
-                shiftModeEnabled ? 'bg-emerald-600' : 'bg-stone-300'
+                shiftModeEnabled ? 'bg-emerald-600' : 'bg-stone-300 dark:bg-stone-700'
               }`}
             >
               <span
@@ -1163,11 +1179,11 @@ export function PosPage() {
             className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium rounded-lg transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 ${
               openShift
                 ? 'text-white bg-emerald-600 hover:bg-emerald-700 font-semibold'
-                : 'text-stone-700 bg-white hover:bg-stone-100 border border-stone-200'
+                : 'text-stone-700 dark:text-stone-200 bg-white dark:bg-[#1C1917] hover:bg-stone-100 dark:hover:bg-stone-800 border border-stone-200 dark:border-stone-800'
             }`}
           >
             <ClipboardCheck
-              className={`w-4 h-4 ${openShift ? 'text-white' : 'text-emerald-700'}`}
+              className={`w-4 h-4 ${openShift ? 'text-white' : 'text-emerald-700 dark:text-emerald-400'}`}
               strokeWidth={1.75}
             />
             <span>
@@ -1199,57 +1215,55 @@ export function PosPage() {
         {showShiftToolbar && (
           <div
             data-testid="pos-shift-toolbar"
-            className="bg-white border border-stone-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs"
+            className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs"
           >
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
               {openShift ? (
                 <>
-                  <span className="inline-flex items-center gap-1.5 font-semibold text-stone-900">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-stone-900 dark:text-stone-100">
                     <span className="w-2 h-2 rounded-full bg-emerald-500" aria-hidden="true" />
                     <span>
                       Shift Aktif ({openShift.cashierName} · {liveShiftRecon.openedAtLabel ?? '-'})
                     </span>
                   </span>
-                  <span className="text-stone-600">
+                  <span className="text-stone-600 dark:text-stone-400">
                     Modal:{' '}
-                    <strong className="font-mono tabular-nums text-stone-900">
+                    <strong className="font-mono tabular-nums text-stone-900 dark:text-stone-100">
                       {formatRupiah(liveShiftRecon.openingCash)}
                     </strong>
                   </span>
-                  <span className="text-stone-600">
+                  <span className="text-stone-600 dark:text-stone-400">
                     Tunai:{' '}
-                    <strong className="font-mono tabular-nums text-stone-900">
+                    <strong className="font-mono tabular-nums text-stone-900 dark:text-stone-100">
                       {formatRupiah(liveShiftRecon.cashSales)}
                     </strong>
                   </span>
                   {(canUseNonCash || new Decimal(liveShiftRecon.qrisSales).gt(0)) && (
-                    <span className="text-stone-600">
+                    <span className="text-stone-600 dark:text-stone-400">
                       QRIS DOKU:{' '}
-                      <strong className="font-mono tabular-nums text-stone-900">
+                      <strong className="font-mono tabular-nums text-stone-900 dark:text-stone-100">
                         {formatRupiah(liveShiftRecon.qrisSales)}
                       </strong>
                     </span>
                   )}
-                  <span className="text-stone-700">
+                  <span className="text-stone-700 dark:text-stone-300">
                     Di Laci:{' '}
                     <strong
                       data-testid="pos-shift-expected-cash"
-                      className="font-mono tabular-nums text-emerald-700"
+                      className="font-mono tabular-nums text-emerald-700 dark:text-emerald-400"
                     >
                       {formatRupiah(liveShiftRecon.expectedCashInDrawer)}
                     </strong>
                   </span>
                 </>
               ) : shiftModeEnabled ? (
-                <span className="inline-flex items-center gap-1.5 text-stone-600">
-                  <Clock className="w-3.5 h-3.5 text-emerald-700 shrink-0" strokeWidth={1.75} />
-                  <span>
-                    Laci kasir belum dibuka. Anda tetap bisa langsung transaksi, atau catat modal awal agar selisih kas otomatis dihitung.
-                  </span>
+                <span className="inline-flex items-center gap-1.5 text-stone-600 dark:text-stone-300">
+                  <Clock className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" strokeWidth={1.75} />
+                  <span>Laci kasir belum dibuka (opsional).</span>
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1.5 font-medium text-stone-700">
-                  <UtensilsCrossed className="w-3.5 h-3.5 text-emerald-700 shrink-0" strokeWidth={1.75} />
+                <span className="inline-flex items-center gap-1.5 font-medium text-stone-700 dark:text-stone-200">
+                  <UtensilsCrossed className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" strokeWidth={1.75} />
                   <span>Manajemen meja &amp; tagihan terbuka</span>
                 </span>
               )}
@@ -1292,7 +1306,7 @@ export function PosPage() {
                         4500
                       );
                     }}
-                    className="px-2.5 py-1.5 text-xs font-medium text-stone-600 hover:text-stone-900 hover:bg-stone-100 rounded-lg whitespace-nowrap"
+                    className="px-2.5 py-1.5 text-xs font-medium text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-stone-100 hover:bg-stone-100 dark:hover:bg-stone-800 rounded-lg whitespace-nowrap"
                   >
                     Tanpa Shift
                   </button>
@@ -1420,46 +1434,81 @@ export function PosPage() {
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {waPolicy.canSendCustomerMessage && (
+              <button
+                type="button"
+                data-testid="pos-banner-download-pdf-btn"
+                onClick={() => {
+                  const doc = buildTransactionReceiptPdfDoc({
+                    tenant: activeWorkspace.tenant,
+                    order: lastCompletedOrder,
+                    cashierName: session.fullName,
+                    footerNote: activeWorkspace.tenant.receiptFooter,
+                  });
+                  const fileName = `Bukti-${slugifyPdfFilenamePart(lastCompletedOrder.orderNumber || lastCompletedOrder.id)}.pdf`;
+                  void deliverPdfDocument({
+                    doc,
+                    fileName,
+                    title: `Bukti Transaksi ${lastCompletedOrder.orderNumber}`,
+                    shareText: buildCustomerReceiptWaMessage({
+                      tenant: activeWorkspace.tenant,
+                      order: lastCompletedOrder,
+                    }),
+                    mode: 'download',
+                  }).then((r) => showTimedToast(r.message, 3500));
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-stone-700 bg-white hover:bg-stone-100 border border-stone-200 rounded-lg whitespace-nowrap"
+              >
+                <FileDown className="w-3.5 h-3.5 text-emerald-700" strokeWidth={1.75} />
+                <span>Unduh PDF</span>
+              </button>
+              <button
+                type="button"
+                data-testid="pos-banner-share-pdf-wa-btn"
+                onClick={() => {
+                  const doc = buildTransactionReceiptPdfDoc({
+                    tenant: activeWorkspace.tenant,
+                    order: lastCompletedOrder,
+                    cashierName: session.fullName,
+                    footerNote: activeWorkspace.tenant.receiptFooter,
+                  });
+                  const fileName = `Bukti-${slugifyPdfFilenamePart(lastCompletedOrder.orderNumber || lastCompletedOrder.id)}.pdf`;
+                  void deliverPdfDocument({
+                    doc,
+                    fileName,
+                    title: `Bukti Transaksi ${lastCompletedOrder.orderNumber}`,
+                    shareText: buildCustomerReceiptWaMessage({
+                      tenant: activeWorkspace.tenant,
+                      order: lastCompletedOrder,
+                    }),
+                    customerWhatsapp: lastCompletedOrder.customerPhoneWa || undefined,
+                    mode: 'share_wa',
+                  }).then((r) => showTimedToast(r.message, 4000));
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-900 bg-white hover:bg-emerald-100 border border-emerald-300 rounded-lg whitespace-nowrap"
+              >
+                <Share2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <span>Bagikan PDF ke WA</span>
+              </button>
+              {waPolicy.canSendCustomerMessage && waPolicy.channel === 'FONNTE' && (
                 <button
                   type="button"
                   data-testid="pos-banner-send-wa-btn"
-                  onClick={() => {
-                    if (waPolicy.channel === 'FONNTE') {
-                      setFonnteOrder(lastCompletedOrder);
-                    } else {
-                      setDirectWaOrder(lastCompletedOrder);
-                    }
-                  }}
+                  onClick={() => setFonnteOrder(lastCompletedOrder)}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-900 bg-white hover:bg-emerald-100 border border-emerald-300 rounded-lg whitespace-nowrap"
                 >
                   <MessageCircle className="w-3.5 h-3.5" strokeWidth={1.75} />
-                  <span>
-                    {waPolicy.channel === 'FONNTE' ? 'Kirim WA (Fonnte)' : 'Kirim WA ke Pelanggan'}
-                  </span>
+                  <span>Kirim WA Otomatis</span>
                 </button>
               )}
-              {!waPolicy.canSendCustomerMessage && canOpenSettings && (
-                <button
-                  type="button"
-                  data-testid="pos-banner-setup-wa-btn"
-                  onClick={() => setWaReminderModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-300 rounded-lg whitespace-nowrap"
-                >
-                  <MessageCircle className="w-3.5 h-3.5" strokeWidth={1.75} />
-                  <span>Atur WA untuk Kirim Nota</span>
-                </button>
-              )}
-              {canUseThermalPrint && (
-                <button
-                  type="button"
-                  onClick={() => setReceiptOrder(lastCompletedOrder)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-stone-700 bg-white hover:bg-stone-100 border border-stone-200 rounded-lg whitespace-nowrap"
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  <span>Cetak Struk</span>
-                </button>
-              )}
+              <button
+                type="button"
+                data-testid="pos-banner-open-receipt-btn"
+                onClick={() => setReceiptOrder(lastCompletedOrder)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-stone-700 bg-white hover:bg-stone-100 border border-stone-200 rounded-lg whitespace-nowrap"
+              >
+                <Printer className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <span>{canUseThermalPrint ? 'Cetak Struk' : 'Lihat Bukti'}</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setLastCompletedOrder(null)}
@@ -1512,7 +1561,7 @@ export function PosPage() {
           {/* Left 8 Columns: Product / Menu Catalog */}
           <div className="lg:col-span-8 space-y-4">
             {/* Search & Unified Barcode Scanner Bar */}
-            <div className="bg-white border border-stone-200 rounded-xl p-4 space-y-3">
+            <div className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-xl p-4 space-y-3">
               <div className="flex flex-col sm:flex-row gap-2.5">
                 <div className="relative flex-1">
                   <Search
@@ -1551,14 +1600,14 @@ export function PosPage() {
                         ? 'Ketik nama barang / SKU, atau tembak langsung dengan Scanner USB...'
                         : 'Cari menu atau layanan...'
                     }
-                    className="w-full min-h-[42px] pl-9 pr-9 py-2 text-sm border border-stone-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+                    className="w-full min-h-[42px] pl-9 pr-9 py-2 text-sm bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 placeholder:text-stone-400 dark:placeholder:text-stone-500 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
                   />
                   {searchQuery && (
                     <button
                       type="button"
                       onClick={() => setSearchQuery('')}
                       aria-label="Hapus pencarian"
-                      className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-stone-400 hover:text-stone-700 rounded-md"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 rounded-md"
                     >
                       <X className="w-4 h-4" strokeWidth={1.75} />
                     </button>
@@ -1587,35 +1636,35 @@ export function PosPage() {
               {supportsBarcodeScanner && (
                 <div
                   data-testid="pos-scanner-mode-bar"
-                  className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-stone-100 text-xs"
+                  className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-stone-100 dark:border-stone-800 text-xs"
                 >
-                  <div className="flex items-center gap-1.5 text-stone-600 min-w-0">
+                  <div className="flex items-center gap-1.5 text-stone-600 dark:text-stone-400 min-w-0">
                     {hardwareDetected || scanMode === 'HARDWARE_HID' ? (
-                      <Usb className="w-3.5 h-3.5 text-emerald-700 shrink-0" strokeWidth={1.75} />
+                      <Usb className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" strokeWidth={1.75} />
                     ) : (
-                      <ScanBarcode className="w-3.5 h-3.5 text-stone-500 shrink-0" strokeWidth={1.75} />
+                      <ScanBarcode className="w-3.5 h-3.5 text-stone-500 dark:text-stone-400 shrink-0" strokeWidth={1.75} />
                     )}
                     <span className="truncate">
                       {scanMode === 'HARDWARE_HID' || (scanMode === 'AUTO' && hardwareDetected) ? (
                         <>
-                          <strong className="text-emerald-800">Scanner USB/BT Aktif</strong>
+                          <strong className="text-emerald-800 dark:text-emerald-400">Scanner USB/BT Aktif</strong>
                           <span className="hidden sm:inline"> · Tinggal tembak barcode</span>
                         </>
                       ) : scanMode === 'CAMERA' ? (
                         <>
-                          <strong className="text-stone-800">Mode Kamera HP</strong>
+                          <strong className="text-stone-800 dark:text-stone-200">Mode Kamera HP</strong>
                           <span className="hidden sm:inline"> · Pindai beruntun</span>
                         </>
                       ) : (
                         <>
-                          <strong className="text-stone-800">Scan Otomatis</strong>
+                          <strong className="text-stone-800 dark:text-stone-200">Scan Otomatis</strong>
                           <span className="hidden sm:inline"> · Kamera HP &amp; Scanner USB/BT</span>
                         </>
                       )}
                     </span>
                   </div>
 
-                  <div className="inline-flex items-center p-0.5 bg-stone-100 rounded-lg border border-stone-200 shrink-0">
+                  <div className="inline-flex items-center p-0.5 bg-stone-100 dark:bg-stone-900 rounded-lg border border-stone-200 dark:border-stone-800 shrink-0">
                     {(
                       [
                         { id: 'AUTO', label: 'Otomatis' },
@@ -1635,8 +1684,8 @@ export function PosPage() {
                         }}
                         className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap ${
                           scanMode === opt.id
-                            ? 'bg-white text-stone-900 shadow-xs'
-                            : 'text-stone-600 hover:text-stone-900'
+                            ? 'bg-white dark:bg-stone-800 text-stone-900 dark:text-stone-100 shadow-xs'
+                            : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100'
                         }`}
                       >
                         {opt.label}
@@ -1682,27 +1731,27 @@ export function PosPage() {
 
             {/* Catalog View: Clean Search/Scan-Ready State (Zero Suggestions) vs Visual Grid for Restoran/Services */}
             {isSearchFirst ? (
-              <div className="bg-white border border-stone-200 rounded-xl overflow-hidden">
+              <div className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-xl overflow-hidden">
                 {!searchQuery.trim() ? (
                   <div
                     data-testid="pos-clean-ready-panel"
                     className="py-12 px-6 text-center space-y-3"
                   >
-                    <div className="w-11 h-11 mx-auto rounded-xl bg-stone-100 border border-stone-200 flex items-center justify-center text-stone-600">
+                    <div className="w-11 h-11 mx-auto rounded-xl bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 flex items-center justify-center text-stone-600 dark:text-stone-300">
                       <ScanBarcode className="w-5 h-5" strokeWidth={1.75} />
                     </div>
                     <div className="space-y-1 max-w-md mx-auto">
-                      <p className="text-sm font-semibold text-stone-900">
+                      <p className="text-sm font-semibold text-stone-900 dark:text-stone-100">
                         {sellableProducts.length === 0
                           ? 'Belum ada barang siap jual di katalog'
                           : 'Kasir Siap Melayani Transaksi'}
                       </p>
-                      <p className="text-xs text-stone-500 leading-relaxed">
+                      <p className="text-xs text-stone-500 dark:text-stone-400 leading-relaxed">
                         {sellableProducts.length === 0
-                          ? 'Tambahkan barang pertama Anda di menu Katalog Barang agar bisa langsung dijual di kasir.'
+                          ? 'Tambahkan barang pertama di Katalog Barang.'
                           : supportsBarcodeScanner
-                          ? 'Tembak barcode menggunakan Scanner USB/BT, tekan Scan Kamera, atau ketik nama barang / kode SKU di kolom pencarian di atas.'
-                          : 'Ketik nama menu atau kode SKU di kolom pencarian di atas untuk menambahkan ke keranjang.'}
+                          ? 'Tembak barcode, tekan Scan Kamera, atau ketik nama barang di atas.'
+                          : 'Ketik nama menu atau SKU di kolom pencarian di atas.'}
                       </p>
                     </div>
                     {sellableProducts.length === 0 && (
@@ -1779,7 +1828,7 @@ export function PosPage() {
                 ) : (
                   <>
                     {/* Mobile Touch-Friendly Search Results (Zero horizontal scroll) */}
-                    <div className="sm:hidden divide-y divide-stone-100">
+                    <div className="sm:hidden divide-y divide-stone-100 dark:divide-stone-800">
                       {filteredProducts.map((prod) => {
                         const draftQty = getDraftQty(prod.id);
                         const live = computeLivePosStock({
@@ -1793,16 +1842,16 @@ export function PosPage() {
                           <div key={prod.id} className="p-3.5 space-y-2.5">
                             <div className="flex items-start justify-between gap-2">
                               <div className="min-w-0">
-                                <p className="text-sm font-semibold text-stone-900 leading-snug">
+                                <p className="text-sm font-semibold text-stone-900 dark:text-stone-100 leading-snug">
                                   {prod.name}
                                 </p>
-                                <p className="text-[11px] font-mono text-stone-500 mt-0.5">
+                                <p className="text-[11px] font-mono text-stone-500 dark:text-stone-400 mt-0.5">
                                   {prod.barcodeQr || prod.sku}
                                   {live.tracksStock && (
                                     <span
                                       className={
                                         live.exceedsStock || live.isLow
-                                          ? ' text-rose-600 font-semibold'
+                                          ? ' text-rose-600 dark:text-rose-400 font-semibold'
                                           : ''
                                       }
                                     >
@@ -1812,7 +1861,7 @@ export function PosPage() {
                                   )}
                                 </p>
                               </div>
-                              <p className="text-sm font-mono font-bold tabular-nums text-emerald-700 shrink-0">
+                              <p className="text-sm font-mono font-bold tabular-nums text-emerald-700 dark:text-emerald-400 shrink-0">
                                 {formatRupiah(prod.sellingPrice)}
                               </p>
                             </div>
@@ -1822,7 +1871,7 @@ export function PosPage() {
                                   type="button"
                                   onClick={() => setDraftQty(prod.id, draftQty - 1)}
                                   aria-label={`Kurangi jumlah ${prod.name}`}
-                                  className="w-9 h-9 flex items-center justify-center rounded-lg border border-stone-200 bg-white text-stone-700"
+                                  className="w-9 h-9 flex items-center justify-center rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200"
                                 >
                                   <Minus className="w-3.5 h-3.5" strokeWidth={1.75} />
                                 </button>
@@ -1839,25 +1888,26 @@ export function PosPage() {
                                       setDraftQty(prod.id, parseInt(digits, 10));
                                     }
                                   }}
-                                  className="w-12 h-9 text-center text-xs font-mono font-semibold tabular-nums border border-stone-200 rounded-lg bg-white focus:outline-none focus:border-emerald-600"
+                                  className="w-12 h-9 text-center text-xs font-mono font-semibold tabular-nums border border-stone-200 dark:border-stone-700 rounded-lg bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 focus:outline-none focus:border-emerald-600"
                                 />
                                 <button
                                   type="button"
                                   onClick={() => setDraftQty(prod.id, draftQty + 1)}
                                   aria-label={`Tambah jumlah ${prod.name}`}
-                                  className="w-9 h-9 flex items-center justify-center rounded-lg border border-stone-200 bg-white text-stone-700"
+                                  className="w-9 h-9 flex items-center justify-center rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-700 dark:text-stone-200"
                                 >
                                   <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
                                 </button>
                               </div>
                               <button
                                 type="button"
+                                data-testid={`pos-mobile-add-btn-${prod.id}`}
                                 disabled={live.tracksStock && live.exceedsStock}
                                 onClick={() => {
                                   const res = addToCart(prod, draftQty);
                                   if (res.ok) setLastScannedProductId(prod.id);
                                 }}
-                                className="flex-1 min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:bg-stone-200 disabled:text-stone-400 rounded-lg"
+                                className="flex-1 min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:bg-stone-200 dark:disabled:bg-stone-800 disabled:text-stone-400 rounded-lg"
                               >
                                 <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
                                 <span>Tambah ({draftQty})</span>
@@ -1872,7 +1922,7 @@ export function PosPage() {
                     <div className="hidden sm:block overflow-x-auto">
                       <table className="w-full text-left border-collapse">
                         <thead>
-                          <tr className="border-b border-stone-200 bg-stone-50 text-xs font-medium text-stone-500">
+                          <tr className="border-b border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-stone-900/70 text-xs font-medium text-stone-500 dark:text-stone-400">
                             <th className="py-3 px-4">Barang &amp; Barcode</th>
                             <th className="py-3 px-4 text-right">Sisa Stok</th>
                             <th className="py-3 px-4 text-right">Harga</th>
@@ -1880,7 +1930,7 @@ export function PosPage() {
                             <th className="py-3 px-4 text-right">Aksi</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-stone-100 text-sm">
+                        <tbody className="divide-y divide-stone-100 dark:divide-stone-800 text-sm">
                           {filteredProducts.map((prod) => {
                             const draftQty = getDraftQty(prod.id);
                             const live = computeLivePosStock({
@@ -1891,9 +1941,9 @@ export function PosPage() {
                               draftQty,
                             });
                             return (
-                              <tr key={prod.id} className="hover:bg-stone-50 transition-colors">
+                              <tr key={prod.id} className="hover:bg-stone-50 dark:hover:bg-stone-800/50 transition-colors">
                                 <td className="py-3 px-4">
-                                  <p className="font-medium text-stone-900">{prod.name}</p>
+                                  <p className="font-medium text-stone-900 dark:text-stone-100">{prod.name}</p>
                                   <p className="text-xs font-mono text-stone-500">
                                     {prod.barcodeQr || prod.sku}
                                     {prod.isTaxExempt ? ' · Bebas PPN' : ''}
@@ -2069,10 +2119,10 @@ export function PosPage() {
                       type="button"
                       data-testid={`pos-grid-card-${prod.id}`}
                       onClick={() => addToCart(prod, 1)}
-                      className="group text-left bg-white border border-stone-200 hover:border-emerald-600 rounded-xl overflow-hidden transition-colors flex flex-col"
+                      className="group text-left bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 hover:border-emerald-600 rounded-xl overflow-hidden transition-colors flex flex-col"
                     >
                       {isFnb && (
-                        <div className="aspect-[4/3] w-full bg-stone-100 overflow-hidden">
+                        <div className="aspect-[4/3] w-full bg-stone-100 dark:bg-stone-800 overflow-hidden">
                           {prod.imageUrl && !imgErrors[prod.id] ? (
                             <img
                               src={prod.imageUrl}
@@ -2082,7 +2132,7 @@ export function PosPage() {
                               className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
                             />
                           ) : (
-                            <div className="w-full h-full flex items-center justify-center bg-stone-50 text-stone-400">
+                            <div className="w-full h-full flex items-center justify-center bg-stone-50 dark:bg-stone-900 text-stone-400">
                               <UtensilsCrossed className="w-8 h-8" strokeWidth={1.75} />
                             </div>
                           )}
@@ -2090,16 +2140,16 @@ export function PosPage() {
                       )}
                       <div className="p-4 flex-1 flex flex-col justify-between gap-2">
                         <div>
-                          <p className="text-sm font-semibold text-stone-900 leading-snug">
+                          <p className="text-sm font-semibold text-stone-900 dark:text-stone-100 leading-snug">
                             {prod.name}
                           </p>
-                          <p className="text-xs text-stone-500 mt-1 line-clamp-2">
+                          <p className="text-xs text-stone-500 dark:text-stone-400 mt-1 line-clamp-2">
                             {prod.description}
                           </p>
                         </div>
-                        <div className="pt-2 flex items-end justify-between gap-2 border-t border-stone-100">
+                        <div className="pt-2 flex items-end justify-between gap-2 border-t border-stone-100 dark:border-stone-800">
                           <div>
-                            <span className="text-sm font-mono font-bold tabular-nums text-emerald-700 block">
+                            <span className="text-sm font-mono font-bold tabular-nums text-emerald-700 dark:text-emerald-400 block">
                               {formatRupiah(prod.sellingPrice)}
                               <span className="text-[11px] font-normal text-stone-400">
                                 /{prod.unit}
@@ -2113,14 +2163,14 @@ export function PosPage() {
                               return (
                                 <span
                                   data-testid={`pos-card-wholesale-${prod.id}`}
-                                  className="text-[11px] font-mono tabular-nums text-emerald-700 block"
+                                  className="text-[11px] font-mono tabular-nums text-emerald-700 dark:text-emerald-400 block"
                                 >
                                   Grosir &ge;{Number(firstTier.minQty)}: {formatRupiah(firstTier.tierPrice)}
                                 </span>
                               );
                             })()}
                           </div>
-                          <span className="text-xs font-medium text-stone-500 group-hover:text-emerald-700 shrink-0">
+                          <span className="text-xs font-medium text-stone-500 dark:text-stone-400 group-hover:text-emerald-700 dark:group-hover:text-emerald-400 shrink-0">
                             + Keranjang
                           </span>
                         </div>
@@ -2134,15 +2184,15 @@ export function PosPage() {
           {/* Right 4 Columns: Streamlined Cart-First Panel & Quick Cash Payment */}
           <div
             id="pos-cart-panel"
-            className="lg:col-span-4 bg-white border border-stone-200 rounded-xl p-4 sm:p-5 space-y-4 lg:sticky lg:top-24"
+            className="lg:col-span-4 bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-xl p-4 sm:p-5 space-y-4 lg:sticky lg:top-24"
           >
             {/* Header + Tahan Transaksi (Saran 4) + Kosongkan */}
-            <div className="flex items-center justify-between gap-2 border-b border-stone-100 pb-3">
+            <div className="flex items-center justify-between gap-2 border-b border-stone-100 dark:border-stone-800 pb-3">
               <div className="flex items-center gap-1.5 min-w-0">
-                <h2 className="text-base font-semibold text-stone-900 whitespace-nowrap">
+                <h2 className="text-base font-semibold text-stone-900 dark:text-stone-100 whitespace-nowrap">
                   Keranjang
                 </h2>
-                <span className="text-xs font-mono text-stone-500 tabular-nums whitespace-nowrap">
+                <span className="text-xs font-mono text-stone-500 dark:text-stone-400 tabular-nums whitespace-nowrap">
                   ({cart.reduce((s, i) => s + i.qty, 0)})
                 </span>
               </div>
@@ -2404,7 +2454,7 @@ export function PosPage() {
             ) : (
               <div
                 data-testid="pos-cart-list"
-                className="divide-y divide-stone-100 max-h-[280px] overflow-y-auto pr-1"
+                className="divide-y divide-stone-100 dark:divide-stone-800 max-h-[280px] overflow-y-auto pr-1"
               >
                 {pricedCart.map((item, idx) => {
                   const lineTotal = new Decimal(item.effectiveUnitPrice).times(item.qty);
@@ -2415,23 +2465,23 @@ export function PosPage() {
                       data-testid={`pos-cart-row-${item.product.id}`}
                       data-product-name={item.product.name}
                       className={`py-2.5 space-y-2 ${
-                        isNewest ? 'bg-emerald-50/50 -mx-2 px-2 rounded-lg' : ''
+                        isNewest ? 'bg-emerald-50/50 dark:bg-emerald-950/35 -mx-2 px-2 rounded-lg' : ''
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <p className="text-sm font-medium text-stone-900 truncate">
+                          <p className="text-sm font-medium text-stone-900 dark:text-stone-100 truncate">
                             {item.product.name}
                           </p>
-                          <p className="text-xs font-mono text-stone-500 tabular-nums">
+                          <p className="text-xs font-mono text-stone-500 dark:text-stone-400 tabular-nums">
                             {formatRupiah(item.effectiveUnitPrice)}/{item.unitLabel}
                             {item.appliedTierLabel && (
-                              <span className="ml-1.5 font-sans text-[10px] font-semibold text-emerald-700">
+                              <span className="ml-1.5 font-sans text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
                                 · {item.appliedTierLabel}
                               </span>
                             )}
                             {isNewest && (
-                              <span className="ml-1.5 font-sans text-[10px] font-semibold text-emerald-700">
+                              <span className="ml-1.5 font-sans text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
                                 · Terbaru
                               </span>
                             )}
@@ -3038,31 +3088,237 @@ export function PosPage() {
         )}
       </div>
 
-      {/* Sticky Mobile Cart Jump Bar (auto-hides once the single Bayar Tunai button in cart is in view) */}
-      {cart.length > 0 && !isCheckoutBtnVisible && (
+      {/* Sticky Mobile Cart Bar -> Opens 1-Tap Bottom Sheet Checkout */}
+      {cart.length > 0 && !isCheckoutBtnVisible && !mobileCartSheetOpen && (
         <div
           data-testid="pos-mobile-checkout-bar"
-          className="lg:hidden fixed bottom-16 inset-x-0 z-30 bg-white border-t border-stone-200 px-4 py-2.5 flex items-center justify-between gap-3 shadow-sm"
+          className="lg:hidden fixed bottom-[calc(4rem+env(safe-area-inset-bottom))] inset-x-0 z-30 bg-white/95 dark:bg-[#1C1917]/95 backdrop-blur-md border-t border-stone-200 dark:border-stone-800 px-4 py-2.5 flex items-center justify-between gap-3 shadow-md"
         >
-          <div className="min-w-0">
-            <p className="text-[11px] font-medium text-stone-500">
-              {cart.reduce((s, i) => s + i.qty, 0)} item di keranjang
-            </p>
-            <p className="text-base font-bold font-mono tabular-nums text-emerald-700 truncate">
-              {formatRupiah(totals.grandTotal)}
-            </p>
-          </div>
           <button
             type="button"
             onClick={() => {
-              const el = document.getElementById('pos-cart-panel');
-              el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              triggerHaptic('light');
+              setMobileCartSheetOpen(true);
             }}
-            className="px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap shrink-0"
+            className="min-w-0 text-left flex-1"
           >
-            Lihat Keranjang
+            <p className="text-[11px] font-medium text-stone-500 dark:text-stone-400">
+              {cart.reduce((s, i) => s + i.qty, 0)} item · Ketuk untuk bayar
+            </p>
+            <p className="text-base font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400 truncate">
+              {formatRupiah(totals.grandTotal)}
+            </p>
+          </button>
+          <button
+            type="button"
+            data-testid="pos-mobile-open-sheet-btn"
+            onClick={() => {
+              triggerHaptic('light');
+              setMobileCartSheetOpen(true);
+            }}
+            className="ka-press min-h-[44px] px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl whitespace-nowrap shrink-0"
+          >
+            Bayar ({cart.reduce((s, i) => s + i.qty, 0)})
           </button>
         </div>
+      )}
+
+      {/* Mobile Checkout Bottom Sheet (1-Tap Cart + Quick Cash Denominations) */}
+      {mobileCartSheetOpen && cart.length > 0 && (
+        <ViewportPortal>
+          <div
+            className="lg:hidden fixed inset-0 z-[90] flex flex-col justify-end"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Keranjang & Pembayaran Cepat"
+            data-testid="pos-mobile-bottom-sheet"
+          >
+            <div
+              className="ka-backdrop-enter fixed inset-0 bg-stone-950/55 backdrop-blur-[1px]"
+              onClick={() => setMobileCartSheetOpen(false)}
+            />
+            <div className="ka-sheet-slide-up relative z-10 max-h-[86vh] flex flex-col rounded-t-3xl bg-white dark:bg-[#1C1917] text-stone-900 dark:text-stone-100 border-t border-stone-200 dark:border-stone-800 shadow-2xl pb-[env(safe-area-inset-bottom)]">
+              {/* Drag Handle */}
+              <div className="pt-2.5 pb-1 flex justify-center shrink-0">
+                <span className="w-10 h-1.5 rounded-full bg-stone-300 dark:bg-stone-700" />
+              </div>
+
+              {/* Header */}
+              <div className="px-4 pb-3 border-b border-stone-100 dark:border-stone-800 flex items-center justify-between gap-2 shrink-0">
+                <div>
+                  <h2 className="text-sm font-bold text-stone-900 dark:text-stone-100">
+                    Keranjang ({cart.reduce((s, i) => s + i.qty, 0)} item)
+                  </h2>
+                  <p className="text-xs font-mono font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+                    Total {formatRupiah(totals.grandTotal)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMobileCartSheetOpen(false)}
+                  aria-label="Tutup keranjang"
+                  className="p-2 rounded-lg text-stone-500 dark:text-stone-400 hover:bg-stone-100 dark:hover:bg-stone-800"
+                >
+                  <X className="w-5 h-5" strokeWidth={1.75} />
+                </button>
+              </div>
+
+              {/* Scrollable Items + Payment Controls */}
+              <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3.5">
+                <div className="divide-y divide-stone-100 dark:divide-stone-800 border border-stone-200 dark:border-stone-800 rounded-xl overflow-hidden">
+                  {pricedCart.map((item) => (
+                    <div
+                      key={item.product.id}
+                      className="px-3 py-2.5 flex items-center justify-between gap-2 bg-white dark:bg-[#141312]"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-semibold text-stone-900 dark:text-stone-100 truncate">
+                          {item.product.name}
+                        </p>
+                        <p className="text-[11px] font-mono tabular-nums text-stone-500 dark:text-stone-400">
+                          {formatRupiah(item.effectiveUnitPrice)} × {item.qty}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            triggerHaptic('light');
+                            updateQty(item.product.id, -1);
+                          }}
+                          aria-label={`Kurangi ${item.product.name}`}
+                          className="h-9 w-9 rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 flex items-center justify-center text-stone-700 dark:text-stone-200"
+                        >
+                          <Minus className="w-3.5 h-3.5" strokeWidth={2} />
+                        </button>
+                        <span className="w-7 text-center text-xs font-mono font-bold tabular-nums">
+                          {item.qty}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            triggerHaptic('light');
+                            updateQty(item.product.id, 1);
+                          }}
+                          aria-label={`Tambah ${item.product.name}`}
+                          className="h-9 w-9 rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 flex items-center justify-center text-stone-700 dark:text-stone-200"
+                        >
+                          <Plus className="w-3.5 h-3.5" strokeWidth={2} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Payment Method */}
+                {canUseNonCash && (
+                  <div className="grid grid-cols-2 gap-2">
+                    {PAYMENT_CHANNELS.map((ch) => {
+                      const active = paymentMethod === ch.id;
+                      const disabledByOffline = !isOnline && ch.id !== 'CASH';
+                      return (
+                        <button
+                          key={ch.id}
+                          type="button"
+                          disabled={disabledByOffline}
+                          onClick={() => {
+                            triggerHaptic('light');
+                            setPaymentMethod(ch.id);
+                          }}
+                          className={`min-h-[40px] py-2 px-2 text-xs font-semibold rounded-xl border transition-colors ${
+                            disabledByOffline
+                              ? 'bg-stone-100 dark:bg-stone-900 text-stone-400 border-stone-200 dark:border-stone-800 cursor-not-allowed'
+                              : active
+                              ? 'bg-stone-900 dark:bg-emerald-600 text-white border-stone-900 dark:border-emerald-600'
+                              : 'bg-stone-50 dark:bg-stone-900 text-stone-700 dark:text-stone-300 border-stone-200 dark:border-stone-800'
+                          }`}
+                        >
+                          {ch.shortLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Quick Cash Denominations (1-Tap Pas / 20rb / 50rb / 100rb) */}
+                {(paymentMethod === 'CASH' || !canUseNonCash) && (
+                  <div className="p-3 rounded-xl bg-stone-50 dark:bg-[#141312] border border-stone-200 dark:border-stone-800 space-y-2.5">
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={0}
+                      value={cashTenderedInput}
+                      onChange={(e) => setCashTenderedInput(e.target.value)}
+                      placeholder={`Uang diterima (Pas: ${formatRupiah(totals.grandTotal)})`}
+                      className="w-full h-11 px-3 text-sm font-mono tabular-nums bg-white dark:bg-[#1C1917] text-stone-900 dark:text-stone-100 placeholder:text-stone-400 dark:placeholder:text-stone-500 border border-stone-200 dark:border-stone-700 rounded-xl focus:outline-none focus:border-emerald-600"
+                    />
+                    {quickCashSuggestions.length > 0 && (
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {quickCashSuggestions.map((amt, idx) => (
+                          <button
+                            key={amt}
+                            type="button"
+                            onClick={() => {
+                              triggerHaptic('light');
+                              setCashTenderedInput(String(amt));
+                            }}
+                            className={`min-h-[40px] px-2 text-xs font-mono font-semibold tabular-nums rounded-lg border transition-colors ${
+                              cashTenderedInput === String(amt)
+                                ? 'bg-emerald-600 text-white border-emerald-600'
+                                : 'bg-white dark:bg-[#1C1917] text-stone-800 dark:text-stone-200 border-stone-200 dark:border-stone-700'
+                            }`}
+                          >
+                            {idx === 0 ? 'Uang Pas' : formatRupiah(amt)}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {cashChangeInfo.hasTenderedInput && (
+                      <div
+                        className={`flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold ${
+                          cashChangeInfo.isSufficient
+                            ? 'bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-300'
+                            : 'bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-300'
+                        }`}
+                      >
+                        <span>{cashChangeInfo.isSufficient ? 'Kembalian' : 'Kurang'}</span>
+                        <span className="font-mono tabular-nums text-sm">
+                          {formatRupiah(
+                            cashChangeInfo.isSufficient
+                              ? cashChangeInfo.changeAmount
+                              : cashChangeInfo.shortfallAmount
+                          )}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Fixed Bottom Primary Checkout Button */}
+              <div className="p-4 border-t border-stone-100 dark:border-stone-800 shrink-0">
+                <button
+                  type="button"
+                  data-testid="pos-mobile-sheet-checkout-btn"
+                  disabled={
+                    (paymentMethod === 'CASH' || !canUseNonCash) &&
+                    cashChangeInfo.hasTenderedInput &&
+                    !cashChangeInfo.isSufficient
+                  }
+                  onClick={() => {
+                    setMobileCartSheetOpen(false);
+                    void handleCheckout();
+                  }}
+                  className="ka-press w-full h-12 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-stone-300 dark:disabled:bg-stone-800 disabled:text-stone-500 text-sm font-bold text-white"
+                >
+                  {paymentMethod === 'CASH' || !canUseNonCash
+                    ? `Bayar Tunai · ${formatRupiah(totals.grandTotal)}`
+                    : `Bayar ${getPaymentChannelMeta(paymentMethod).shortLabel} · ${formatRupiah(totals.grandTotal)}`}
+                </button>
+              </div>
+            </div>
+          </div>
+        </ViewportPortal>
       )}
 
       {/* Simplified 1-Step Buka Kasir Modal (Closing & Variance handled in unified DailyClosingModal) */}
@@ -3072,7 +3328,11 @@ export function PosPage() {
         headerId="pos-shift-modal-title"
         testId="pos-open-shift-modal"
         title="Buka Kasir (Catat Modal Laci)"
-        subtitle="Masukkan uang tunai awal di laci sebelum melayani transaksi. Penjualan Tunai & QRIS DOKU akan tersinkron otomatis."
+        subtitle={
+          canUseNonCash
+            ? 'Masukkan uang tunai awal di laci sebelum melayani transaksi. Semua penjualan akan tercatat otomatis.'
+            : 'Masukkan uang tunai awal di laci sebelum melayani transaksi tunai.'
+        }
       >
         <div className="p-6 space-y-4">
           <form
@@ -3080,7 +3340,12 @@ export function PosPage() {
               e.preventDefault();
               openCashierShift(new Decimal(openingCashInput || '0').toFixed(4));
               setShiftModalOpen(false);
-              showTimedToast('Kasir dibuka. Semua transaksi Tunai & QRIS kini disinkronkan ke shift ini.', 3500);
+              showTimedToast(
+                canUseNonCash
+                  ? 'Kasir dibuka. Semua transaksi kini tercatat ke shift ini.'
+                  : 'Kasir dibuka. Semua transaksi tunai kini tercatat ke shift ini.',
+                3500
+              );
             }}
             className="space-y-4"
           >

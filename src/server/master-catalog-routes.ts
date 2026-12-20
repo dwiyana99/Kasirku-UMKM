@@ -16,6 +16,7 @@
  */
 
 import type express from 'express';
+import zlib from 'node:zlib';
 import { z } from 'zod';
 import { getCurrentSession, type UnifiedCurrentSession } from '../lib/auth.ts';
 import type { SignedSessionPayload } from '../lib/db/tenant-db.ts';
@@ -160,7 +161,7 @@ export function mountMasterCatalogRoutes(
     return res.status(200).json(result);
   });
 
-  // User/POS Single-Pull Master Catalog Bundle (for Local IndexedDB Cache on Login / Backup)
+  // User/POS Single-Pull Master Catalog Bundle (ETag + Gzip compressed for Local IndexedDB Cache)
   app.get('/api/catalog/master/bundle', async (req, res) => {
     const session = await requireAuthSession(req, res);
     if (!session) return;
@@ -168,6 +169,26 @@ export function mountMasterCatalogRoutes(
     const sinceRevision = String(req.query.sinceRevision || '').trim() || null;
     const store = getMasterCatalogStore();
     const bundle = await store.exportBundle(sinceRevision);
+    const etag = `W/"${bundle.revision}"`;
+
+    res.setHeader('ETag', etag);
+    res.setHeader('Cache-Control', 'private, max-age=300, stale-while-revalidate=3600');
+    res.setHeader('Vary', 'Accept-Encoding, Authorization');
+
+    const ifNoneMatch = String(req.headers['if-none-match'] || '').trim();
+    if (ifNoneMatch && ifNoneMatch === etag) {
+      return res.status(304).end();
+    }
+
+    const jsonStr = JSON.stringify(bundle);
+    const acceptEncoding = String(req.headers['accept-encoding'] || '').toLowerCase();
+    if (acceptEncoding.includes('gzip') && jsonStr.length >= 16_384) {
+      const gzipped = zlib.gzipSync(Buffer.from(jsonStr, 'utf8'));
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Content-Encoding', 'gzip');
+      return res.status(200).send(gzipped);
+    }
+
     return res.status(200).json(bundle);
   });
 

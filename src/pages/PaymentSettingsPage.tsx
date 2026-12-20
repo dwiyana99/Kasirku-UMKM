@@ -107,7 +107,7 @@ const TUTORIAL_STEPS = [
 ];
 
 export const PaymentSettingsPage: React.FC = () => {
-  const { activeWorkspace, activeBranchId, session, hasAddOn, navigate } = useApp();
+  const { activeWorkspace, activeBranchId, session, hasAddOn, navigate, isQrisFrozen } = useApp();
   const tenant = activeWorkspace.tenant;
   const authHeaders = useMemo(
     () => ({
@@ -232,9 +232,13 @@ export const PaymentSettingsPage: React.FC = () => {
   };
 
   useEffect(() => {
+    if (isQrisFrozen) {
+      setLoading(false);
+      return;
+    }
     void loadAll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tenant.id]);
+  }, [tenant.id, isQrisFrozen]);
 
   const handleSaveConfig = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -440,11 +444,54 @@ export const PaymentSettingsPage: React.FC = () => {
     qrisMdrPercent,
   });
 
+  if (isQrisFrozen) {
+    return (
+      <div className="max-w-2xl mx-auto py-8 px-4">
+        <div
+          data-testid="payment-settings-frozen-notice"
+          className="bg-white border border-stone-200 rounded-xl p-6 sm:p-8 space-y-4"
+        >
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-lg bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0">
+              <Wallet className="w-5 h-5" strokeWidth={1.75} />
+            </div>
+            <div className="space-y-1">
+              <h1 className="text-lg font-bold text-stone-900">
+                Pembayaran QRIS Dinamis &amp; DOKU Sedang Dibekukan
+              </h1>
+              <p className="text-sm text-stone-600 leading-relaxed">
+                Untuk sementara, transaksi di Kasir dan QR Meja menerima pembayaran{' '}
+                <strong>Tunai</strong>. Pengaturan ini akan terbuka kembali setelah modul
+                pembayaran non-tunai diaktifkan kembali oleh Pengelola Aplikasi.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2.5 pt-2">
+            <button
+              type="button"
+              onClick={() => navigate('/pos')}
+              className="px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg"
+            >
+              Kembali ke Kasir
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('/settings/custom-fields')}
+              className="px-4 py-2 text-xs font-semibold text-stone-700 bg-stone-100 hover:bg-stone-200 rounded-lg"
+            >
+              Buka Pengaturan Usaha
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (loading) {
     return (
       <div className="p-8 text-center text-slate-500">
         <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-emerald-600" />
-        Memuat pengaturan pembayaran non-tunai...
+        Memuat pengaturan pembayaran...
       </div>
     );
   }

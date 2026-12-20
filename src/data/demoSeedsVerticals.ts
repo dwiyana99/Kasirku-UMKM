@@ -223,6 +223,16 @@ const NEW_VERTICAL_SPECS: SeedVerticalSpec[] = [
         description: 'Aksesoris jahit kualitas ekspor.',
       },
     ],
+    recipes: [
+      // Kemeja Linen Premium: 1.50m Kain Linen + 0.25 lusin Kancing/Resleting YKK
+      { menuProductIdx: 0, ingredientProductIdx: 3, quantityRequired: '1.5000' },
+      { menuProductIdx: 0, ingredientProductIdx: 5, quantityRequired: '0.2500' },
+      // Seragam Kerja PDH Nagata Drill: 1.60m Kain + 0.25 lusin Kancing/Resleting YKK
+      { menuProductIdx: 1, ingredientProductIdx: 3, quantityRequired: '1.6000' },
+      { menuProductIdx: 1, ingredientProductIdx: 5, quantityRequired: '0.2500' },
+      // Meja Kerja Jati Minimalis 120cm: 3.00 lembar Papan Kayu Jati Perhutani
+      { menuProductIdx: 2, ingredientProductIdx: 4, quantityRequired: '3.0000' },
+    ],
     orderTemplates: [
       {
         daysAgo: 12,

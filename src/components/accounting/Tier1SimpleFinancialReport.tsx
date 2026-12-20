@@ -8,6 +8,7 @@ import {
   MessageCircle,
   Printer,
   ReceiptText,
+  Share2,
   TrendingDown,
   TrendingUp,
   Wallet,
@@ -19,7 +20,11 @@ import {
   FINANCIAL_PERIOD_OPTIONS,
   type FinancialReportPeriod,
 } from '../../lib/accounting/tier1-period-report';
-import { downloadTier1ReportPdf } from '../../lib/pdf/tier1-report-pdf';
+import {
+  buildTier1ReportPdfDoc,
+  downloadTier1ReportPdf,
+} from '../../lib/pdf/tier1-report-pdf';
+import { deliverPdfDocument, slugifyPdfFilenamePart } from '../../lib/pdf/pdf-share-service';
 import { formatRupiah } from '../../lib/pos/checkout-service';
 import { ModalShell } from '../ui/ModalShell';
 
@@ -36,7 +41,7 @@ interface Tier1SimpleFinancialReportProps {
  * - Cetak Struk Ringkasan: Shown ONLY when ADDON_THERMAL_RECEIPT is active.
  */
 export function Tier1SimpleFinancialReport(_props: Tier1SimpleFinancialReportProps) {
-  const { activeWorkspace, navigate, hasAddOn } = useApp();
+  const { activeWorkspace, navigate, hasAddOn, isQrisFrozen } = useApp();
   const [period, setPeriod] = useState<FinancialReportPeriod>('MONTHLY');
   const [receiptModalOpen, setReceiptModalOpen] = useState(false);
   const [paperWidth, setPaperWidth] = useState<'58mm' | '80mm'>('58mm');
@@ -104,6 +109,31 @@ export function Tier1SimpleFinancialReport(_props: Tier1SimpleFinancialReportPro
       window.setTimeout(() => setPdfNotice(null), 4500);
     } catch {
       setPdfNotice('Gagal membuat file PDF. Silakan coba lagi.');
+    }
+  };
+
+  const handleSharePdfWa = async () => {
+    try {
+      const doc = buildTier1ReportPdfDoc({
+        tenantName: activeWorkspace.tenant.name,
+        report,
+      });
+      const periodSlug = report.period.toLowerCase();
+      const datePart = new Date().toISOString().slice(0, 10);
+      const fileName = `Laporan-Keuangan-${periodSlug}-${slugifyPdfFilenamePart(activeWorkspace.tenant.name)}-${datePart}.pdf`;
+      const shareText = `Laporan ${report.periodLabel} - ${activeWorkspace.tenant.name} (${report.rangeLabel}). Penjualan: ${formatRupiah(report.netSales)}, Untung Bersih: ${formatRupiah(report.netProfit)}.`;
+      const res = await deliverPdfDocument({
+        doc,
+        fileName,
+        title: `${report.periodLabel} - ${activeWorkspace.tenant.name}`,
+        shareText,
+        customerWhatsapp: activeWorkspace.tenant.settings?.businessWhatsappNumber || undefined,
+        mode: 'share_wa',
+      });
+      setPdfNotice(res.message);
+      window.setTimeout(() => setPdfNotice(null), 5000);
+    } catch {
+      setPdfNotice('Gagal menyiapkan file PDF untuk WhatsApp.');
     }
   };
 
@@ -254,6 +284,16 @@ export function Tier1SimpleFinancialReport(_props: Tier1SimpleFinancialReportPro
 
           <button
             type="button"
+            onClick={() => void handleSharePdfWa()}
+            data-testid="btn-share-tier1-pdf-wa"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg whitespace-nowrap"
+          >
+            <Share2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+            <span>Bagikan PDF ke WA</span>
+          </button>
+
+          <button
+            type="button"
             onClick={handleDownloadPdf}
             data-testid="btn-download-tier1-pdf"
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap"
@@ -391,7 +431,7 @@ export function Tier1SimpleFinancialReport(_props: Tier1SimpleFinancialReportPro
             <div className="flex items-center gap-2">
               <Wallet className="w-4 h-4 text-emerald-700" strokeWidth={1.75} />
               <h3 className="text-sm font-semibold text-stone-900">
-                Penerimaan Tunai vs Non-Tunai
+                {isQrisFrozen ? 'Penerimaan Pembayaran' : 'Penerimaan Tunai vs Non-Tunai'}
               </h3>
             </div>
             <div className="divide-y divide-stone-100 text-xs sm:text-sm">
@@ -401,12 +441,16 @@ export function Tier1SimpleFinancialReport(_props: Tier1SimpleFinancialReportPro
                   {formatRupiah(report.cashSales)}
                 </span>
               </div>
-              <div className="py-2.5 flex justify-between">
-                <span className="text-stone-600">Non-Tunai (QRIS Dinamis)</span>
-                <span className="font-mono font-semibold tabular-nums text-stone-900">
-                  {formatRupiah(report.nonCashSales)}
-                </span>
-              </div>
+              {(!isQrisFrozen || new Decimal(report.nonCashSales || '0').gt(0)) && (
+                <div className="py-2.5 flex justify-between">
+                  <span className="text-stone-600">
+                    {isQrisFrozen ? 'Pembayaran Non-Tunai (Riwayat)' : 'Non-Tunai'}
+                  </span>
+                  <span className="font-mono font-semibold tabular-nums text-stone-900">
+                    {formatRupiah(report.nonCashSales)}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
 

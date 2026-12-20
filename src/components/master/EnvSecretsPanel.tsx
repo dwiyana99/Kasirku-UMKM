@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Download,
   ExternalLink,
   KeyRound,
   Plus,
@@ -55,9 +56,9 @@ const CATEGORY_TABS: Array<{ id: 'ALL' | EnvSecretCategory; label: string }> = [
   { id: 'ALL', label: 'Semua Variabel' },
   { id: 'DATABASE_STORAGE', label: 'Neon DB & Object Storage' },
   { id: 'AUTH_SSO', label: 'Better Auth & Google OAuth' },
-  { id: 'PAYMENT_GATEWAY', label: 'Midtrans' },
+  { id: 'PAYMENT_GATEWAY', label: 'DOKU QRIS' },
   { id: 'WHATSAPP_AI', label: 'WhatsApp Fonnte' },
-  { id: 'SECURITY_CUSTOM', label: 'Custom' },
+  { id: 'SECURITY_CUSTOM', label: 'Upstash, Keamanan & Custom' },
 ];
 
 export function EnvSecretsPanel() {
@@ -95,6 +96,8 @@ export function EnvSecretsPanel() {
   const [showBulkImport, setShowBulkImport] = useState(false);
   const [bulkEnvText, setBulkEnvText] = useState('');
   const [bulkImporting, setBulkImporting] = useState(false);
+  const [showExportBackupConfirm, setShowExportBackupConfirm] = useState(false);
+  const [exportingEnvBackup, setExportingEnvBackup] = useState(false);
   const [neonConnected, setNeonConnected] = useState(false);
 
   const authHeaders = useMemo(
@@ -294,6 +297,40 @@ export function EnvSecretsPanel() {
     }
   };
 
+  const handleExportEnvBackup = async () => {
+    setExportingEnvBackup(true);
+    setError('');
+    setFeedback('');
+    try {
+      const res = await fetch('/api/master/env-secrets/export-backup', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ confirmMasterBackup: true }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.envContent) {
+        throw new Error(data.error || 'Gagal menyiapkan file backup .env.');
+      }
+      const blob = new Blob([data.envContent as string], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = data.fileName || `kasirakun-env-backup-${new Date().toISOString().slice(0, 10)}.env`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      setShowExportBackupConfirm(false);
+      setFeedback(
+        `Backup ${data.keyCount ?? 0} variabel berhasil diunduh (${a.download}). Simpan file ini di tempat pribadi yang aman.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal mengunduh backup .env.');
+    } finally {
+      setExportingEnvBackup(false);
+    }
+  };
+
   return (
     <div data-testid="env-secrets-panel" className="space-y-6">
       {/* Summary Strip */}
@@ -305,12 +342,12 @@ export function EnvSecretsPanel() {
               <span>Brankas AES-256-GCM &amp; Sinkronisasi Runtime Otomatis</span>
             </div>
             <h2 className="text-lg font-bold text-stone-900 tracking-[-0.02em]">
-              Peta API &amp; Environment Produksi (Vercel + Neon + Google OAuth + Midtrans + Fonnte)
+              Peta API &amp; Environment Produksi (Vercel + Neon + Upstash + Google OAuth + DOKU + Fonnte)
             </h2>
             <p className="text-xs sm:text-sm text-stone-600 leading-relaxed">
-              Kelola 16 variabel produksi: Neon PostgreSQL, Neon Object Storage, Better Auth di
-              Neon, <strong>Google OAuth (GOOGLE_CLIENT_ID &amp; GOOGLE_CLIENT_SECRET)</strong>{' '}
-              untuk login Google Master &amp; user baru, Midtrans Master Admin, dan WhatsApp Fonnte.
+              Kelola {stats.totalKeys || 22} variabel produksi: Neon PostgreSQL, Neon Object Storage, Better Auth &amp; Master Admin di
+              Neon, <strong>Google OAuth (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET &amp; MASTER_ADMIN_GOOGLE_EMAIL)</strong>,
+              DOKU QRIS, WhatsApp Fonnte, Turnstile, dan <strong>Upstash Redis REST</strong> untuk SSE hemat Neon DB.
             </p>
             {typeof window !== 'undefined' && (() => {
               const host = window.location.host;
@@ -368,11 +405,27 @@ export function EnvSecretsPanel() {
             <button
               type="button"
               onClick={() => {
-                setShowBulkImport((v) => !v);
+                setViewMode('KEYS');
+                setShowExportBackupConfirm((v) => !v);
+                setShowBulkImport(false);
                 setShowAddCustom(false);
               }}
+              data-testid="btn-export-env-backup"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-stone-800 bg-white hover:bg-stone-100 border border-stone-300 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-1"
+            >
+              <Download className="w-4 h-4 text-emerald-700" strokeWidth={1.75} />
+              <span>Backup .env</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode('KEYS');
+                setShowBulkImport((v) => !v);
+                setShowAddCustom(false);
+                setShowExportBackupConfirm(false);
+              }}
               data-testid="btn-toggle-bulk-import-env"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-stone-800 bg-stone-100 hover:bg-stone-200 border border-stone-200 rounded-lg transition-colors"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-stone-800 bg-stone-100 hover:bg-stone-200 border border-stone-200 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-1"
             >
               <Upload className="w-4 h-4" strokeWidth={1.75} />
               <span>Impor .env Vercel</span>
@@ -380,11 +433,13 @@ export function EnvSecretsPanel() {
             <button
               type="button"
               onClick={() => {
+                setViewMode('KEYS');
                 setShowAddCustom((v) => !v);
                 setShowBulkImport(false);
+                setShowExportBackupConfirm(false);
               }}
               data-testid="btn-toggle-add-custom-env"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-1"
             >
               <Plus className="w-4 h-4" strokeWidth={1.75} />
               <span>Tambah Key Custom</span>
@@ -497,6 +552,43 @@ export function EnvSecretsPanel() {
           >
             Muat Ulang
           </button>
+        </div>
+      )}
+
+      {/* Backup .env Security Confirmation Panel */}
+      {showExportBackupConfirm && (
+        <div
+          data-testid="export-env-backup-confirm"
+          className="bg-amber-50/80 border border-amber-300 rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+        >
+          <div className="space-y-1 max-w-[65ch]">
+            <p className="text-xs font-bold text-stone-900">
+              Unduh Salinan Backup Environment Variables (.env)
+            </p>
+            <p className="text-xs text-stone-700 leading-relaxed">
+              File <code className="font-mono text-stone-900">.env</code> berisi seluruh nilai aktif yang tersimpan di Brankas Master Admin (termasuk Neon DB, Upstash Redis, DOKU, Google OAuth, dan sandi Master) agar mudah dipulihkan sewaktu-waktu. Simpan di password manager pribadi dan jangan unggah ke GitHub publik.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowExportBackupConfirm(false)}
+              disabled={exportingEnvBackup}
+              className="px-3 py-2 text-xs font-semibold text-stone-700 bg-white border border-stone-300 hover:bg-stone-50 rounded-lg"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              data-testid="btn-confirm-export-env-backup"
+              disabled={exportingEnvBackup}
+              onClick={() => void handleExportEnvBackup()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 rounded-lg"
+            >
+              <Download className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <span>{exportingEnvBackup ? 'Menyiapkan .env...' : 'Unduh File .env Sekarang'}</span>
+            </button>
+          </div>
         </div>
       )}
 
@@ -625,9 +717,9 @@ export function EnvSecretsPanel() {
                 >
                   <option value="DATABASE_STORAGE">Neon DB &amp; Object Storage</option>
                   <option value="AUTH_SSO">Better Auth &amp; Google OAuth</option>
-                  <option value="PAYMENT_GATEWAY">Midtrans</option>
+                  <option value="PAYMENT_GATEWAY">DOKU QRIS</option>
                   <option value="WHATSAPP_AI">WhatsApp Fonnte</option>
-                  <option value="SECURITY_CUSTOM">Custom</option>
+                  <option value="SECURITY_CUSTOM">Upstash, Keamanan &amp; Custom</option>
                 </select>
               </div>
               <div>

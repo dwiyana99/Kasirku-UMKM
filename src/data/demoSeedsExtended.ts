@@ -79,7 +79,7 @@ function makeAccounts(tenantId: string): Account[] {
 export const DEFAULT_SYSTEM_DEMO_CONFIG: SystemDemoConfig = {
   globalDemoMode: 'PUBLIC_INSTANT',
   demoMode: 'PUBLIC_INSTANT',
-  requireRegistrationForDemo: false,
+  requireRegistrationForDemo: true,
   defaultDemoDurationDays: 7,
   defaultDurationDays: 7,
   customEnabledPlan: 'EXPERT',

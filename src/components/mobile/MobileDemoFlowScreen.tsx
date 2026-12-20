@@ -15,30 +15,31 @@ import {
   Hammer,
   Home,
   Loader2,
-  Lock,
-  Mail,
   PawPrint,
-  Phone,
   Scissors,
   Search,
+  ShieldCheck,
   Shirt,
   ShoppingBag,
   Sparkles,
   Sprout,
   Store,
   Trophy,
-  User,
   UtensilsCrossed,
   Warehouse,
   WashingMachine,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import {
-  ADDON_DEFINITIONS,
-  HYBRID_PLANS,
   calculateHybridPricing,
   getHybridPlan,
 } from '../../lib/saas/hybrid-pricing';
+import {
+  getVisibleAddOnDefinitions,
+  getVisibleHybridPlan,
+  getVisibleHybridPlans,
+  sanitizeSelectedAddOns,
+} from '../../lib/saas/platform-modules';
 import { formatRupiah } from '../../lib/pos/checkout-service';
 import {
   ACTIVE_VERTICAL_DEFINITIONS,
@@ -49,6 +50,10 @@ import {
   buildUpgradeFromTrialUrl,
   formatTrialExpiryDateIndo,
 } from '../../lib/platform/app-experience';
+import {
+  DemoAccountRegisterCard,
+  type RegisteredDemoTrialInfo,
+} from '../auth/DemoAccountRegisterCard';
 import type {
   AddOnModuleCode,
   BusinessVertical,
@@ -120,39 +125,47 @@ function getVerticalIcon(id: BusinessVertical) {
 
 /**
  * Play Store-style 3-step demo onboarding flow for Android APK & AAB builds:
- * 1. Create a 7-day trial account first (required before picking a demo).
- * 2. Pick business type (UMKM vertical) via clean search + tappable cards.
+ * 1. Register a 7-day trial account first via Google or Username + Password (with live availability check).
+ * 2. Choose Preset Demo vs Custom Blank Business + UMKM vertical.
  * 3. Pick plan & optional add-ons with clean radio rows and switch toggles.
  */
 export function MobileDemoFlowScreen() {
-  const { navigate, systemDemoConfig, registerDemoTrialUser, enterInstantDemo } = useApp();
+  const { session, navigate, systemDemoConfig, enterInstantDemo, frozenAddOnCodes } = useApp();
+
+  const visiblePlans = useMemo(
+    () => getVisibleHybridPlans(frozenAddOnCodes),
+    [frozenAddOnCodes]
+  );
+  const visibleAddOns = useMemo(
+    () => getVisibleAddOnDefinitions(frozenAddOnCodes),
+    [frozenAddOnCodes]
+  );
+
+  const isMasterAdmin = session.role === 'MASTER_ADMIN';
+  const isLoggedInDemoUser = session.role === 'CUSTOMER' && session.accountScope === 'DEMO';
 
   const visibleVerticals = useMemo(
     () =>
       ACTIVE_VERTICAL_DEFINITIONS.filter(
-        (def) => systemDemoConfig.demoVisibility?.[def.id] !== false,
+        (def) => isMasterAdmin || systemDemoConfig.demoVisibility?.[def.id] !== false,
       ),
-    [systemDemoConfig.demoVisibility],
+    [isMasterAdmin, systemDemoConfig.demoVisibility],
   );
 
-  const [step, setStep] = useState<DemoStep>(1);
+  const [step, setStep] = useState<DemoStep>(() =>
+    isMasterAdmin || isLoggedInDemoUser ? 2 : 1,
+  );
+  const [masterBypassed, setMasterBypassed] = useState(false);
 
   // Step 1: Trial account registration state
-  const [fullName, setFullName] = useState('');
-  const [email, setEmail] = useState('');
-  const [whatsapp, setWhatsapp] = useState('');
-  const [password, setPassword] = useState('');
   const [regLoading, setRegLoading] = useState(false);
-  const [regError, setRegError] = useState<string | null>(null);
-  const [trialExpired, setTrialExpired] = useState(false);
-  const [registeredTrial, setRegisteredTrial] = useState<{
-    fullName: string;
-    email: string;
-    demoExpiresAt: string;
-    trialAuthToken: string;
-  } | null>(null);
+  const [registeredTrial, setRegisteredTrial] = useState<RegisteredDemoTrialInfo | null>(null);
 
-  // Step 2: Business vertical selection
+  // Step 2: Demo style + Business vertical selection
+  const [demoStyle, setDemoStyle] = useState<'PRESET_DATA' | 'CUSTOM_BLANK'>('PRESET_DATA');
+  const [customBusinessName, setCustomBusinessName] = useState('');
+  const [customInitialCapital, setCustomInitialCapital] = useState('0');
+  const [step2Error, setStep2Error] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeGroup, setActiveGroup] = useState<'ALL' | VerticalCategoryGroup>('ALL');
   const [selectedVertical, setSelectedVertical] = useState<BusinessVertical>(
@@ -163,12 +176,13 @@ export function MobileDemoFlowScreen() {
   const [selectedPlan, setSelectedPlan] = useState<SubscriptionPlanCode>(
     visibleVerticals[0]?.recommendedPlan ?? 'BASIC',
   );
-  const [selectedAddOns, setSelectedAddOns] = useState<AddOnModuleCode[]>(
-    visibleVerticals[0]?.recommendedAddOns ?? [],
+  const [selectedAddOns, setSelectedAddOns] = useState<AddOnModuleCode[]>(() =>
+    sanitizeSelectedAddOns(visibleVerticals[0]?.recommendedAddOns ?? [], frozenAddOnCodes),
   );
   const [waTier, setWaTier] = useState<WaFonnteQuotaTier>('1000');
   const [launching, setLaunching] = useState(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
+  const [launchTrialExpired, setLaunchTrialExpired] = useState(false);
 
   const filteredVerticals = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -185,76 +199,35 @@ export function MobileDemoFlowScreen() {
 
   const activeVerticalDef =
     visibleVerticals.find((v) => v.id === selectedVertical) ?? visibleVerticals[0];
-  const activePlanObj = getHybridPlan(selectedPlan);
+  const activePlanObj = useMemo(
+    () => getVisibleHybridPlan(getHybridPlan(selectedPlan), frozenAddOnCodes),
+    [selectedPlan, frozenAddOnCodes]
+  );
+
+  const sanitizedSelectedAddOns = useMemo(
+    () => sanitizeSelectedAddOns(selectedAddOns, frozenAddOnCodes),
+    [selectedAddOns, frozenAddOnCodes]
+  );
 
   const pricingPreview = useMemo(
     () =>
       calculateHybridPricing({
         planCode: selectedPlan,
-        selectedAddOns,
+        selectedAddOns: sanitizedSelectedAddOns,
         billingCycle: 'MONTHLY',
         waFonnteQuotaTier: waTier,
       }),
-    [selectedPlan, selectedAddOns, waTier],
+    [selectedPlan, sanitizedSelectedAddOns, waTier],
   );
 
   const handleBack = () => {
     setLaunchError(null);
-    setRegError(null);
-    if (step === 1) {
-      navigate('/login');
+    setStep2Error(null);
+    if (step === 1 || (step === 2 && (isMasterAdmin || masterBypassed || isLoggedInDemoUser))) {
+      navigate(isMasterAdmin ? '/master' : '/login');
       return;
     }
     setStep((prev) => (prev === 3 ? 2 : 1));
-  };
-
-  const handleRegisterSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setRegError(null);
-    setTrialExpired(false);
-
-    if (fullName.trim().length < 2) {
-      setRegError('Masukkan nama lengkap minimal 2 karakter.');
-      return;
-    }
-    if (!email.trim().includes('@')) {
-      setRegError('Masukkan alamat email yang valid.');
-      return;
-    }
-    if (whatsapp.replace(/\D/g, '').length < 8) {
-      setRegError('Masukkan nomor WhatsApp yang aktif.');
-      return;
-    }
-    if (password.length < 6) {
-      setRegError('Kata sandi minimal 6 karakter.');
-      return;
-    }
-
-    setRegLoading(true);
-    const res = await registerDemoTrialUser({
-      fullName: fullName.trim(),
-      email: email.trim().toLowerCase(),
-      whatsappNumber: whatsapp.trim(),
-      password: password.trim(),
-      source: 'mobile_apk',
-    });
-    setRegLoading(false);
-
-    if (!res.ok || !res.registrant || !res.trialAuthToken) {
-      setRegError(res.error || 'Gagal membuat akun uji coba.');
-      if (res.trialExpired) {
-        setTrialExpired(true);
-      }
-      return;
-    }
-
-    setRegisteredTrial({
-      fullName: res.registrant.fullName,
-      email: res.registrant.email,
-      demoExpiresAt: res.registrant.demoExpiresAt,
-      trialAuthToken: res.trialAuthToken,
-    });
-    setStep(2);
   };
 
   const handlePickVertical = (id: BusinessVertical) => {
@@ -262,9 +235,18 @@ export function MobileDemoFlowScreen() {
     const found = visibleVerticals.find((v) => v.id === id);
     if (found) {
       setSelectedPlan(found.recommendedPlan);
-      setSelectedAddOns(found.recommendedAddOns);
+      setSelectedAddOns(sanitizeSelectedAddOns(found.recommendedAddOns, frozenAddOnCodes));
     }
     setLaunchError(null);
+  };
+
+  const handleStep2Next = () => {
+    setStep2Error(null);
+    if (demoStyle === 'CUSTOM_BLANK' && customBusinessName.trim().length < 2) {
+      setStep2Error('Masukkan nama usaha Anda terlebih dahulu (minimal 2 karakter).');
+      return;
+    }
+    setStep(3);
   };
 
   const handlePickPlan = (code: SubscriptionPlanCode) => {
@@ -282,23 +264,38 @@ export function MobileDemoFlowScreen() {
   };
 
   const handleLaunchDemo = async () => {
-    if (!registeredTrial) {
+    const canBypass = isMasterAdmin || masterBypassed || isLoggedInDemoUser;
+    if (!registeredTrial && !canBypass) {
       setStep(1);
-      setRegError('Buat akun uji coba 7 hari terlebih dahulu.');
+      return;
+    }
+    if (demoStyle === 'CUSTOM_BLANK' && customBusinessName.trim().length < 2) {
+      setStep(2);
+      setStep2Error('Masukkan nama usaha Anda terlebih dahulu (minimal 2 karakter).');
       return;
     }
     setLaunching(true);
     setLaunchError(null);
+    setLaunchTrialExpired(false);
     const res = await enterInstantDemo(selectedVertical, {
       selectedPlan,
-      selectedAddOns,
-      waFonnteQuotaTier: selectedAddOns.includes('ADDON_WA_FONNTE') ? waTier : undefined,
-      trialAuthToken: registeredTrial.trialAuthToken,
+      selectedAddOns: sanitizedSelectedAddOns,
+      waFonnteQuotaTier: sanitizedSelectedAddOns.includes('ADDON_WA_FONNTE') ? waTier : undefined,
+      registrantEmail: registeredTrial?.email,
+      trialAuthToken: registeredTrial?.trialAuthToken,
+      demoStyle,
+      customBusinessName:
+        demoStyle === 'CUSTOM_BLANK' ? customBusinessName.trim() : undefined,
+      initialCapital:
+        demoStyle === 'CUSTOM_BLANK' ? customInitialCapital.trim() || '0' : undefined,
       source: 'mobile_apk',
     });
     setLaunching(false);
     if (!res.ok) {
       setLaunchError(res.error || 'Gagal membuka akun demo.');
+      if (res.trialExpired) {
+        setLaunchTrialExpired(true);
+      }
       if (res.requiresRegistration) {
         setStep(1);
       }
@@ -307,10 +304,10 @@ export function MobileDemoFlowScreen() {
 
   const stepTitle =
     step === 1
-      ? 'Buat Akun Uji Coba'
+      ? 'Daftar Akun Uji Coba'
       : step === 2
-        ? 'Pilih Jenis Usaha'
-        : 'Pilih Paket & Add-On';
+        ? 'Pilih Mode & Jenis Usaha'
+        : 'Pilih Paket & Fitur';
 
   return (
     <div
@@ -350,171 +347,149 @@ export function MobileDemoFlowScreen() {
       </header>
 
       <main className="mx-auto w-full max-w-lg flex-1 px-4 pt-5 pb-32">
-        {/* STEP 1: Create 7-Day Trial Account First */}
+        {/* STEP 1: Register 7-Day Trial Account (Google OR Username/Password + Live Availability Check) */}
         {step === 1 && (
-          <div className="space-y-5">
+          <div className="space-y-4">
             <div className="space-y-1">
               <h2 className="text-xl font-bold tracking-[-0.02em] text-[#1C1917]">
                 Daftar Dulu, Lalu Pilih Demo
               </h2>
               <p className="text-sm leading-relaxed text-[#57534E]">
-                Akun percobaan berlaku {MOBILE_TRIAL_DURATION_DAYS} hari penuh. Setelah habis, Anda
-                bisa langsung lanjut membeli paket langganan.
+                Gratis {MOBILE_TRIAL_DURATION_DAYS} hari penuh. Akun tersimpan agar Anda bisa login
+                kembali lewat Google atau username.
               </p>
             </div>
 
-            {regError && (
-              <div
-                role="alert"
-                className="space-y-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-800"
-              >
-                <div className="flex items-start gap-2.5">
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" strokeWidth={1.75} />
-                  <span>{regError}</span>
-                </div>
-                {trialExpired && (
-                  <button
-                    type="button"
-                    data-testid="mobile-demo-expired-buy-btn"
-                    onClick={() => navigate(buildUpgradeFromTrialUrl({ reason: 'expired' }))}
-                    className="ka-press flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#059669] px-4 text-xs font-semibold text-white hover:bg-[#047857]"
-                  >
-                    <ShoppingBag className="h-4 w-4" strokeWidth={1.75} />
-                    <span>Beli Paket Langganan Sekarang</span>
-                  </button>
-                )}
-              </div>
-            )}
-
-            <form
-              id="mobile-demo-reg-form"
-              onSubmit={handleRegisterSubmit}
-              className="space-y-3.5 rounded-2xl border border-[#E7E5E4] bg-white p-5"
-            >
-              <div>
-                <label
-                  htmlFor="demo-reg-name"
-                  className="mb-1.5 block text-xs font-semibold text-[#1C1917]"
-                >
-                  Nama Lengkap
-                </label>
-                <div className="relative">
-                  <User
-                    className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400"
-                    strokeWidth={1.75}
-                  />
-                  <input
-                    id="demo-reg-name"
-                    type="text"
-                    required
-                    data-testid="mobile-demo-reg-name"
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder="Contoh: Budi Santoso"
-                    className="h-12 w-full rounded-xl border border-[#E7E5E4] bg-white pl-10 pr-3.5 text-sm focus:border-[#059669] focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="demo-reg-email"
-                  className="mb-1.5 block text-xs font-semibold text-[#1C1917]"
-                >
-                  Email Aktif
-                </label>
-                <div className="relative">
-                  <Mail
-                    className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400"
-                    strokeWidth={1.75}
-                  />
-                  <input
-                    id="demo-reg-email"
-                    type="email"
-                    required
-                    data-testid="mobile-demo-reg-email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="budi@gmail.com"
-                    className="h-12 w-full rounded-xl border border-[#E7E5E4] bg-white pl-10 pr-3.5 text-sm focus:border-[#059669] focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="demo-reg-wa"
-                  className="mb-1.5 block text-xs font-semibold text-[#1C1917]"
-                >
-                  Nomor WhatsApp
-                </label>
-                <div className="relative">
-                  <Phone
-                    className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400"
-                    strokeWidth={1.75}
-                  />
-                  <input
-                    id="demo-reg-wa"
-                    type="tel"
-                    required
-                    data-testid="mobile-demo-reg-wa"
-                    value={whatsapp}
-                    onChange={(e) => setWhatsapp(e.target.value)}
-                    placeholder="081234567890"
-                    className="h-12 w-full rounded-xl border border-[#E7E5E4] bg-white pl-10 pr-3.5 text-sm font-mono focus:border-[#059669] focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="demo-reg-pw"
-                  className="mb-1.5 block text-xs font-semibold text-[#1C1917]"
-                >
-                  Kata Sandi Akun Demo
-                </label>
-                <div className="relative">
-                  <Lock
-                    className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400"
-                    strokeWidth={1.75}
-                  />
-                  <input
-                    id="demo-reg-pw"
-                    type="password"
-                    required
-                    minLength={6}
-                    data-testid="mobile-demo-reg-password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Minimal 6 karakter"
-                    className="h-12 w-full rounded-xl border border-[#E7E5E4] bg-white pl-10 pr-3.5 text-sm focus:border-[#059669] focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
-                  />
-                </div>
-              </div>
-            </form>
-
-            <p className="text-center text-xs text-[#57534E]">
-              Sudah punya akun?{' '}
-              <button
-                type="button"
-                onClick={() => navigate('/login')}
-                className="font-semibold text-[#059669]"
-              >
-                Masuk sekarang
-              </button>
-            </p>
+            <DemoAccountRegisterCard
+              source="mobile_apk"
+              durationDays={MOBILE_TRIAL_DURATION_DAYS}
+              formId="mobile-demo-reg-form"
+              hideSubmitButton
+              onSubmittingChange={setRegLoading}
+              onMasterBypass={() => {
+                setMasterBypassed(true);
+                setStep(2);
+              }}
+              onRegistered={(info) => {
+                setRegisteredTrial(info);
+                setStep(2);
+              }}
+            />
           </div>
         )}
 
-        {/* STEP 2: Play Store-style Business Type Picker */}
+        {/* STEP 2: 2-Option Demo Mode + Business Type Picker */}
         {step === 2 && (
           <div className="space-y-4">
+            {isMasterAdmin && (
+              <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-900">
+                <ShieldCheck className="h-4 w-4 shrink-0 text-[#059669]" strokeWidth={1.75} />
+                <span>Mode Master Admin · akses langsung semua demo tanpa daftar.</span>
+              </div>
+            )}
+
             {registeredTrial && (
               <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-900">
-                Akun <strong>{registeredTrial.email}</strong> siap · aktif s.d.{' '}
+                Akun{' '}
+                <strong>
+                  {registeredTrial.username ? `@${registeredTrial.username}` : registeredTrial.email}
+                </strong>{' '}
+                siap · aktif s.d.{' '}
                 <span className="font-semibold">
                   {formatTrialExpiryDateIndo(registeredTrial.demoExpiresAt)}
                 </span>
+              </div>
+            )}
+
+            {/* 2-Option Demo Mode Switcher */}
+            <div className="grid grid-cols-2 gap-2 rounded-2xl border border-[#E7E5E4] bg-white p-1.5">
+              <button
+                type="button"
+                data-testid="mobile-demo-style-preset"
+                onClick={() => {
+                  setDemoStyle('PRESET_DATA');
+                  setStep2Error(null);
+                }}
+                className={`ka-press rounded-xl px-3 py-2.5 text-left transition-colors ${
+                  demoStyle === 'PRESET_DATA'
+                    ? 'bg-[#059669] text-white'
+                    : 'bg-transparent text-[#57534E] hover:bg-stone-50'
+                }`}
+              >
+                <p className="text-xs font-bold leading-tight">Akun Demo Siap Pakai</p>
+                <p
+                  className={`mt-0.5 text-[11px] leading-snug ${
+                    demoStyle === 'PRESET_DATA' ? 'text-emerald-50' : 'text-[#57534E]'
+                  }`}
+                >
+                  Data contoh terisi
+                </p>
+              </button>
+              <button
+                type="button"
+                data-testid="mobile-demo-style-custom"
+                onClick={() => {
+                  setDemoStyle('CUSTOM_BLANK');
+                  setStep2Error(null);
+                }}
+                className={`ka-press rounded-xl px-3 py-2.5 text-left transition-colors ${
+                  demoStyle === 'CUSTOM_BLANK'
+                    ? 'bg-[#059669] text-white'
+                    : 'bg-transparent text-[#57534E] hover:bg-stone-50'
+                }`}
+              >
+                <p className="text-xs font-bold leading-tight">Buat Usaha Sendiri</p>
+                <p
+                  className={`mt-0.5 text-[11px] leading-snug ${
+                    demoStyle === 'CUSTOM_BLANK' ? 'text-emerald-50' : 'text-[#57534E]'
+                  }`}
+                >
+                  Mulai bersih · 7 hari gratis
+                </p>
+              </button>
+            </div>
+
+            {demoStyle === 'CUSTOM_BLANK' && (
+              <div className="space-y-3 rounded-2xl border border-emerald-200 bg-white p-4">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#1C1917]">
+                    Nama Usaha Anda *
+                  </label>
+                  <input
+                    type="text"
+                    data-testid="mobile-demo-custom-bizname"
+                    value={customBusinessName}
+                    onChange={(e) => {
+                      setCustomBusinessName(e.target.value);
+                      setStep2Error(null);
+                    }}
+                    placeholder={activeVerticalDef?.demoBusinessName || 'Contoh: Warung Berkah'}
+                    className="h-11 w-full rounded-xl border border-[#E7E5E4] bg-white px-3.5 text-sm focus:border-[#059669] focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#1C1917]">
+                    Modal Awal Kas (Opsional, Rp)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    data-testid="mobile-demo-custom-capital"
+                    value={customInitialCapital}
+                    onChange={(e) => setCustomInitialCapital(e.target.value)}
+                    className="h-11 w-full rounded-xl border border-[#E7E5E4] bg-white px-3.5 font-mono text-sm tabular-nums focus:border-[#059669] focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
+                  />
+                </div>
+              </div>
+            )}
+
+            {step2Error && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" strokeWidth={1.75} />
+                <span>{step2Error}</span>
               </div>
             )}
 
@@ -609,10 +584,22 @@ export function MobileDemoFlowScreen() {
             {launchError && (
               <div
                 role="alert"
-                className="flex items-start gap-2.5 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-800"
+                className="space-y-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-800"
               >
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" strokeWidth={1.75} />
-                <span>{launchError}</span>
+                <div className="flex items-start gap-2.5">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" strokeWidth={1.75} />
+                  <span>{launchError}</span>
+                </div>
+                {launchTrialExpired && (
+                  <button
+                    type="button"
+                    onClick={() => navigate(buildUpgradeFromTrialUrl({ reason: 'expired' }))}
+                    className="ka-press flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#059669] px-4 text-xs font-semibold text-white hover:bg-[#047857]"
+                  >
+                    <ShoppingBag className="h-4 w-4" strokeWidth={1.75} />
+                    <span>Pilih &amp; Beli Paket Langganan</span>
+                  </button>
+                )}
               </div>
             )}
 
@@ -620,12 +607,13 @@ export function MobileDemoFlowScreen() {
               <div className="flex items-baseline justify-between gap-2">
                 <h2 className="text-base font-bold text-[#1C1917]">Pilih Paket Akun</h2>
                 <span className="text-xs text-[#57534E]">
-                  Usaha: <strong className="text-[#1C1917]">{activeVerticalDef?.shortLabel}</strong>
+                  {demoStyle === 'CUSTOM_BLANK' ? 'Usaha Sendiri' : 'Demo Siap Pakai'} ·{' '}
+                  <strong className="text-[#1C1917]">{activeVerticalDef?.shortLabel}</strong>
                 </span>
               </div>
 
               <div className="space-y-2">
-                {HYBRID_PLANS.map((plan) => {
+                {visiblePlans.map((plan) => {
                   const active = selectedPlan === plan.code;
                   return (
                     <button
@@ -642,9 +630,7 @@ export function MobileDemoFlowScreen() {
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
                           <span className="text-sm font-bold text-[#1C1917]">{plan.name}</span>
-                          <span className="text-xs text-[#57534E]">
-                            · {plan.maxStaff} staf
-                          </span>
+                          <span className="text-xs text-[#57534E]">· {plan.maxStaff} staf</span>
                         </div>
                         <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-[#57534E]">
                           {plan.tagline}
@@ -672,16 +658,16 @@ export function MobileDemoFlowScreen() {
 
             <section className="space-y-2.5">
               <div>
-                <h2 className="text-base font-bold text-[#1C1917]">Tambahan Add-On (Opsional)</h2>
+                <h2 className="text-base font-bold text-[#1C1917]">Fitur Tambahan (Opsional)</h2>
                 <p className="text-xs text-[#57534E]">
                   Aktifkan fitur tambahan yang ingin Anda coba selama 7 hari.
                 </p>
               </div>
 
               <div className="overflow-hidden rounded-2xl border border-[#E7E5E4] bg-white divide-y divide-[#E7E5E4]">
-                {ADDON_DEFINITIONS.map((addon) => {
+                {visibleAddOns.map((addon) => {
                   const included = activePlanObj.includedAddOns.includes(addon.code);
-                  const checked = included || selectedAddOns.includes(addon.code);
+                  const checked = included || sanitizedSelectedAddOns.includes(addon.code);
                   return (
                     <div key={addon.code} className="p-4">
                       <button
@@ -779,15 +765,19 @@ export function MobileDemoFlowScreen() {
           {step === 2 && (
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <p className="text-xs text-[#57534E]">Dipilih</p>
+                <p className="text-xs text-[#57534E]">
+                  {demoStyle === 'CUSTOM_BLANK' ? 'Usaha Sendiri' : 'Demo Siap Pakai'}
+                </p>
                 <p className="truncate text-sm font-bold text-[#1C1917]">
-                  {activeVerticalDef?.shortLabel ?? 'Pilih Usaha'}
+                  {demoStyle === 'CUSTOM_BLANK' && customBusinessName.trim()
+                    ? customBusinessName.trim()
+                    : activeVerticalDef?.shortLabel ?? 'Pilih Usaha'}
                 </p>
               </div>
               <button
                 type="button"
                 data-testid="mobile-demo-step2-next-btn"
-                onClick={() => setStep(3)}
+                onClick={handleStep2Next}
                 className="ka-press inline-flex h-12 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#059669] px-5 text-sm font-semibold text-white hover:bg-[#047857]"
               >
                 <span>Lanjut Pilih Paket</span>
@@ -818,7 +808,9 @@ export function MobileDemoFlowScreen() {
                   </>
                 ) : (
                   <>
-                    <span>Mulai Uji Coba</span>
+                    <span>
+                      {demoStyle === 'CUSTOM_BLANK' ? 'Mulai Usaha 7 Hari' : 'Mulai Uji Coba'}
+                    </span>
                     <ArrowRight className="h-4 w-4" strokeWidth={1.75} />
                   </>
                 )}

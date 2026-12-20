@@ -266,15 +266,15 @@ export function downloadTier1ReportPdf(params: {
 }
 
 /**
- * Builds and downloads a clean A4 PDF summary of monthly daily revenue trend for DashboardPage.
+ * Builds a clean A4 PDF summary of monthly daily revenue trend for DashboardPage.
  */
-export function downloadDashboardTrendPdf(params: {
+export function buildDashboardTrendPdfDoc(params: {
   tenantName: string;
   monthLabel: string;
   points: DailyRevenuePoint[];
   totalRevenue: string;
   totalOrders: number;
-}): string {
+}): jsPDF {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const margin = 16;
@@ -330,6 +330,20 @@ export function downloadDashboardTrendPdf(params: {
     });
   }
 
+  return doc;
+}
+
+/**
+ * Builds and downloads a clean A4 PDF summary of monthly daily revenue trend for DashboardPage.
+ */
+export function downloadDashboardTrendPdf(params: {
+  tenantName: string;
+  monthLabel: string;
+  points: DailyRevenuePoint[];
+  totalRevenue: string;
+  totalOrders: number;
+}): string {
+  const doc = buildDashboardTrendPdfDoc(params);
   const fileName = `Laporan-Penjualan-${slugifyFilePart(params.tenantName)}-${new Date().toISOString().slice(0, 10)}.pdf`;
   doc.save(fileName);
   return fileName;

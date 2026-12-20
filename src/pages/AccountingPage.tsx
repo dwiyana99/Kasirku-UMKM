@@ -8,6 +8,8 @@ import {
   BookOpen,
   Receipt,
   Building,
+  FileDown,
+  Share2,
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
 import { ProfitLossTrendChart } from '../components/accounting/ProfitLossTrendChart';
@@ -20,7 +22,11 @@ import {
 } from '../lib/accounting/journal-engine';
 import { calculateWithholdingTax } from '../lib/tax/indonesia-tax-engine';
 import { formatRupiah } from '../lib/pos/checkout-service';
-import { tenantHasAddOn } from '../lib/saas/hybrid-pricing';
+import {
+  buildStructuredReportPdfDoc,
+  deliverPdfDocument,
+  slugifyPdfFilenamePart,
+} from '../lib/pdf/pdf-share-service';
 import type { WithholdingTaxType } from '../types/domain';
 
 type AccountingTab = 'REPORTS' | 'JOURNALS' | 'EXPENSES' | 'ASSETS';
@@ -34,9 +40,11 @@ export function AccountingPage() {
     runMonthlyDepreciation,
     reverseJournal,
     addFixedAsset,
+    hasAddOn,
+    isQrisFrozen,
   } = useApp();
 
-  const hasAccountingPro = tenantHasAddOn(activeWorkspace.tenant, 'ADDON_ACCOUNTING_PRO');
+  const hasAccountingPro = hasAddOn('ADDON_ACCOUNTING_PRO');
 
   const [tab, setTab] = useState<AccountingTab>('REPORTS');
   const [tier, setTier] = useState<ReportTier>(hasAccountingPro ? 'TIER_2' : 'TIER_1');
@@ -148,6 +156,83 @@ export function AccountingPage() {
     }
   };
 
+  const handleDeliverAccountingPdf = async (mode: 'download' | 'share_wa') => {
+    const isTier3 = tier === 'TIER_3';
+    const doc = buildStructuredReportPdfDoc({
+      tenantName: activeWorkspace.tenant.name,
+      reportTitle: isTier3
+        ? 'Laporan Keuangan Lengkap & Rasio'
+        : 'Laporan Posisi Keuangan & Laba Rugi',
+      periodLabel: new Date().toLocaleDateString('id-ID', {
+        month: 'long',
+        year: 'numeric',
+      }),
+      kpis: [
+        { label: 'Total Aset', value: formatRupiah(report.tier2.totalAssets) },
+        { label: 'Total Kewajiban', value: formatRupiah(report.tier2.totalLiabilities) },
+        { label: 'Total Modal', value: formatRupiah(report.tier2.totalEquity) },
+        { label: 'Untung Bersih', value: formatRupiah(report.tier1.netProfit) },
+      ],
+      sections: [
+        {
+          title: 'Ringkasan Aset',
+          rows: [
+            ...report.tier2.assets.map((row) => ({
+              label: `${row.code} · ${row.name}`,
+              value: formatRupiah(row.amount),
+            })),
+            {
+              label: 'Total Aset',
+              value: formatRupiah(report.tier2.totalAssets),
+              bold: true,
+            },
+          ],
+        },
+        {
+          title: 'Ringkasan Kewajiban & Modal',
+          rows: [
+            ...report.tier2.liabilities.map((row) => ({
+              label: `${row.code} · ${row.name}`,
+              value: formatRupiah(row.amount),
+            })),
+            ...report.tier2.equity.map((row) => ({
+              label: `${row.code} · ${row.name}`,
+              value: formatRupiah(row.amount),
+            })),
+            {
+              label: 'Total Kewajiban + Modal',
+              value: formatRupiah(
+                new Decimal(report.tier2.totalLiabilities || '0').plus(
+                  new Decimal(report.tier2.totalEquity || '0')
+                ).toFixed(4)
+              ),
+              bold: true,
+            },
+          ],
+        },
+        {
+          title: 'Ringkasan Laba Rugi',
+          rows: [
+            { label: 'Penjualan Kotor', value: formatRupiah(report.tier1.grossSales) },
+            { label: 'Modal Barang', value: `-${formatRupiah(report.tier1.totalHpp)}` },
+            { label: 'Untung Bersih', value: formatRupiah(report.tier1.netProfit), bold: true, tone: 'positive' },
+          ],
+        },
+      ],
+    });
+    const fileName = `Laporan-Keuangan-${slugifyPdfFilenamePart(activeWorkspace.tenant.name)}-${new Date().toISOString().slice(0, 10)}.pdf`;
+    const shareText = `Laporan Keuangan ${activeWorkspace.tenant.name}: Total Aset ${formatRupiah(report.tier2.totalAssets)}, Untung Bersih ${formatRupiah(report.tier1.netProfit)}.`;
+    const res = await deliverPdfDocument({
+      doc,
+      fileName,
+      title: `Laporan Keuangan ${activeWorkspace.tenant.name}`,
+      shareText,
+      customerWhatsapp: activeWorkspace.tenant.settings?.businessWhatsappNumber || undefined,
+      mode,
+    });
+    showNotice(res.message);
+  };
+
   if (!hasAccountingPro) {
     return (
       <AppShell
@@ -157,6 +242,7 @@ export function AccountingPage() {
         <div className="space-y-6">
           <CashOriginReconciliationCard
             cashRecon={cashRecon}
+            isQrisFrozen={isQrisFrozen}
             onViewTransactions={() => navigate('/transactions')}
           />
           <Tier1SimpleFinancialReport />
@@ -257,24 +343,49 @@ export function AccountingPage() {
                 ))}
               </div>
 
-              <div className="text-xs text-stone-600 font-mono">
-                Neraca:{' '}
-                <span
-                  className={
-                    report.tier2.isEquationBalanced
-                      ? 'text-emerald-700 font-semibold'
-                      : 'text-rose-600 font-semibold'
-                  }
-                >
-                  {report.tier2.isEquationBalanced
-                    ? 'SEIMBANG (Aset = Liabilitas + Ekuitas)'
-                    : `Selisih ${formatRupiah(report.tier2.equationDiff)}`}
-                </span>
+              <div className="flex flex-wrap items-center gap-2">
+                {tier !== 'TIER_1' && (
+                  <>
+                    <button
+                      type="button"
+                      data-testid="accounting-download-pdf-btn"
+                      onClick={() => void handleDeliverAccountingPdf('download')}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-stone-700 bg-white hover:bg-stone-50 border border-stone-200 rounded-lg whitespace-nowrap"
+                    >
+                      <FileDown className="w-3.5 h-3.5 text-emerald-700" strokeWidth={1.75} />
+                      <span>Unduh PDF</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="accounting-share-pdf-wa-btn"
+                      onClick={() => void handleDeliverAccountingPdf('share_wa')}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg whitespace-nowrap"
+                    >
+                      <Share2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      <span>Bagikan PDF ke WA</span>
+                    </button>
+                  </>
+                )}
+                <div className="text-xs text-stone-600 font-mono">
+                  Neraca:{' '}
+                  <span
+                    className={
+                      report.tier2.isEquationBalanced
+                        ? 'text-emerald-700 font-semibold'
+                        : 'text-rose-600 font-semibold'
+                    }
+                  >
+                    {report.tier2.isEquationBalanced
+                      ? 'SEIMBANG'
+                      : `Selisih ${formatRupiah(report.tier2.equationDiff)}`}
+                  </span>
+                </div>
               </div>
             </div>
 
             <CashOriginReconciliationCard
               cashRecon={cashRecon}
+              isQrisFrozen={isQrisFrozen}
               onViewTransactions={() => navigate('/transactions')}
             />
 
@@ -1074,9 +1185,11 @@ export function AccountingPage() {
 
 function CashOriginReconciliationCard({
   cashRecon,
+  isQrisFrozen,
   onViewTransactions,
 }: {
   cashRecon: CashReconciliationBreakdown;
+  isQrisFrozen: boolean;
   onViewTransactions: () => void;
 }) {
   const hasDeposit = new Decimal(cashRecon.depositCashIn).gt(0);
@@ -1093,7 +1206,9 @@ function CashOriginReconciliationCard({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-sm sm:text-base font-bold text-stone-900">
-            Asal-Usul &amp; Rekonsiliasi Saldo Uang (Kas, Bank &amp; QRIS)
+            {isQrisFrozen
+              ? 'Asal-Usul & Rekonsiliasi Saldo Uang (Kas & Bank)'
+              : 'Asal-Usul & Rekonsiliasi Saldo Uang (Kas, Bank & Non-Tunai)'}
           </h2>
           <p className="text-xs text-stone-500 mt-0.5">
             Rincian sumber perhitungan saldo akhir dari modal awal, pemasukan transaksi, dan pengeluaran usaha.
@@ -1187,12 +1302,16 @@ function CashOriginReconciliationCard({
                 {formatRupiah(cashRecon.endingBank)}
               </span>
             </div>
-            <div className="flex justify-between gap-2">
-              <span className="text-stone-600">Piutang / Saldo QRIS &amp; e-Wallet (1103)</span>
-              <span className="font-mono tabular-nums font-medium text-stone-900">
-                {formatRupiah(cashRecon.endingQris)}
-              </span>
-            </div>
+            {(!isQrisFrozen || new Decimal(cashRecon.endingQris || '0').gt(0)) && (
+              <div className="flex justify-between gap-2">
+                <span className="text-stone-600">
+                  {isQrisFrozen ? 'Saldo Non-Tunai (1103)' : 'Piutang / Saldo Non-Tunai (1103)'}
+                </span>
+                <span className="font-mono tabular-nums font-medium text-stone-900">
+                  {formatRupiah(cashRecon.endingQris)}
+                </span>
+              </div>
+            )}
           </div>
 
           <p

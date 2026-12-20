@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as d3 from 'd3';
-import { BarChart3, FileDown } from 'lucide-react';
+import { BarChart3, FileDown, Share2 } from 'lucide-react';
 import { buildDailyRevenueSeries, type DailyRevenuePoint } from '../../lib/analytics/dashboard-analytics';
 import { formatRupiah } from '../../lib/pos/checkout-service';
 import type { Order } from '../../types/domain';
@@ -9,12 +9,14 @@ interface D3RevenueTrendChartProps {
   orders: Order[];
   tenantName: string;
   onPrintReport?: () => void;
+  onSharePdfWa?: () => void;
 }
 
 export function D3RevenueTrendChart({
   orders,
   tenantName,
   onPrintReport,
+  onSharePdfWa,
 }: D3RevenueTrendChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -199,7 +201,18 @@ export function D3RevenueTrendChart({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 no-print shrink-0">
+        <div className="flex flex-wrap items-center gap-2 no-print shrink-0">
+          {onSharePdfWa && (
+            <button
+              type="button"
+              onClick={onSharePdfWa}
+              data-testid="dashboard-share-pdf-wa-btn"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors whitespace-nowrap"
+            >
+              <Share2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <span>Bagikan PDF ke WA</span>
+            </button>
+          )}
           {onPrintReport && (
             <button
               type="button"

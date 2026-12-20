@@ -1,5 +1,5 @@
 /**
- * KasirAkun UMKM — Hybrid Subscription Bundling (LITE Rp49rb, BASIC Rp99rb, PRO Rp169rb, EXPERT Rp269rb)
+ * KasirAkun UMKM — Hybrid Subscription Bundling (LITE Rp39rb, BASIC Rp79rb, PRO Rp149rb, EXPERT Rp229rb + Lifetime 1x Bayar)
  * + Modular Add-Ons terkalibrasi standar pasar UMKM Indonesia (setiap paket selalu lebih hemat dari beli eceran).
  * Strictly Decimal.js — 100% Zero AI Token cost on all core plans.
  */
@@ -68,19 +68,19 @@ export const HYBRID_PLANS: HybridPlanDefinition[] = [
     includedLegacyModules: ['POS_BASIC'],
     highlights: [
       '1 Lokasi Usaha & 1 Akun Pemilik dengan tampilan ringkas siap pakai',
-      'Kasir tunai cepat, mode offline lokal (APK/PWA), dan bisa selesai tanpa printer struk',
-      'Kirim nota, tagihan & pengingat gratis lewat WhatsApp usaha (wa.me)',
+      'Kasir tunai cepat, tetap bisa dipakai saat internet putus, dan bisa tanpa printer struk',
+      'Unduh bukti transaksi PDF dan bagikan langsung ke WhatsApp pelanggan',
       'Catatan biaya operasional harian & laporan untung-rugi sederhana (harian sampai tahunan)',
-      'Bebas tambah Add-On QRIS Dinamis (+19rb), Cetak Struk (+12rb), atau PO (+19rb) kapan saja',
+      'Bebas tambah fitur tambahan seperti Cetak Struk (+12rb) atau Pesanan Supplier (+19rb) kapan saja',
     ],
-    zeroAiTokenNote: 'Solusi termurah untuk mulai merapikan catatan jualan dan keuntungan harian.',
+    zeroAiTokenNote: 'Solusi paling hemat untuk mulai merapikan catatan jualan dan keuntungan harian.',
   },
   {
     code: 'BASIC',
     name: 'Paket BASIC',
     tagline:
-      'Hemat dari beli terpisah & Rekomendasi Lifetime: sudah termasuk QRIS Dinamis DOKU otomatis, cetak struk thermal, simulasi harga, dan 3 akun staf.',
-    badge: 'Rekomendasi Lifetime',
+      'Hemat dari beli terpisah & Rekomendasi Bayar Sekali: sudah termasuk cetak struk, simulasi harga jual, dan 3 akun staf.',
+    badge: 'Rekomendasi Hemat',
     recommendedLifetime: true,
     monthlyPrice: '79000.0000',
     annualPrice: '790000.0000',
@@ -91,19 +91,19 @@ export const HYBRID_PLANS: HybridPlanDefinition[] = [
     includedAddOns: ['ADDON_NON_CASH_PAYMENT', 'ADDON_THERMAL_RECEIPT', 'ADDON_PRICING_SIMULATOR'],
     includedLegacyModules: ['POS_BASIC'],
     highlights: [
-      '1 Lokasi Usaha & hingga 3 Akun Staf/Kasir (lebih hemat dari LITE + 3 Add-On eceran Rp82rb)',
-      'Sudah termasuk Pembayaran Non-Tunai QRIS Dinamis otomatis (DOKU) & Layar Pelanggan kasir',
-      'Sudah termasuk Cetak Struk Thermal 58mm/80mm + Simulasi Harga Jual & Ubah Harga Massal',
-      'Kulakan cepat, kontrol buka/tutup shift kasir otomatis, serta buku piutang pelanggan',
-      'Opsi Lifetime 1x bayar paling pas untuk warung, toko, jasa, dan kedai berkembang',
+      '1 Lokasi Usaha & hingga 3 Akun Staf/Kasir dengan catatan pergantian shift',
+      'Sudah termasuk Pembayaran Non-Tunai QRIS Dinamis & Layar Pelanggan kasir',
+      'Sudah termasuk Cetak Struk 58mm/80mm + Simulasi Harga Jual & Ubah Harga Massal',
+      'Kulakan cepat, kontrol buka/tutup laci kasir otomatis, serta buku piutang pelanggan',
+      'Pilihan bayar sekali selamanya paling pas untuk warung, toko, jasa, dan kedai berkembang',
     ],
-    zeroAiTokenNote: 'Lebih hemat dibanding Paket LITE ditambah QRIS Dinamis, Cetak Struk & Simulasi Harga.',
+    zeroAiTokenNote: 'Lebih hemat dibanding Paket LITE ditambah fitur Cetak Struk & Simulasi Harga secara terpisah.',
   },
   {
     code: 'PRO',
     name: 'Paket PRO',
     tagline:
-      'Hemat dari beli terpisah: PO Supplier, Inventori Pro (resep & opname), harga grosir, promo pelanggan, dan 10 akun staf.',
+      'Hemat dari beli terpisah: pesanan supplier, stok & resep lengkap, harga grosir, promo pelanggan, dan 10 akun staf.',
     badge: 'Paling Populer',
     monthlyPrice: '149000.0000',
     annualPrice: '1490000.0000',
@@ -121,19 +121,19 @@ export const HYBRID_PLANS: HybridPlanDefinition[] = [
     ],
     includedLegacyModules: ['POS_BASIC'],
     highlights: [
-      'Semua fitur BASIC + hingga 10 Akun Staf (lebih hemat dari BASIC + 3 Add-On eceran Rp152rb)',
-      'Sudah termasuk Purchase Order (PO Supplier), cetak PDF PO, ongkir masuk modal & hutang tempo',
-      'Inventori Pro: resep bahan baku (BOM), satuan bertingkat dus/pcs, cek fisik stok & prediksi belanja',
-      'Harga grosir bertingkat, promo diskon, program loyalitas pelanggan & hitung komisi tim',
-      'Pengawasan selisih shift kasir harian, retur barang & laporan keuangan harian terpadu',
+      'Semua fitur BASIC + hingga 10 Akun Staf dengan pengaturan izin akses',
+      'Sudah termasuk Pesanan Supplier, cetak PDF pesanan, hitung ongkir masuk modal & hutang tempo',
+      'Stok Lengkap: resep bahan baku otomatis, satuan dus/pcs, cek fisik stok & pengingat belanja',
+      'Harga grosir bertingkat, promo diskon, catatan pelanggan setia & hitung komisi tim',
+      'Pantauan selisih laci kasir harian, retur barang & laporan keuangan harian terpadu',
     ],
-    zeroAiTokenNote: 'Khusus Restoran/Kedai cukup tambah Add-On QR Meja & Layar Dapur (+Rp39rb/bln).',
+    zeroAiTokenNote: 'Khusus Restoran/Kedai cukup tambah fitur QR Meja & Layar Dapur (+Rp39rb/bln).',
   },
   {
     code: 'EXPERT',
     name: 'Paket EXPERT',
     tagline:
-      'Hemat dari beli terpisah: Akuntansi Lengkap SAK EMKM, Pajak DJP 2026 & Coretax, plus hingga 20 akun staf.',
+      'Hemat dari beli terpisah: Pembukuan Lengkap SAK EMKM, Laporan Pajak UMKM 2026, plus hingga 20 akun staf.',
     monthlyPrice: '229000.0000',
     annualPrice: '2290000.0000',
     annualMonthlyEquivalent: '190833.0000',
@@ -152,13 +152,13 @@ export const HYBRID_PLANS: HybridPlanDefinition[] = [
     ],
     includedLegacyModules: ['POS_BASIC', 'ACCOUNTING_FULL', 'TAX_CORETAX'],
     highlights: [
-      'Semua fitur PRO + hingga 20 Akun Staf RBAC (lebih hemat dari PRO + 2 Add-On eceran Rp243rb)',
-      'Akuntansi Double-Entry Lengkap: Neraca SAK EMKM, Arus Kas, Perubahan Ekuitas & Buku Besar',
-      'Penyusutan aset tetap otomatis & perhitungan potongan PPh 21/23/4(2) pada biaya operasional',
-      'Kepatuhan Pajak DJP 2026 & Coretax: pantau batas bebas Rp500 Juta (PP 20/2026) & NITKU 22-digit',
-      'PPN DPP Nilai Lain 11/12 (PMK 131/2024), Pajak Daerah PBJT 38+ kota/kabupaten & kolom data kustom',
+      'Semua fitur PRO + hingga 20 Akun Staf dengan pengaturan hak akses tiap pegawai',
+      'Pembukuan Lengkap: Neraca Usaha, Arus Kas, Perubahan Modal & Buku Besar otomatis',
+      'Penyusutan aset peralatan otomatis & perhitungan potongan pajak PPh pada biaya usaha',
+      'Kepatuhan Pajak UMKM 2026: pantau batas bebas pajak Rp500 Juta & rekap siap lapor pajak',
+      'Hitung PPN 11%, Pajak Daerah restoran/kos & kolom pencatatan tambahan sesuai usaha',
     ],
-    zeroAiTokenNote: 'Modul QR Meja/Dapur & Cabang Tambahan tetap opsional agar biaya tetap efisien.',
+    zeroAiTokenNote: 'Fitur QR Meja/Dapur & Cabang Tambahan tetap opsional agar biaya tetap ringan.',
   },
 ];
 
@@ -192,7 +192,7 @@ export const ADDON_DEFINITIONS: AddOnDefinition[] = [
     name: 'Simulasi Harga Jual & Ubah Harga Massal',
     shortLabel: 'Simulasi Harga',
     description:
-      'Hitung harga jual ideal dengan memperhitungkan modal (HPP), biaya operasional, MDR QRIS, pajak, titik impas (BEP), dan ubah harga massal per kategori.',
+      'Hitung harga jual aman dari modal barang, biaya usaha, dan pajak agar jualan selalu untung, plus ubah harga banyak barang sekaligus.',
     monthlyPrice: '12000.0000',
     annualPrice: '120000.0000',
     lifetimePrice: '190000.0000',
@@ -201,10 +201,10 @@ export const ADDON_DEFINITIONS: AddOnDefinition[] = [
   },
   {
     code: 'ADDON_PURCHASE_ORDER',
-    name: 'Purchase Order (PO Supplier & Hutang Tempo)',
-    shortLabel: 'PO Supplier',
+    name: 'Pesanan Supplier & Catatan Hutang Tempo',
+    shortLabel: 'Pesanan Supplier',
     description:
-      'Buat dokumen Purchase Order resmi ke supplier, cetak PDF PO, hitung ongkir masuk modal (landed cost), dan kelola jatuh tempo hutang.',
+      'Buat surat pesanan belanja ke supplier, cetak PDF pesanan, masukkan ongkos kirim ke modal barang, dan pantau jatuh tempo hutang.',
     monthlyPrice: '19000.0000',
     annualPrice: '190000.0000',
     lifetimePrice: '350000.0000',
@@ -213,10 +213,10 @@ export const ADDON_DEFINITIONS: AddOnDefinition[] = [
   },
   {
     code: 'ADDON_INVENTORY_PRO',
-    name: 'Inventori Pro (Resep BOM, Multi-Satuan & Opname)',
-    shortLabel: 'Inventori Pro',
+    name: 'Stok Lengkap (Resep Bahan, Dus/Pcs & Cek Fisik)',
+    shortLabel: 'Stok Lengkap',
     description:
-      'Resep bahan baku (BOM) otomatis, satuan bertingkat dus/pcs, cek fisik stok (Blind Opname), dan prediksi belanja stok otomatis.',
+      'Potong stok bahan baku otomatis dari resep menu, atur satuan dus/pcs, lakukan cek fisik stok gudang, dan lihat perkiraan belanja ulang.',
     monthlyPrice: '29000.0000',
     annualPrice: '290000.0000',
     lifetimePrice: '550000.0000',
@@ -225,10 +225,10 @@ export const ADDON_DEFINITIONS: AddOnDefinition[] = [
   },
   {
     code: 'ADDON_PROMO_CRM',
-    name: 'Promo, Harga Grosir & Loyalty CRM',
-    shortLabel: 'Promo & CRM',
+    name: 'Promo Diskon, Harga Grosir & Pelanggan Setia',
+    shortLabel: 'Promo & Pelanggan',
     description:
-      'Diskon %/Rp, Buy X Get Y, paket hemat, harga grosir otomatis per jumlah beli, buku piutang & database pelanggan loyal.',
+      'Atur diskon %/Rp, promo beli bonus, paket hemat, harga grosir otomatis sesuai jumlah beli, buku kasbon & data pelanggan setia.',
     monthlyPrice: '25000.0000',
     annualPrice: '250000.0000',
     lifetimePrice: '450000.0000',
@@ -237,10 +237,10 @@ export const ADDON_DEFINITIONS: AddOnDefinition[] = [
   },
   {
     code: 'ADDON_RESTO_QR_KDS',
-    name: 'Khusus F&B: QR Meja Self-Order, Layar Dapur & Split Bill',
-    shortLabel: 'QR Meja & KDS',
+    name: 'Khusus Kuliner: QR Meja Pesan Mandiri, Layar Dapur & Pisah Tagihan',
+    shortLabel: 'QR Meja & Dapur',
     description:
-      'Modul khusus Restoran & Kedai: pesan mandiri lewat QR Meja (bayar instan QRIS Dinamis DOKU), Layar Dapur (KDS), Open/Split Bill, dan Pindah/Gabung Meja.',
+      'Modul khusus Restoran & Kedai: pelanggan pesan langsung lewat QR Meja, tampilan pesanan di Layar Dapur, pisah tagihan, dan pindah/gabung meja.',
     monthlyPrice: '39000.0000',
     annualPrice: '390000.0000',
     lifetimePrice: '750000.0000',
@@ -250,25 +250,25 @@ export const ADDON_DEFINITIONS: AddOnDefinition[] = [
   },
   {
     code: 'ADDON_WA_FONNTE',
-    name: 'WhatsApp Otomatis Server (Fonnte)',
+    name: 'WhatsApp Otomatis (Kirim Pesan Massal & Nota Otomatis)',
     shortLabel: 'WA Otomatis',
     description:
-      'Kirim struk belanja, status pesanan, PO supplier & pengingat tagihan langsung ke WhatsApp pelanggan secara otomatis. Mulai Rp35rb/bln (1.000 pesan) atau Rp70rb/bln (10.000 pesan).',
+      'Kirim struk belanja, status pesanan, dan pengingat tagihan ke WhatsApp pelanggan secara otomatis. Mulai Rp35rb/bln (1.000 pesan) atau Rp70rb/bln (10.000 pesan).',
     monthlyPrice: '35000.0000',
     annualPrice: '350000.0000',
     lifetimePrice: null,
     supportsLifetime: false,
-    lifetimeNote: 'Wajib langganan bulanan/tahunan karena menggunakan server relay & kuota pesan Fonnte aktif.',
+    lifetimeNote: 'Hanya tersedia langganan bulanan atau tahunan karena memakai kuota kirim pesan otomatis.',
     quotaLabel: '1.000 pesan/bln (Rp35rb) · 10.000 pesan/bln (Rp70rb)',
     badgeLabel: 'Hanya Bulanan / Tahunan',
     includedInPlans: [],
   },
   {
     code: 'ADDON_ACCOUNTING_PRO',
-    name: 'Akuntansi Lengkap SAK EMKM & Penyusutan Aset',
-    shortLabel: 'Akuntansi Pro',
+    name: 'Pembukuan Lengkap & Penyusutan Aset',
+    shortLabel: 'Pembukuan Pro',
     description:
-      'Laporan Neraca, Arus Kas, Perubahan Ekuitas, Rasio Keuangan, Buku Besar berurutan & penyusutan aset tetap garis lurus otomatis.',
+      'Laporan Neraca, Arus Kas, Perubahan Modal, kesehatan keuangan usaha, Buku Besar & perhitungan penyusutan peralatan otomatis.',
     monthlyPrice: '59000.0000',
     annualPrice: '590000.0000',
     lifetimePrice: '1050000.0000',
@@ -278,10 +278,10 @@ export const ADDON_DEFINITIONS: AddOnDefinition[] = [
   },
   {
     code: 'ADDON_TAX_CORETAX',
-    name: 'Pajak DJP 2026 & Kesiapan Coretax',
-    shortLabel: 'Pajak Coretax',
+    name: 'Laporan Pajak UMKM 2026 & Pajak Daerah',
+    shortLabel: 'Pajak UMKM',
     description:
-      'Pantau batas bebas pajak Rp500 Juta (PP 20/2026), PPN 12% × DPP 11/12, PBJT daerah, PPh 21/23/4(2) & kesiapan NITKU 22-digit.',
+      'Pantau batas bebas pajak Rp500 Juta, hitung PPN 11%, Pajak Daerah restoran/kos, potongan PPh & rekap pajak siap lapor.',
     monthlyPrice: '35000.0000',
     annualPrice: '350000.0000',
     lifetimePrice: '650000.0000',
@@ -291,10 +291,10 @@ export const ADDON_DEFINITIONS: AddOnDefinition[] = [
   },
   {
     code: 'ADDON_EXTRA_BRANCH',
-    name: 'Tambah +1 Cabang / Gudang & Mutasi Stok 3-Tahap',
+    name: 'Tambah +1 Cabang / Gudang & Pindah Stok',
     shortLabel: 'Ekstra Cabang',
     description:
-      'Tambah 1 cabang atau gudang pusat baru, pantau matriks stok antar cabang, transfer stok 3-tahap & laporan konsolidasi.',
+      'Tambah 1 lokasi cabang atau gudang baru, pantau stok semua cabang, kirim stok antar cabang & lihat laporan gabungan.',
     monthlyPrice: '49000.0000',
     annualPrice: '490000.0000',
     lifetimePrice: '890000.0000',
@@ -304,10 +304,10 @@ export const ADDON_DEFINITIONS: AddOnDefinition[] = [
   },
   {
     code: 'ADDON_EXTRA_STAFF',
-    name: 'Tambah +1 Slot Akun Staf',
-    shortLabel: '+1 Slot Staf',
+    name: 'Tambah +1 Akun Pegawai',
+    shortLabel: '+1 Pegawai',
     description:
-      'Tambah akun kasir, kapster, staf gudang, petugas opname, atau staf keuangan dengan pembatasan hak akses (RBAC).',
+      'Tambah akun kasir, petugas gudang, atau staf keuangan dengan pembatasan menu sesuai tugasnya.',
     monthlyPrice: '9000.0000',
     annualPrice: '90000.0000',
     lifetimePrice: '150000.0000',
@@ -316,15 +316,15 @@ export const ADDON_DEFINITIONS: AddOnDefinition[] = [
   },
   {
     code: 'ADDON_LANDING_PAGE',
-    name: 'Landing Page Usaha & Katalog Online',
-    shortLabel: 'Landing Page',
+    name: 'Halaman Profil Usaha & Katalog Online',
+    shortLabel: 'Profil Usaha',
     description:
-      'Website profil usaha & katalog online publik (/toko/nama-usaha) yang otomatis menyesuaikan jenis UMKM, gratis bantuan kustomisasi awal oleh admin.',
+      'Halaman profil usaha & katalog produk online (/toko/nama-usaha) yang otomatis sesuai jenis UMKM Anda, dibantu penyiapan awal oleh tim kami.',
     monthlyPrice: '19000.0000',
     annualPrice: '190000.0000',
     lifetimePrice: '350000.0000',
     supportsLifetime: true,
-    badgeLabel: 'Gratis Bantuan Kustomisasi Admin',
+    badgeLabel: 'Gratis Bantuan Penyiapan Awal',
     includedInPlans: [],
   },
 ];
@@ -465,13 +465,13 @@ export function calculateHybridPricing(params: {
   let smartUpsellRecommendation: string | null = null;
   if (params.planCode === 'LITE' && rawMonthlyTotal.gt(BASIC_UPSELL_THRESHOLD)) {
     smartUpsellRecommendation =
-      'Lebih hemat pilih Paket BASIC Rp79.000/bln (atau Lifetime Rp1.490.000)! Sudah langsung termasuk QRIS Dinamis DOKU, Cetak Struk Thermal, Simulasi Harga & 3 Akun Staf.';
+      'Lebih hemat pilih Paket BASIC Rp79.000/bln (atau Bayar Sekali Rp1.490.000)! Sudah langsung termasuk Cetak Struk, Simulasi Harga & 3 Akun Staf.';
   } else if (params.planCode === 'BASIC' && rawMonthlyTotal.gt(PRO_UPSELL_THRESHOLD)) {
     smartUpsellRecommendation =
-      'Lebih hemat pilih Paket PRO Rp149.000/bln (atau Lifetime Rp2.790.000)! Sudah mencakup PO Supplier, Inventori Pro, Promo/Harga Grosir/CRM, Pengawasan Shift Kasir & 10 Staf.';
+      'Lebih hemat pilih Paket PRO Rp149.000/bln (atau Bayar Sekali Rp2.790.000)! Sudah mencakup Pesanan Supplier, Stok Lengkap, Promo/Harga Grosir, Pantauan Shift Kasir & 10 Staf.';
   } else if (params.planCode === 'PRO' && rawMonthlyTotal.gt(EXPERT_UPSELL_THRESHOLD)) {
     smartUpsellRecommendation =
-      'Lebih hemat pilih Paket EXPERT Rp229.000/bln (atau Lifetime Rp4.290.000)! Sudah langsung mencakup Akuntansi Pro SAK EMKM, Pajak DJP 2026 & Coretax, serta 20 Staf.';
+      'Lebih hemat pilih Paket EXPERT Rp229.000/bln (atau Bayar Sekali Rp4.290.000)! Sudah langsung mencakup Pembukuan Lengkap, Laporan Pajak UMKM 2026, serta 20 Staf.';
   }
 
   return {

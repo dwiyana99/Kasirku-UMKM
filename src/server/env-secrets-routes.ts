@@ -226,6 +226,21 @@ export const STANDARD_ENV_CATALOG: EnvSecretCatalogItem[] = [
     ],
   },
   {
+    key: 'MASTER_ADMIN_GOOGLE_EMAIL',
+    label: 'Email Gmail Login Google Master Admin (Opsional)',
+    category: 'AUTH_SSO',
+    serviceName: 'Better Auth (Neon)',
+    isSecret: false,
+    placeholder: 'dwiyana99@gmail.com',
+    description:
+      'Alamat akun Gmail pribadi yang diizinkan langsung masuk sebagai Master Admin saat menekan tombol Masuk dengan Google. Jika kosong, otomatis memakai dwiyana99@gmail.com.',
+    portalUrl: '',
+    guideSteps: [
+      'Isi dengan alamat Gmail pribadi pemilik platform (contoh: dwiyana99@gmail.com).',
+      'Pastikan GOOGLE_CLIENT_ID dan GOOGLE_CLIENT_SECRET sudah terisi agar tombol Masuk dengan Google aktif.',
+    ],
+  },
+  {
     key: 'MASTER_ADMIN_PASSWORD',
     label: 'Kata Sandi Login Master Admin',
     category: 'AUTH_SSO',
@@ -1190,6 +1205,80 @@ export function mountMasterEnvSecretsRoutes(
         syncedCount: items.filter((i) => i.syncedToRuntime).length,
         customCount: items.filter((i) => i.isCustom).length,
       },
+    });
+  });
+
+  // POST /api/master/env-secrets/export-backup — Authenticated Master Admin encrypted-vault .env backup download
+  app.post('/api/master/env-secrets/export-backup', async (req, res) => {
+    const session = extractSessionFromRequest(req);
+    if (!session || session.role !== 'MASTER_ADMIN') {
+      return res.status(403).json({
+        error: 'Hanya Master Admin yang berwenang mengunduh backup Environment Variables.',
+      });
+    }
+    if (req.body?.confirmMasterBackup !== true) {
+      return res.status(400).json({
+        error: 'Konfirmasi keamanan diperlukan sebelum mengunduh salinan .env.',
+      });
+    }
+
+    await ensureSynced(session.email, false);
+    const vault = readVault();
+    const collected = new Map<string, string>();
+
+    // Collect active values for all catalog keys (vault overrides process.env if present)
+    for (const preset of STANDARD_ENV_CATALOG) {
+      let value = (process.env[preset.key] || '').trim();
+      const rec = vault[preset.key];
+      if (rec) {
+        try {
+          const { plain } = decryptVaultRecord(rec);
+          if (plain && !isPlaceholderEnvValue(plain)) {
+            value = plain.trim();
+          }
+        } catch {
+          // keep runtime value
+        }
+      }
+      if (value && !isPlaceholderEnvValue(value)) {
+        collected.set(preset.key, value);
+      }
+    }
+
+    // Include any custom keys stored in the Master Vault
+    for (const [key, rec] of Object.entries(vault)) {
+      if (collected.has(key)) continue;
+      try {
+        const { plain } = decryptVaultRecord(rec);
+        if (plain && !isPlaceholderEnvValue(plain)) {
+          collected.set(key, plain.trim());
+        }
+      } catch {
+        // skip unreadable record
+      }
+    }
+
+    const exportedAt = new Date().toISOString();
+    const lines: string[] = [
+      `# KasirAkun UMKM - Backup Environment Variables (Master Admin)`,
+      `# Diekspor pada: ${exportedAt}`,
+      `# PERINGATAN: File ini berisi rahasia produksi. Simpan di password manager / tempat pribadi dan jangan dibagikan ke publik.`,
+      ``,
+    ];
+
+    for (const [k, v] of collected.entries()) {
+      const escaped = v.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r?\n/g, '\\n');
+      lines.push(`${k}="${escaped}"`);
+    }
+
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    return res.status(200).json({
+      ok: true,
+      exportedAt,
+      keyCount: collected.size,
+      fileName: `kasirakun-env-backup-${exportedAt.slice(0, 10)}.env`,
+      envContent: lines.join('\n') + '\n',
     });
   });
 

@@ -46,7 +46,11 @@ import {
   computeProductPerformanceSummary,
 } from '../lib/analytics/owner-insights-engine';
 import { buildDailyRevenueSeries } from '../lib/analytics/dashboard-analytics';
-import { downloadDashboardTrendPdf } from '../lib/pdf/tier1-report-pdf';
+import {
+  buildDashboardTrendPdfDoc,
+  downloadDashboardTrendPdf,
+} from '../lib/pdf/tier1-report-pdf';
+import { deliverPdfDocument, slugifyPdfFilenamePart } from '../lib/pdf/pdf-share-service';
 import { tenantHasAddOn } from '../lib/saas/hybrid-pricing';
 import { getVerticalMeta, VERTICAL_LABELS_MAP } from '../lib/verticals/vertical-registry';
 import {
@@ -76,7 +80,15 @@ const QUICK_ACTION_ICON_MAP: Record<
 };
 
 export function DashboardPage() {
-  const { activeWorkspace, activeBranchId, navigate, markReceiptPrinted, session, hasAddOn } = useApp();
+  const {
+    activeWorkspace,
+    activeBranchId,
+    navigate,
+    markReceiptPrinted,
+    session,
+    hasAddOn,
+    isQrisFrozen,
+  } = useApp();
   const [receiptOrder, setReceiptOrder] = useState<Order | null>(null);
   const [closingModalOpen, setClosingModalOpen] = useState(false);
   const [waReminderModalOpen, setWaReminderModalOpen] = useState(false);
@@ -369,6 +381,29 @@ export function DashboardPage() {
     });
     setPdfDownloadNotice(`Laporan penjualan PDF berhasil diunduh (${fileName}).`);
     window.setTimeout(() => setPdfDownloadNotice(null), 4500);
+  };
+
+  const handleShareManagementReportWa = async () => {
+    const series = buildDailyRevenueSeries(filteredOrders);
+    const doc = buildDashboardTrendPdfDoc({
+      tenantName: activeWorkspace.tenant.name,
+      monthLabel: series.monthLabel,
+      points: series.points,
+      totalRevenue: series.totalRevenue,
+      totalOrders: series.totalOrders,
+    });
+    const fileName = `Laporan-Penjualan-${slugifyPdfFilenamePart(activeWorkspace.tenant.name)}-${new Date().toISOString().slice(0, 10)}.pdf`;
+    const shareText = `Laporan Penjualan ${activeWorkspace.tenant.name} (${series.monthLabel}): Total Omzet ${formatRupiah(series.totalRevenue)} dari ${series.totalOrders} transaksi.`;
+    const res = await deliverPdfDocument({
+      doc,
+      fileName,
+      title: `Laporan Penjualan ${activeWorkspace.tenant.name}`,
+      shareText,
+      customerWhatsapp: activeWorkspace.tenant.settings?.businessWhatsappNumber || undefined,
+      mode: 'share_wa',
+    });
+    setPdfDownloadNotice(res.message);
+    window.setTimeout(() => setPdfDownloadNotice(null), 5000);
   };
 
   const primaryCta =
@@ -876,10 +911,10 @@ export function DashboardPage() {
                   <span>Kas {formatRupiah(cashRecon.endingKas)}</span>
                   <span aria-hidden="true">·</span>
                   <span>Bank {formatRupiah(cashRecon.endingBank)}</span>
-                  {new Decimal(cashRecon.endingQris).gt(0) && (
+                  {!isQrisFrozen && new Decimal(cashRecon.endingQris).gt(0) && (
                     <>
                       <span aria-hidden="true">·</span>
-                      <span>QRIS {formatRupiah(cashRecon.endingQris)}</span>
+                      <span>Non-Tunai {formatRupiah(cashRecon.endingQris)}</span>
                     </>
                   )}
                 </div>
@@ -1074,6 +1109,7 @@ export function DashboardPage() {
             orders={filteredOrders}
             tenantName={activeWorkspace.tenant.name}
             onPrintReport={handlePrintManagementReport}
+            onSharePdfWa={() => void handleShareManagementReportWa()}
           />
         </div>
 

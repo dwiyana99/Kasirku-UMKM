@@ -1,179 +1,274 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DEFAULT_BACKUP_TIMEZONE,
   DEFAULT_WORKSPACE_SYNC_POLICY,
-  computeTenantBackupJitterSeconds,
   estimateNeonCuSavings,
+  formatBackupScheduleWithZone,
   formatBackupTimeHHMM,
+  getBackupTimezoneOffsetHours,
+  getBackupTimezoneShortLabel,
   getNextScheduledBackupLabel,
+  getSmartDefaultSyncPolicy,
+  getVerticalOfflineClassification,
+  isMissedScheduledBackupPending,
   normalizeWorkspaceSyncPolicy,
   parseBackupTimeInput,
   shouldRunDailyBackupNow,
 } from './daily-backup-scheduler.ts';
+import { ACTIVE_VERTICAL_DEFINITIONS } from '../verticals/vertical-registry.ts';
 
-test('normalizeWorkspaceSyncPolicy clamps out-of-range times and preserves mode', () => {
+test('normalizeWorkspaceSyncPolicy clamps out-of-range times and defaults to 00:00 WITA', () => {
+  const defaults = normalizeWorkspaceSyncPolicy();
+  assert.equal(defaults.mode, 'DAILY_SCHEDULED');
+  assert.equal(defaults.dailyBackupHour, 0);
+  assert.equal(defaults.dailyBackupMinute, 0);
+  assert.equal(defaults.timezone, 'Asia/Makassar');
+  assert.equal(formatBackupScheduleWithZone(defaults), '00:00 WITA');
+  assert.equal(getBackupTimezoneOffsetHours('Asia/Makassar'), 8);
+  assert.equal(getBackupTimezoneShortLabel('Asia/Jakarta'), 'WIB');
+  assert.equal(getBackupTimezoneShortLabel('Asia/Jayapura'), 'WIT');
+
   const clamped = normalizeWorkspaceSyncPolicy({
     mode: 'DAILY_SCHEDULED',
     dailyBackupHour: 29,
     dailyBackupMinute: -4,
+    timezone: 'Asia/Jakarta',
     syncMasterCatalogOnLogin: false,
   });
   assert.equal(clamped.mode, 'DAILY_SCHEDULED');
   assert.equal(clamped.dailyBackupHour, 23);
   assert.equal(clamped.dailyBackupMinute, 0);
+  assert.equal(clamped.timezone, 'Asia/Jakarta');
   assert.equal(clamped.syncMasterCatalogOnLogin, false);
   assert.equal(formatBackupTimeHHMM(clamped), '23:00');
   assert.deepEqual(parseBackupTimeInput('21:30'), { hour: 21, minute: 30 });
 });
 
-test('shouldRunDailyBackupNow stays dormant before backup hour and triggers once after slot', () => {
-  const policy = normalizeWorkspaceSyncPolicy({
+test('shouldRunDailyBackupNow anchors strictly to 00:00 WITA (UTC+8), respects jitter, and prevents Day-1 false wakeups', () => {
+  // Brand-new tenant starts selling Monday Dec 15 at 09:05 WITA
+  const freshPolicy = normalizeWorkspaceSyncPolicy({
     mode: 'DAILY_SCHEDULED',
-    dailyBackupHour: 22,
+    dailyBackupHour: 0,
     dailyBackupMinute: 0,
-    lastAutoBackupAt: new Date(2026, 11, 14, 22, 5, 0).toISOString(),
+    timezone: DEFAULT_BACKUP_TIMEZONE,
+    lastAutoBackupAt: null,
   });
+  const mondaySaleIso = '2026-12-15T09:05:00+08:00';
 
-  // Before 22:00 today (Dec 15, 14:00): must NOT wake database
+  // Monday 14:00 WITA & 23:55 WITA: must stay ASLEEP (wait for Tuesday 00:00 WITA)
   assert.equal(
     shouldRunDailyBackupNow({
-      policy,
-      now: new Date(2026, 11, 15, 14, 0, 0),
+      policy: freshPolicy,
+      now: new Date('2026-12-15T14:00:00+08:00'),
       hasPendingChanges: true,
+      oldestPendingAt: mondaySaleIso,
+    }),
+    false
+  );
+  assert.equal(
+    shouldRunDailyBackupNow({
+      policy: freshPolicy,
+      now: new Date('2026-12-15T23:55:00+08:00'),
+      hasPendingChanges: true,
+      oldestPendingAt: mondaySaleIso,
     }),
     false
   );
 
-  // At 22:02 today with pending changes: MUST trigger backup
+  // Tuesday 00:00:45 WITA with 120s jitter: still waiting inside jitter window
   assert.equal(
     shouldRunDailyBackupNow({
-      policy,
-      now: new Date(2026, 11, 15, 22, 2, 0),
+      policy: freshPolicy,
+      now: new Date('2026-12-16T00:00:45+08:00'),
       hasPendingChanges: true,
+      jitterSeconds: 120,
+      oldestPendingAt: mondaySaleIso,
+    }),
+    false
+  );
+
+  // Tuesday 00:02:10 WITA (past 120s jitter): MUST trigger midnight WITA backup!
+  assert.equal(
+    shouldRunDailyBackupNow({
+      policy: freshPolicy,
+      now: new Date('2026-12-16T00:02:10+08:00'),
+      hasPendingChanges: true,
+      jitterSeconds: 120,
+      oldestPendingAt: mondaySaleIso,
     }),
     true
   );
 
-  // Once backed up today at 22:02, must NOT trigger again at 22:30
-  const afterPolicy = {
-    ...policy,
-    lastAutoBackupAt: new Date(2026, 11, 15, 22, 2, 0).toISOString(),
+  // After backup completes at 00:02:10 WITA, must NOT trigger again at 00:30 WITA or 09:30 WITA
+  const backedUpPolicy = {
+    ...freshPolicy,
+    lastAutoBackupAt: '2026-12-16T00:02:10+08:00',
   };
   assert.equal(
     shouldRunDailyBackupNow({
-      policy: afterPolicy,
-      now: new Date(2026, 11, 15, 22, 30, 0),
+      policy: backedUpPolicy,
+      now: new Date('2026-12-16T00:30:00+08:00'),
       hasPendingChanges: true,
+      oldestPendingAt: '2026-12-16T00:15:00+08:00',
     }),
     false
   );
 
-  // Never triggers if there are zero pending changes
+  // Never triggers if zero pending changes
   assert.equal(
     shouldRunDailyBackupNow({
-      policy,
-      now: new Date(2026, 11, 15, 22, 30, 0),
+      policy: freshPolicy,
+      now: new Date('2026-12-16T00:30:00+08:00'),
       hasPendingChanges: false,
+      oldestPendingAt: mondaySaleIso,
     }),
     false
   );
 });
 
-test('shouldRunDailyBackupNow catches up missed yesterday backup and never runs in REALTIME mode', () => {
-  const missedPolicy = normalizeWorkspaceSyncPolicy({
+test('shouldRunDailyBackupNow catches up missed 00:00 WITA backup the next day on login/online/background and never runs in REALTIME mode', () => {
+  // Store backed up Monday 00:03 WITA, made sales Monday 16:00 WITA, then went offline overnight
+  const missedMidnightPolicy = normalizeWorkspaceSyncPolicy({
     mode: 'DAILY_SCHEDULED',
-    dailyBackupHour: 22,
+    dailyBackupHour: 0,
     dailyBackupMinute: 0,
-    lastAutoBackupAt: new Date(2026, 11, 13, 22, 1, 0).toISOString(),
+    timezone: 'Asia/Makassar',
+    lastAutoBackupAt: '2026-12-15T00:03:00+08:00',
   });
 
+  // Next morning Tuesday 08:15 WITA when app comes online or owner logs in -> MUST catch up immediately!
   assert.equal(
     shouldRunDailyBackupNow({
-      policy: missedPolicy,
-      now: new Date(2026, 11, 15, 8, 30, 0),
+      policy: missedMidnightPolicy,
+      now: new Date('2026-12-16T08:15:00+08:00'),
       hasPendingChanges: true,
+      jitterSeconds: 250,
+      oldestPendingAt: '2026-12-15T16:00:00+08:00',
+    }),
+    true
+  );
+  assert.equal(
+    isMissedScheduledBackupPending({
+      policy: missedMidnightPolicy,
+      now: new Date('2026-12-16T08:15:00+08:00'),
+      hasPendingChanges: true,
+      oldestPendingAt: '2026-12-15T16:00:00+08:00',
     }),
     true
   );
 
+  // Once caught up at Tuesday 08:15 WITA, new Tuesday sales wait until Wednesday 00:00 WITA
+  const afterCatchUpPolicy = {
+    ...missedMidnightPolicy,
+    lastAutoBackupAt: '2026-12-16T08:15:30+08:00',
+  };
+  assert.equal(
+    shouldRunDailyBackupNow({
+      policy: afterCatchUpPolicy,
+      now: new Date('2026-12-16T10:00:00+08:00'),
+      hasPendingChanges: true,
+      oldestPendingAt: '2026-12-16T09:10:00+08:00',
+    }),
+    false
+  );
+
   assert.equal(DEFAULT_WORKSPACE_SYNC_POLICY.mode, 'DAILY_SCHEDULED');
-  assert.equal(DEFAULT_WORKSPACE_SYNC_POLICY.dailyBackupHour, 22);
+  assert.equal(DEFAULT_WORKSPACE_SYNC_POLICY.dailyBackupHour, 0);
   assert.equal(DEFAULT_WORKSPACE_SYNC_POLICY.dailyBackupMinute, 0);
+  assert.equal(DEFAULT_WORKSPACE_SYNC_POLICY.timezone, 'Asia/Makassar');
 
   assert.equal(
     shouldRunDailyBackupNow({
       policy: { ...DEFAULT_WORKSPACE_SYNC_POLICY, mode: 'REALTIME' },
-      now: new Date(2026, 11, 15, 22, 30, 0),
+      now: new Date('2026-12-16T00:30:00+08:00'),
       hasPendingChanges: true,
+      oldestPendingAt: '2026-12-15T15:00:00+08:00',
     }),
     false
   );
 });
 
-test('getNextScheduledBackupLabel and estimateNeonCuSavings report clear schedule and 95% savings', () => {
+test('getNextScheduledBackupLabel and estimateNeonCuSavings report clear 00:00 WITA schedule and 95% savings', () => {
   const policy = normalizeWorkspaceSyncPolicy({
     mode: 'DAILY_SCHEDULED',
-    dailyBackupHour: 22,
-    dailyBackupMinute: 15,
+    dailyBackupHour: 0,
+    dailyBackupMinute: 0,
+    timezone: 'Asia/Makassar',
   });
-  const before = getNextScheduledBackupLabel(policy, new Date(2026, 11, 15, 16, 0, 0));
-  assert.equal(before.isToday, true);
-  assert.equal(before.timeLabel, '22:15');
-  assert.equal(before.dateKey, '2026-12-15');
+  // At Dec 15 16:00 WITA, next 00:00 WITA is tomorrow Dec 16 00:00 WITA
+  const nextMidnight = getNextScheduledBackupLabel(policy, new Date('2026-12-15T16:00:00+08:00'));
+  assert.equal(nextMidnight.isToday, false);
+  assert.equal(nextMidnight.timeLabel, '00:00');
+  assert.equal(nextMidnight.zoneLabel, 'WITA');
+  assert.equal(nextMidnight.dateKey, '2026-12-16');
+
+  // Custom evening slot (22:15 WITA) checked at 16:00 WITA -> today
+  const customEvening = getNextScheduledBackupLabel(
+    normalizeWorkspaceSyncPolicy({ dailyBackupHour: 22, dailyBackupMinute: 15, timezone: 'Asia/Makassar' }),
+    new Date('2026-12-15T16:00:00+08:00')
+  );
+  assert.equal(customEvening.isToday, true);
+  assert.equal(customEvening.timeLabel, '22:15');
+  assert.equal(customEvening.zoneLabel, 'WITA');
 
   const savings = estimateNeonCuSavings('DAILY_SCHEDULED');
   assert.equal(savings.estimatedSavingsPct, 95);
   assert.equal(savings.estimatedDailyWakeups, 2);
 });
 
-test('computeTenantBackupJitterSeconds spreads tenants across window and prevents 22:00 stampede', () => {
-  const jA = computeTenantBackupJitterSeconds('tenant-warung-andi', 300);
-  const jA2 = computeTenantBackupJitterSeconds('tenant-warung-andi', 300);
-  const jB = computeTenantBackupJitterSeconds('tenant-kopi-sejahtera', 300);
+test('getSmartDefaultSyncPolicy defaults Web, PWA, and APK (including F&B QR/KDS) to DAILY_SCHEDULED 00:00 WITA, and maps all 22 verticals', () => {
+  assert.equal(ACTIVE_VERTICAL_DEFINITIONS.length, 22);
+  for (const v of ACTIVE_VERTICAL_DEFINITIONS) {
+    const info = getVerticalOfflineClassification(v.id);
+    assert.ok(info.label.length > 0 && info.reason.length > 0);
+  }
 
-  assert.equal(jA, jA2);
-  assert.ok(jA >= 0 && jA < 300);
-  assert.ok(jB >= 0 && jB < 300);
-  assert.notEqual(jA, jB);
+  assert.equal(
+    getVerticalOfflineClassification('WARUNG_SEMBAKO').offlineClass,
+    'FULL_LOCAL_DAILY'
+  );
+  assert.equal(
+    getVerticalOfflineClassification('RESTORAN').offlineClass,
+    'REALTIME_RECOMMENDED'
+  );
+  assert.equal(
+    getVerticalOfflineClassification('TOKO_RETAIL').offlineClass,
+    'HYBRID_PERIODIC'
+  );
 
-  const policy = normalizeWorkspaceSyncPolicy({
-    mode: 'DAILY_SCHEDULED',
-    dailyBackupHour: 22,
-    dailyBackupMinute: 0,
-    lastAutoBackupAt: new Date(2026, 11, 14, 22, 4, 0).toISOString(),
+  const webWarung = getSmartDefaultSyncPolicy({
+    vertical: 'WARUNG_SEMBAKO',
+    runtime: 'WEB_BROWSER',
   });
+  assert.equal(webWarung.mode, 'DAILY_SCHEDULED');
+  assert.equal(webWarung.dailyBackupHour, 0);
+  assert.equal(webWarung.timezone, 'Asia/Makassar');
 
-  // With 180s jitter (22:03:00), does not fire at 22:01:00, fires at 22:03:00
-  assert.equal(
-    shouldRunDailyBackupNow({
-      policy,
-      now: new Date(2026, 11, 15, 22, 1, 0),
-      hasPendingChanges: true,
-      jitterSeconds: 180,
-    }),
-    false
-  );
-  assert.equal(
-    shouldRunDailyBackupNow({
-      policy,
-      now: new Date(2026, 11, 15, 22, 3, 0),
-      hasPendingChanges: true,
-      jitterSeconds: 180,
-    }),
-    true
-  );
+  const apkWarung = getSmartDefaultSyncPolicy({
+    vertical: 'WARUNG_SEMBAKO',
+    runtime: 'CAPACITOR_ANDROID',
+  });
+  assert.equal(apkWarung.mode, 'DAILY_SCHEDULED');
+  assert.equal(apkWarung.dailyBackupHour, 0);
 
-  // If user pressed manual backup at 22:01:00, auto-backup at 22:04:00 skips cleanly
-  assert.equal(
-    shouldRunDailyBackupNow({
-      policy: {
-        ...policy,
-        lastAutoBackupAt: new Date(2026, 11, 15, 22, 1, 0).toISOString(),
-      },
-      now: new Date(2026, 11, 15, 22, 4, 0),
-      hasPendingChanges: true,
-      jitterSeconds: 180,
-    }),
-    false
-  );
+  const pwaLaundry = getSmartDefaultSyncPolicy({
+    vertical: 'LAUNDRY',
+    runtime: 'PWA_STANDALONE',
+  });
+  assert.equal(pwaLaundry.mode, 'DAILY_SCHEDULED');
+
+  const apkRestoQr = getSmartDefaultSyncPolicy({
+    vertical: 'RESTORAN',
+    runtime: 'CAPACITOR_ANDROID',
+    activeAddOns: ['ADDON_RESTO_QR_KDS'],
+  });
+  assert.equal(apkRestoQr.mode, 'DAILY_SCHEDULED');
+
+  const webMultiBranch = getSmartDefaultSyncPolicy({
+    vertical: 'TOKO_RETAIL',
+    runtime: 'WEB_BROWSER',
+    activeAddOns: ['ADDON_EXTRA_BRANCH'],
+  });
+  assert.equal(webMultiBranch.mode, 'DAILY_SCHEDULED');
 });

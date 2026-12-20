@@ -110,6 +110,10 @@ import {
   shouldRunDailyBackupNow,
 } from '../lib/offline/daily-backup-scheduler';
 import {
+  buildWorkspaceDeltaPayload,
+  encodeSyncBodyMaybeGzip,
+} from '../lib/offline/workspace-delta-sync';
+import {
   publishRealtimeClientEvent,
   subscribeRealtimeChannel,
 } from '../lib/realtime/realtime-client';
@@ -122,6 +126,7 @@ import {
   clearNativeBiometricUnlock,
   unlockNativeBiometricSession,
 } from '../lib/platform/native-biometric';
+import { isNativeCapacitorPlatform } from '../lib/platform/mobile-fetch-bridge';
 import { ACTIVE_SYNC_MODE_STORAGE_KEY } from '../lib/catalog/barcode-catalog-lookup';
 import { calculateWithholdingTax } from '../lib/tax/indonesia-tax-engine';
 import {
@@ -149,6 +154,12 @@ import {
   enforceWorkspacePlanEntitlements,
   tenantHasAddOn,
 } from '../lib/saas/hybrid-pricing';
+import {
+  DEFAULT_FROZEN_ADDON_CODES,
+  isQrisDokuFrozen,
+  isWhatsAppAutoFrozen,
+  normalizeFrozenAddOnCodes,
+} from '../lib/saas/platform-modules';
 import {
   calculateBoardingInvoice,
   createBoardingDepositJournal,
@@ -212,6 +223,10 @@ export interface MasterTenantSettingsPatch {
   thermalPaperWidth?: '58mm' | '80mm';
   autoPrintQrOrders?: boolean;
   qrisMdrRate?: string;
+  syncPolicy?: Partial<WorkspaceSyncPolicy>;
+  nightModeDefault?: boolean;
+  enableCashierShiftMode?: boolean;
+  quickLockPinHash?: string | null;
 }
 
 interface AppContextValue {
@@ -355,6 +370,7 @@ interface AppContextValue {
   addStaffAccount: (input: {
     fullName: string;
     email: string;
+    username?: string;
     password: string;
     phone?: string;
     roleTitle: string;
@@ -366,7 +382,7 @@ interface AppContextValue {
     patch: Partial<
       Pick<
         StaffAccount,
-        'fullName' | 'phone' | 'password' | 'roleTitle' | 'permissions' | 'isActive' | 'idleTimeoutMinutes'
+        'fullName' | 'username' | 'phone' | 'password' | 'roleTitle' | 'permissions' | 'isActive' | 'idleTimeoutMinutes'
       >
     >
   ) => void;
@@ -409,6 +425,14 @@ interface AppContextValue {
   ) => void;
   toggleTenantModule: (code: Tenant['activeModules'][number]) => void;
   hasModule: (code: FeatureModule['code']) => boolean;
+  frozenAddOnCodes: AddOnModuleCode[];
+  isModuleFrozen: (code: AddOnModuleCode) => boolean;
+  isQrisFrozen: boolean;
+  isWaAutoFrozen: boolean;
+  updatePlatformModules: (
+    frozenCodes: AddOnModuleCode[],
+    note?: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   syncStatus: 'local' | 'saving' | 'synced';
   // Master Admin, Customer Auth & Onboarding
   customers: ManagedCustomerAccount[];
@@ -419,6 +443,9 @@ interface AppContextValue {
   hydrateFromBetterAuthSession: (handoffCode?: string) => Promise<{
     ok: boolean;
     needsOnboarding?: boolean;
+    needsDemoSetup?: boolean;
+    trialExpired?: boolean;
+    expiresAt?: string;
     defaultRoute?: string;
     error?: string;
   }>;
@@ -508,6 +535,7 @@ interface AppContextValue {
   rejectDemoRequest: (requestId: string) => Promise<{ ok: boolean; error?: string }>;
   registerDemoTrialUser: (input: {
     fullName: string;
+    username?: string;
     email: string;
     whatsappNumber: string;
     password: string;
@@ -517,13 +545,42 @@ interface AppContextValue {
     trialAuthToken?: string;
     trialExpired?: boolean;
     expiresAt?: string;
+    code?: string;
+    resumed?: boolean;
     registrant?: {
       id: string;
       fullName: string;
+      username?: string;
       email: string;
       phone: string;
       demoExpiresAt: string;
       durationDays: number;
+      demoAuthMethod?: 'PASSWORD' | 'GOOGLE';
+      demoStyle?: 'PRESET_DATA' | 'CUSTOM_BLANK';
+    };
+    error?: string;
+  }>;
+  registerDemoTrialGoogle: (opts?: {
+    handoffCode?: string;
+    source?: 'mobile_apk' | 'web';
+  }) => Promise<{
+    ok: boolean;
+    masterBypass?: boolean;
+    trialAuthToken?: string;
+    trialExpired?: boolean;
+    expiresAt?: string;
+    code?: string;
+    resumed?: boolean;
+    registrant?: {
+      id: string;
+      fullName: string;
+      username?: string;
+      email: string;
+      phone: string;
+      demoExpiresAt: string;
+      durationDays: number;
+      demoAuthMethod?: 'PASSWORD' | 'GOOGLE';
+      demoStyle?: 'PRESET_DATA' | 'CUSTOM_BLANK';
     };
     error?: string;
   }>;
@@ -535,6 +592,9 @@ interface AppContextValue {
       waFonnteQuotaTier?: '1000' | '10000';
       registrantEmail?: string;
       trialAuthToken?: string;
+      demoStyle?: 'PRESET_DATA' | 'CUSTOM_BLANK';
+      customBusinessName?: string;
+      initialCapital?: string;
       source?: 'mobile_apk' | 'web';
     }
   ) => Promise<{
@@ -544,6 +604,7 @@ interface AppContextValue {
     trialExpired?: boolean;
     expiresAt?: string;
   }>;
+  impersonateDemoAccount: (customerId: string) => Promise<{ ok: boolean; error?: string }>;
   enterMagicDemo: (magicToken: string) => Promise<{ ok: boolean; error?: string }>;
   // Kost & Kontrakan
   addBoardingRoom: (input: {
@@ -747,6 +808,11 @@ interface AppContextValue {
   ) => void;
   // Local-First Neon CU-Hour Saving & Daily Backup Scheduler
   updateWorkspaceSyncPolicy: (patch: Partial<WorkspaceSyncPolicy>) => void;
+  updateTenantUiPreferences: (patch: {
+    nightModeDefault?: boolean;
+    quickLockPinHash?: string | null;
+    enableCashierShiftMode?: boolean;
+  }) => void;
   triggerManualBackupNow: (options?: { refreshMasterCatalog?: boolean }) => Promise<{
     ok: boolean;
     syncedOrders: number;
@@ -762,6 +828,37 @@ interface AppContextValue {
     totalItems: number;
     revision: string | null;
   }>;
+  restoreWorkspaceFromBackup: (workspace: TenantWorkspaceData) => Promise<{
+    ok: boolean;
+    syncedToServer: boolean;
+    error?: string;
+  }>;
+  sseConnected: boolean;
+  hydrateLiveKitchenTickets: (tenantId: string) => Promise<void>;
+  trialStatus: {
+    isRealTrial: boolean;
+    isExpired: boolean;
+    daysRemaining: number;
+    expiresAt: string | null;
+  };
+  startBlankSevenDayTrial: (input: {
+    fullName: string;
+    businessName: string;
+    email: string;
+    whatsappNumber: string;
+    password: string;
+    vertical: BusinessVertical;
+    initialCapital?: string;
+    selectedPlan?: SubscriptionPlanCode;
+    selectedAddOns?: AddOnModuleCode[];
+  }) => Promise<{ ok: boolean; error?: string }>;
+  createAdditionalBusiness: (input: {
+    businessName: string;
+    vertical: BusinessVertical;
+    address?: string;
+    phone?: string;
+    initialCapital?: string;
+  }) => Promise<{ ok: boolean; tenantId?: string; error?: string }>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -1014,9 +1111,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [activeTenantId, session.role]);
 
-  // Track latest confirmed server workspaceVersion per tenant & serialize outgoing PUTs per tenant
+  // Track latest confirmed server workspaceVersion & last server-acknowledged snapshot per tenant
+  // (enables compact Delta + Gzip sync so Vercel's 4.5 MB payload ceiling is never hit)
   const latestVersionByTenantRef = useRef<Map<string, number>>(new Map());
+  const lastSyncedWorkspaceByTenantRef = useRef<Map<string, TenantWorkspaceData>>(new Map());
   const syncQueueByTenantRef = useRef<Map<string, Promise<boolean>>>(new Map());
+
+  const rememberServerWorkspaces = useCallback((list: TenantWorkspaceData[]) => {
+    for (const ws of list) {
+      if (!ws?.tenant?.id) continue;
+      lastSyncedWorkspaceByTenantRef.current.set(ws.tenant.id, ws);
+      const ver = ws.tenant.workspaceVersion;
+      if (typeof ver === 'number' && Number.isFinite(ver) && ver > 0) {
+        const current = latestVersionByTenantRef.current.get(ws.tenant.id) ?? 0;
+        if (ver > current) {
+          latestVersionByTenantRef.current.set(ws.tenant.id, ver);
+        }
+      }
+    }
+  }, []);
 
   useEffect(() => {
     for (const ws of workspaces) {
@@ -1030,12 +1143,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [workspaces]);
 
-  // Persist workspace changes to backend ACID API (with Idempotency-Key, Optimistic Concurrency Control & IndexedDB offline/local-first gating)
+  // Persist workspace changes to backend ACID API using Delta + Gzip compression
+  // (with Idempotency-Key, Optimistic Concurrency Control & IndexedDB offline/local-first gating)
   const syncWorkspaceToServer = useCallback(
     async (
       token: string | undefined,
       ws: TenantWorkspaceData,
-      options?: { forceImmediate?: boolean; preferLocalOnConflict?: boolean }
+      options?: {
+        forceImmediate?: boolean;
+        preferLocalOnConflict?: boolean;
+        forceFullSnapshot?: boolean;
+        backupStampIso?: string | null;
+      }
     ) => {
       const tenantId = ws.tenant.id;
       const offline = typeof navigator !== 'undefined' && !navigator.onLine;
@@ -1055,6 +1174,44 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ? `ws-${tenantId}-${crypto.randomUUID()}`
           : `ws-${tenantId}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
+      const syncTransportMode = isNativeCapacitorPlatform() ? 'base64_envelope' : 'binary';
+
+      const sendCompressedFullPut = async (
+        payloadWs: TenantWorkspaceData,
+        expectedVer: number | null,
+        idemKey: string,
+        disableCompression = false
+      ): Promise<Response> => {
+        const encoded = await encodeSyncBodyMaybeGzip(
+          {
+            workspace: payloadWs,
+            expectedVersion: typeof expectedVer === 'number' && expectedVer > 0 ? expectedVer : undefined,
+            idempotencyKey: idemKey,
+          },
+          { transportMode: syncTransportMode, disableCompression }
+        );
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+          'Idempotency-Key': idemKey,
+        };
+        if (encoded.isGzip) {
+          headers['Content-Encoding'] = 'gzip';
+        }
+        if (typeof expectedVer === 'number' && expectedVer > 0) {
+          headers['x-workspace-version'] = String(expectedVer);
+        }
+        const resp = await fetch(`/api/db/workspace/${encodeURIComponent(tenantId)}`, {
+          method: 'PUT',
+          headers,
+          body: encoded.body as BodyInit,
+        });
+        if (resp.status === 400 && (encoded.isGzip || encoded.isBase64Envelope) && !disableCompression) {
+          return sendCompressedFullPut(payloadWs, expectedVer, `${idemKey}-plain`, true);
+        }
+        return resp;
+      };
+
       const prevQueue = syncQueueByTenantRef.current.get(tenantId) ?? Promise.resolve(true);
       const task = prevQueue
         .catch(() => false)
@@ -1064,23 +1221,68 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             latestVersionByTenantRef.current.get(tenantId) ??
             (typeof ws.tenant.workspaceVersion === 'number' ? ws.tenant.workspaceVersion : null);
           try {
-            const headers: Record<string, string> = {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${token}`,
-              'Idempotency-Key': idempotencyKey,
-            };
-            if (typeof knownVersion === 'number' && knownVersion > 0) {
-              headers['x-workspace-version'] = String(knownVersion);
+            let res: Response;
+            const baseSnapshot = !options?.forceFullSnapshot
+              ? lastSyncedWorkspaceByTenantRef.current.get(tenantId)
+              : undefined;
+
+            if (baseSnapshot) {
+              const delta = buildWorkspaceDeltaPayload(baseSnapshot, ws, {
+                backupStampIso: options?.backupStampIso ?? null,
+              });
+              const encodedDelta = await encodeSyncBodyMaybeGzip(
+                {
+                  delta,
+                  expectedVersion:
+                    typeof knownVersion === 'number' && knownVersion > 0 ? knownVersion : undefined,
+                  idempotencyKey,
+                },
+                { transportMode: syncTransportMode }
+              );
+              const deltaHeaders: Record<string, string> = {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+                'Idempotency-Key': idempotencyKey,
+              };
+              if (encodedDelta.isGzip) {
+                deltaHeaders['Content-Encoding'] = 'gzip';
+              }
+              if (typeof knownVersion === 'number' && knownVersion > 0) {
+                deltaHeaders['x-workspace-version'] = String(knownVersion);
+              }
+              res = await fetch(`/api/db/workspace/${encodeURIComponent(tenantId)}/delta`, {
+                method: 'POST',
+                headers: deltaHeaders,
+                body: encodedDelta.body as BodyInit,
+              });
+              if (res.status === 400 && (encodedDelta.isGzip || encodedDelta.isBase64Envelope)) {
+                const plainHeaders: Record<string, string> = {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${token}`,
+                  'Idempotency-Key': `${idempotencyKey}-plain`,
+                };
+                if (typeof knownVersion === 'number' && knownVersion > 0) {
+                  plainHeaders['x-workspace-version'] = String(knownVersion);
+                }
+                res = await fetch(`/api/db/workspace/${encodeURIComponent(tenantId)}/delta`, {
+                  method: 'POST',
+                  headers: plainHeaders,
+                  body: JSON.stringify({
+                    delta,
+                    expectedVersion:
+                      typeof knownVersion === 'number' && knownVersion > 0 ? knownVersion : undefined,
+                    idempotencyKey: `${idempotencyKey}-plain`,
+                  }),
+                });
+              }
+              // Fallback cleanly to compressed full snapshot if server has no base snapshot yet
+              if (res.status === 404) {
+                res = await sendCompressedFullPut(ws, knownVersion, `${idempotencyKey}-full`);
+              }
+            } else {
+              res = await sendCompressedFullPut(ws, knownVersion, idempotencyKey);
             }
-            const res = await fetch(`/api/db/workspace/${encodeURIComponent(tenantId)}`, {
-              method: 'PUT',
-              headers,
-              body: JSON.stringify({
-                workspace: ws,
-                expectedVersion: typeof knownVersion === 'number' && knownVersion > 0 ? knownVersion : undefined,
-                idempotencyKey,
-              }),
-            });
+
             if (res.ok) {
               const data = (await res.json().catch(() => ({}))) as {
                 workspaceVersion?: number;
@@ -1090,6 +1292,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 typeof data.workspaceVersion === 'number'
                   ? data.workspaceVersion
                   : data.workspace?.tenant?.workspaceVersion;
+              const committedWs: TenantWorkspaceData =
+                typeof committedVersion === 'number' && Number.isFinite(committedVersion)
+                  ? {
+                      ...ws,
+                      tenant: { ...ws.tenant, workspaceVersion: committedVersion },
+                    }
+                  : ws;
               if (typeof committedVersion === 'number' && Number.isFinite(committedVersion)) {
                 latestVersionByTenantRef.current.set(tenantId, committedVersion);
                 setWorkspaces((prev) =>
@@ -1103,6 +1312,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                   ),
                 );
               }
+              lastSyncedWorkspaceByTenantRef.current.set(tenantId, committedWs);
               await deletePendingWorkspaceSnapshot(tenantId);
               removeOfflineTransactionsForTenant(tenantId);
               setSyncStatus('synced');
@@ -1126,26 +1336,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 if (serverVer > 0) {
                   latestVersionByTenantRef.current.set(tenantId, serverVer);
                 }
+                lastSyncedWorkspaceByTenantRef.current.set(tenantId, serverWs);
                 if (options?.preferLocalOnConflict && serverVer > 0) {
                   const retryIdemp = `${idempotencyKey}-r1`;
                   const retryWs: TenantWorkspaceData = {
                     ...ws,
                     tenant: { ...ws.tenant, workspaceVersion: serverVer },
                   };
-                  const retryRes = await fetch(`/api/db/workspace/${encodeURIComponent(tenantId)}`, {
-                    method: 'PUT',
-                    headers: {
-                      'Content-Type': 'application/json',
-                      Authorization: `Bearer ${token}`,
-                      'Idempotency-Key': retryIdemp,
-                      'x-workspace-version': String(serverVer),
-                    },
-                    body: JSON.stringify({
-                      workspace: retryWs,
-                      expectedVersion: serverVer,
-                      idempotencyKey: retryIdemp,
-                    }),
-                  });
+                  const retryRes = await sendCompressedFullPut(retryWs, serverVer, retryIdemp);
                   if (retryRes.ok) {
                     const retryData = (await retryRes.json().catch(() => ({}))) as {
                       workspaceVersion?: number;
@@ -1157,6 +1355,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                         : retryData.workspace?.tenant?.workspaceVersion;
                     if (typeof retryVer === 'number' && Number.isFinite(retryVer)) {
                       latestVersionByTenantRef.current.set(tenantId, retryVer);
+                      lastSyncedWorkspaceByTenantRef.current.set(tenantId, {
+                        ...retryWs,
+                        tenant: { ...retryWs.tenant, workspaceVersion: retryVer },
+                      });
+                    } else {
+                      lastSyncedWorkspaceByTenantRef.current.set(tenantId, retryWs);
                     }
                     await deletePendingWorkspaceSnapshot(tenantId);
                     removeOfflineTransactionsForTenant(tenantId);
@@ -1192,11 +1396,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   // Replay all pending IndexedDB offline transactions & workspace snapshots to server
-  // ONLY after probing /api/health to verify the connection is genuinely stable.
+  // Consolidates Neon DB writes into 1 single atomic delta/snapshot commit per tenant.
   const replayPendingOfflineSnapshots = useCallback(
-    async (options?: { forceIgnoreBackoff?: boolean }) => {
-      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-      if (!session.token || session.role === 'GUEST') return;
+    async (options?: {
+      forceIgnoreBackoff?: boolean;
+      skipMasterCatalogPull?: boolean;
+    }): Promise<{ syncedTenantIds: string[] }> => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return { syncedTenantIds: [] };
+      if (!session.token || session.role === 'GUEST') return { syncedTenantIds: [] };
 
       const [pendingTxRecords, pendingSnapshots, pendingContribs] = await Promise.all([
         listOfflineTransactionRecords({ statuses: ['PENDING', 'FAILED'] }),
@@ -1208,8 +1415,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         pendingSnapshots.length === 0 &&
         pendingContribs.length === 0
       ) {
-        return;
+        return { syncedTenantIds: [] };
       }
+
+      const snapshotTenantIds = new Set(pendingSnapshots.map((s) => s.workspace.tenant.id));
+      const syncedTenantIds: string[] = [];
 
       const totalPending = Math.max(
         pendingTxRecords.length,
@@ -1227,7 +1437,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       let txSyncedCount = 0;
       let txLastError: string | null = null;
 
-      // 1. Drain per-transaction IndexedDB store idempotently via /api/pos/offline-sync
+      // 1. Drain per-transaction IndexedDB store idempotently via /api/pos/offline-sync.
+      // When a tenant also has a pending snapshot in step 3, deferPostgresWrite=true avoids
+      // double-writing Neon because step 3 commits the consolidated state + lastAutoBackupAt in 1 write.
       if (pendingTxRecords.length > 0) {
         const repo = createIndexedDbOfflineTxRepository();
         const txResult = await syncPendingOfflineTransactions({
@@ -1254,6 +1466,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 },
                 body: JSON.stringify({
                   tenantId,
+                  deferPostgresWrite: snapshotTenantIds.has(tenantId),
                   transactions: batch.map((item) => ({
                     clientTxId: item.clientTxId,
                     source: item.source,
@@ -1306,24 +1519,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             syncedCount: 0,
             lastError: txResult.lastError,
           });
-          return;
+          return { syncedTenantIds };
         }
       }
 
       // 2. Flush queued Master Catalog barcode contributions in 1 batch
       const contribRes = await flushPendingMasterContributions(token);
 
-      // 2b. Pull latest Master Catalog updates if enabled (lightweight ?sinceRevision= check)
+      // 2b. Pull latest Master Catalog updates if enabled (ETag 304 / ?sinceRevision= cached)
       const currentPolicyWs =
         workspaces.find((w) => w.tenant.id === activeTenantId) ?? workspaces[0];
       const currentSyncPolicy = normalizeWorkspaceSyncPolicy(
         currentPolicyWs?.tenant.settings?.syncPolicy
       );
-      if (currentSyncPolicy.syncMasterCatalogOnLogin !== false) {
+      if (
+        !options?.skipMasterCatalogPull &&
+        currentSyncPolicy.syncMasterCatalogOnLogin !== false
+      ) {
         await syncLocalMasterCatalogBundleIfNeeded({ authToken: token }).catch(() => null);
       }
 
-      // 3. Sync full workspace snapshots (stock quantities, settings, etc.)
+      // 3. Sync workspace deltas/snapshots with lastAutoBackupAt stamped in ONE Neon write per tenant
       let snapSyncedCount = 0;
       let snapLastError: string | null = null;
       const backupStampIso = new Date().toISOString();
@@ -1350,9 +1566,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const ok = await syncWorkspaceToServer(token, wsWithBackupStamp, {
           forceImmediate: true,
           preferLocalOnConflict: true,
+          backupStampIso,
         });
         if (ok) {
           snapSyncedCount += 1;
+          syncedTenantIds.push(snap.workspace.tenant.id);
           setWorkspaces((prev) =>
             prev.map((w) =>
               w.tenant.id === snap.workspace.tenant.id
@@ -1424,6 +1642,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           lastError: null,
         });
       }
+      return { syncedTenantIds };
     },
     [activeTenantId, session.role, session.token, syncWorkspaceToServer, workspaces]
   );
@@ -1514,34 +1733,140 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener('kasirakun-trigger-offline-sync', handleManualSync);
 
     if (isDailyMode) {
-      // Local-First Daily Backup Mode:
-      // ZERO polling/network chatter on online/visibility/15s!
-      // Only check local clock once every 60s and wake Neon strictly at scheduled backup hour.
-      const dailyIntervalId = window.setInterval(() => {
-        if (!navigator.onLine) return;
-        void (async () => {
+      // Local-First Daily Backup Mode (Web, PWA, Android APK/AAB):
+      // ZERO network traffic until the local clock confirms backup is due or a missed backup needs catch-up.
+      // Evaluates on mount, Android foreground/resume, reconnect, and 60s local clock tick so Android Doze
+      // never causes missed overnight backups.
+      let dailyCheckInFlight = false;
+      const checkDailyBackupIfDue = async () => {
+        if (dailyCheckInFlight || !navigator.onLine) return;
+        dailyCheckInFlight = true;
+        try {
           const [txs, snaps, contribs] = await Promise.all([
             listOfflineTransactionRecords({ statuses: ['PENDING', 'FAILED'] }),
             listPendingWorkspaceSnapshots(),
             listPendingMasterContributions(),
           ]);
           const hasPending = txs.length > 0 || snaps.length > 0 || contribs.length > 0;
+          if (!hasPending) return;
+
+          const pendingDates: number[] = [];
+          for (const tx of txs) {
+            const ms = Date.parse(tx.createdAt);
+            if (Number.isFinite(ms)) pendingDates.push(ms);
+          }
+          for (const sn of snaps) {
+            const ms = Date.parse(sn.savedAt);
+            if (Number.isFinite(ms)) pendingDates.push(ms);
+          }
+          for (const ct of contribs) {
+            const ms = Date.parse(ct.queuedAt);
+            if (Number.isFinite(ms)) pendingDates.push(ms);
+          }
+          const oldestPendingAt =
+            pendingDates.length > 0 ? new Date(Math.min(...pendingDates)).toISOString() : null;
+
           if (
             shouldRunDailyBackupNow({
               policy: activeSyncPolicyForEffect,
               now: new Date(),
               hasPendingChanges: hasPending,
               jitterSeconds: computeTenantBackupJitterSeconds(activeTenantId),
+              oldestPendingAt,
             })
           ) {
             await replayPendingOfflineSnapshots({ forceIgnoreBackoff: true });
           }
-        })();
+        } finally {
+          dailyCheckInFlight = false;
+        }
+      };
+
+      // Check immediately on mount / wake (local clock only — 0 network calls unless due)
+      void checkDailyBackupIfDue();
+
+      // Register PWA Background Sync tag when supported so missed midnight backups
+      // can also be nudged as soon as connectivity returns in the background.
+      if (
+        typeof navigator !== 'undefined' &&
+        'serviceWorker' in navigator &&
+        navigator.serviceWorker?.ready
+      ) {
+        void navigator.serviceWorker.ready
+          .then((reg) => {
+            const syncMgr = (reg as unknown as { sync?: { register?: (tag: string) => Promise<void> } }).sync;
+            return syncMgr?.register?.('kasirakun-daily-backup');
+          })
+          .catch(() => {
+            // Background Sync API not supported in this browser; fallback listeners handle catch-up
+          });
+      }
+
+      const handleDailyOnline = () => {
+        void checkDailyBackupIfDue();
+      };
+      const handleDailyVisibility = () => {
+        if (document.visibilityState === 'visible') {
+          void checkDailyBackupIfDue();
+        }
+      };
+      const handleDailyFocus = () => {
+        void checkDailyBackupIfDue();
+      };
+      window.addEventListener('online', handleDailyOnline);
+      window.addEventListener('focus', handleDailyFocus);
+      document.addEventListener('visibilitychange', handleDailyVisibility);
+
+      // Native Capacitor Android/iOS resume hook (fires reliably after Doze / backgrounding)
+      let capAppListenerHandle: { remove?: () => Promise<void> | void } | null = null;
+      const capAppPlugin = (
+        window as unknown as {
+          Capacitor?: {
+            Plugins?: {
+              App?: {
+                addListener?: (
+                  eventName: string,
+                  cb: (state: { isActive?: boolean }) => void
+                ) => Promise<{ remove?: () => Promise<void> | void }> | { remove?: () => void };
+              };
+            };
+          };
+        }
+      ).Capacitor?.Plugins?.App;
+      if (capAppPlugin?.addListener) {
+        try {
+          const maybeHandle = capAppPlugin.addListener('appStateChange', (state) => {
+            if (state?.isActive) {
+              void checkDailyBackupIfDue();
+            }
+          });
+          if (maybeHandle && typeof (maybeHandle as Promise<unknown>).then === 'function') {
+            void (maybeHandle as Promise<{ remove?: () => Promise<void> | void }>).then((h) => {
+              capAppListenerHandle = h;
+            });
+          } else {
+            capAppListenerHandle = maybeHandle as { remove?: () => void };
+          }
+        } catch {
+          // ignore if plugin unavailable
+        }
+      }
+
+      const dailyIntervalId = window.setInterval(() => {
+        void checkDailyBackupIfDue();
       }, 60_000);
 
       return () => {
         window.removeEventListener('kasirakun-trigger-offline-sync', handleManualSync);
+        window.removeEventListener('online', handleDailyOnline);
+        window.removeEventListener('focus', handleDailyFocus);
+        document.removeEventListener('visibilitychange', handleDailyVisibility);
         window.clearInterval(dailyIntervalId);
+        try {
+          void capAppListenerHandle?.remove?.();
+        } catch {
+          // ignore
+        }
       };
     }
 
@@ -1574,7 +1899,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       document.removeEventListener('visibilitychange', handleVisibility);
       window.clearInterval(intervalId);
     };
-  }, [activeSyncPolicyForEffect, replayPendingOfflineSnapshots]);
+  }, [activeSyncPolicyForEffect, activeTenantId, replayPendingOfflineSnapshots]);
 
   const syncCustomerToServer = useCallback(
     async (token: string | undefined, cust: ManagedCustomerAccount) => {
@@ -1598,20 +1923,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [activeBranchId, setActiveBranchId] = useState<string>('ALL');
   const [systemDemoConfig, setSystemDemoConfig] = useState<SystemDemoConfig>(DEFAULT_SYSTEM_DEMO_CONFIG);
   const [demoRequests, setDemoRequests] = useState<DemoAppointmentRequest[]>(INITIAL_DEMO_APPOINTMENTS);
+  const [frozenAddOnCodes, setFrozenAddOnCodes] = useState<AddOnModuleCode[]>([
+    ...DEFAULT_FROZEN_ADDON_CODES,
+  ]);
 
-  // Load public demo configuration from backend on mount
+  // Load public demo configuration & global frozen module visibility from backend on mount
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch('/api/demo-config');
-        if (!res.ok || cancelled) return;
-        const data = (await res.json()) as { config?: SystemDemoConfig };
-        if (data.config && !cancelled) {
-          setSystemDemoConfig(data.config);
+        const [demoRes, modRes] = await Promise.all([
+          fetch('/api/demo-config').catch(() => null),
+          fetch('/api/platform/modules').catch(() => null),
+        ]);
+        if (demoRes?.ok && !cancelled) {
+          const data = (await demoRes.json()) as { config?: SystemDemoConfig };
+          if (data.config && !cancelled) {
+            setSystemDemoConfig(data.config);
+          }
+        }
+        if (modRes?.ok && !cancelled) {
+          const modData = (await modRes.json()) as { frozenAddOnCodes?: unknown };
+          if (Array.isArray(modData.frozenAddOnCodes) && !cancelled) {
+            setFrozenAddOnCodes(normalizeFrozenAddOnCodes(modData.frozenAddOnCodes, false));
+          }
         }
       } catch {
-        // fallback to default
+        // fallback to defaults
       }
     })();
     return () => {
@@ -1658,6 +1996,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
       if (Array.isArray(data.workspaces) && data.workspaces.length > 0) {
         const upgraded = normalizeAndUpgradeWorkspaces(data.workspaces);
+        rememberServerWorkspaces(upgraded);
         setWorkspaces(upgraded);
         setActiveTenantId((prevId) =>
           upgraded.some((w) => w.tenant.id === prevId)
@@ -1673,6 +2012,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const hydrateFromBetterAuthSession = useCallback(async (handoffCode?: string): Promise<{
     ok: boolean;
     needsOnboarding?: boolean;
+    needsDemoSetup?: boolean;
+    trialExpired?: boolean;
+    expiresAt?: string;
     defaultRoute?: string;
     error?: string;
   }> => {
@@ -1682,7 +2024,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (exchanged.error) {
         setBetterAuthError(exchanged.error);
       }
-      return { ok: false, error: exchanged.error };
+      return {
+        ok: false,
+        trialExpired: exchanged.trialExpired,
+        expiresAt: exchanged.expiresAt,
+        error: exchanged.error,
+      };
     }
 
     if (exchanged.needsOnboarding) {
@@ -1707,6 +2054,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (Array.isArray(custs)) setCustomers(custs);
       if (Array.isArray(wss) && wss.length > 0) {
         const upgraded = normalizeAndUpgradeWorkspaces(wss);
+        rememberServerWorkspaces(upgraded);
         setWorkspaces(upgraded);
         setActiveTenantId(upgraded[0].tenant.id);
       }
@@ -1731,6 +2079,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setCustomers([cust]);
       if (Array.isArray(wss) && wss.length > 0) {
         const upgraded = normalizeAndUpgradeWorkspaces(wss);
+        rememberServerWorkspaces(upgraded);
         setWorkspaces(upgraded);
         setActiveTenantId(cust.primaryTenantId || upgraded[0].tenant.id);
       }
@@ -1747,6 +2096,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         authProvider: exchanged.authProvider ?? 'BETTER_AUTH_EMAIL',
       });
       setSyncStatus('synced');
+      if (exchanged.needsDemoSetup) {
+        return { ok: true, needsDemoSetup: true, defaultRoute: '/demo' };
+      }
       return { ok: true, defaultRoute: '/dashboard' };
     }
 
@@ -1756,6 +2108,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const wss = exchanged.workspaces as TenantWorkspaceData[];
       if (Array.isArray(wss) && wss.length > 0) {
         const staffWs = upgradeWorkspaceRetailPresetsIfNeeded(wss[0]);
+        rememberServerWorkspaces([staffWs]);
         setCustomers(ownerAccount ? [ownerAccount] : []);
         setWorkspaces([staffWs]);
         setActiveTenantId(staffWs.tenant.id);
@@ -1849,7 +2202,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setCustomers(data.customers);
         }
         if (Array.isArray(data.workspaces) && data.workspaces.length > 0) {
-          const pendingSnapshots = await listPendingWorkspaceSnapshots();
+          const upgradedServerWorkspaces = normalizeAndUpgradeWorkspaces(data.workspaces);
+          rememberServerWorkspaces(upgradedServerWorkspaces);
+          const [pendingSnapshots, pendingTxs, pendingContribs] = await Promise.all([
+            listPendingWorkspaceSnapshots(),
+            listOfflineTransactionRecords({ statuses: ['PENDING', 'FAILED'] }),
+            listPendingMasterContributions(),
+          ]);
           const mergedWorkspaces = normalizeAndUpgradeWorkspaces(
             mergeServerWorkspacesWithPendingSnapshots(data.workspaces, pendingSnapshots)
           );
@@ -1860,20 +2219,43 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               ? prevId
               : mergedWorkspaces[0].tenant.id
           );
-          const shouldAutoReplay = mergedWorkspaces.some((ws) => {
-            const policy = normalizeWorkspaceSyncPolicy(ws.tenant.settings?.syncPolicy);
-            return (
-              policy.mode === 'REALTIME' ||
-              shouldRunDailyBackupNow({
-                policy,
-                now: new Date(),
-                hasPendingChanges: pendingSnapshots.length > 0,
-              })
-            );
-          });
-          if (pendingSnapshots.length > 0 && navigator.onLine && shouldAutoReplay) {
-            void replayPendingOfflineSnapshots();
-          } else if (pendingSnapshots.length > 0) {
+          const hasAnyPending =
+            pendingSnapshots.length > 0 || pendingTxs.length > 0 || pendingContribs.length > 0;
+          const allPendingTimestamps: number[] = [];
+          for (const s of pendingSnapshots) {
+            const ms = Date.parse(s.savedAt);
+            if (Number.isFinite(ms)) allPendingTimestamps.push(ms);
+          }
+          for (const tx of pendingTxs) {
+            const ms = Date.parse(tx.createdAt);
+            if (Number.isFinite(ms)) allPendingTimestamps.push(ms);
+          }
+          for (const ct of pendingContribs) {
+            const ms = Date.parse(ct.queuedAt);
+            if (Number.isFinite(ms)) allPendingTimestamps.push(ms);
+          }
+          const oldestPendingAt =
+            allPendingTimestamps.length > 0
+              ? new Date(Math.min(...allPendingTimestamps)).toISOString()
+              : null;
+          const shouldAutoReplay =
+            hasAnyPending &&
+            mergedWorkspaces.some((ws) => {
+              const policy = normalizeWorkspaceSyncPolicy(ws.tenant.settings?.syncPolicy);
+              return (
+                policy.mode === 'REALTIME' ||
+                shouldRunDailyBackupNow({
+                  policy,
+                  now: new Date(),
+                  hasPendingChanges: hasAnyPending,
+                  oldestPendingAt,
+                })
+              );
+            });
+          if (hasAnyPending && navigator.onLine && shouldAutoReplay) {
+            // Missed 00:00 WITA backup while offline -> immediately catch up on login!
+            void replayPendingOfflineSnapshots({ forceIgnoreBackoff: true });
+          } else if (hasAnyPending) {
             setSyncStatus('local');
           } else {
             setSyncStatus('synced');
@@ -1893,10 +2275,37 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
   }, [session.role, session.token]);
 
+  const [sseConnected, setSseConnected] = useState(false);
+
   // Zero-DB cross-device SSE + same-device BroadcastChannel subscription for Kitchen / POS / QR updates
   useEffect(() => {
-    if (session.role === 'GUEST' || !session.token || !activeTenantId) return undefined;
+    if (session.role === 'GUEST' || !session.token || !activeTenantId) {
+      setSseConnected(false);
+      return undefined;
+    }
     const targetTenantId = activeTenantId;
+    // Wait until activeTenantId matches an authorized tenant in the token (avoids transient 403 during bootstrap)
+    if (session.role !== 'MASTER_ADMIN') {
+      try {
+        const rawPayload = session.token.split('.')[0];
+        if (rawPayload) {
+          const base64 = rawPayload.replace(/-/g, '+').replace(/_/g, '/');
+          const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+          const decoded = JSON.parse(atob(padded)) as { allowedTenantIds?: string[] };
+          if (
+            Array.isArray(decoded.allowedTenantIds) &&
+            decoded.allowedTenantIds.length > 0 &&
+            !decoded.allowedTenantIds.includes(targetTenantId)
+          ) {
+            setSseConnected(false);
+            return undefined;
+          }
+        }
+      } catch {
+        // non-blocking: server still enforces strict token authorization
+      }
+    }
+    setSseConnected(true);
     const unsubscribe = subscribeRealtimeChannel<Record<string, unknown>>({
       channel: `tenant:${targetTenantId}`,
       authToken: session.token,
@@ -2919,10 +3328,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                       ? tenantPatch.autoPrintQrOrders
                       : ws.tenant.settings.autoPrintQrOrders,
                   qrisMdrRate: tenantPatch?.qrisMdrRate ?? ws.tenant.settings.qrisMdrRate,
+                  syncPolicy: tenantPatch?.syncPolicy
+                    ? normalizeWorkspaceSyncPolicy({
+                        ...ws.tenant.settings.syncPolicy,
+                        ...tenantPatch.syncPolicy,
+                      })
+                    : ws.tenant.settings.syncPolicy,
+                  nightModeDefault:
+                    tenantPatch?.nightModeDefault !== undefined
+                      ? tenantPatch.nightModeDefault
+                      : ws.tenant.settings.nightModeDefault,
+                  enableCashierShiftMode:
+                    tenantPatch?.enableCashierShiftMode !== undefined
+                      ? tenantPatch.enableCashierShiftMode
+                      : ws.tenant.settings.enableCashierShiftMode,
+                  quickLockPinHash:
+                    tenantPatch?.quickLockPinHash !== undefined
+                      ? tenantPatch.quickLockPinHash
+                      : ws.tenant.settings.quickLockPinHash,
                 },
               },
             };
-            void syncWorkspaceToServer(session.token, nextWs);
+            void syncWorkspaceToServer(session.token, nextWs, { forceImmediate: true });
             return nextWs;
           })
         );
@@ -4714,10 +5141,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, error: `Email "${cleanEmail}" sudah terdaftar pada akun lain.` };
       }
 
+      const cleanUsername = input.username?.trim().toLowerCase() || undefined;
+      if (cleanUsername) {
+        const duplicateUsername = workspaces.some((w) =>
+          (w.staffAccounts ?? []).some((s) => (s.username || '').toLowerCase() === cleanUsername)
+        );
+        if (duplicateUsername) {
+          return { ok: false, error: `Username "@${cleanUsername}" sudah digunakan pegawai lain.` };
+        }
+      }
+
       const created: StaffAccount = {
         id: `staff-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
         tenantId: ws.tenant.id,
         fullName: input.fullName.trim(),
+        ...(cleanUsername ? { username: cleanUsername } : {}),
         email: cleanEmail,
         password: input.password.trim(),
         phone: input.phone?.trim() || '',
@@ -5088,9 +5526,51 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // =========================================================================
   // ALL-IN-ONE ACTIONS: Hybrid Plan, Demo Control, Kost, Agro, Multi-Branch, POS Pro
   // =========================================================================
+  const isModuleFrozen = useCallback(
+    (code: AddOnModuleCode) => frozenAddOnCodes.includes(code),
+    [frozenAddOnCodes]
+  );
+
+  const isQrisFrozen = useMemo(() => isQrisDokuFrozen(frozenAddOnCodes), [frozenAddOnCodes]);
+  const isWaAutoFrozen = useMemo(() => isWhatsAppAutoFrozen(frozenAddOnCodes), [frozenAddOnCodes]);
+
+  const updatePlatformModules = useCallback(
+    async (nextFrozenCodes: AddOnModuleCode[], note?: string) => {
+      if (session.role !== 'MASTER_ADMIN' || !session.token) {
+        return { ok: false, error: 'Hanya Master Admin yang dapat mengubah status modul.' };
+      }
+      try {
+        const res = await fetch('/api/master/platform-modules', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${session.token}`,
+          },
+          body: JSON.stringify({ frozenAddOnCodes: nextFrozenCodes, note }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          frozenAddOnCodes?: unknown;
+          error?: string;
+        };
+        if (!res.ok || !data.ok) {
+          return { ok: false, error: data.error || 'Gagal menyimpan pengaturan modul.' };
+        }
+        setFrozenAddOnCodes(normalizeFrozenAddOnCodes(data.frozenAddOnCodes, false));
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'Tidak dapat terhubung ke server untuk menyimpan pengaturan modul.' };
+      }
+    },
+    [session.role, session.token]
+  );
+
   const hasAddOn = useCallback(
-    (code: AddOnModuleCode) => tenantHasAddOn(activeWorkspace.tenant, code),
-    [activeWorkspace.tenant]
+    (code: AddOnModuleCode) => {
+      if (frozenAddOnCodes.includes(code)) return false;
+      return tenantHasAddOn(activeWorkspace.tenant, code);
+    },
+    [activeWorkspace.tenant, frozenAddOnCodes]
   );
 
   const switchHybridPlan = useCallback(
@@ -5277,16 +5757,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         });
         const data = (await res.json()) as {
           registered?: boolean;
+          resumed?: boolean;
           trialAuthToken?: string;
           trialExpired?: boolean;
           expiresAt?: string;
+          code?: string;
           registrant?: {
             id: string;
             fullName: string;
+            username?: string;
             email: string;
             phone: string;
             demoExpiresAt: string;
             durationDays: number;
+            demoAuthMethod?: 'PASSWORD' | 'GOOGLE';
+            demoStyle?: 'PRESET_DATA' | 'CUSTOM_BLANK';
           };
           error?: string;
         };
@@ -5296,10 +5781,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             error: data.error || 'Gagal mendaftarkan akun demo.',
             trialExpired: data.trialExpired,
             expiresAt: data.expiresAt,
+            code: data.code,
           };
         }
         return {
           ok: true,
+          resumed: data.resumed,
           trialAuthToken: data.trialAuthToken,
           registrant: data.registrant,
         };
@@ -5310,13 +5797,74 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  const registerDemoTrialGoogle: AppContextValue['registerDemoTrialGoogle'] = useCallback(
+    async (opts) => {
+      try {
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (opts?.handoffCode?.trim()) {
+          headers['x-oauth-handoff'] = opts.handoffCode.trim();
+        }
+        const res = await fetch('/api/auth/demo-register-google', {
+          method: 'POST',
+          credentials: 'include',
+          headers,
+          body: JSON.stringify({ source: opts?.source ?? 'web' }),
+        });
+        const data = (await res.json()) as {
+          registered?: boolean;
+          masterBypass?: boolean;
+          resumed?: boolean;
+          trialAuthToken?: string;
+          trialExpired?: boolean;
+          expiresAt?: string;
+          code?: string;
+          registrant?: {
+            id: string;
+            fullName: string;
+            username?: string;
+            email: string;
+            phone: string;
+            demoExpiresAt: string;
+            durationDays: number;
+            demoAuthMethod?: 'PASSWORD' | 'GOOGLE';
+            demoStyle?: 'PRESET_DATA' | 'CUSTOM_BLANK';
+          };
+          error?: string;
+        };
+        if (!res.ok || (!data.registered && !data.masterBypass)) {
+          return {
+            ok: false,
+            error: data.error || 'Gagal mendaftarkan akun demo dengan Google.',
+            trialExpired: data.trialExpired,
+            expiresAt: data.expiresAt,
+            code: data.code,
+          };
+        }
+        return {
+          ok: true,
+          masterBypass: data.masterBypass,
+          resumed: data.resumed,
+          trialAuthToken: data.trialAuthToken,
+          registrant: data.registrant,
+        };
+      } catch {
+        return { ok: false, error: 'Gagal terhubung ke server autentikasi Google.' };
+      }
+    },
+    []
+  );
+
   const enterInstantDemo: AppContextValue['enterInstantDemo'] = useCallback(
     async (vertical, options) => {
       try {
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (session.token) {
+          headers.Authorization = `Bearer ${session.token}`;
+        }
         const res = await fetch('/api/auth/demo-instant', {
           method: 'POST',
           credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify({
             vertical,
             selectedPlan: options?.selectedPlan,
@@ -5324,6 +5872,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             waFonnteQuotaTier: options?.waFonnteQuotaTier,
             registrantEmail: options?.registrantEmail,
             trialAuthToken: options?.trialAuthToken,
+            demoStyle: options?.demoStyle ?? 'PRESET_DATA',
+            customBusinessName: options?.customBusinessName,
+            initialCapital: options?.initialCapital,
             source: options?.source,
           }),
         });
@@ -5340,7 +5891,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (!res.ok || !data.authenticated || !data.customer || !data.workspaces?.length) {
           return {
             ok: false,
-            error: data.error || 'Gagal membuka demo instan.',
+            error: data.error || 'Gagal membuka ruang demo.',
             requiresRegistration: data.requiresRegistration,
             trialExpired: data.trialExpired,
             expiresAt: data.expiresAt,
@@ -5350,6 +5901,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const nextSession: AppSession = {
           role: 'CUSTOMER',
           accountScope: 'DEMO',
+          username: data.customer.username,
           email: data.customer.email,
           fullName: data.customer.fullName,
           phone: data.customer.phone,
@@ -5376,7 +5928,62 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, error: 'Gagal terhubung ke server demo.' };
       }
     },
-    [navigate]
+    [navigate, session.token]
+  );
+
+  const impersonateDemoAccount: AppContextValue['impersonateDemoAccount'] = useCallback(
+    async (customerId) => {
+      if (!session.token) {
+        return { ok: false, error: 'Sesi Master Admin diperlukan.' };
+      }
+      try {
+        const res = await fetch(`/api/master/demo-accounts/${encodeURIComponent(customerId)}/impersonate`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { Authorization: `Bearer ${session.token}` },
+        });
+        const data = (await res.json()) as {
+          authenticated?: boolean;
+          token?: string;
+          customer?: ManagedCustomerAccount;
+          workspaces?: TenantWorkspaceData[];
+          error?: string;
+        };
+        if (!res.ok || !data.authenticated || !data.customer || !data.workspaces?.length) {
+          return { ok: false, error: data.error || 'Gagal membuka akun demo.' };
+        }
+        const upgradedDemoWorkspaces = normalizeAndUpgradeWorkspaces(data.workspaces);
+        const nextSession: AppSession = {
+          role: 'CUSTOMER',
+          accountScope: 'DEMO',
+          username: data.customer.username,
+          email: data.customer.email,
+          fullName: data.customer.fullName,
+          phone: data.customer.phone,
+          customerId: data.customer.id,
+          token: data.token,
+        };
+        try {
+          window.sessionStorage.setItem(CUSTOMERS_STORAGE_KEY, JSON.stringify([data.customer]));
+          window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(upgradedDemoWorkspaces));
+          window.sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(nextSession));
+          window.sessionStorage.setItem(ACTIVE_TENANT_STORAGE_KEY, upgradedDemoWorkspaces[0].tenant.id);
+        } catch {
+          // ignore storage quota errors
+        }
+        justLoggedOutRef.current = false;
+        setCustomers([data.customer]);
+        setWorkspaces(upgradedDemoWorkspaces);
+        setActiveTenantId(upgradedDemoWorkspaces[0].tenant.id);
+        setSession(nextSession);
+        setSyncStatus('synced');
+        navigate('/dashboard', { replace: true });
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'Gagal terhubung ke server.' };
+      }
+    },
+    [navigate, session.token]
   );
 
   const enterMagicDemo: AppContextValue['enterMagicDemo'] = useCallback(
@@ -7230,6 +7837,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     updateTenantProfile,
     toggleTenantModule,
     hasModule,
+    frozenAddOnCodes,
+    isModuleFrozen,
+    isQrisFrozen,
+    isWaAutoFrozen,
+    updatePlatformModules,
     syncStatus,
     customers,
     session,
@@ -7265,7 +7877,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     approveDemoRequest,
     rejectDemoRequest,
     registerDemoTrialUser,
+    registerDemoTrialGoogle,
     enterInstantDemo,
+    impersonateDemoAccount,
     enterMagicDemo,
     addBoardingRoom,
     updateBoardingRoomStatus,
@@ -7344,6 +7958,37 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         void syncWorkspaceToServer(session.token, nextWs, { forceImmediate: true });
       }
     },
+    updateTenantUiPreferences: (patch: {
+      nightModeDefault?: boolean;
+      quickLockPinHash?: string | null;
+      enableCashierShiftMode?: boolean;
+    }) => {
+      const targetWs = activeWorkspace;
+      const nextWs: TenantWorkspaceData = {
+        ...targetWs,
+        tenant: {
+          ...targetWs.tenant,
+          settings: {
+            ...targetWs.tenant.settings,
+            ...(patch.nightModeDefault !== undefined
+              ? { nightModeDefault: patch.nightModeDefault }
+              : {}),
+            ...(patch.quickLockPinHash !== undefined
+              ? { quickLockPinHash: patch.quickLockPinHash }
+              : {}),
+            ...(patch.enableCashierShiftMode !== undefined
+              ? { enableCashierShiftMode: patch.enableCashierShiftMode }
+              : {}),
+          },
+        },
+      };
+      setWorkspaces((prev) =>
+        prev.map((w) => (w.tenant.id === targetWs.tenant.id ? nextWs : w))
+      );
+      if (session.token) {
+        void syncWorkspaceToServer(session.token, nextWs);
+      }
+    },
     triggerManualBackupNow: async (options?: { refreshMasterCatalog?: boolean }) => {
       const nowIso = new Date().toISOString();
       if (!session.token) {
@@ -7363,29 +8008,38 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         listPendingMasterContributions(),
       ]);
 
-      await replayPendingOfflineSnapshots({ forceIgnoreBackoff: true });
+      const replayRes = await replayPendingOfflineSnapshots({
+        forceIgnoreBackoff: true,
+        skipMasterCatalogPull: true,
+      });
 
-      // Ensure active workspace's lastAutoBackupAt is persisted even if zero prior pending snapshots existed
-      const freshPolicy = normalizeWorkspaceSyncPolicy({
-        ...activeWorkspace.tenant.settings?.syncPolicy,
-        lastAutoBackupAt: nowIso,
-      });
-      const updatedActiveWs: TenantWorkspaceData = {
-        ...activeWorkspace,
-        tenant: {
-          ...activeWorkspace.tenant,
-          settings: {
-            ...activeWorkspace.tenant.settings,
-            syncPolicy: freshPolicy,
+      // Avoid double-writing Neon! Only call syncWorkspaceToServer if replayPendingOfflineSnapshots
+      // did NOT already commit the active workspace with a fresh lastAutoBackupAt stamp.
+      let syncedActive = replayRes.syncedTenantIds.includes(activeWorkspace.tenant.id);
+      if (!syncedActive) {
+        const freshPolicy = normalizeWorkspaceSyncPolicy({
+          ...activeWorkspace.tenant.settings?.syncPolicy,
+          lastAutoBackupAt: nowIso,
+        });
+        const updatedActiveWs: TenantWorkspaceData = {
+          ...activeWorkspace,
+          tenant: {
+            ...activeWorkspace.tenant,
+            settings: {
+              ...activeWorkspace.tenant.settings,
+              syncPolicy: freshPolicy,
+            },
           },
-        },
-      };
-      setWorkspaces((prev) =>
-        prev.map((w) => (w.tenant.id === activeWorkspace.tenant.id ? updatedActiveWs : w))
-      );
-      const syncedActive = await syncWorkspaceToServer(session.token, updatedActiveWs, {
-        forceImmediate: true,
-      });
+        };
+        setWorkspaces((prev) =>
+          prev.map((w) => (w.tenant.id === activeWorkspace.tenant.id ? updatedActiveWs : w))
+        );
+        syncedActive = await syncWorkspaceToServer(session.token, updatedActiveWs, {
+          forceImmediate: true,
+          preferLocalOnConflict: true,
+          backupStampIso: nowIso,
+        });
+      }
 
       let bundleTotal = 0;
       if (options?.refreshMasterCatalog !== false) {
@@ -7446,6 +8100,170 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         totalItems: res.totalItems,
         revision: res.revision,
       };
+    },
+    restoreWorkspaceFromBackup: async (restoredWs: TenantWorkspaceData) => {
+      try {
+        const normalized = normalizeAndUpgradeWorkspaces([restoredWs])[0];
+        const targetId = activeWorkspace.tenant.id;
+        const boundWs: TenantWorkspaceData = {
+          ...normalized,
+          tenant: {
+            ...normalized.tenant,
+            id: targetId,
+            slug: activeWorkspace.tenant.slug || normalized.tenant.slug,
+            accountScope: activeWorkspace.tenant.accountScope,
+            ownerAccountId: activeWorkspace.tenant.ownerAccountId,
+            workspaceVersion:
+              latestVersionByTenantRef.current.get(targetId) ??
+              activeWorkspace.tenant.workspaceVersion,
+          },
+        };
+
+        setWorkspaces((prev) =>
+          prev.map((w) => (w.tenant.id === targetId ? boundWs : w))
+        );
+
+        await savePendingWorkspaceSnapshot(targetId, boundWs, { incrementTxCount: true });
+
+        let syncedToServer = false;
+        if (session.token && session.role !== 'GUEST' && (typeof navigator === 'undefined' || navigator.onLine)) {
+          syncedToServer = await syncWorkspaceToServer(session.token, boundWs, {
+            forceImmediate: true,
+            forceFullSnapshot: true,
+            preferLocalOnConflict: true,
+          });
+        }
+
+        return { ok: true, syncedToServer };
+      } catch (err) {
+        return {
+          ok: false,
+          syncedToServer: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Gagal memulihkan data backup ke usaha aktif.',
+        };
+      }
+    },
+    sseConnected,
+    hydrateLiveKitchenTickets: async (tenantId: string) => {
+      if (!session.token || !tenantId) return;
+      try {
+        const res = await fetch(`/api/kitchen/tickets?tenantId=${encodeURIComponent(tenantId)}`, {
+          headers: { Authorization: `Bearer ${session.token}` },
+        });
+        if (!res.ok) return;
+        const data = (await res.json().catch(() => ({}))) as {
+          tickets?: Array<{ id?: string; orderId?: string; kitchenStatus?: KitchenStatus }>;
+        };
+        if (!Array.isArray(data.tickets) || data.tickets.length === 0) return;
+        const statusByOrder = new Map<string, KitchenStatus>();
+        for (const t of data.tickets) {
+          const oid = t.orderId || t.id;
+          if (oid && t.kitchenStatus) statusByOrder.set(oid, t.kitchenStatus);
+        }
+        if (statusByOrder.size === 0) return;
+        setWorkspaces((prev) =>
+          prev.map((w) =>
+            w.tenant.id === tenantId
+              ? {
+                  ...w,
+                  orders: w.orders.map((o) => {
+                    const nextStatus = statusByOrder.get(o.id);
+                    return nextStatus && nextStatus !== o.kitchenStatus
+                      ? { ...o, kitchenStatus: nextStatus }
+                      : o;
+                  }),
+                }
+              : w
+          )
+        );
+      } catch {
+        // non-blocking offline-safe
+      }
+    },
+    trialStatus: (() => {
+      const matchedCustomer = customers.find(
+        (c) => c.id === session.customerId || c.id === activeWorkspace.tenant.ownerAccountId
+      );
+      const expiresAt = matchedCustomer?.demoExpiresAt ?? null;
+      const isRealTrial = Boolean(
+        expiresAt &&
+          (session.accountScope === 'DEMO' || activeWorkspace.tenant.accountScope === 'DEMO')
+      );
+      if (!isRealTrial || !expiresAt) {
+        return { isRealTrial: false, isExpired: false, daysRemaining: 7, expiresAt: null };
+      }
+      const diffMs = Date.parse(expiresAt) - Date.now();
+      const isExpired = Number.isFinite(diffMs) ? diffMs <= 0 : false;
+      const daysRemaining = Number.isFinite(diffMs)
+        ? Math.max(0, Math.ceil(diffMs / (24 * 60 * 60 * 1000)))
+        : 0;
+      return { isRealTrial, isExpired, daysRemaining, expiresAt };
+    })(),
+    startBlankSevenDayTrial: async (input) => {
+      try {
+        const res = await completeCustomerOnboarding({
+          fullName: input.fullName,
+          email: input.email,
+          phone: input.whatsappNumber,
+          password: input.password,
+          businessName: input.businessName,
+          vertical: input.vertical,
+          initialCapital: input.initialCapital || '0',
+          selectedPlan: input.selectedPlan ?? 'BASIC',
+          selectedAddOns: input.selectedAddOns ?? [],
+          accountScope: 'DEMO',
+          demoDurationDays: 7,
+        } as unknown as ProvisionOnboardedCustomerInput);
+        return { ok: Boolean(res?.workspace) };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Gagal memulai Trial 7 Hari.',
+        };
+      }
+    },
+    createAdditionalBusiness: async (input) => {
+      try {
+        const ownerId = session.customerId || activeWorkspace.tenant.ownerAccountId || 'owner-self';
+        const { workspace: createdWs } = provisionOnboardedCustomer({
+          fullName: session.fullName || 'Pemilik Usaha',
+          email: session.email || 'owner@kasirakun.id',
+          phone: input.phone || session.phone || '',
+          password: 'kept-existing-owner-account',
+          businessName: input.businessName,
+          vertical: input.vertical,
+          address: input.address || '',
+          initialCapital: input.initialCapital || '0',
+          selectedPlan: activeWorkspace.tenant.subscriptionPlan ?? 'BASIC',
+          selectedAddOns: activeWorkspace.tenant.activeAddOns ?? [],
+          accountScope: activeWorkspace.tenant.accountScope ?? 'REAL',
+        } as unknown as ProvisionOnboardedCustomerInput);
+
+        const linkedWs: TenantWorkspaceData = {
+          ...createdWs,
+          tenant: {
+            ...createdWs.tenant,
+            ownerAccountId: ownerId,
+          },
+        };
+        setWorkspaces((prev) => [...prev, linkedWs]);
+        setActiveTenantId(linkedWs.tenant.id);
+        if (session.token) {
+          await syncWorkspaceToServer(session.token, linkedWs, {
+            forceImmediate: true,
+            forceFullSnapshot: true,
+          });
+        }
+        return { ok: true, tenantId: linkedWs.tenant.id };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Gagal menambahkan usaha baru.',
+        };
+      }
     },
   };
 

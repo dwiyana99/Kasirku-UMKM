@@ -22,6 +22,7 @@ import {
   Landmark,
   PlusCircle,
   Save,
+  Share2,
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
 import { useApp } from '../context/AppContext';
@@ -36,7 +37,11 @@ import {
   INDONESIAN_MONTHS,
   type MonthlyPphFinalRow,
 } from '../lib/tax/pph-final-compliance';
-import { downloadDjpPphFinalRecapPdf } from '../lib/pdf/djp-pph-recap-pdf';
+import {
+  buildDjpPphFinalRecapPdfDoc,
+  downloadDjpPphFinalRecapPdf,
+} from '../lib/pdf/djp-pph-recap-pdf';
+import { deliverPdfDocument, slugifyPdfFilenamePart } from '../lib/pdf/pdf-share-service';
 
 export function TaxCompliancePage() {
   const { activeWorkspace, updateTenantRegionalAndWa, navigate, hasAddOn } = useApp();
@@ -134,7 +139,30 @@ export function TaxCompliancePage() {
       selectedMonth,
       dailyRows,
     });
-    flashNotice(`Laporan rekapitulasi DJP siap cetak diunduh (${fileName}).`);
+    flashNotice(`Laporan rekap pajak PDF berhasil diunduh (${fileName}).`);
+  };
+
+  const handleSharePdfWa = async () => {
+    const doc = buildDjpPphFinalRecapPdfDoc({
+      tenantName: tenant.name,
+      npwp16: tenant.npwp16,
+      nitku22: tenant.nitku22,
+      address: tenant.address,
+      recap,
+      selectedMonth,
+      dailyRows,
+    });
+    const fileName = `Rekap-Pajak-${slugifyPdfFilenamePart(tenant.name)}-${selectedMonth.monthKey}.pdf`;
+    const shareText = `Rekap Pajak PPh Final UMKM ${tenant.name} Masa ${selectedMonth.monthLabel} ${selectedYear}. Omzet: ${formatRupiah(selectedMonth.grossTurnover)}, Pajak Terutang: ${formatRupiah(selectedMonth.pphFinalPayable)}.`;
+    const res = await deliverPdfDocument({
+      doc,
+      fileName,
+      title: `Rekap Pajak ${tenant.name}`,
+      shareText,
+      customerWhatsapp: tenant.settings?.businessWhatsappNumber || undefined,
+      mode: 'share_wa',
+    });
+    flashNotice(res.message);
   };
 
   const handleDownloadCsv = (onlySelectedMonth: boolean) => {
@@ -208,15 +236,26 @@ export function TaxCompliancePage() {
       title="Kepatuhan Pajak (PPh Final 0,5%)"
       subtitle="Hitung otomatis PPh Final UMKM 0,5% berdasarkan omzet bulanan & buat laporan rekapitulasi siap kirim ke DJP"
       primaryAction={
-        <button
-          type="button"
-          data-testid="djp-download-pdf-btn"
-          onClick={handleDownloadPdf}
-          className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
-        >
-          <Download className="w-4 h-4" strokeWidth={1.75} />
-          <span>Unduh Rekap DJP (PDF)</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-testid="tax-share-pdf-wa-btn"
+            onClick={() => void handleSharePdfWa()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors whitespace-nowrap"
+          >
+            <Share2 className="w-4 h-4" strokeWidth={1.75} />
+            <span>Bagikan PDF ke WA</span>
+          </button>
+          <button
+            type="button"
+            data-testid="djp-download-pdf-btn"
+            onClick={handleDownloadPdf}
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+          >
+            <Download className="w-4 h-4" strokeWidth={1.75} />
+            <span>Unduh Rekap PDF</span>
+          </button>
+        </div>
       }
     >
       <div data-testid="tax-compliance-page" className="space-y-6">

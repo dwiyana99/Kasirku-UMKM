@@ -179,6 +179,45 @@ export function isUpstashRealtimeConfigured(
   return Boolean(getUpstashConfig(env));
 }
 
+export async function setUpstashJsonValue(
+  key: string,
+  value: unknown,
+  ttlSeconds = 3600,
+): Promise<boolean> {
+  const cfg = getUpstashConfig();
+  if (!cfg || typeof fetch !== 'function') return false;
+  try {
+    const res = await fetch(`${cfg.url}/pipeline`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${cfg.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify([['SET', `kasirakun:kv:${key}`, JSON.stringify(value), 'EX', ttlSeconds]]),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function getUpstashJsonValue<T>(key: string): Promise<T | null> {
+  const cfg = getUpstashConfig();
+  if (!cfg || typeof fetch !== 'function') return null;
+  try {
+    const res = await fetch(`${cfg.url}/get/${encodeURIComponent(`kasirakun:kv:${key}`)}`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${cfg.token}` },
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { result?: unknown };
+    if (typeof data.result !== 'string' || !data.result) return null;
+    return JSON.parse(data.result) as T;
+  } catch {
+    return null;
+  }
+}
+
 export function hasRealtimeListeners(channel: string): boolean {
   const listeners = channelListeners.get(channel);
   return Boolean(listeners && listeners.size > 0);

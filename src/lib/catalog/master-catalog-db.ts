@@ -378,6 +378,26 @@ export class MasterCatalogStore {
   private idIndex = new Map<string, MasterCatalogRecord>();
   private syncState: MasterCatalogSyncStatus = createDefaultSyncStatus();
   private mutationQueue: Promise<void> = Promise.resolve();
+  private bundleCache: {
+    expiresAt: number;
+    revision: string;
+    totalItems: number;
+    items: Array<{
+      id: string;
+      barcode: string;
+      skuRef: string;
+      name: string;
+      categoryName: string;
+      productType: string;
+      brand: string;
+      variant: string;
+      sizeLabel: string;
+      unit: string;
+      verticalScope: MasterCatalogVerticalScope;
+      itemType: 'RETAIL_GOODS' | 'RAW_MATERIAL';
+      isTaxExempt: boolean;
+    }>;
+  } | null = null;
 
   constructor(dataRoot?: string) {
     this.dataRoot = dataRoot;
@@ -386,10 +406,17 @@ export class MasterCatalogStore {
   /**
    * Serializes all write mutations through a single-instance FIFO promise queue so
    * concurrent requests (e.g. parallel user barcode contributions or syncs) never interleave
-   * index rebuilds or file writes out of order.
+   * index rebuilds or file writes out of order. Invalidates the read-only bundle cache.
    */
   private enqueueMutation<T>(task: () => Promise<T>): Promise<T> {
-    const run = this.mutationQueue.then(task, task);
+    const wrapped = async (): Promise<T> => {
+      try {
+        return await task();
+      } finally {
+        this.bundleCache = null;
+      }
+    };
+    const run = this.mutationQueue.then(wrapped, wrapped);
     this.mutationQueue = run.then(
       () => undefined,
       () => undefined,
@@ -1234,6 +1261,7 @@ export class MasterCatalogStore {
     upToDate: boolean;
     revision: string;
     totalItems: number;
+    cached?: boolean;
     items: Array<{
       id: string;
       barcode: string;
@@ -1252,6 +1280,31 @@ export class MasterCatalogStore {
   }> {
     this.ensureLoaded();
     const cleanSince = String(sinceRevision || '').trim();
+    const nowMs = Date.now();
+    const BUNDLE_CACHE_TTL_MS = 5 * 60 * 1000;
+
+    // Fast path: serve from warm memory cache without waking Neon PostgreSQL
+    if (this.bundleCache && this.bundleCache.expiresAt > nowMs) {
+      if (cleanSince && cleanSince === this.bundleCache.revision) {
+        return {
+          ok: true,
+          upToDate: true,
+          revision: this.bundleCache.revision,
+          totalItems: this.bundleCache.totalItems,
+          cached: true,
+          items: [],
+        };
+      }
+      return {
+        ok: true,
+        upToDate: false,
+        revision: this.bundleCache.revision,
+        totalItems: this.bundleCache.totalItems,
+        cached: true,
+        items: this.bundleCache.items,
+      };
+    }
+
     const pgStatus = await ensureMasterCatalogPostgresTables();
 
     if (pgStatus.ready) {
@@ -1303,6 +1356,12 @@ export class MasterCatalogStore {
                 isTaxExempt: rec.isTaxExempt,
               };
             });
+            this.bundleCache = {
+              expiresAt: nowMs + BUNDLE_CACHE_TTL_MS,
+              revision,
+              totalItems: mapped.length,
+              items: mapped,
+            };
             return {
               ok: true,
               upToDate: false,
@@ -1318,16 +1377,6 @@ export class MasterCatalogStore {
     }
 
     const revision = `${MASTER_CATALOG_SNAPSHOT_VERSION}:${this.items.length}:${this.syncState.updatedAt}`;
-    if (cleanSince && cleanSince === revision) {
-      return {
-        ok: true,
-        upToDate: true,
-        revision,
-        totalItems: this.items.length,
-        items: [],
-      };
-    }
-
     const items = this.items.map((rec) => ({
       id: rec.id,
       barcode: rec.barcode,
@@ -1343,6 +1392,23 @@ export class MasterCatalogStore {
       itemType: rec.itemType,
       isTaxExempt: rec.isTaxExempt,
     }));
+
+    this.bundleCache = {
+      expiresAt: nowMs + BUNDLE_CACHE_TTL_MS,
+      revision,
+      totalItems: items.length,
+      items,
+    };
+
+    if (cleanSince && cleanSince === revision) {
+      return {
+        ok: true,
+        upToDate: true,
+        revision,
+        totalItems: items.length,
+        items: [],
+      };
+    }
 
     return {
       ok: true,

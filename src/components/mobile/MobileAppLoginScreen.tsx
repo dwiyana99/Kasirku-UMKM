@@ -140,11 +140,16 @@ export function MobileAppLoginScreen({ initialMode = 'LOGIN' }: MobileAppLoginSc
 
   useEffect(() => {
     setMode(initialMode);
-    setRecoveryView('NONE');
     setError(null);
     setTrialExpiredInfo(null);
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
+      if (params.get('forgot') === '1') {
+        setRecoveryView('FORGOT_PASSWORD');
+        setRecStep('REQUEST');
+      } else {
+        setRecoveryView('NONE');
+      }
       if (params.get('reason') === 'idle_timeout') {
         setNotice('Sesi berakhir otomatis karena tidak ada aktivitas. Silakan masuk kembali.');
       } else if (params.get('oauth_error') === '1') {
@@ -211,6 +216,9 @@ export function MobileAppLoginScreen({ initialMode = 'LOGIN' }: MobileAppLoginSc
       setIsGoogleLoading(false);
       if (!res.ok) {
         setError(res.error || 'Gagal memuat sesi Google di aplikasi Android.');
+        if (res.trialExpired) {
+          setTrialExpiredInfo({ expiresAt: res.expiresAt });
+        }
         return;
       }
       if (res.needsOnboarding) {
@@ -617,12 +625,12 @@ export function MobileAppLoginScreen({ initialMode = 'LOGIN' }: MobileAppLoginSc
           </h1>
           <p className="text-xs text-emerald-50/90">
             {recoveryView === 'FORGOT_PASSWORD'
-              ? 'Kami kirimkan kode pemulihan 6 digit ke akun terdaftar.'
+              ? 'Masukkan akun terdaftar untuk kode 6 digit.'
               : recoveryView === 'FIND_ACCOUNT'
-                ? 'Cek username atau email dengan nomor WhatsApp Anda.'
+                ? 'Cek akun via nomor WhatsApp.'
                 : mode === 'REGISTER'
-                  ? 'Kelola kasir, stok, dan laporan keuangan dari HP.'
-                  : 'Masuk untuk kelola kasir, stok & laporan usaha.'}
+                  ? 'Daftar akun usaha baru.'
+                  : 'Masuk ke akun usaha Anda.'}
           </p>
         </div>
       </header>

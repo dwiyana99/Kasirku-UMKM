@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowRight,
   BedDouble,
@@ -7,8 +7,6 @@ import {
   Car,
   Check,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   Coffee,
   Droplets,
   Factory,
@@ -29,9 +27,13 @@ import {
   WashingMachine,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { HYBRID_PLANS } from '../lib/saas/hybrid-pricing';
-import { PLAN_COMPARISON_ROWS, PLAN_SPOTLIGHT_META } from '../lib/saas/plan-comparison';
-import { chunkItemsIntoSlides } from '../lib/saas/addon-catalog-ui';
+import { PLAN_SPOTLIGHT_META } from '../lib/saas/plan-comparison';
+import {
+  getVisibleAddOnDefinitions,
+  getVisibleFeaturedModules,
+  getVisibleHybridPlans,
+  getVisiblePlanComparisonRows,
+} from '../lib/saas/platform-modules';
 import { formatRupiah } from '../lib/pos/checkout-service';
 import {
   ACTIVE_VERTICAL_DEFINITIONS,
@@ -39,7 +41,6 @@ import {
   type VerticalCategoryGroup,
 } from '../lib/verticals/vertical-registry';
 import { PWAInstallButton } from '../components/PWAInstallButton';
-import { AddOnCatalogSlider } from '../components/addons/AddOnCatalogSlider';
 import { useSwipeGesture } from '../lib/ui/useSwipeGesture';
 import type { BillingCycle, BusinessVertical } from '../types/domain';
 
@@ -103,84 +104,73 @@ const GROUP_FILTER_OPTIONS: Array<{ id: 'ALL' | VerticalCategoryGroup; label: st
   { id: 'PRODUKSI_AGRO', label: VERTICAL_GROUP_LABELS.PRODUKSI_AGRO },
 ];
 
-const HERO_SUMMARY_POINTS = [
-  {
-    number: '01',
-    title: 'Menu pas untuk usaha Anda',
-    detail: 'Warung tidak melihat menu meja restoran. Pemilik kost tidak direpotkan menu gudang.',
-  },
-  {
-    number: '02',
-    title: 'Tetap jalan saat internet terputus',
-    detail: 'Catatan kasir tetap berjalan di perangkat Anda dan bisa selesai tanpa printer struk.',
-  },
-  {
-    number: '03',
-    title: 'Stok, kulakan & untung langsung cocok',
-    detail: 'Penjualan tunai, QRIS Dinamis, hingga retur barang otomatis masuk laporan tanpa rekap ulang.',
-  },
-  {
-    number: '04',
-    title: 'Siap aturan pajak nasional & daerah',
-    detail: 'Pantau batas bebas pajak Rp500 juta, PPN 11%, dan tarif pajak daerah sesuai kota Anda.',
-  },
-];
+function buildHeroSummaryPoints(qrisFrozen: boolean) {
+  return [
+    {
+      number: '01',
+      title: 'Menu pas untuk usaha Anda',
+      detail: 'Warung tidak melihat menu meja restoran. Pemilik kost tidak direpotkan menu gudang.',
+    },
+    {
+      number: '02',
+      title: 'Tetap jalan saat internet terputus',
+      detail: 'Catatan kasir tetap berjalan di perangkat Anda dan bisa selesai tanpa printer struk.',
+    },
+    {
+      number: '03',
+      title: 'Stok, kulakan & untung langsung cocok',
+      detail: qrisFrozen
+        ? 'Penjualan tunai, belanja stok, hingga retur barang otomatis masuk laporan tanpa rekap ulang.'
+        : 'Penjualan tunai, QRIS Dinamis, hingga retur barang otomatis masuk laporan tanpa rekap ulang.',
+    },
+    {
+      number: '04',
+      title: 'Siap aturan pajak nasional & daerah',
+      detail: 'Pantau batas bebas pajak Rp500 juta, PPN, dan tarif pajak daerah sesuai kota Anda.',
+    },
+  ];
+}
 
-const ADVANTAGES = [
-  {
-    number: '01',
-    title: 'Tampilan bersih, hanya tampilkan yang dipakai',
-    detail:
-      'Setiap jenis usaha punya cara kerja berbeda. Saat mendaftar, menu kasir, stok, dan laporan otomatis mengikuti bidang usaha Anda agar tidak penuh fitur yang tidak relevan.',
-    span: 'lg:col-span-2',
-  },
-  {
-    number: '02',
-    title: 'Kasir cepat, bisa offline & tanpa printer',
-    detail:
-      'Dilengkapi data barcode barang pabrik siap scan. Bila belum punya printer, cukup selesaikan transaksi atau kirim nota langsung ke WhatsApp pembeli.',
-    span: 'lg:col-span-1',
-  },
-  {
-    number: '03',
-    title: 'Tutup kasir tidak bikin pusing',
-    detail:
-      'Penjualan tunai dan QRIS Dinamis DOKU tersinkron otomatis sehingga selisih laci langsung terlihat. Untuk usaha tanpa kasir, fitur buka/tutup shift bisa dimatikan.',
-    span: 'lg:col-span-1',
-  },
-  {
-    number: '04',
-    title: 'Laporan rapi tanpa harus jadi akuntan',
-    detail:
-      'Cukup catat transaksi harian, belanja kulakan, dan pengeluaran rutin. Laporan untung-rugi hingga Neraca SAK EMKM tersusun otomatis.',
-    span: 'lg:col-span-1',
-  },
-  {
-    number: '05',
-    title: 'Harga jelas & fitur tambahan fleksibel',
-    detail:
-      'Mulai Rp39.000 per bulan tanpa biaya tersembunyi. Kirim nota via WhatsApp usaha (wa.me) gratis di semua paket, dan fitur tambahan cukup dipasang saat dibutuhkan.',
-    span: 'lg:col-span-1',
-  },
-];
-
-const SIMPLE_WORKFLOW_STEPS = [
-  {
-    step: '01',
-    title: 'Pilih Bidang Usaha Anda',
-    detail: 'Cukup pilih 1 dari 22 jenis UMKM. Menu kasir, stok, atau sewa langsung menyesuaikan usaha Anda.',
-  },
-  {
-    step: '02',
-    title: 'Catat Jualan Seperti Biasa',
-    detail: 'Tetap jalan saat sinyal putus, kirim nota ke WhatsApp, dan bisa dipakai meski belum punya printer.',
-  },
-  {
-    step: '03',
-    title: 'Untung & Pajak Jadi Otomatis',
-    detail: 'Penjualan tunai, QRIS, kulakan, dan biaya harian langsung terhitung ke laporan tanpa rekap manual.',
-  },
-];
+function buildAdvantages(qrisFrozen: boolean) {
+  return [
+    {
+      number: '01',
+      title: 'Tampilan bersih, hanya tampilkan yang dipakai',
+      detail:
+        'Setiap jenis usaha punya cara kerja berbeda. Saat mendaftar, menu kasir, stok, dan laporan otomatis mengikuti bidang usaha Anda agar tidak penuh fitur yang tidak perlu.',
+      span: 'lg:col-span-2',
+    },
+    {
+      number: '02',
+      title: 'Kasir cepat, tetap jalan tanpa sinyal & tanpa printer',
+      detail:
+        'Dilengkapi data barcode barang siap scan. Bila belum punya printer, cukup unduh bukti PDF atau bagikan langsung ke WhatsApp pembeli.',
+      span: 'lg:col-span-1',
+    },
+    {
+      number: '03',
+      title: 'Tutup kasir tidak bikin pusing',
+      detail: qrisFrozen
+        ? 'Setoran tunai harian terhitung otomatis sehingga selisih laci langsung terlihat. Untuk usaha tanpa kasir, fitur buka/tutup shift bisa dimatikan.'
+        : 'Penjualan tunai dan QRIS Dinamis tersinkron otomatis sehingga selisih laci langsung terlihat. Untuk usaha tanpa kasir, fitur buka/tutup shift bisa dimatikan.',
+      span: 'lg:col-span-1',
+    },
+    {
+      number: '04',
+      title: 'Laporan rapi tanpa harus jadi akuntan',
+      detail:
+        'Cukup catat transaksi harian, belanja kulakan, dan pengeluaran rutin. Laporan untung-rugi dan catatan keuangan tersusun otomatis serta bisa diunduh dalam format PDF.',
+      span: 'lg:col-span-1',
+    },
+    {
+      number: '05',
+      title: 'Harga jelas & fitur tambahan fleksibel',
+      detail:
+        'Mulai Rp39.000 per bulan atau pilih Bayar Sekali Seumur Hidup. Bagikan bukti transaksi PDF ke WhatsApp pembeli gratis di semua paket.',
+      span: 'lg:col-span-1',
+    },
+  ];
+}
 
 const SHORT_FAQ = [
   {
@@ -188,20 +178,20 @@ const SHORT_FAQ = [
     a: 'Tidak perlu. Anda cukup mencatat jualan, kulakan, retur, dan pengeluaran harian seperti biasa. Laporan untung-rugi dan pembukuan sudah tersusun otomatis.',
   },
   {
-    q: 'Apakah harga paket bulanan lebih hemat dibanding menambah Add-On sendiri?',
+    q: 'Apakah harga paket bulanan lebih hemat dibanding menambah fitur satu per satu?',
     a: 'Ya. Setiap paket disusun agar selalu lebih murah dibanding mengambil paket di bawahnya lalu membeli fitur tambahannya satu per satu, sekaligus sudah mencakup jumlah akun staf lebih banyak.',
   },
   {
     q: 'Bisa dipakai kalau toko belum punya printer struk?',
-    a: 'Bisa. Anda dapat menyelesaikan transaksi tanpa cetak struk, atau mengirim nota langsung ke WhatsApp pembeli memakai nomor WA usaha Anda sendiri tanpa biaya tambahan.',
+    a: 'Bisa. Anda dapat menyelesaikan transaksi tanpa cetak struk, mengunduh bukti transaksi dalam format PDF, atau membagikannya langsung ke WhatsApp pembeli tanpa biaya tambahan.',
   },
   {
     q: 'Bagaimana jika internet di toko sedang mati?',
-    a: 'Halaman kasir tetap bisa digunakan dengan penyimpanan lokal di perangkat (mode offline PWA), lalu datanya akan menyesuaikan kembali saat koneksi internet pulih.',
+    a: 'Halaman kasir tetap bisa digunakan karena data tersimpan sementara di perangkat Anda, lalu otomatis menyesuaikan kembali saat internet menyala.',
   },
   {
     q: 'Apakah data usaha dan pelanggan saya aman?',
-    a: 'Seluruh data transaksi, barang, dan pelanggan sepenuhnya milik usaha Anda, terpisah antar-akun, serta dilindungi sesuai ketentuan perlindungan data pribadi (UU PDP).',
+    a: 'Seluruh data transaksi, barang, dan pelanggan sepenuhnya milik usaha Anda, terpisah antar-akun, serta dilindungi sesuai aturan perlindungan data pribadi.',
   },
 ];
 
@@ -236,24 +226,28 @@ function renderComparisonCell(val: string | boolean, highlight?: boolean) {
 
 
 export function LandingPage() {
-  const { navigate, session } = useApp();
+  const { navigate, session, frozenAddOnCodes, isQrisFrozen } = useApp();
   const [activeGroup, setActiveGroup] = useState<'ALL' | VerticalCategoryGroup>('ALL');
   const [activeVertical, setActiveVertical] = useState<BusinessVertical>('WARUNG_SEMBAKO');
-  const [verticalPickerSlideIdx, setVerticalPickerSlideIdx] = useState<number>(0);
-  const [viewportWidth, setViewportWidth] = useState<number>(() =>
-    typeof window !== 'undefined' ? window.innerWidth : 1280
-  );
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('MONTHLY');
   const [activePlanIndex, setActivePlanIndex] = useState<number>(2); // PRO spotlight
   const [showComparison, setShowComparison] = useState<boolean>(false);
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const onResize = () => setViewportWidth(window.innerWidth);
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
+  const visiblePlans = useMemo(
+    () => getVisibleHybridPlans(frozenAddOnCodes),
+    [frozenAddOnCodes]
+  );
+  const visibleAddOns = useMemo(
+    () => getVisibleAddOnDefinitions(frozenAddOnCodes),
+    [frozenAddOnCodes]
+  );
+  const visibleComparisonRows = useMemo(
+    () => getVisiblePlanComparisonRows(frozenAddOnCodes),
+    [frozenAddOnCodes]
+  );
+  const heroSummaryPoints = useMemo(() => buildHeroSummaryPoints(isQrisFrozen), [isQrisFrozen]);
+  const advantages = useMemo(() => buildAdvantages(isQrisFrozen), [isQrisFrozen]);
 
   const filteredVerticals = useMemo(
     () =>
@@ -261,16 +255,6 @@ export function LandingPage() {
         ? ACTIVE_VERTICAL_DEFINITIONS
         : ACTIVE_VERTICAL_DEFINITIONS.filter((v) => v.categoryGroup === activeGroup),
     [activeGroup]
-  );
-
-  const pickerCardsPerSlide = viewportWidth >= 1024 ? 6 : viewportWidth >= 640 ? 4 : 2;
-  const verticalPickerSlides = useMemo(
-    () => chunkItemsIntoSlides(filteredVerticals, pickerCardsPerSlide),
-    [filteredVerticals, pickerCardsPerSlide]
-  );
-  const safePickerSlideIdx = Math.min(
-    Math.max(0, verticalPickerSlideIdx),
-    Math.max(0, verticalPickerSlides.length - 1)
   );
 
   const currentVerticalIndex = useMemo(() => {
@@ -282,7 +266,6 @@ export function LandingPage() {
 
   const handleSelectGroup = (group: 'ALL' | VerticalCategoryGroup) => {
     setActiveGroup(group);
-    setVerticalPickerSlideIdx(0);
     const list =
       group === 'ALL'
         ? ACTIVE_VERTICAL_DEFINITIONS
@@ -299,22 +282,11 @@ export function LandingPage() {
       Math.max(0, currentVerticalIndex + direction)
     );
     setActiveVertical(filteredVerticals[nextIdx].id);
-    setVerticalPickerSlideIdx(Math.floor(nextIdx / pickerCardsPerSlide));
   };
 
   const handleStepPlan = (direction: -1 | 1) => {
-    setActivePlanIndex((prev) => Math.min(HYBRID_PLANS.length - 1, Math.max(0, prev + direction)));
+    setActivePlanIndex((prev) => Math.min(visiblePlans.length - 1, Math.max(0, prev + direction)));
   };
-
-  const verticalPickerSwipe = useSwipeGesture({
-    currentIndex: safePickerSlideIdx,
-    itemCount: verticalPickerSlides.length,
-    onStep: (dir) =>
-      setVerticalPickerSlideIdx((prev) =>
-        Math.min(Math.max(0, verticalPickerSlides.length - 1), Math.max(0, prev + dir))
-      ),
-    ignoreInteractiveElements: false,
-  });
 
   const verticalSwipe = useSwipeGesture({
     currentIndex: currentVerticalIndex,
@@ -325,14 +297,14 @@ export function LandingPage() {
 
   const planSwipe = useSwipeGesture({
     currentIndex: activePlanIndex,
-    itemCount: HYBRID_PLANS.length,
+    itemCount: visiblePlans.length,
     onStep: handleStepPlan,
     ignoreInteractiveElements: true,
   });
 
   const comparisonCategories = useMemo(
-    () => Array.from(new Set(PLAN_COMPARISON_ROWS.map((r) => r.category))),
-    []
+    () => Array.from(new Set(visibleComparisonRows.map((r) => r.category))),
+    [visibleComparisonRows]
   );
 
   const scrollToSection = (id: string) => {
@@ -412,7 +384,7 @@ export function LandingPage() {
               type="button"
               data-testid="landing-goto-demo-btn"
               onClick={() => navigate('/demo')}
-              className="ka-press inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap shrink-0 transition-colors"
             >
               <span>Coba Demo</span>
               <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -429,8 +401,8 @@ export function LandingPage() {
               <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-stone-500">
                 <span className="text-emerald-700 font-semibold">Untuk 22 Jenis UMKM Indonesia</span>
                 <span aria-hidden="true">·</span>
-                <span>Mulai Rp39.000/bulan</span>
-                <span aria-hidden="true" className="hidden sm:inline">·</span>
+                <span>Mulai Rp39.000/bulan · Tersedia Lifetime</span>
+                <span aria-hidden="true">·</span>
                 <span>Bisa dipakai tanpa printer</span>
               </div>
 
@@ -447,7 +419,7 @@ export function LandingPage() {
                   type="button"
                   data-testid="landing-hero-demo-btn"
                   onClick={() => navigate('/demo')}
-                  className="ka-press inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap"
+                  className="inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap transition-colors"
                 >
                   <span>Coba Demo Gratis</span>
                   <ArrowRight className="w-4 h-4" strokeWidth={1.75} />
@@ -456,7 +428,7 @@ export function LandingPage() {
                   type="button"
                   data-testid="landing-hero-onboarding-btn"
                   onClick={() => navigate('/onboarding?mode=real')}
-                  className="ka-press inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold text-stone-800 bg-white hover:bg-stone-100 border border-stone-300 rounded-lg whitespace-nowrap"
+                  className="inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold text-stone-800 bg-white hover:bg-stone-100 border border-stone-300 rounded-lg whitespace-nowrap transition-colors"
                 >
                   <span>Daftar Usaha Baru</span>
                 </button>
@@ -483,12 +455,8 @@ export function LandingPage() {
               data-testid="landing-hero-overview"
               className="lg:col-span-5 bg-white border border-stone-200 rounded-2xl divide-y divide-stone-200 overflow-hidden"
             >
-              {HERO_SUMMARY_POINTS.map((pt, idx) => (
-                <div
-                  key={pt.number}
-                  style={{ '--stagger': idx } as React.CSSProperties}
-                  className="ka-stagger px-6 py-5 flex items-start gap-4"
-                >
+              {heroSummaryPoints.map((pt) => (
+                <div key={pt.number} className="px-6 py-5 flex items-start gap-4">
                   <span className="font-mono text-xs font-bold text-emerald-700 pt-0.5 tabular-nums shrink-0">
                     {pt.number}.
                   </span>
@@ -502,40 +470,9 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* 2. Cara Kerja & Keunggulan Aplikasi */}
+        {/* 2. Keunggulan Aplikasi */}
         <section id="keunggulan" className="py-16 bg-white border-b border-stone-200">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
-            {/* Simple 3-Step Plain-Language Guide */}
-            <div className="bg-[#FAFAF9] border border-stone-200 rounded-2xl p-6 sm:p-7 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">
-                <div>
-                  <p className="text-xs font-semibold text-emerald-700">Langsung Paham dalam 1 Menit</p>
-                  <h2 className="text-lg sm:text-xl font-bold text-stone-900 mt-0.5">
-                    Cara Pakai KasirAkun dari Awal Sampai Jadi Laporan
-                  </h2>
-                </div>
-                <span className="text-xs text-stone-500">
-                  Bisa dicoba di Web, PWA browser, maupun APK Android
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {SIMPLE_WORKFLOW_STEPS.map((item, idx) => (
-                  <div
-                    key={item.step}
-                    style={{ '--stagger': idx } as React.CSSProperties}
-                    className="ka-stagger bg-white border border-stone-200 rounded-xl p-4 space-y-1.5"
-                  >
-                    <span className="font-mono text-xs font-bold text-emerald-700 tabular-nums">
-                      Langkah {item.step}
-                    </span>
-                    <h3 className="text-sm font-bold text-stone-900">{item.title}</h3>
-                    <p className="text-xs text-stone-600 leading-relaxed">{item.detail}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
-
             <div className="max-w-2xl space-y-2">
               <p className="text-xs font-semibold text-emerald-700">Kenapa KasirAkun UMKM</p>
               <h2 className="text-2xl sm:text-3xl font-bold tracking-[-0.025em] text-stone-900">
@@ -547,11 +484,10 @@ export function LandingPage() {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {ADVANTAGES.map((adv, idx) => (
+              {advantages.map((adv) => (
                 <div
                   key={adv.number}
-                  style={{ '--stagger': idx } as React.CSSProperties}
-                  className={`ka-stagger ka-card-interactive ${adv.span} bg-[#FAFAF9] border border-stone-200 rounded-xl p-6 space-y-2.5`}
+                  className={`${adv.span} bg-[#FAFAF9] border border-stone-200 rounded-xl p-6 space-y-2.5`}
                 >
                   <span className="font-mono text-xs font-semibold text-emerald-700 tabular-nums">
                     {adv.number}.
@@ -592,7 +528,7 @@ export function LandingPage() {
                   type="button"
                   data-testid={`landing-group-filter-${grp.id}`}
                   onClick={() => handleSelectGroup(grp.id)}
-                  className={`ka-press px-3.5 py-2 text-xs font-semibold rounded-lg border whitespace-nowrap ${
+                  className={`px-3.5 py-2 text-xs font-semibold rounded-lg border whitespace-nowrap transition-colors ${
                     activeGroup === grp.id
                       ? 'bg-stone-900 text-white border-stone-900'
                       : 'bg-white text-stone-600 border-stone-200 hover:bg-stone-100 hover:text-stone-900'
@@ -603,98 +539,39 @@ export function LandingPage() {
               ))}
             </div>
 
-            {/* Slidable Quick-Jump Card Deck for 22 Verticals (No 22-card wall) */}
-            <div className="rounded-xl border border-stone-200 bg-white overflow-hidden">
-              <div className="px-4 py-2 bg-[#FAFAF9] border-b border-stone-200 flex items-center justify-between gap-2">
-                <span className="text-[11px] text-stone-500">
-                  Geser daftar bidang usaha atau ketuk untuk melihat rincian fiturnya
-                </span>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="text-[11px] font-mono text-stone-500 tabular-nums">
-                    {safePickerSlideIdx + 1} / {verticalPickerSlides.length}
-                  </span>
+            {/* Quick-Jump Selector Grid for all 22 Verticals */}
+            <div
+              role="tablist"
+              aria-label="Pilih 22 Jenis Usaha UMKM"
+              className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2"
+            >
+              {filteredVerticals.map((item) => {
+                const Icon = getVerticalIcon(item.id);
+                const isActive = item.id === currentVertical.id;
+                return (
                   <button
+                    key={item.id}
                     type="button"
-                    aria-label="Halaman daftar usaha sebelumnya"
-                    data-testid="landing-picker-prev-btn"
-                    disabled={safePickerSlideIdx <= 0}
-                    onClick={() => setVerticalPickerSlideIdx((p) => Math.max(0, p - 1))}
-                    className="ka-press w-7 h-7 rounded-lg border border-stone-200 bg-white hover:bg-stone-100 disabled:opacity-40 flex items-center justify-center text-stone-700"
+                    role="tab"
+                    aria-selected={isActive}
+                    data-testid={`landing-vertical-tab-${item.id}`}
+                    onClick={() => setActiveVertical(item.id)}
+                    className={`flex items-center gap-2 px-3 py-2 text-left text-xs font-semibold rounded-lg border transition-colors ${
+                      isActive
+                        ? 'border-emerald-600 text-emerald-950 bg-emerald-50/80'
+                        : 'border-stone-200 text-stone-600 bg-white hover:border-stone-300 hover:text-stone-900'
+                    }`}
                   >
-                    <ChevronLeft className="w-4 h-4" />
+                    <Icon
+                      className={`w-4 h-4 shrink-0 ${
+                        isActive ? 'text-emerald-700' : 'text-stone-400'
+                      }`}
+                      strokeWidth={1.75}
+                    />
+                    <span className="truncate">{item.shortLabel}</span>
                   </button>
-                  <button
-                    type="button"
-                    aria-label="Halaman daftar usaha berikutnya"
-                    data-testid="landing-picker-next-btn"
-                    disabled={safePickerSlideIdx >= verticalPickerSlides.length - 1}
-                    onClick={() =>
-                      setVerticalPickerSlideIdx((p) =>
-                        Math.min(verticalPickerSlides.length - 1, p + 1)
-                      )
-                    }
-                    className="ka-press w-7 h-7 rounded-lg border border-stone-200 bg-white hover:bg-stone-100 disabled:opacity-40 flex items-center justify-center text-stone-700"
-                  >
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-
-              <div
-                {...verticalPickerSwipe.bind}
-                role="tablist"
-                aria-label="Pilih 22 Jenis Usaha UMKM"
-                className={`overflow-hidden touch-pan-y select-none ${
-                  verticalPickerSwipe.isDragging ? 'cursor-grabbing' : 'cursor-grab'
-                }`}
-              >
-                <div
-                  className={`flex will-change-transform ${
-                    verticalPickerSwipe.isDragging ? 'transition-none' : 'ka-slide-track'
-                  }`}
-                  style={{
-                    transform: `translate3d(calc(-${safePickerSlideIdx * 100}% + ${verticalPickerSwipe.dragOffsetPx}px), 0, 0)`,
-                  }}
-                >
-                  {verticalPickerSlides.map((slideGroup, sIdx) => (
-                    <div
-                      key={`${activeGroup}-${pickerCardsPerSlide}-${sIdx}`}
-                      className="w-full shrink-0 p-2.5 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2"
-                    >
-                      {slideGroup.map((item) => {
-                        const Icon = getVerticalIcon(item.id);
-                        const isActive = item.id === currentVertical.id;
-                        return (
-                          <button
-                            key={item.id}
-                            type="button"
-                            role="tab"
-                            aria-selected={isActive}
-                            data-testid={`landing-vertical-tab-${item.id}`}
-                            onClick={() => {
-                              if (verticalPickerSwipe.shouldSuppressClick()) return;
-                              setActiveVertical(item.id);
-                            }}
-                            className={`ka-press flex items-center gap-2 px-3 py-2.5 text-left text-xs font-semibold rounded-lg border ${
-                              isActive
-                                ? 'border-emerald-600 text-emerald-950 bg-emerald-50/85'
-                                : 'border-stone-200 text-stone-600 bg-white hover:border-stone-300 hover:text-stone-900'
-                            }`}
-                          >
-                            <Icon
-                              className={`w-4 h-4 shrink-0 ${
-                                isActive ? 'text-emerald-700' : 'text-stone-400'
-                              }`}
-                              strokeWidth={1.75}
-                            />
-                            <span className="truncate">{item.shortLabel}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ))}
-                </div>
-              </div>
+                );
+              })}
             </div>
 
             {/* Hand-Swipeable Horizontal Track for UMKM Explanation */}
@@ -710,7 +587,9 @@ export function LandingPage() {
               >
                 <div
                   className={`flex will-change-transform ${
-                    verticalSwipe.isDragging ? 'transition-none' : 'ka-slide-track'
+                    verticalSwipe.isDragging
+                      ? 'transition-none'
+                      : 'transition-transform duration-400 ease-[cubic-bezier(0.16,1,0.3,1)]'
                   }`}
                   style={{
                     transform: `translate3d(calc(-${currentVerticalIndex * 100}% + ${verticalSwipe.dragOffsetPx}px), 0, 0)`,
@@ -787,34 +666,14 @@ export function LandingPage() {
                 </div>
               </div>
 
-              {/* Subtle Swipe Progress Footer with Prev/Next */}
+              {/* Subtle Swipe Progress Footer */}
               <div className="px-6 sm:px-8 py-3.5 bg-[#FAFAF9] border-t border-stone-200 flex flex-wrap items-center justify-between gap-4 text-xs text-stone-500">
                 <span>
                   Sedang melihat: <strong className="text-stone-800">{currentVertical.label}</strong>
                 </span>
-                <div className="flex items-center gap-2">
-                  <span className="hidden sm:inline text-stone-500">
-                    Geser kiri / kanan atau pakai panah
-                  </span>
-                  <button
-                    type="button"
-                    aria-label="Jenis usaha sebelumnya"
-                    disabled={currentVerticalIndex <= 0}
-                    onClick={() => handleStepVertical(-1)}
-                    className="ka-press w-7 h-7 rounded-lg border border-stone-200 bg-white hover:bg-stone-100 disabled:opacity-40 flex items-center justify-center text-stone-700"
-                  >
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Jenis usaha berikutnya"
-                    disabled={currentVerticalIndex >= filteredVerticals.length - 1}
-                    onClick={() => handleStepVertical(1)}
-                    className="ka-press w-7 h-7 rounded-lg border border-stone-200 bg-white hover:bg-stone-100 disabled:opacity-40 flex items-center justify-center text-stone-700"
-                  >
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                </div>
+                <span className="text-stone-500">
+                  Geser kiri / kanan untuk berpindah jenis usaha
+                </span>
               </div>
             </div>
           </div>
@@ -830,7 +689,7 @@ export function LandingPage() {
                   Pilihan Paket &amp; Harga
                 </h2>
                 <p className="text-sm text-stone-600 max-w-2xl">
-                  Mulai dari Rp39.000/bulan. Setiap paket sudah disusun agar selalu lebih hemat dibanding membeli fitur tambahannya secara terpisah.
+                  Mulai dari Rp39.000/bulan, Tahunan Gratis 2 Bulan, atau Lifetime 1x bayar. Setiap paket sudah disusun agar selalu lebih hemat dibanding membeli fitur tambahannya secara terpisah.
                 </p>
               </div>
 
@@ -838,13 +697,13 @@ export function LandingPage() {
               <div
                 role="group"
                 aria-label="Pilih siklus tagihan"
-                className="inline-flex items-center p-1 bg-stone-100 rounded-lg border border-stone-200 self-start lg:self-auto"
+                className="inline-flex flex-wrap items-center p-1 bg-stone-100 rounded-lg border border-stone-200 self-start lg:self-auto"
               >
                 <button
                   type="button"
                   data-testid="billing-toggle-monthly"
                   onClick={() => setBillingCycle('MONTHLY')}
-                  className={`ka-press px-3.5 py-2 text-xs font-semibold rounded-md whitespace-nowrap ${
+                  className={`px-3.5 py-2 text-xs font-semibold rounded-md whitespace-nowrap transition-colors ${
                     billingCycle === 'MONTHLY'
                       ? 'bg-white text-stone-900 shadow-sm'
                       : 'text-stone-600 hover:text-stone-900'
@@ -856,13 +715,25 @@ export function LandingPage() {
                   type="button"
                   data-testid="billing-toggle-annual"
                   onClick={() => setBillingCycle('ANNUAL')}
-                  className={`ka-press px-3.5 py-2 text-xs font-semibold rounded-md whitespace-nowrap ${
+                  className={`px-3.5 py-2 text-xs font-semibold rounded-md whitespace-nowrap transition-colors ${
                     billingCycle === 'ANNUAL'
                       ? 'bg-white text-stone-900 shadow-sm'
                       : 'text-stone-600 hover:text-stone-900'
                   }`}
                 >
-                  Tahunan · Hemat 15%
+                  Tahunan · Gratis 2 Bln
+                </button>
+                <button
+                  type="button"
+                  data-testid="billing-toggle-lifetime"
+                  onClick={() => setBillingCycle('LIFETIME')}
+                  className={`px-3.5 py-2 text-xs font-semibold rounded-md whitespace-nowrap transition-colors ${
+                    billingCycle === 'LIFETIME'
+                      ? 'bg-emerald-700 text-white shadow-sm'
+                      : 'text-stone-600 hover:text-stone-900'
+                  }`}
+                >
+                  Lifetime · 1x Bayar
                 </button>
               </div>
             </div>
@@ -875,17 +746,21 @@ export function LandingPage() {
               {/* Slider Selector Bar */}
               <div className="px-5 py-3.5 bg-white border-b border-stone-200 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {HYBRID_PLANS.map((plan, idx) => {
+                  {visiblePlans.map((plan, idx) => {
                     const selected = idx === activePlanIndex;
                     const priceValue =
-                      billingCycle === 'ANNUAL' ? plan.annualMonthlyEquivalent : plan.monthlyPrice;
+                      billingCycle === 'LIFETIME'
+                        ? plan.lifetimePrice
+                        : billingCycle === 'ANNUAL'
+                        ? plan.annualMonthlyEquivalent
+                        : plan.monthlyPrice;
                     return (
                       <button
                         key={plan.code}
                         type="button"
                         data-testid={`plan-slide-tab-${plan.code}`}
                         onClick={() => setActivePlanIndex(idx)}
-                        className={`ka-press px-3.5 py-2 text-xs font-semibold rounded-lg border whitespace-nowrap ${
+                        className={`px-3.5 py-2 text-xs font-semibold rounded-lg border whitespace-nowrap transition-colors ${
                           selected
                             ? 'bg-stone-900 text-white border-stone-900'
                             : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
@@ -899,29 +774,9 @@ export function LandingPage() {
                   })}
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
-                  <span className="text-xs font-mono font-semibold text-stone-500 tabular-nums">
-                    0{activePlanIndex + 1} / 0{HYBRID_PLANS.length}
-                  </span>
-                  <button
-                    type="button"
-                    aria-label="Paket sebelumnya"
-                    disabled={activePlanIndex <= 0}
-                    onClick={() => handleStepPlan(-1)}
-                    className="ka-press w-7 h-7 rounded-lg border border-stone-200 bg-white hover:bg-stone-100 disabled:opacity-40 flex items-center justify-center text-stone-700"
-                  >
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Paket berikutnya"
-                    disabled={activePlanIndex >= HYBRID_PLANS.length - 1}
-                    onClick={() => handleStepPlan(1)}
-                    className="ka-press w-7 h-7 rounded-lg border border-stone-200 bg-white hover:bg-stone-100 disabled:opacity-40 flex items-center justify-center text-stone-700"
-                  >
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                </div>
+                <span className="text-xs font-mono font-semibold text-stone-500 tabular-nums">
+                  0{activePlanIndex + 1} / 0{visiblePlans.length}
+                </span>
               </div>
 
               {/* Hand-Swipeable Horizontal Track for the 4 Packages */}
@@ -933,16 +788,22 @@ export function LandingPage() {
               >
                 <div
                   className={`flex will-change-transform ${
-                    planSwipe.isDragging ? 'transition-none' : 'ka-slide-track'
+                    planSwipe.isDragging
+                      ? 'transition-none'
+                      : 'transition-transform duration-400 ease-[cubic-bezier(0.16,1,0.3,1)]'
                   }`}
                   style={{
                     transform: `translate3d(calc(-${activePlanIndex * 100}% + ${planSwipe.dragOffsetPx}px), 0, 0)`,
                   }}
                 >
-                  {HYBRID_PLANS.map((plan) => {
+                  {visiblePlans.map((plan) => {
                     const meta = PLAN_SPOTLIGHT_META[plan.code];
                     const shownPrice =
-                      billingCycle === 'ANNUAL' ? plan.annualMonthlyEquivalent : plan.monthlyPrice;
+                      billingCycle === 'LIFETIME'
+                        ? plan.lifetimePrice
+                        : billingCycle === 'ANNUAL'
+                        ? plan.annualMonthlyEquivalent
+                        : plan.monthlyPrice;
                     return (
                       <div
                         key={plan.code}
@@ -972,12 +833,16 @@ export function LandingPage() {
                               <span className="text-3xl sm:text-4xl font-bold font-mono tabular-nums text-stone-900">
                                 {formatRupiah(shownPrice)}
                               </span>
-                              <span className="text-sm text-stone-500">/bulan</span>
+                              <span className="text-sm text-stone-500">
+                                {billingCycle === 'LIFETIME' ? '1x bayar' : '/bulan'}
+                              </span>
                             </div>
                             <p className="text-xs text-stone-500 mt-1 font-mono tabular-nums">
-                              {billingCycle === 'ANNUAL'
-                                ? `Hemat 15% dari tarif bulanan ${formatRupiah(plan.monthlyPrice)}/bln`
-                                : `Bayar tahunan lebih hemat: ${formatRupiah(plan.annualMonthlyEquivalent)}/bln`}
+                              {billingCycle === 'LIFETIME'
+                                ? `Aktif selamanya · Hemat dibanding tahunan ${formatRupiah(plan.annualPrice)}/thn`
+                                : billingCycle === 'ANNUAL'
+                                ? `Gratis 2 bulan (${formatRupiah(plan.annualPrice)}/thn) · Lifetime ${formatRupiah(plan.lifetimePrice)}`
+                                : `Tahunan ${formatRupiah(plan.annualMonthlyEquivalent)}/bln · Lifetime ${formatRupiah(plan.lifetimePrice)}`}
                             </p>
                           </div>
 
@@ -993,7 +858,7 @@ export function LandingPage() {
                               Yang sudah termasuk di {plan.name}
                             </p>
                             <ul className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                              {meta.featuredModules.map((mod) => (
+                              {getVisibleFeaturedModules(plan.code, meta.featuredModules, frozenAddOnCodes).map((mod) => (
                                 <li
                                   key={mod}
                                   className="flex items-start gap-2 text-xs sm:text-sm text-stone-800 leading-snug"
@@ -1017,7 +882,7 @@ export function LandingPage() {
               {/* Subtle Swipe Indicator Bar */}
               <div className="px-6 sm:px-8 py-3.5 bg-white border-t border-stone-200 flex items-center justify-between gap-4 text-xs text-stone-500">
                 <div className="flex items-center gap-1.5" aria-hidden="true">
-                  {HYBRID_PLANS.map((plan, idx) => (
+                  {visiblePlans.map((plan, idx) => (
                     <span
                       key={plan.code}
                       className={`h-1.5 rounded-full transition-all duration-300 ${
@@ -1046,7 +911,7 @@ export function LandingPage() {
                   data-testid="toggle-package-comparison-btn"
                   aria-expanded={showComparison}
                   onClick={() => setShowComparison((prev) => !prev)}
-                  className="ka-press inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-stone-900 bg-white hover:bg-stone-100 border border-stone-300 rounded-lg whitespace-nowrap shrink-0"
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-stone-900 bg-white hover:bg-stone-100 border border-stone-300 rounded-lg whitespace-nowrap shrink-0 transition-colors"
                 >
                   <span>
                     {showComparison
@@ -1054,7 +919,7 @@ export function LandingPage() {
                       : 'Lihat Perbandingan Lengkap'}
                   </span>
                   <ChevronDown
-                    className={`w-4 h-4 text-stone-600 transition-transform duration-200 ease-out ${
+                    className={`w-4 h-4 text-stone-600 transition-transform duration-300 ${
                       showComparison ? 'rotate-180' : ''
                     }`}
                     strokeWidth={1.75}
@@ -1065,7 +930,7 @@ export function LandingPage() {
               {showComparison && (
                 <div
                   data-testid="landing-comparison-table"
-                  className="ka-accordion-enter overflow-x-auto rounded-xl border border-stone-200 bg-white"
+                  className="overflow-x-auto rounded-xl border border-stone-200 bg-white"
                 >
                   <table className="w-full min-w-[740px] border-collapse text-left">
                     <thead>
@@ -1073,9 +938,11 @@ export function LandingPage() {
                         <th className="w-[36%] px-4 py-3.5 text-xs font-semibold text-stone-600">
                           Fitur Utama
                         </th>
-                        {HYBRID_PLANS.map((plan) => {
+                        {visiblePlans.map((plan) => {
                           const priceVal =
-                            billingCycle === 'ANNUAL'
+                            billingCycle === 'LIFETIME'
+                              ? plan.lifetimePrice
+                              : billingCycle === 'ANNUAL'
                               ? plan.annualMonthlyEquivalent
                               : plan.monthlyPrice;
                           const isPopular = plan.code === 'PRO';
@@ -1090,7 +957,8 @@ export function LandingPage() {
                                 {plan.name.replace('Paket ', '')}
                               </div>
                               <div className="mt-0.5 font-mono text-xs font-bold tabular-nums text-emerald-700">
-                                {formatRupiah(priceVal)}/bln
+                                {formatRupiah(priceVal)}
+                                {billingCycle === 'LIFETIME' ? ' 1x' : '/bln'}
                               </div>
                             </th>
                           );
@@ -1105,7 +973,7 @@ export function LandingPage() {
                               {cat}
                             </td>
                           </tr>
-                          {PLAN_COMPARISON_ROWS.filter((r) => r.category === cat).map((row) => (
+                          {visibleComparisonRows.filter((r) => r.category === cat).map((row) => (
                             <tr key={row.label} className="hover:bg-stone-50/60">
                               <td className="px-4 py-3">
                                 <div className="text-xs sm:text-sm font-medium text-stone-900">
@@ -1137,24 +1005,55 @@ export function LandingPage() {
               )}
             </div>
 
-            {/* Visual Categorized Slidable Add-On Showcase */}
-            <div className="bg-[#FAFAF9] rounded-2xl border border-stone-200 p-6 space-y-5">
-              <div className="flex flex-col md:flex-row md:items-baseline justify-between gap-2">
-                <div>
-                  <h3 className="text-base sm:text-lg font-bold text-stone-900">
-                    Fitur Tambahan (Add-On Modular)
-                  </h3>
-                  <p className="text-xs sm:text-sm text-stone-600 mt-0.5">
-                    Cukup aktifkan modul yang memang diperlukan. Bila total melebihi harga paket di atasnya, sistem otomatis menyarankan paket yang lebih hemat.
-                  </p>
+            {/* Informational Add-On Reference Strip */}
+            {visibleAddOns.length > 0 && (
+              <div className="bg-[#FAFAF9] rounded-xl border border-stone-200 p-6 space-y-4">
+                <div className="flex flex-col md:flex-row md:items-baseline justify-between gap-2">
+                  <div>
+                    <h3 className="text-base font-bold text-stone-900">
+                      Fitur Tambahan (Opsional)
+                    </h3>
+                    <p className="text-xs text-stone-600 mt-0.5">
+                      Cukup aktifkan fitur yang memang diperlukan. Jika total paket dan fitur tambahan melewati harga paket di atasnya, sistem otomatis menyarankan paket yang lebih hemat.
+                    </p>
+                  </div>
+                  <span className="text-xs text-stone-500">
+                    Harga belum termasuk PPN
+                  </span>
                 </div>
-                <span className="text-xs text-stone-500 shrink-0">
-                  Harga belum termasuk PPN sesuai PMK 131/2024
-                </span>
-              </div>
 
-              <AddOnCatalogSlider mode="showcase" testIdPrefix="landing" maxColsDesktop={3} />
-            </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                  {visibleAddOns.map((addon) => {
+                  const includedLabel =
+                    addon.includedInPlans.length > 0
+                      ? `Sudah termasuk di ${addon.includedInPlans[0]}${
+                          addon.includedInPlans.length > 1 ? '+' : ''
+                        }`
+                      : 'Opsional di semua paket';
+                  return (
+                    <div
+                      key={addon.code}
+                      className="px-3.5 py-3 rounded-lg border border-stone-200 bg-white flex flex-col justify-between gap-1.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="text-xs font-bold text-stone-900 leading-snug">
+                          {addon.shortLabel}
+                        </span>
+                        <span className="text-xs font-mono font-bold tabular-nums text-emerald-700 shrink-0">
+                          +{formatRupiah(addon.monthlyPrice)}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-stone-500 leading-snug">
+                        {addon.code === 'ADDON_WA_FONNTE'
+                          ? `${includedLabel} · 1.000 pesan Rp35rb / 10.000 pesan Rp70rb`
+                          : includedLabel}
+                      </p>
+                    </div>
+                  );
+                })}
+                </div>
+              </div>
+            )}
           </div>
         </section>
 
@@ -1176,18 +1075,18 @@ export function LandingPage() {
                     <button
                       type="button"
                       onClick={() => setOpenFaqIdx(open ? null : idx)}
-                      className="ka-press w-full px-5 py-4 flex items-center justify-between gap-4 text-left hover:bg-stone-50"
+                      className="w-full px-5 py-4 flex items-center justify-between gap-4 text-left hover:bg-stone-50 transition-colors"
                     >
                       <span className="text-sm font-semibold text-stone-900">{item.q}</span>
                       <ChevronDown
-                        className={`w-4 h-4 text-stone-500 shrink-0 transition-transform duration-200 ease-out ${
+                        className={`w-4 h-4 text-stone-500 shrink-0 transition-transform ${
                           open ? 'rotate-180' : ''
                         }`}
                         strokeWidth={1.75}
                       />
                     </button>
                     {open && (
-                      <div className="ka-accordion-enter px-5 pb-4 text-sm text-stone-600 leading-relaxed">
+                      <div className="px-5 pb-4 text-sm text-stone-600 leading-relaxed">
                         {item.a}
                       </div>
                     )}

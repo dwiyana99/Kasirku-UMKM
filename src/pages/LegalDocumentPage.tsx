@@ -71,7 +71,7 @@ const TERMS_SECTIONS: LegalSection[] = [
     number: '05',
     title: 'Paket Langganan, Add-On & Pembatalan',
     paragraphs: [
-      'Layanan tersedia dalam pilihan paket bulanan maupun tahunan (LITE mulai Rp49.000/bulan, BASIC Rp99.000/bulan, PRO Rp169.000/bulan, dan EXPERT Rp269.000/bulan) beserta Add-On modular yang dapat diaktifkan sesuai kebutuhan. Harga belum termasuk PPN sesuai ketentuan perpajakan yang berlaku (PMK 131/2024).',
+      'Layanan tersedia dalam pilihan paket bulanan, tahunan (gratis 2 bulan), maupun Lifetime 1x bayar (LITE mulai Rp39.000/bulan, BASIC Rp79.000/bulan, PRO Rp149.000/bulan, dan EXPERT Rp229.000/bulan) beserta Add-On modular yang dapat diaktifkan sesuai kebutuhan. Add-on berbasis kuota server cloud (seperti WhatsApp Gateway Fonnte dan Asisten AI) mengikuti siklus bulanan atau tahunan. Harga belum termasuk PPN sesuai ketentuan perpajakan yang berlaku (PMK 131/2024).',
     ],
     bullets: [
       'Aktivasi Otomatis: Paket dan add-on aktif seketika setelah pembayaran QRIS Dinamis terverifikasi lunas oleh sistem.',

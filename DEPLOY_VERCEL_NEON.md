@@ -1,143 +1,91 @@
 # Panduan Deploy KasirAkun UMKM ke Vercel (100% Lewat Browser, Tanpa Terminal)
 
-Panduan ini dibuat khusus untuk Anda yang **murni mulai dari browser saja tanpa install terminal, Git, atau Node.js di komputer**.
+Panduan ringkas ini dibuat untuk deploy langsung dari browser tanpa terminal. Untuk dokumentasi lengkap (termasuk Master Prompt awal–akhir, matriks 22 UMKM, setting otomatis 2-arah Master Vault, Google Apps Script, dan build Android Play Store AAB), lihat **`/docs/KASIRAKUN_MASTER_DOCUMENTATION.md`** atau buka menu **Konsol Master Admin -> Dokumentasi & Panduan**.
 
-> **Kabar baik**: Proses build di Vercel kini sudah **otomatis membuat seluruh tabel database & Better Auth di Neon** (`prisma db push` berjalan otomatis saat Anda klik **Deploy** di Vercel). Anda **tidak perlu** mengetik satu perintah terminal pun.
+> **Otomatisasi Skema Database**: Proses build di Vercel sudah **otomatis membuat seluruh tabel aplikasi, Better Auth, dan Master Vault di Neon PostgreSQL** (`prisma db push` berjalan otomatis saat Anda klik **Deploy** di Vercel).
 
 ---
 
-## Ringkasan 16 Environment Variables untuk Vercel (14 Inti + 2 Login Google)
+## Ringkasan 22 Environment Variables Resmi KasirAkun UMKM
 
-| No | Bagian | Nama Variable | Dari Mana Mengambilnya |
-|---:|---|---|---|
-| 1 | **Neon Database** | `DATABASE_URL` | Neon Console → Connect → Pooled aktif |
-| 2 | **Neon Database** | `DIRECT_URL` | Neon Console → Connect → Pooled mati |
-| 3 | **Better Auth (Neon)** | `BETTER_AUTH_SECRET` | Buka `generate-secret.vercel.app/32` lalu copy |
-| 4 | **Better Auth (Neon)** | `BETTER_AUTH_URL` | URL Vercel Anda (misal `https://kasirakun-umkm.vercel.app`) |
-| 5 | **Master Admin** | `MASTER_ADMIN_EMAIL` | Email login Master Admin Anda |
-| 6 | **Master Admin** | `MASTER_ADMIN_PASSWORD` | Password kuat Master Admin Anda |
-| 7 | **Neon Object Storage** | `AWS_ENDPOINT_URL_S3` | Neon Console → Object Storage |
-| 8 | **Neon Object Storage** | `AWS_REGION` | Region proyek Neon Anda (misal `ap-southeast-1`) |
-| 9 | **Neon Object Storage** | `AWS_ACCESS_KEY_ID` | Neon Console → Object Storage (`nak_live_...`) |
-| 10 | **Neon Object Storage** | `AWS_SECRET_ACCESS_KEY` | Neon Console → Object Storage (`nsk_live_...`) |
-| 11 | **Neon Object Storage** | `S3_BUCKET` | Nama bucket Neon Anda (misal `kasirakun-assets`) |
-| 12 | **Midtrans Master** | `MIDTRANS_SERVER_KEY` | Midtrans Dashboard → Settings → Access Keys |
-| 13 | **Midtrans Master** | `MIDTRANS_CLIENT_KEY` | Midtrans Dashboard → Settings → Access Keys |
-| 14 | **WhatsApp Fonnte** | `FONNTE_TOKEN` | Fonnte Dashboard (`md.fonnte.com`) → Device → Token |
-| 15 | **Login Google** | `GOOGLE_CLIENT_ID` | Google Cloud Console → Credentials → Web Client ID |
-| 16 | **Login Google** | `GOOGLE_CLIENT_SECRET` | Google Cloud Console → Credentials → Web Client Secret |
+Seluruh 22 variabel ini juga terdaftar lengkap di **Konsol Master Admin -> API, Secret & Diagnostik** untuk pencadangan terenkripsi (AES-256-GCM) dan sinkronisasi 2-arah Neon <-> Vercel <-> AI Studio.
+
+| No | Bagian | Nama Variable | Status | Dari Mana Mengambilnya |
+|---:|---|---|---|---|
+| 1 | **Neon Database** | `DATABASE_URL` | Wajib | Neon Console -> Connect -> Pooled aktif (`-pooler`) |
+| 2 | **Neon Database** | `DIRECT_URL` | Wajib | Neon Console -> Connect -> Pooled mati (tanpa `-pooler`) |
+| 3 | **Neon Object Storage** | `AWS_ENDPOINT_URL_S3` | Wajib | Neon Console -> Object Storage -> Endpoint S3 |
+| 4 | **Neon Object Storage** | `AWS_REGION` | Wajib | Region proyek Neon Anda (misal `ap-southeast-1`) |
+| 5 | **Neon Object Storage** | `AWS_ACCESS_KEY_ID` | Wajib | Neon Console -> Object Storage -> Credentials (`nak_live_...`) |
+| 6 | **Neon Object Storage** | `AWS_SECRET_ACCESS_KEY` | Wajib | Neon Console -> Object Storage -> Credentials (`nsk_live_...`) |
+| 7 | **Neon Object Storage** | `S3_BUCKET` | Wajib | Nama bucket Neon Anda (misal `kasirakun-assets`) |
+| 8 | **Better Auth (Neon)** | `BETTER_AUTH_SECRET` | Wajib | Buka `generate-secret.vercel.app/32` lalu copy |
+| 9 | **Better Auth (Neon)** | `BETTER_AUTH_URL` | Wajib | URL Vercel Anda tanpa `/` akhir (misal `https://kasirakun-umkm.vercel.app`) |
+| 10 | **Master Admin** | `MASTER_ADMIN_EMAIL` | Wajib | Email login Master Admin Anda |
+| 11 | **Master Admin** | `MASTER_ADMIN_GOOGLE_EMAIL` | Opsional | Email Gmail login Google Master (default: `dwiyana99@gmail.com`) |
+| 12 | **Master Admin** | `MASTER_ADMIN_PASSWORD` | Wajib | Password kuat Master Admin Anda (min. 10 karakter) |
+| 13 | **Login Google** | `GOOGLE_CLIENT_ID` | Disarankan | Google Cloud Console -> Credentials -> Web Client ID |
+| 14 | **Login Google** | `GOOGLE_CLIENT_SECRET` | Disarankan | Google Cloud Console -> Credentials -> Web Client Secret |
+| 15 | **DOKU QRIS Master** | `DOKU_CLIENT_ID` | Wajib Jualan | DOKU Back Office (`dashboard.doku.com`) -> Integration -> Credentials |
+| 16 | **DOKU QRIS Master** | `DOKU_SECRET_KEY` | Wajib Jualan | DOKU Back Office -> Integration -> Credentials (`SK-...`) |
+| 17 | **DOKU QRIS Master** | `DOKU_ENVIRONMENT` | Wajib Jualan | `SANDBOX` (uji coba) atau `PRODUCTION` (live) |
+| 18 | **WhatsApp Fonnte** | `FONNTE_TOKEN` | Disarankan | Fonnte Dashboard (`md.fonnte.com`) -> Device -> Token |
+| 19 | **Cloudflare Turnstile** | `TURNSTILE_SITE_KEY` | Opsional | Cloudflare Dashboard -> Turnstile -> Add Widget -> Site Key |
+| 20 | **Cloudflare Turnstile** | `TURNSTILE_SECRET_KEY` | Opsional | Cloudflare Dashboard -> Turnstile -> Secret Key |
+| 21 | **Upstash Redis REST** | `UPSTASH_REDIS_REST_URL` | Disarankan | Upstash Console (`console.upstash.com`) -> REST API -> URL (SSE 0-query Neon) |
+| 22 | **Upstash Redis REST** | `UPSTASH_REDIS_REST_TOKEN` | Disarankan | Upstash Console -> REST API -> Token |
 
 ---
 
 ## Tahap 1 — Kirim Kode Proyek ke GitHub (100% dari Browser)
 
-1. Buka [github.com](https://github.com) lalu login (atau buat akun gratis jika belum punya).
-2. Di pojok kanan atas halaman editor aplikasi ini, klik tombol **Save to GitHub** / **Push to GitHub** (ikon GitHub).
-3. Hubungkan akun GitHub Anda, isi nama repositori baru (contoh: `kasirakun-umkm`), pilih **Private** (disarankan agar aman), lalu klik **Create & Push**.
-4. Tunggu beberapa detik sampai muncul notifikasi berhasil. Sekarang seluruh kode KasirAkun UMKM sudah ada di GitHub Anda tanpa perlu terminal.
-
-*(Alternatif bila tombol GitHub tidak muncul: klik **Download ZIP**, ekstrak di komputer, buat repo baru di [github.com/new](https://github.com/new), lalu klik **"uploading an existing file"** dan tarik seluruh isi folder ke browser kecuali folder `node_modules` dan `.env`.)*
+1. Buka [github.com](https://github.com) lalu login.
+2. Klik **Save to GitHub / Push to GitHub** di editor aplikasi, buat repositori baru (contoh: `kasirakun-umkm`, pilih **Private**), lalu klik **Create & Push**.
 
 ---
 
 ## Tahap 2 — Buat Database & Object Storage di Neon (Lewat Browser)
 
-1. Buka [console.neon.tech](https://console.neon.tech) lalu login (bisa pakai akun GitHub/Google).
-2. Klik **New Project**:
-   - **Project Name**: `kasirakun-umkm`
-   - **Region**: pilih **AWS Asia Pacific (Singapore) / `ap-southeast-1`** (paling cepat untuk Indonesia).
-   - Klik **Create Project**.
-3. **Ambil `DATABASE_URL` dan `DIRECT_URL`**:
-   - Klik tombol **Connect** di dashboard proyek Neon Anda.
-   - Pastikan centang **Connection pooling** **AKTIF** → klik **Copy** → catat di Notepad sebagai **`DATABASE_URL`** (pastikan ada `-pooler` dan `?sslmode=require`).
-   - Matikan centang **Connection pooling** → klik **Copy** → catat di Notepad sebagai **`DIRECT_URL`** (tanpa `-pooler`).
-4. **Aktifkan Neon Object Storage**:
-   - Di sidebar kiri proyek Neon (branch `main`), klik menu **Object Storage** (atau **Storage**).
-   - Klik **Create Bucket** → beri nama huruf kecil: `kasirakun-assets` → catat sebagai **`S3_BUCKET`**.
-   - Buka tab **Credentials / Access Keys** → klik **Create Access Key**, lalu catat 4 nilai yang muncul:
-     - **`AWS_ENDPOINT_URL_S3`** (contoh: `https://br-xxxx.storage.c-1.ap-southeast-1.aws.neon.tech`)
-     - **`AWS_REGION`** (contoh: `ap-southeast-1`)
-     - **`AWS_ACCESS_KEY_ID`** (diawali `nak_live_...`)
-     - **`AWS_SECRET_ACCESS_KEY`** (diawali `nsk_live_...` — langsung salin karena hanya tampil sekali).
+1. Buka [console.neon.tech](https://console.neon.tech) -> klik **New Project** -> pilih Region **AWS Asia Pacific (Singapore) / `ap-southeast-1`**.
+2. Klik **Connect**:
+   - Centang **Connection pooling AKTIF** -> salin sebagai **`DATABASE_URL`**.
+   - Matikan **Connection pooling** -> salin sebagai **`DIRECT_URL`**.
+3. Di sidebar proyek Neon (branch `main`), buka **Object Storage**:
+   - Klik **Create Bucket** -> beri nama `kasirakun-assets` (`S3_BUCKET`).
+   - Buka **Credentials** -> **Create Access Key** -> salin `AWS_ENDPOINT_URL_S3`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, dan `AWS_SECRET_ACCESS_KEY`.
 
 ---
 
-## Tahap 3 — Siapkan Better Auth Secret, Midtrans & Fonnte (Lewat Browser)
+## Tahap 3 — Siapkan Better Auth, DOKU QRIS, Fonnte & Upstash Redis
 
-1. **Buat `BETTER_AUTH_SECRET` tanpa terminal**:
-   - Buka tab baru lalu kunjungi: [https://generate-secret.vercel.app/32](https://generate-secret.vercel.app/32)
-   - Salin teks acak yang muncul di layar → catat sebagai **`BETTER_AUTH_SECRET`**.
-   - *(Cukup 1 kunci ini saja — aplikasi sudah otomatis menggunakannya untuk Better Auth di Neon, sesi login Vercel, enkripsi AES-256 kunci Midtrans, dan keamanan webhook.)*
-2. **Ambil Kunci Midtrans** ([dashboard.midtrans.com](https://dashboard.midtrans.com)):
-   - Login ke Dashboard Midtrans, lalu pilih mode di kiri atas: **Sandbox** (untuk uji coba dulu) atau **Production** (jika akun live sudah disetujui).
-   - Buka **Settings → Access Keys**.
-   - Salin **Server Key** → catat sebagai **`MIDTRANS_SERVER_KEY`**.
-   - Salin **Client Key** → catat sebagai **`MIDTRANS_CLIENT_KEY`**.
-3. **Ambil Token WhatsApp Fonnte** ([md.fonnte.com](https://md.fonnte.com)):
-   - Login ke `md.fonnte.com` → buka menu **Device → Add Device**.
-   - Masukkan nomor WhatsApp bisnis Anda → klik **Connect** → scan QR dari HP hingga status menjadi **Connected**.
-   - Klik tombol **Token** pada baris perangkat tersebut → salin → catat sebagai **`FONNTE_TOKEN`**.
+1. **`BETTER_AUTH_SECRET`**: Buka [generate-secret.vercel.app/32](https://generate-secret.vercel.app/32) lalu salin.
+2. **DOKU QRIS Dinamis** ([dashboard.doku.com](https://dashboard.doku.com)):
+   - Pilih mode **Sandbox** atau **Production** -> **Integration -> Credentials**.
+   - Salin **Client-Id** (`DOKU_CLIENT_ID`), **Secret Key** (`DOKU_SECRET_KEY`), dan isi `DOKU_ENVIRONMENT` (`SANDBOX` atau `PRODUCTION`).
+3. **WhatsApp Fonnte** ([md.fonnte.com](https://md.fonnte.com)):
+   - **Device -> Add Device** -> hubungkan nomor WA via QR -> salin **Token** (`FONNTE_TOKEN`).
+4. **Upstash Redis REST** ([console.upstash.com](https://console.upstash.com)) *(Sangat disarankan agar Layar Pelanggan, KDS & QR Meja tetap real-time tanpa membangunkan Neon DB)*:
+   - **Create Database** (Free, region Singapore) -> tab **REST API** -> salin `UPSTASH_REDIS_REST_URL` dan `UPSTASH_REDIS_REST_TOKEN`.
 
 ---
 
-## Tahap 4 — Deploy & Masukkan 14 Environment Variables di Vercel
+## Tahap 4 — Deploy di Vercel & Pasang Webhook
 
-1. Buka [vercel.com](https://vercel.com) → login menggunakan akun **GitHub** yang sama dengan Tahap 1.
-2. Klik **Add New... → Project**.
-3. Cari repositori `kasirakun-umkm` lalu klik **Import**.
-4. Bagian **Build & Output Settings** biarkan **default** (sudah diatur otomatis oleh file `vercel.json`).
-5. Klik panah **Environment Variables** untuk membukanya, lalu masukkan **14 variabel** yang sudah Anda catat di Notepad (Key di kiri, Value di kanan, klik **Add** satu per satu):
-   - `DATABASE_URL`
-   - `DIRECT_URL`
-   - `BETTER_AUTH_SECRET`
-   - `BETTER_AUTH_URL` → untuk deploy pertama, isi perkiraan nama project Anda, misal `https://kasirakun-umkm.vercel.app` (tanpa `/` di akhir)
-   - `MASTER_ADMIN_EMAIL` → misal email utama Anda
-   - `MASTER_ADMIN_PASSWORD` → buat password kuat (min. 10 karakter kombinasi huruf besar, kecil, angka, simbol)
-   - `AWS_ENDPOINT_URL_S3`
-   - `AWS_REGION`
-   - `AWS_ACCESS_KEY_ID`
-   - `AWS_SECRET_ACCESS_KEY`
-   - `S3_BUCKET` → `kasirakun-assets`
-   - `MIDTRANS_SERVER_KEY`
-   - `MIDTRANS_CLIENT_KEY`
-   - `FONNTE_TOKEN`
-6. Klik tombol **Deploy** dan tunggu sekitar 1–2 menit.
-   - Saat proses build berjalan, Vercel akan **otomatis menjalankan sinkronisasi skema Prisma & membuat seluruh tabel Better Auth di Neon**. Anda bisa melihat pesan `[vercel-db-sync] Selesai — seluruh tabel aplikasi & Better Auth siap di Neon PostgreSQL` pada Build Logs.
-7. **Cocokkan `BETTER_AUTH_URL` dengan URL final Vercel**:
-   - Setelah layar **Congratulations!** muncul, salin URL domain resmi aplikasi Anda (misal `https://kasirakun-umkm-abc.vercel.app`).
-   - Jika URL-nya berbeda dari yang Anda isi di langkah 5:
-     1. Buka **Settings → Environment Variables** di proyek Vercel Anda.
-     2. Edit `BETTER_AUTH_URL` menjadi URL resmi tersebut (tanpa `/` di belakang) → klik **Save**.
-     3. Buka tab **Deployments** → klik ikon titik tiga `...` pada deployment teratas → klik **Redeploy**.
+1. Buka [vercel.com](https://vercel.com) -> **Add New... -> Project** -> Import repositori `kasirakun-umkm`.
+2. Masukkan variabel lingkungan di bagian **Environment Variables**, lalu klik **Deploy**.
+3. Setelah deploy berhasil, pastikan `BETTER_AUTH_URL` sama persis dengan domain produksi Vercel Anda (tanpa `/` di akhir). Jika berubah, perbarui lalu **Redeploy**.
+4. **Pasang Notification URL DOKU**:
+   - Di DOKU Back Office -> **Configuration / Webhook**, tempel:
+     `https://DOMAIN-VERCEL-ANDA/api/webhooks/payment/doku/master`
+5. **Aktifkan Login Google**:
+   - Di [console.cloud.google.com/apis/credentials](https://console.cloud.google.com/apis/credentials) -> OAuth Client ID (Web) -> isi *Authorized redirect URIs*:
+     `https://DOMAIN-VERCEL-ANDA/api/auth/callback/google`
+   - Masukkan `GOOGLE_CLIENT_ID` & `GOOGLE_CLIENT_SECRET` di Vercel -> **Redeploy**.
 
 ---
 
-## Tahap 5 — Pasang Webhook Midtrans & Cek Aplikasi Online
+## Tahap 5 — Verifikasi Kesehatan & Sinkronisasi 2-Arah
 
-1. **Pasang URL Webhook Midtrans**:
-   - Buka [dashboard.midtrans.com](https://dashboard.midtrans.com) (pastikan mode Sandbox/Production sama dengan key yang dipakai).
-   - Buka **Settings → Configuration**.
-   - Pada kolom **Payment Notification URL**, tempel:
-     `https://DOMAIN-VERCEL-ANDA/api/webhooks/payment/midtrans/master`
-   - Klik **Update / Save**.
-2. **Cek Koneksi Semua Layanan (1 Klik di Browser)**:
-   - Buka tab baru dan akses: `https://DOMAIN-VERCEL-ANDA/api/health` dan `https://DOMAIN-VERCEL-ANDA/api/auth/diagnostics`
-   - Pastikan hasil yang muncul menunjukkan:
-     - `"status": "ok"`
-     - `"database": "connected"`
-     - `"betterAuthConfigured": true`
-     - `"betterAuthUrlMatchesRequestHost": true`
-     - `"storageConfigured": true`
-3. **Aktifkan Tombol Login Google (`dwiyana99@gmail.com` & User Baru)**:
-   - Buka [console.cloud.google.com/apis/credentials](https://console.cloud.google.com/apis/credentials) → buat **OAuth consent screen** (External) → **Create Credentials → OAuth client ID → Web application**.
-   - Pada bagian **Authorized redirect URIs**, masukkan URL callback berikut:
-     - `https://DOMAIN-VERCEL-ANDA/api/auth/callback/google`
-   - Salin **Client ID** ke `GOOGLE_CLIENT_ID` dan **Client Secret** ke `GOOGLE_CLIENT_SECRET` di **Vercel → Settings → Environment Variables**, lalu **Redeploy**.
-   - Setelah Redeploy, tombol **Masuk Google Master** (`dwiyana99@gmail.com`) dan **Masuk/Daftar dengan Google** (untuk user baru) muncul otomatis di halaman `/login`.
-4. **Login ke Konsol Master Admin**:
-   - Buka `https://DOMAIN-VERCEL-ANDA/login` → pilih tab **Master Admin**.
-   - Login menggunakan `MASTER_ADMIN_EMAIL` dan `MASTER_ADMIN_PASSWORD` yang Anda buat di Vercel (atau klik **Masuk Google Master** bila Google OAuth sudah diisi).
-   - Buka menu **Migrasi DB, Storage & Sync** di sidebar kiri — pastikan seluruh indikator koneksi tampil **Terhubung / Aktif**.
-5. *(Migrasi Domain Biznet / Biznet Gio Cloud nanti)* Jika sudah memakai domain sendiri (misal `kasirakun.id`) atau pindah ke VPS **Biznet Gio Cloud**:
-   - Di Vercel: tambahkan domain di **Settings → Domains**, lalu ubah `BETTER_AUTH_URL` & Redirect URI Google + Midtrans ke `https://kasirakun.id`, kemudian **Redeploy**.
-   - Pindah ke **Biznet Gio Cloud**: cukup gunakan tombol **Export SQL Dump** & generator `.env.production` di menu **Migrasi DB, Storage & Sync**, jalankan `npm run build && npm start` (port `3000`) di VPS, dan arahkan DNS domain Biznet Anda ke IP VPS.
+1. Akses `https://DOMAIN-VERCEL-ANDA/api/health` dan `https://DOMAIN-VERCEL-ANDA/api/auth/diagnostics` di browser.
+2. Login ke `/login` -> tab **Master Admin** -> buka menu **API, Secret & Diagnostik** untuk menyimpan seluruh 22 key ke Brankas Neon (enkripsi AES-256-GCM) sehingga bisa dibackup kapan saja.
+3. Buka menu **Dokumentasi & Panduan** di Konsol Master Admin untuk mengunduh dokumentasi lengkap (`.md`) maupun Google Apps Script (`.gs`).

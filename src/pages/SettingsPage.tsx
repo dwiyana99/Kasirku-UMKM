@@ -39,6 +39,7 @@ import {
   shouldKeepNameAutoSyncAfterManualEdit,
 } from '../lib/catalog/taxonomy-presets';
 import { getHybridPlan } from '../lib/saas/hybrid-pricing';
+import { getVisibleHybridPlan } from '../lib/saas/platform-modules';
 import type {
   CustomFieldTarget,
   CustomFieldType,
@@ -73,6 +74,9 @@ export function SettingsPage() {
     toggleTenantModule,
     updateTenantRegionalAndWa,
     navigate,
+    frozenAddOnCodes,
+    isQrisFrozen,
+    isWaAutoFrozen,
   } = useApp();
 
   const [tab, setTab] = useState<CoreSettingsTab>(() => resolveTabFromUrl());
@@ -114,7 +118,7 @@ export function SettingsPage() {
   );
 
   const currentPlan = activeWorkspace.tenant.subscriptionPlan ?? 'BASIC';
-  const planDef = getHybridPlan(currentPlan);
+  const planDef = getVisibleHybridPlan(getHybridPlan(currentPlan), frozenAddOnCodes);
 
   // Custom Field Builder State
   const [targetEntity, setTargetEntity] = useState<CustomFieldTarget>('products');
@@ -345,7 +349,11 @@ export function SettingsPage() {
   return (
     <AppShell
       title="Pengaturan Usaha"
-      subtitle="Atur profil & struk toko, nomor WhatsApp pemilik, pembayaran non-tunai, serta paket aktif"
+      subtitle={
+        isQrisFrozen
+          ? 'Atur profil & struk toko, nomor WhatsApp usaha, cadangan data, serta paket aktif'
+          : 'Atur profil & struk toko, nomor WhatsApp usaha, pembayaran non-tunai, serta paket aktif'
+      }
     >
       <div className="space-y-6">
         {notice && (
@@ -376,7 +384,7 @@ export function SettingsPage() {
               {
                 id: 'PAYMENTS_WA',
                 testId: 'settings-tab-payments-wa',
-                label: 'Pembayaran & WhatsApp',
+                label: isQrisFrozen ? 'WhatsApp Usaha' : 'Pembayaran & WhatsApp',
                 icon: MessageCircle,
                 alertDot: waPolicy.needsOwnerWaReminder,
               },
@@ -483,9 +491,8 @@ export function SettingsPage() {
                       Nomor WhatsApp Pemilik / Usaha
                     </h2>
                     <p className="text-xs text-stone-600 leading-relaxed max-w-[65ch]">
-                      Wajib diisi agar Anda bisa mengirim rekap Tutup Kasir ke WhatsApp pemilik
-                      dan mengirim rincian pesanan atau struk ke WhatsApp pelanggan secara gratis
-                      tanpa Add-On. Selama nomor ini kosong, tombol kirim WhatsApp disembunyikan.
+                      Isi nomor WhatsApp usaha Anda untuk mengirim rekap Tutup Kasir dan membagikan
+                      bukti transaksi PDF ke WhatsApp pelanggan secara gratis.
                     </p>
                   </div>
                 </div>
@@ -543,43 +550,44 @@ export function SettingsPage() {
               </form>
             </section>
 
-            {/* 3-Channel WhatsApp Selector: wa.me (Gratis) vs Numpang Fonnte Master vs Fonnte Sendiri */}
-            <TenantWaChannelPanel onNotice={flashNotice} />
+            {/* WhatsApp Otomatis Panel (hidden while frozen in Master Admin) */}
+            {!isWaAutoFrozen && <TenantWaChannelPanel onNotice={flashNotice} />}
 
-            {/* Non-Cash Payment & QRIS Shortcut */}
-            <section className="bg-white border border-stone-200 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-start gap-3">
-                <div className="w-10 h-10 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-700 shrink-0">
-                  <Wallet className="w-5 h-5" strokeWidth={1.75} />
-                </div>
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-sm font-bold text-stone-900">
-                      Pembayaran Non-Tunai (QRIS Dinamis · DOKU)
-                    </h3>
-                    <span
-                      className={`text-xs font-semibold ${
-                        hasAddOn('ADDON_NON_CASH_PAYMENT') ? 'text-emerald-700' : 'text-stone-500'
-                      }`}
-                    >
-                      {hasAddOn('ADDON_NON_CASH_PAYMENT') ? 'Aktif di Paket Anda' : 'Tersedia mulai BASIC'}
-                    </span>
+            {/* Non-Cash Payment & QRIS Shortcut (hidden while frozen in Master Admin) */}
+            {!isQrisFrozen && (
+              <section className="bg-white border border-stone-200 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-700 shrink-0">
+                    <Wallet className="w-5 h-5" strokeWidth={1.75} />
                   </div>
-                  <p className="text-xs text-stone-600 max-w-[65ch] leading-relaxed">
-                    Atur kredensial DOKU (Client-Id &amp; Secret Key), URL webhook validasi otomatis,
-                    potongan MDR QRIS Dinamis, dan Layar Pelanggan di meja kasir.
-                  </p>
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-sm font-bold text-stone-900">
+                        Pembayaran Non-Tunai (QRIS Dinamis · DOKU)
+                      </h3>
+                      <span
+                        className={`text-xs font-semibold ${
+                          hasAddOn('ADDON_NON_CASH_PAYMENT') ? 'text-emerald-700' : 'text-stone-500'
+                        }`}
+                      >
+                        {hasAddOn('ADDON_NON_CASH_PAYMENT') ? 'Aktif di Paket Anda' : 'Tersedia mulai BASIC'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-stone-600 max-w-[65ch] leading-relaxed">
+                      Atur koneksi QRIS Dinamis DOKU, biaya layanan pembayaran, dan Layar Pelanggan di meja kasir.
+                    </p>
+                  </div>
                 </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => navigate('/settings/payments')}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors whitespace-nowrap shrink-0"
-              >
-                <CreditCard className="w-3.5 h-3.5" strokeWidth={1.75} />
-                <span>Buka Pengaturan Pembayaran</span>
-              </button>
-            </section>
+                <button
+                  type="button"
+                  onClick={() => navigate('/settings/payments')}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                >
+                  <CreditCard className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  <span>Buka Pengaturan Pembayaran</span>
+                </button>
+              </section>
+            )}
           </div>
         )}
 

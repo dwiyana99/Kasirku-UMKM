@@ -249,8 +249,11 @@ function createBetterAuthInstance(params: {
             const masterPrimary = (process.env.MASTER_ADMIN_EMAIL || 'master@kasirakun.id')
               .trim()
               .toLowerCase();
+            const masterGoogle = (process.env.MASTER_ADMIN_GOOGLE_EMAIL || 'dwiyana99@gmail.com')
+              .trim()
+              .toLowerCase();
             const shouldBeSuperAdmin =
-              emailNorm === masterPrimary || emailNorm === 'dwiyana99@gmail.com';
+              emailNorm === masterPrimary || (Boolean(masterGoogle) && emailNorm === masterGoogle);
             return {
               data: {
                 ...user,

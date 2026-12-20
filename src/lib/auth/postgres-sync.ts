@@ -23,6 +23,8 @@ import {
 } from './account-management.ts';
 import { maskSecretKey } from '../payments/crypto.ts';
 import { DEFAULT_ENABLED_CHANNELS } from '../payments/fee-calculator.ts';
+import { verifyStaffAccountPassword } from './staff-password.ts';
+import { hashAccountPassword } from './account-management.ts';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -54,6 +56,17 @@ export function buildTenantSettingsPayload(params: {
   // Clone cleanly via JSON roundtrip to ensure plain JSONB compatibility
   const cleanSnapshot = JSON.parse(JSON.stringify(ws)) as TenantWorkspaceData;
 
+  const staffIdentifiers = Array.from(
+    new Set(
+      (ws.staffAccounts ?? []).flatMap((s) => {
+        const ids: string[] = [];
+        if (s.email?.trim()) ids.push(s.email.trim().toLowerCase());
+        if (s.username?.trim()) ids.push(s.username.trim().toLowerCase().replace(/^@/, ''));
+        return ids;
+      }),
+    ),
+  );
+
   return {
     ...prev,
     legacyTenantId: ws.tenant.id,
@@ -61,6 +74,7 @@ export function buildTenantSettingsPayload(params: {
     ownerUsername:
       params.customer?.username?.trim().toLowerCase() ??
       (typeof prev.ownerUsername === 'string' ? prev.ownerUsername.trim().toLowerCase() : null),
+    staffIdentifiers,
     ownerIdleTimeoutMinutes:
       params.customer?.idleTimeoutMinutes !== undefined
         ? params.customer.idleTimeoutMinutes
@@ -654,38 +668,24 @@ export async function hydrateUserFromPostgresByUsername(
   if (!norm) return null;
 
   try {
-    let matchedTenant = await prisma.tenant.findFirst({
-      where: { settings: { path: ['ownerUsername'], equals: norm } },
-      include: {
-        memberships: {
-          where: { isActive: true, role: 'OWNER' },
-          include: { user: true },
-        },
-      },
+    // Single parameterized JSONB query returning ONLY 1 tenant ID (eliminates 250-row full JSONB scans)
+    const idRows = await prisma.$queryRaw<Array<{ id: string }>>(
+      Prisma.sql`
+        SELECT id::text AS id
+        FROM tenants
+        WHERE LOWER(TRIM(COALESCE(settings->>'ownerUsername', ''))) = ${norm}
+        LIMIT 1
+      `,
+    );
+    const matchedId = idRows[0]?.id;
+    if (!matchedId) return null;
+
+    const membership = await prisma.tenantMembership.findFirst({
+      where: { tenantId: matchedId, isActive: true, role: 'OWNER' },
+      include: { user: { select: { email: true } } },
     });
 
-    if (!matchedTenant) {
-      const candidates = await prisma.tenant.findMany({
-        take: 250,
-        include: {
-          memberships: {
-            where: { isActive: true, role: 'OWNER' },
-            include: { user: true },
-          },
-        },
-      });
-      matchedTenant =
-        candidates.find((t) => {
-          const s =
-            t.settings && typeof t.settings === 'object' && !Array.isArray(t.settings)
-              ? (t.settings as Record<string, unknown>)
-              : {};
-          const u = typeof s.ownerUsername === 'string' ? s.ownerUsername.trim().toLowerCase() : '';
-          return u === norm;
-        }) ?? null;
-    }
-
-    const ownerEmail = matchedTenant?.memberships[0]?.user?.email;
+    const ownerEmail = membership?.user?.email;
     if (!ownerEmail) return null;
     return hydrateUserFromPostgresByEmail(ownerEmail);
   } catch {
@@ -711,8 +711,31 @@ export async function hydrateStaffLoginFromPostgres(
   if (!norm || !password) return null;
 
   try {
+    // Single targeted SQL JSONB query matching ONLY the tenant owning this staff identifier
+    // (eliminates loading up to 300 full tenant JSONB blobs into Neon egress & Node RAM!)
+    const matchedRows = await prisma.$queryRaw<Array<{ id: string }>>(
+      Prisma.sql`
+        SELECT id::text AS id
+        FROM tenants
+        WHERE (
+          (settings ? 'staffIdentifiers' AND settings->'staffIdentifiers' ? ${norm})
+          OR EXISTS (
+            SELECT 1
+            FROM jsonb_array_elements(
+              COALESCE(settings->'workspaceSnapshot'->'staffAccounts', '[]'::jsonb)
+            ) AS elem
+            WHERE LOWER(TRIM(COALESCE(elem->>'email', ''))) = ${norm}
+               OR LOWER(TRIM(LTRIM(COALESCE(elem->>'username', ''), '@'))) = ${norm}
+          )
+        )
+        LIMIT 5
+      `,
+    );
+    if (matchedRows.length === 0) return null;
+
+    const matchedIds = matchedRows.map((r) => r.id);
     const tenants = await prisma.tenant.findMany({
-      take: 300,
+      where: { id: { in: matchedIds } },
       include: {
         memberships: {
           where: { isActive: true },
@@ -734,13 +757,15 @@ export async function hydrateStaffLoginFromPostgres(
       const snap = extractWorkspaceSnapshotFromSettings(tenantRow.settings);
       if (!snap || !Array.isArray(snap.staffAccounts) || snap.staffAccounts.length === 0) continue;
 
-      const matchedStaff = snap.staffAccounts.find(
+      const candidate = snap.staffAccounts.find(
         (s) =>
-          (s.email?.trim().toLowerCase() === norm ||
-            (s.username && s.username.trim().toLowerCase() === norm)) &&
-          s.password === password,
+          s.email?.trim().toLowerCase() === norm ||
+          (s.username && s.username.trim().toLowerCase().replace(/^@/, '') === norm),
       );
-      if (!matchedStaff) continue;
+      if (!candidate) continue;
+
+      const passCheck = await verifyStaffAccountPassword(password, candidate);
+      if (!passCheck.valid) continue;
 
       const ownerUser =
         tenantRow.memberships.find((m) => m.role === 'OWNER')?.user ??
@@ -757,10 +782,24 @@ export async function hydrateStaffLoginFromPostgres(
         passwordHash: ownerUser?.authAccounts[0]?.password || ownerUser?.passwordHash || null,
       });
 
+      let finalStaff = candidate;
+      let finalWorkspace = pair.workspace;
+      if (passCheck.needsRehash) {
+        const hashed = await hashAccountPassword(password);
+        finalStaff = { ...candidate, password: '••••••••', passwordHash: hashed };
+        finalWorkspace = {
+          ...pair.workspace,
+          staffAccounts: (pair.workspace.staffAccounts ?? []).map((s) =>
+            s.id === candidate.id ? finalStaff : s,
+          ),
+        };
+        void syncTenantWorkspaceOnlyToPostgres(finalWorkspace, ownerUser?.email).catch(() => {});
+      }
+
       const scope: 'DEMO' | 'REAL' | 'SIMULATION' =
-        pair.workspace.tenant.accountScope === 'DEMO'
+        finalWorkspace.tenant.accountScope === 'DEMO'
           ? 'DEMO'
-          : pair.workspace.tenant.accountScope === 'SIMULATION'
+          : finalWorkspace.tenant.accountScope === 'SIMULATION'
           ? 'SIMULATION'
           : 'REAL';
 
@@ -768,8 +807,8 @@ export async function hydrateStaffLoginFromPostgres(
         scope,
         ownerAccountId: pair.customer.id,
         ownerAccount: ownerUser ? pair.customer : null,
-        workspace: pair.workspace,
-        staff: matchedStaff,
+        workspace: finalWorkspace,
+        staff: finalStaff,
       };
     }
 

@@ -82,6 +82,8 @@ export type BetterAuthExchangeResponse =
   | {
       authenticated: false;
       betterAuthReady?: boolean;
+      trialExpired?: boolean;
+      expiresAt?: string;
       error?: string;
     }
   | {
@@ -113,6 +115,7 @@ export type BetterAuthExchangeResponse =
   | {
       authenticated: true;
       needsOnboarding?: false;
+      needsDemoSetup?: boolean;
       role: 'CUSTOMER';
       accountScope: 'REAL' | 'SIMULATION' | 'DEMO';
       authProvider?: 'BETTER_AUTH_GOOGLE' | 'BETTER_AUTH_EMAIL';
@@ -146,10 +149,15 @@ export async function exchangeBetterAuthSession(
       credentials: 'include',
       headers,
     });
-    const data = (await res.json()) as BetterAuthExchangeResponse;
+    const data = (await res.json()) as BetterAuthExchangeResponse & {
+      trialExpired?: boolean;
+      expiresAt?: string;
+    };
     if (!res.ok) {
       return {
         authenticated: false,
+        trialExpired: data.trialExpired === true,
+        expiresAt: typeof data.expiresAt === 'string' ? data.expiresAt : undefined,
         error:
           'error' in data && typeof data.error === 'string'
             ? data.error

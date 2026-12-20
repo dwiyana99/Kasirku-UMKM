@@ -1,5 +1,15 @@
-import React, { useMemo, useState } from 'react';
-import { ChefHat, Clock, CheckCircle2, Flame, BellRing, QrCode } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ChefHat,
+  Clock,
+  CheckCircle2,
+  Flame,
+  BellRing,
+  QrCode,
+  Radio,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import { AppShell } from '../components/AppShell';
 import { ModuleGate } from '../components/ModuleGate';
 import { useApp } from '../context/AppContext';
@@ -33,9 +43,62 @@ const STATUS_META: Record<
   },
 };
 
+function playKitchenBellChime(): void {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const notes = [659.25, 880]; // E5 -> A5
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, ctx.currentTime + idx * 0.14);
+      gain.gain.setValueAtTime(0.001, ctx.currentTime + idx * 0.14);
+      gain.gain.exponentialRampToValueAtTime(0.2, ctx.currentTime + idx * 0.14 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + idx * 0.14 + 0.3);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(ctx.currentTime + idx * 0.14);
+      osc.stop(ctx.currentTime + idx * 0.14 + 0.34);
+    });
+  } catch {
+    // Ignore autoplay restriction errors
+  }
+}
+
 export function KitchenPage() {
-  const { activeWorkspace, updateKitchenStatus, navigate } = useApp();
+  const {
+    activeWorkspace,
+    updateKitchenStatus,
+    hydrateLiveKitchenTickets,
+    sseConnected,
+    navigate,
+  } = useApp();
   const [filterStatus, setFilterStatus] = useState<'ACTIVE' | 'ALL' | KitchenStatus>('ACTIVE');
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const seenPendingIdsRef = useRef<Set<string> | null>(null);
+
+  useEffect(() => {
+    void hydrateLiveKitchenTickets(activeWorkspace.tenant.id);
+  }, [activeWorkspace.tenant.id, hydrateLiveKitchenTickets]);
+
+  useEffect(() => {
+    const pendingIds = activeWorkspace.orders
+      .filter((o) => o.paymentStatus === 'PAID' && o.kitchenStatus === 'PENDING')
+      .map((o) => o.id);
+    if (seenPendingIdsRef.current === null) {
+      seenPendingIdsRef.current = new Set(pendingIds);
+      return;
+    }
+    const hasNewTicket = pendingIds.some((id) => !seenPendingIdsRef.current!.has(id));
+    seenPendingIdsRef.current = new Set(pendingIds);
+    if (hasNewTicket && soundEnabled) {
+      playKitchenBellChime();
+    }
+  }, [activeWorkspace.orders, soundEnabled]);
 
   const paidOrders = useMemo(
     () =>
@@ -73,25 +136,25 @@ export function KitchenPage() {
 
   return (
     <AppShell
-      title="Layar Dapur (Kitchen Display)"
-      subtitle="Antrean pesanan lunas real-time dikelompokkan berdasarkan nomor meja"
+      title="Layar Dapur (KDS)"
+      subtitle="Antrean pesanan lunas real-time per meja"
       primaryAction={
         firstTable ? (
           <button
             type="button"
             onClick={() => navigate(`/order/${activeWorkspace.tenant.slug}/${firstTable.qrToken}`)}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium text-white bg-stone-900 dark:bg-emerald-600 hover:bg-stone-800 dark:hover:bg-emerald-500 rounded-lg transition-colors whitespace-nowrap"
           >
             <QrCode className="w-4 h-4" />
-            <span>Simulasi QR Meja {firstTable.tableNumber}</span>
+            <span>QR Meja {firstTable.tableNumber}</span>
           </button>
         ) : undefined
       }
     >
-      <ModuleGate requiredModule="QR_TABLE_KITCHEN" featureTitle="Layar Dapur (Kitchen Display)">
+      <ModuleGate requiredModule="QR_TABLE_KITCHEN" featureTitle="Layar Dapur (KDS)">
       <div className="space-y-6">
         {/* Status Counter & Filter Bar */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white border border-slate-200 rounded-xl p-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-xl p-4">
           <div className="flex flex-wrap items-center gap-1.5">
             {(
               [
@@ -108,17 +171,44 @@ export function KitchenPage() {
                 onClick={() => setFilterStatus(tab.id)}
                 className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
                   filterStatus === tab.id
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-slate-100 text-slate-600 hover:text-slate-900'
+                    ? 'bg-stone-900 text-white'
+                    : 'bg-stone-100 text-stone-600 hover:text-stone-900'
                 }`}
               >
                 {tab.label}
               </button>
             ))}
           </div>
-          <p className="text-xs text-slate-500">
-            Hanya pesanan terverifikasi LUNAS (Kasir / QRIS Webhook) yang masuk ke dapur.
-          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              data-testid="kitchen-sse-status"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold border whitespace-nowrap ${
+                sseConnected
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : 'bg-amber-50 border-amber-200 text-amber-800'
+              }`}
+            >
+              <Radio className="w-3.5 h-3.5" strokeWidth={1.75} />
+              {sseConnected ? 'SSE Live Terhubung' : 'Menghubungkan SSE...'}
+            </span>
+            <button
+              type="button"
+              data-testid="kitchen-sound-toggle"
+              onClick={() => setSoundEnabled((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold border transition-colors whitespace-nowrap ${
+                soundEnabled
+                  ? 'bg-white border-stone-300 text-stone-800 hover:bg-stone-50'
+                  : 'bg-stone-100 border-stone-200 text-stone-500'
+              }`}
+            >
+              {soundEnabled ? (
+                <Volume2 className="w-3.5 h-3.5 text-emerald-700" strokeWidth={1.75} />
+              ) : (
+                <VolumeX className="w-3.5 h-3.5" strokeWidth={1.75} />
+              )}
+              <span>{soundEnabled ? 'Bel Pesanan Aktif' : 'Bel Senyap'}</span>
+            </button>
+          </div>
         </div>
 
         {/* Grouped Kitchen Tickets */}

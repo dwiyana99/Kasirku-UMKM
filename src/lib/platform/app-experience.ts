@@ -7,7 +7,7 @@
  * regular web visitors. `?platform=web` clears the preview flag.
  */
 
-import { isNativeCapacitorPlatform } from './mobile-fetch-bridge';
+import { isNativeCapacitorPlatform } from './mobile-fetch-bridge.ts';
 
 export const MOBILE_TRIAL_DURATION_DAYS = 7;
 const PLATFORM_PREVIEW_STORAGE_KEY = 'kasirakun_preview_platform';

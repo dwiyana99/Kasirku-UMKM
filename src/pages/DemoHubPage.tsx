@@ -33,25 +33,36 @@ import {
   Sprout,
   Store,
   Trophy,
-  UserPlus,
   UtensilsCrossed,
   Warehouse,
   WashingMachine,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import {
-  HYBRID_PLANS,
+  WA_FONNTE_QUOTA_TIERS,
   calculateHybridPricing,
   getHybridPlan,
+  resolveWaFonnteMonthlyPrice,
 } from '../lib/saas/hybrid-pricing';
+import {
+  getVisibleAddOnDefinitions,
+  getVisibleHybridPlan,
+  getVisibleHybridPlans,
+  sanitizeSelectedAddOns,
+} from '../lib/saas/platform-modules';
 import { formatRupiah } from '../lib/pos/checkout-service';
+import { detectNativeOrStandaloneRuntime } from '../lib/offline/daily-backup-scheduler';
 import {
   ACTIVE_VERTICAL_DEFINITIONS,
   VERTICAL_GROUP_LABELS,
   type VerticalCategoryGroup,
 } from '../lib/verticals/vertical-registry';
-import { AddOnCatalogSlider } from '../components/addons/AddOnCatalogSlider';
 import { PackageComparisonModal } from '../components/PackageComparisonModal';
+import {
+  DemoAccountRegisterCard,
+  type RegisteredDemoTrialInfo,
+} from '../components/auth/DemoAccountRegisterCard';
+import { buildUpgradeFromTrialUrl } from '../lib/platform/app-experience';
 import { useSwipeGesture } from '../lib/ui/useSwipeGesture';
 import type {
   AddOnModuleCode,
@@ -146,40 +157,51 @@ const DEMO_GROUP_TABS: Array<{ id: 'ALL' | VerticalCategoryGroup; label: string 
 
 export function DemoHubPage() {
   const {
+    session,
     navigate,
     systemDemoConfig,
     enterInstantDemo,
-    registerDemoTrialUser,
     submitDemoRequest,
+    frozenAddOnCodes,
+    isQrisFrozen,
   } = useApp();
 
+  const visiblePlans = useMemo(
+    () => getVisibleHybridPlans(frozenAddOnCodes),
+    [frozenAddOnCodes]
+  );
+  const visibleAddOns = useMemo(
+    () =>
+      getVisibleAddOnDefinitions(frozenAddOnCodes).filter(
+        (a) => a.code !== 'ADDON_EXTRA_STAFF'
+      ),
+    [frozenAddOnCodes]
+  );
+
+  const isMasterAdmin = session.role === 'MASTER_ADMIN';
+  const isLoggedInDemoUser = session.role === 'CUSTOMER' && session.accountScope === 'DEMO';
   const effectiveMode =
     systemDemoConfig.globalDemoMode ?? systemDemoConfig.demoMode ?? 'PUBLIC_INSTANT';
   const requiresReg = Boolean(systemDemoConfig.requireRegistrationForDemo);
   const durationDays =
     systemDemoConfig.defaultDemoDurationDays ?? systemDemoConfig.defaultDurationDays ?? 7;
 
+  // 2-Option Demo Style after Registration: Pre-filled Demo vs Custom Blank Business
+  const [demoStyle, setDemoStyle] = useState<'PRESET_DATA' | 'CUSTOM_BLANK'>(() =>
+    detectNativeOrStandaloneRuntime() !== 'WEB_BROWSER' ? 'CUSTOM_BLANK' : 'PRESET_DATA'
+  );
+  const [masterBypassed, setMasterBypassed] = useState(false);
+
   const visibleVerticals = useMemo(
     () =>
       DEMO_VERTICAL_CARDS.filter(
-        (card) => systemDemoConfig.demoVisibility?.[card.id] !== false
+        (card) => isMasterAdmin || systemDemoConfig.demoVisibility?.[card.id] !== false
       ),
-    [systemDemoConfig.demoVisibility]
+    [isMasterAdmin, systemDemoConfig.demoVisibility]
   );
 
-  // Registration Gate state (when Master Admin enables requireRegistrationForDemo)
-  const [registeredTrial, setRegisteredTrial] = useState<{
-    fullName: string;
-    email: string;
-    demoExpiresAt: string;
-    durationDays: number;
-  } | null>(null);
-  const [regFullName, setRegFullName] = useState('');
-  const [regEmail, setRegEmail] = useState('');
-  const [regWa, setRegWa] = useState('');
-  const [regPassword, setRegPassword] = useState('');
-  const [regLoading, setRegLoading] = useState(false);
-  const [regError, setRegError] = useState<string | null>(null);
+  // Registration Gate state (holds signed trialAuthToken from /api/auth/demo-register or demo-register-google)
+  const [registeredTrial, setRegisteredTrial] = useState<RegisteredDemoTrialInfo | null>(null);
 
   // Interactive 2-Step Demo Configurator State
   const [activeGroup, setActiveGroup] = useState<'ALL' | VerticalCategoryGroup>('ALL');
@@ -191,12 +213,18 @@ export function DemoHubPage() {
   const [waFonnteQuotaTier, setWaFonnteQuotaTier] = useState<WaFonnteQuotaTier>('1000');
   const [launching, setLaunching] = useState(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
+  const [launchTrialExpired, setLaunchTrialExpired] = useState(false);
+  const [customBusinessName, setCustomBusinessName] = useState('');
+  const [customInitialCapital, setCustomInitialCapital] = useState('0');
   const [compareOpen, setCompareOpen] = useState(false);
   const [viewportWidth, setViewportWidth] = useState<number>(() =>
     typeof window !== 'undefined' ? window.innerWidth : 1280
   );
   const [umkmSlideIndex, setUmkmSlideIndex] = useState(0);
   const [planSlideIndex, setPlanSlideIndex] = useState(0);
+
+  const canSkipRegistration =
+    isMasterAdmin || masterBypassed || isLoggedInDemoUser || Boolean(registeredTrial);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -225,12 +253,12 @@ export function DemoHubPage() {
   }, [filteredVerticals, umkmCardsPerSlide]);
 
   const planSlides = useMemo(() => {
-    const pages: typeof HYBRID_PLANS[] = [];
-    for (let i = 0; i < HYBRID_PLANS.length; i += planCardsPerSlide) {
-      pages.push(HYBRID_PLANS.slice(i, i + planCardsPerSlide));
+    const pages: typeof visiblePlans[] = [];
+    for (let i = 0; i < visiblePlans.length; i += planCardsPerSlide) {
+      pages.push(visiblePlans.slice(i, i + planCardsPerSlide));
     }
     return pages;
-  }, [planCardsPerSlide]);
+  }, [planCardsPerSlide, visiblePlans]);
 
   const safeUmkmSlideIndex = Math.min(
     Math.max(0, umkmSlideIndex),
@@ -275,26 +303,34 @@ export function DemoHubPage() {
     null
   );
 
-  const activePlanObj = getHybridPlan(selectedPlan);
+  const activePlanObj = useMemo(
+    () => getVisibleHybridPlan(getHybridPlan(selectedPlan), frozenAddOnCodes),
+    [selectedPlan, frozenAddOnCodes]
+  );
   const activeVerticalObj =
     visibleVerticals.find((v) => v.id === selectedVertical) ?? visibleVerticals[0];
+
+  const sanitizedSelectedAddOns = useMemo(
+    () => sanitizeSelectedAddOns(selectedAddOns, frozenAddOnCodes),
+    [selectedAddOns, frozenAddOnCodes]
+  );
 
   const pricingPreview = useMemo(
     () =>
       calculateHybridPricing({
         planCode: selectedPlan,
-        selectedAddOns,
+        selectedAddOns: sanitizedSelectedAddOns,
         billingCycle: 'MONTHLY',
         waFonnteQuotaTier,
       }),
-    [selectedPlan, selectedAddOns, waFonnteQuotaTier]
+    [selectedPlan, sanitizedSelectedAddOns, waFonnteQuotaTier]
   );
 
   const handleSelectVertical = (card: DemoVerticalCard) => {
     setSelectedVertical(card.id);
     setSelectedPlan(card.recommendedPlan);
-    setSelectedAddOns(card.recommendedAddOns);
-    const planIdx = HYBRID_PLANS.findIndex((p) => p.code === card.recommendedPlan);
+    setSelectedAddOns(sanitizeSelectedAddOns(card.recommendedAddOns, frozenAddOnCodes));
+    const planIdx = visiblePlans.findIndex((p) => p.code === card.recommendedPlan);
     if (planIdx >= 0) {
       setPlanSlideIndex(Math.floor(planIdx / planCardsPerSlide));
     }
@@ -303,7 +339,7 @@ export function DemoHubPage() {
 
   const handleSelectPlan = (planCode: SubscriptionPlanCode) => {
     setSelectedPlan(planCode);
-    const planIdx = HYBRID_PLANS.findIndex((p) => p.code === planCode);
+    const planIdx = visiblePlans.findIndex((p) => p.code === planCode);
     if (planIdx >= 0) {
       setPlanSlideIndex(Math.floor(planIdx / planCardsPerSlide));
     }
@@ -326,52 +362,50 @@ export function DemoHubPage() {
       vertical: selectedVertical,
       plan: selectedPlan,
     });
-    if (selectedAddOns.length > 0) {
-      params.set('addons', selectedAddOns.join(','));
+    if (sanitizedSelectedAddOns.length > 0) {
+      params.set('addons', sanitizedSelectedAddOns.join(','));
     }
-    if (selectedAddOns.includes('ADDON_WA_FONNTE')) {
+    if (sanitizedSelectedAddOns.includes('ADDON_WA_FONNTE')) {
       params.set('waTier', waFonnteQuotaTier);
     }
     return `/onboarding?${params.toString()}`;
   };
 
-  const handleRegisterDemoTrial = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setRegLoading(true);
-    setRegError(null);
-    const res = await registerDemoTrialUser({
-      fullName: regFullName,
-      email: regEmail,
-      whatsappNumber: regWa,
-      password: regPassword,
-    });
-    setRegLoading(false);
-    if (!res.ok || !res.registrant) {
-      setRegError(res.error || 'Gagal mendaftar akun demo.');
+  const handleLaunchConfiguredDemo = async (styleOverride?: 'PRESET_DATA' | 'CUSTOM_BLANK') => {
+    const activeStyle = styleOverride ?? demoStyle;
+    setLaunchError(null);
+    setLaunchTrialExpired(false);
+
+    if (activeStyle === 'CUSTOM_BLANK' && customBusinessName.trim().length < 2) {
+      setLaunchError('Masukkan nama usaha Anda terlebih dahulu (minimal 2 karakter).');
       return;
     }
-    setRegisteredTrial({
-      fullName: res.registrant.fullName,
-      email: res.registrant.email,
-      demoExpiresAt: res.registrant.demoExpiresAt,
-      durationDays: res.registrant.durationDays,
-    });
-  };
 
-  const handleLaunchConfiguredDemo = async () => {
     setLaunching(true);
-    setLaunchError(null);
     const res = await enterInstantDemo(selectedVertical, {
       selectedPlan,
-      selectedAddOns,
-      waFonnteQuotaTier: selectedAddOns.includes('ADDON_WA_FONNTE')
+      selectedAddOns: sanitizedSelectedAddOns,
+      waFonnteQuotaTier: sanitizedSelectedAddOns.includes('ADDON_WA_FONNTE')
         ? waFonnteQuotaTier
         : undefined,
       registrantEmail: registeredTrial?.email,
+      trialAuthToken: registeredTrial?.trialAuthToken,
+      demoStyle: activeStyle,
+      customBusinessName:
+        activeStyle === 'CUSTOM_BLANK' ? customBusinessName.trim() : undefined,
+      initialCapital:
+        activeStyle === 'CUSTOM_BLANK' ? customInitialCapital.trim() || '0' : undefined,
+      source: 'web',
     });
     setLaunching(false);
     if (!res.ok) {
       setLaunchError(res.error || 'Gagal membuka akun demo.');
+      if (res.trialExpired) {
+        setLaunchTrialExpired(true);
+      }
+      if (res.requiresRegistration) {
+        setRegisteredTrial(null);
+      }
     }
   };
 
@@ -410,7 +444,7 @@ export function DemoHubPage() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
+    <div className="min-h-screen bg-[#FAFAF9] text-[#1C1917]">
       {/* Clean 3-Zone Header */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/80">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-4">
@@ -473,8 +507,9 @@ export function DemoHubPage() {
               Coba Langsung Sesuai Jenis Usaha Anda
             </h1>
             <p className="text-sm text-slate-600 leading-relaxed">
-              Pilih bidang usaha dan paket yang ingin dicoba. Tampilan kasir, katalog, pembayaran
-              QRIS Dinamis, hingga laporan di dalam demo otomatis menyesuaikan pilihan Anda.
+              {isQrisFrozen
+                ? 'Pilih bidang usaha dan paket yang ingin dicoba. Tampilan kasir, katalog barang, hingga laporan di dalam demo otomatis menyesuaikan pilihan Anda.'
+                : 'Pilih bidang usaha dan paket yang ingin dicoba. Tampilan kasir, katalog, pembayaran QRIS Dinamis, hingga laporan di dalam demo otomatis menyesuaikan pilihan Anda.'}
             </p>
           </div>
           <div className="bg-white border border-slate-200 rounded-2xl p-4 flex items-center gap-3 shrink-0">
@@ -495,18 +530,18 @@ export function DemoHubPage() {
           </div>
         </section>
 
-        {/* Branch 1: Master Admin locked to APPOINTMENT_APPROVAL */}
-        {effectiveMode === 'APPOINTMENT_APPROVAL' ? (
-          <section className="max-w-2xl mx-auto bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-xs space-y-6">
+        {/* Branch 1: Master Admin locked to APPOINTMENT_APPROVAL (Master Admin still bypasses) */}
+        {effectiveMode === 'APPOINTMENT_APPROVAL' && !isMasterAdmin ? (
+          <section className="max-w-2xl mx-auto bg-white border border-[#E7E5E4] rounded-2xl p-6 sm:p-8 shadow-xs space-y-6">
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
                 <CalendarClock className="w-5 h-5" />
               </div>
               <div>
-                <h2 className="text-lg font-bold text-slate-900">
+                <h2 className="text-lg font-bold text-[#1C1917]">
                   Ajukan Jadwal Demo Terpandu (Approval Admin)
                 </h2>
-                <p className="text-xs text-slate-600 mt-1">
+                <p className="text-xs text-[#57534E] mt-1">
                   Master Admin saat ini mengaktifkan mode demo terjadwal. Isi data singkat berikut untuk
                   mendapatkan ruang demo terisolasi selama {durationDays} hari beserta Magic Link via WhatsApp.
                 </p>
@@ -533,36 +568,36 @@ export function DemoHubPage() {
             <form onSubmit={(e) => void handleSubmitAppointment(e)} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Nama Lengkap *</label>
+                  <label className="block text-xs font-semibold text-[#1C1917] mb-1">Nama Lengkap *</label>
                   <input
                     type="text"
                     required
                     value={reqFullName}
                     onChange={(e) => setReqFullName(e.target.value)}
                     placeholder="Budi Santoso"
-                    className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl"
+                    className="w-full px-3.5 py-2.5 text-sm border border-[#E7E5E4] rounded-xl"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Nama Usaha *</label>
+                  <label className="block text-xs font-semibold text-[#1C1917] mb-1">Nama Usaha *</label>
                   <input
                     type="text"
                     required
                     value={reqBizName}
                     onChange={(e) => setReqBizName(e.target.value)}
                     placeholder="Toko Makmur / Barbershop Kita"
-                    className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl"
+                    className="w-full px-3.5 py-2.5 text-sm border border-[#E7E5E4] rounded-xl"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Jenis UMKM *</label>
+                  <label className="block text-xs font-semibold text-[#1C1917] mb-1">Jenis UMKM *</label>
                   <select
                     value={reqVertical}
                     onChange={(e) => setReqVertical(e.target.value as BusinessVertical)}
-                    className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"
+                    className="w-full px-3.5 py-2.5 text-sm border border-[#E7E5E4] rounded-xl bg-white"
                   >
                     {DEMO_VERTICAL_CARDS.map((v) => (
                       <option key={v.id} value={v.id}>
@@ -572,45 +607,45 @@ export function DemoHubPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Jumlah Cabang</label>
+                  <label className="block text-xs font-semibold text-[#1C1917] mb-1">Jumlah Cabang</label>
                   <input
                     type="number"
                     min={1}
                     max={50}
                     value={reqBranches}
                     onChange={(e) => setReqBranches(e.target.value)}
-                    className="w-full px-3.5 py-2.5 text-sm font-mono border border-slate-300 rounded-xl"
+                    className="w-full px-3.5 py-2.5 text-sm font-mono border border-[#E7E5E4] rounded-xl"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Nomor WhatsApp *</label>
+                  <label className="block text-xs font-semibold text-[#1C1917] mb-1">Nomor WhatsApp *</label>
                   <input
                     type="tel"
                     required
                     value={reqWa}
                     onChange={(e) => setReqWa(e.target.value)}
                     placeholder="0812-xxxx-xxxx"
-                    className="w-full px-3.5 py-2.5 text-sm font-mono border border-slate-300 rounded-xl"
+                    className="w-full px-3.5 py-2.5 text-sm font-mono border border-[#E7E5E4] rounded-xl"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Email *</label>
+                  <label className="block text-xs font-semibold text-[#1C1917] mb-1">Email *</label>
                   <input
                     type="email"
                     required
                     value={reqEmail}
                     onChange={(e) => setReqEmail(e.target.value)}
                     placeholder="owner@usaha.id"
-                    className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl"
+                    className="w-full px-3.5 py-2.5 text-sm border border-[#E7E5E4] rounded-xl"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                <label className="block text-xs font-semibold text-[#1C1917] mb-1">
                   Jadwal Demo yang Diinginkan *
                 </label>
                 <input
@@ -619,143 +654,148 @@ export function DemoHubPage() {
                   value={reqSchedule}
                   onChange={(e) => setReqSchedule(e.target.value)}
                   placeholder="Contoh: Besok 14:00 WIB"
-                  className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl"
+                  className="w-full px-3.5 py-2.5 text-sm border border-[#E7E5E4] rounded-xl"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Kebutuhan Fitur (Opsional)</label>
+                <label className="block text-xs font-semibold text-[#1C1917] mb-1">Kebutuhan Fitur (Opsional)</label>
                 <textarea
                   rows={2}
                   value={reqNotes}
                   onChange={(e) => setReqNotes(e.target.value)}
                   placeholder="Misal: multi-cabang, komisi kapster, stok opname, atau PPh Final UMKM..."
-                  className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl"
+                  className="w-full px-3.5 py-2.5 text-sm border border-[#E7E5E4] rounded-xl"
                 />
               </div>
 
               <button
                 type="submit"
                 disabled={reqSubmitting}
-                className="w-full py-3 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-xl"
+                className="w-full py-3 text-sm font-semibold text-white bg-[#059669] hover:bg-[#047857] disabled:opacity-50 rounded-xl"
               >
                 {reqSubmitting ? 'Mengirim Permintaan...' : 'Ajukan Jadwal Demo Sekarang'}
               </button>
             </form>
           </section>
-        ) : requiresReg && !registeredTrial ? (
-          /* Branch 2: Master Admin activated requireRegistrationForDemo -> Must Register Trial Account First */
-          <section className="max-w-xl mx-auto bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-xs space-y-6">
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
-                <UserPlus className="w-5 h-5" />
-              </div>
-              <div>
-                <h2 className="text-lg font-bold text-slate-900">
-                  Langkah Awal: Daftar Akun Demo Gratis ({durationDays} Hari)
-                </h2>
-                <p className="text-xs text-slate-600 mt-1">
-                  Sesuai kebijakan Master Admin, silakan buat akun uji coba gratis terlebih dahulu.
-                  Setelah terdaftar, Anda bebas memilih jenis UMKM dan paket fitur yang ingin disimulasikan selama {durationDays} hari.
-                </p>
-              </div>
-            </div>
-
-            {regError && (
-              <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 flex items-start gap-2">
-                <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{regError}</span>
+        ) : requiresReg && !canSkipRegistration ? (
+          /* Branch 2: Registration-First Gate (Google OR Username/Password + Live Availability Check) */
+          <section className="max-w-xl mx-auto">
+            <DemoAccountRegisterCard
+              source="web"
+              durationDays={durationDays}
+              onRegistered={(info) => {
+                setRegisteredTrial(info);
+                setLaunchError(null);
+              }}
+              onMasterBypass={() => setMasterBypassed(true)}
+            />
+          </section>
+        ) : (
+          /* Branch 3: Step 2 Demo Chooser (Preset Data vs Custom Blank 7-Day Trial) */
+          <div className="space-y-8">
+            {isMasterAdmin && (
+              <div
+                data-testid="demo-master-bypass-banner"
+                className="p-4 bg-white border border-emerald-300 rounded-2xl flex flex-wrap items-center justify-between gap-3 text-xs"
+              >
+                <div className="flex items-center gap-2.5 text-[#1C1917]">
+                  <ShieldCheck className="w-4 h-4 text-[#059669] shrink-0" strokeWidth={1.75} />
+                  <span>
+                    <strong>Mode Master Admin</strong> · Akses langsung semua {visibleVerticals.length} demo tanpa pendaftaran.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => navigate('/master')}
+                  className="px-3 py-1.5 rounded-lg border border-[#E7E5E4] bg-[#FAFAF9] hover:bg-stone-100 font-semibold text-[#1C1917]"
+                >
+                  Kembali ke Master Admin
+                </button>
               </div>
             )}
 
-            <form onSubmit={(e) => void handleRegisterDemoTrial(e)} className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Nama Lengkap *</label>
-                <input
-                  type="text"
-                  required
-                  data-testid="demo-reg-name"
-                  value={regFullName}
-                  onChange={(e) => setRegFullName(e.target.value)}
-                  placeholder="Nama Pemilik Usaha"
-                  className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl"
-                />
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Email *</label>
-                  <input
-                    type="email"
-                    required
-                    data-testid="demo-reg-email"
-                    value={regEmail}
-                    onChange={(e) => setRegEmail(e.target.value)}
-                    placeholder="nama@usaha.id"
-                    className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">No. WhatsApp *</label>
-                  <input
-                    type="tel"
-                    required
-                    data-testid="demo-reg-wa"
-                    value={regWa}
-                    onChange={(e) => setRegWa(e.target.value)}
-                    placeholder="0812-xxxx-xxxx"
-                    className="w-full px-3.5 py-2.5 text-sm font-mono border border-slate-300 rounded-xl"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Kata Sandi Akun Demo *</label>
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  data-testid="demo-reg-password"
-                  value={regPassword}
-                  onChange={(e) => setRegPassword(e.target.value)}
-                  placeholder="Minimal 6 karakter"
-                  className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl"
-                />
-              </div>
-
-              <button
-                type="submit"
-                disabled={regLoading}
-                data-testid="demo-reg-submit-btn"
-                className="w-full py-3 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-xl flex items-center justify-center gap-2"
-              >
-                {regLoading ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Mendaftarkan Akun Demo...</span>
-                  </>
-                ) : (
-                  <>
-                    <span>Lanjut Pilih Jenis UMKM &amp; Fitur Demo</span>
-                    <ArrowRight className="w-4 h-4" />
-                  </>
-                )}
-              </button>
-            </form>
-          </section>
-        ) : (
-          /* Branch 3: Interactive 2-Step Demo Configurator (Vertical -> Plan & Add-Ons -> Launch Real Demo) */
-          <div className="space-y-8">
             {registeredTrial && (
-              <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl flex flex-wrap items-center justify-between gap-3 text-xs text-emerald-900">
+              <div
+                data-testid="demo-registered-active-banner"
+                className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl flex flex-wrap items-center justify-between gap-3 text-xs text-emerald-950"
+              >
                 <div className="flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                  <CheckCircle2 className="w-4 h-4 text-[#059669] shrink-0" strokeWidth={1.75} />
                   <span>
-                    Akun Demo Trial aktif: <strong>{registeredTrial.fullName}</strong> ({registeredTrial.email}) ·
-                    Berlaku {registeredTrial.durationDays} hari s.d.{' '}
-                    <strong className="font-mono">{registeredTrial.demoExpiresAt.slice(0, 10)}</strong>
+                    Akun Trial aktif: <strong>{registeredTrial.fullName}</strong>
+                    {registeredTrial.username ? (
+                      <span className="font-mono"> (@{registeredTrial.username})</span>
+                    ) : null}{' '}
+                    · {registeredTrial.email} · Berlaku {registeredTrial.durationDays} hari s.d.{' '}
+                    <strong className="font-mono tabular-nums">
+                      {registeredTrial.demoExpiresAt.slice(0, 10)}
+                    </strong>
                   </span>
                 </div>
               </div>
             )}
+
+            {/* 2-Option Demo Style Chooser */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+              <button
+                type="button"
+                data-testid="demo-mode-tab-instant"
+                onClick={() => {
+                  setDemoStyle('PRESET_DATA');
+                  setLaunchError(null);
+                }}
+                className={`text-left p-5 rounded-2xl border transition-colors ${
+                  demoStyle === 'PRESET_DATA'
+                    ? 'bg-white border-[#059669] ring-2 ring-emerald-600/15'
+                    : 'bg-white border-[#E7E5E4] hover:border-stone-300'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-bold text-[#1C1917]">
+                    1. Pakai Akun Demo Siap Pakai
+                  </span>
+                  {demoStyle === 'PRESET_DATA' && (
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#059669]">
+                      <Check className="w-4 h-4" strokeWidth={2} /> Dipilih
+                    </span>
+                  )}
+                </div>
+                <p className="mt-1.5 text-xs text-[#57534E] leading-relaxed">
+                  Langsung masuk dengan contoh produk, stok, transaksi kasir, dan laporan pembukuan
+                  sesuai jenis UMKM pilihan Anda.
+                </p>
+              </button>
+
+              <button
+                type="button"
+                data-testid="demo-mode-tab-trial-7days"
+                onClick={() => {
+                  setDemoStyle('CUSTOM_BLANK');
+                  setLaunchError(null);
+                }}
+                className={`text-left p-5 rounded-2xl border transition-colors ${
+                  demoStyle === 'CUSTOM_BLANK'
+                    ? 'bg-white border-[#059669] ring-2 ring-emerald-600/15'
+                    : 'bg-white border-[#E7E5E4] hover:border-stone-300'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-bold text-[#1C1917]">
+                    2. Buat Usaha Sendiri Sesuai Keinginan
+                  </span>
+                  {demoStyle === 'CUSTOM_BLANK' && (
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#059669]">
+                      <Check className="w-4 h-4" strokeWidth={2} /> Dipilih
+                    </span>
+                  )}
+                </div>
+                <p className="mt-1.5 text-xs text-[#57534E] leading-relaxed">
+                  Mulai bersih tanpa data contoh dengan nama usaha Anda sendiri. Berlaku penuh selama{' '}
+                  {durationDays} hari dan bisa lanjut berlangganan kapan saja.
+                </p>
+              </button>
+            </div>
 
             {/* Step 1: Pilih Jenis UMKM */}
             <section className="space-y-4">
@@ -778,7 +818,7 @@ export function DemoHubPage() {
                         setActiveGroup(grp.id);
                         setUmkmSlideIndex(0);
                       }}
-                      className={`ka-press px-2.5 py-1.5 text-xs font-semibold rounded-lg border ${
+                      className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
                         activeGroup === grp.id
                           ? 'bg-slate-900 text-white border-slate-900'
                           : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
@@ -814,7 +854,7 @@ export function DemoHubPage() {
                         data-testid="demo-umkm-prev-btn"
                         disabled={safeUmkmSlideIndex <= 0}
                         onClick={() => setUmkmSlideIndex((p) => Math.max(0, p - 1))}
-                        className="ka-press w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
+                        className="w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
                       >
                         <ChevronLeft className="w-4 h-4" />
                       </button>
@@ -826,7 +866,7 @@ export function DemoHubPage() {
                         onClick={() =>
                           setUmkmSlideIndex((p) => Math.min(verticalSlides.length - 1, p + 1))
                         }
-                        className="ka-press w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
+                        className="w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
                       >
                         <ChevronRight className="w-4 h-4" />
                       </button>
@@ -841,7 +881,9 @@ export function DemoHubPage() {
                   >
                     <div
                       className={`flex will-change-transform ${
-                        umkmSwipe.isDragging ? 'transition-none' : 'ka-slide-track'
+                        umkmSwipe.isDragging
+                          ? 'transition-none'
+                          : 'transition-transform duration-300 ease-out'
                       }`}
                       style={{
                         transform: `translate3d(calc(-${safeUmkmSlideIndex * 100}% + ${umkmSwipe.dragOffsetPx}px), 0, 0)`,
@@ -852,7 +894,7 @@ export function DemoHubPage() {
                           key={sIdx}
                           className="w-full shrink-0 p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5"
                         >
-                          {slideCards.map((card, cardIdx) => {
+                          {slideCards.map((card) => {
                             const Icon = card.icon;
                             const active = selectedVertical === card.id;
                             return (
@@ -860,12 +902,11 @@ export function DemoHubPage() {
                                 key={card.id}
                                 type="button"
                                 data-testid={`demo-select-vertical-${card.id}`}
-                                style={{ '--stagger': cardIdx } as React.CSSProperties}
                                 onClick={() => {
                                   if (umkmSwipe.shouldSuppressClick()) return;
                                   handleSelectVertical(card);
                                 }}
-                                className={`ka-stagger ka-card-interactive text-left p-4 rounded-2xl border flex flex-col justify-between ${
+                                className={`text-left p-4 rounded-2xl border transition-all flex flex-col justify-between ${
                                   active
                                     ? 'bg-emerald-50/70 border-emerald-600 ring-2 ring-emerald-500/15 shadow-xs'
                                     : 'bg-white border-slate-200 hover:border-slate-300'
@@ -951,7 +992,7 @@ export function DemoHubPage() {
                         type="button"
                         data-testid="demo-open-package-comparison-btn"
                         onClick={() => setCompareOpen(true)}
-                        className="ka-press inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg whitespace-nowrap shrink-0"
+                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg whitespace-nowrap shrink-0"
                       >
                         <LayoutGrid className="w-3.5 h-3.5" strokeWidth={1.75} />
                         <span>Bandingkan Paket</span>
@@ -977,7 +1018,7 @@ export function DemoHubPage() {
                             data-testid="demo-plan-prev-btn"
                             disabled={safePlanSlideIndex <= 0}
                             onClick={() => setPlanSlideIndex((p) => Math.max(0, p - 1))}
-                            className="ka-press w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
+                            className="w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
                           >
                             <ChevronLeft className="w-4 h-4" />
                           </button>
@@ -989,7 +1030,7 @@ export function DemoHubPage() {
                             onClick={() =>
                               setPlanSlideIndex((p) => Math.min(planSlides.length - 1, p + 1))
                             }
-                            className="ka-press w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
+                            className="w-7 h-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center text-slate-700"
                           >
                             <ChevronRight className="w-4 h-4" />
                           </button>
@@ -1004,7 +1045,9 @@ export function DemoHubPage() {
                       >
                         <div
                           className={`flex will-change-transform ${
-                            planSwipe.isDragging ? 'transition-none' : 'ka-slide-track'
+                            planSwipe.isDragging
+                              ? 'transition-none'
+                              : 'transition-transform duration-300 ease-out'
                           }`}
                           style={{
                             transform: `translate3d(calc(-${safePlanSlideIndex * 100}% + ${planSwipe.dragOffsetPx}px), 0, 0)`,
@@ -1026,7 +1069,7 @@ export function DemoHubPage() {
                                       if (planSwipe.shouldSuppressClick()) return;
                                       handleSelectPlan(plan.code);
                                     }}
-                                    className={`ka-press text-left p-4 rounded-xl border flex flex-col justify-between ${
+                                    className={`text-left p-4 rounded-xl border transition-all flex flex-col justify-between ${
                                       active
                                         ? 'bg-slate-900 text-white border-slate-900'
                                         : 'bg-white text-slate-900 border-slate-200 hover:border-slate-300'
@@ -1099,128 +1142,306 @@ export function DemoHubPage() {
                       )}
                     </div>
 
-                    {/* Visual Categorized Slidable Modular Add-Ons */}
+                    {/* Modular Add-On Checkboxes */}
                     <div className="pt-2 space-y-3">
-                      <div>
-                        <p className="text-xs font-bold text-slate-900">
-                          Fitur Tambahan Opsional (Bisa Digeser &amp; Difilter)
-                        </p>
-                        <p className="text-[11px] text-slate-500 mt-0.5">
-                          Modul yang sudah termasuk di Paket {activePlanObj.name} otomatis bertanda gratis.
-                        </p>
+                      <p className="text-xs font-bold text-slate-800">
+                        Fitur Tambahan Opsional
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {visibleAddOns.map((addon) => {
+                          const includedInPlan = activePlanObj.includedAddOns.includes(addon.code);
+                          const checked = includedInPlan || sanitizedSelectedAddOns.includes(addon.code);
+                          const effectivePrice =
+                            addon.code === 'ADDON_WA_FONNTE'
+                              ? resolveWaFonnteMonthlyPrice(waFonnteQuotaTier)
+                              : addon.monthlyPrice;
+                          return (
+                            <div
+                              key={addon.code}
+                              className={`p-3.5 rounded-xl border transition-colors ${
+                                includedInPlan
+                                  ? 'bg-emerald-50/60 border-emerald-200'
+                                  : checked
+                                  ? 'bg-sky-50/70 border-sky-300'
+                                  : 'bg-white border-slate-200 hover:bg-slate-50'
+                              }`}
+                            >
+                              <label
+                                className={`flex items-start gap-3 ${
+                                  includedInPlan ? 'cursor-default' : 'cursor-pointer'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  disabled={includedInPlan}
+                                  onChange={() => toggleAddOn(addon.code)}
+                                  className="mt-0.5 rounded border-slate-300 text-emerald-600"
+                                />
+                                <div className="flex-1 min-w-0">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <p className="text-xs font-bold text-slate-900">
+                                      {addon.shortLabel}
+                                    </p>
+                                    <span className="text-[11px] font-mono font-semibold text-emerald-700 whitespace-nowrap">
+                                      {includedInPlan
+                                        ? 'Termasuk Paket'
+                                        : `+${formatRupiah(effectivePrice)}/bln`}
+                                    </span>
+                                  </div>
+                                  <p className="text-[11px] text-slate-500 mt-1 leading-snug">
+                                    {addon.description}
+                                  </p>
+                                </div>
+                              </label>
+
+                              {addon.code === 'ADDON_WA_FONNTE' && checked && !includedInPlan && (
+                                <div className="mt-2.5 pt-2 border-t border-sky-200/80 grid grid-cols-2 gap-1.5">
+                                  {(['1000', '10000'] as WaFonnteQuotaTier[]).map((tier) => {
+                                    const tierMeta = WA_FONNTE_QUOTA_TIERS[tier];
+                                    const selectedTier = waFonnteQuotaTier === tier;
+                                    return (
+                                      <button
+                                        key={tier}
+                                        type="button"
+                                        data-testid={`demo-wa-tier-${tier}`}
+                                        onClick={() => setWaFonnteQuotaTier(tier)}
+                                        className={`px-2 py-1.5 rounded-lg border text-left text-[11px] transition-colors ${
+                                          selectedTier
+                                            ? 'bg-emerald-700 text-white border-emerald-700'
+                                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                                        }`}
+                                      >
+                                        <span className="font-semibold block">
+                                          {tier === '1000' ? '1.000 pesan' : '10.000 pesan'}
+                                        </span>
+                                        <span
+                                          className={`font-mono text-[10px] ${
+                                            selectedTier ? 'text-emerald-100' : 'text-slate-500'
+                                          }`}
+                                        >
+                                          {formatRupiah(tierMeta.monthlyPrice)}/bln
+                                        </span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
                       </div>
-                      <AddOnCatalogSlider
-                        mode="select"
-                        testIdPrefix="demo"
-                        planCode={selectedPlan}
-                        includedAddOns={activePlanObj.includedAddOns}
-                        selectedAddOns={selectedAddOns}
-                        onToggleAddOn={toggleAddOn}
-                        excludeCodes={['ADDON_EXTRA_STAFF']}
-                        waFonnteQuotaTier={waFonnteQuotaTier}
-                        onChangeWaTier={setWaFonnteQuotaTier}
-                        maxColsDesktop={2}
-                      />
                     </div>
                   </div>
                 </div>
 
-                {/* Sticky Launch Summary Card */}
-                <aside className="lg:col-span-4 min-w-0 bg-white border border-slate-200 rounded-2xl p-6 space-y-5 lg:sticky lg:top-24">
-                  <div>
-                    <p className="text-xs font-bold text-emerald-700 uppercase tracking-wider">
-                      Ringkasan Sesi Demo
-                    </p>
-                    <h3 className="text-base font-bold text-slate-900 mt-1">
-                      {activeVerticalObj?.demoBusinessName}
-                    </h3>
-                    <p className="text-xs text-slate-500">
-                      Kategori: {activeVerticalObj?.label}
-                    </p>
-                  </div>
-
-                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
-                    <div className="flex justify-between">
-                      <span className="text-slate-600">Paket Pilihan</span>
-                      <span className="font-bold text-slate-900">{activePlanObj.name}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-600">Lokasi Usaha</span>
-                      <span
-                        data-testid="demo-summary-branch-mode"
-                        className="font-semibold text-slate-800"
-                      >
-                        {selectedAddOns.includes('ADDON_EXTRA_BRANCH')
-                          ? 'Banyak Cabang'
-                          : '1 Lokasi Usaha'}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-600">Fitur Tambahan</span>
-                      <span className="font-semibold text-slate-800">
-                        {pricingPreview.billableAddOns.length > 0
-                          ? `${pricingPreview.billableAddOns.length} fitur`
-                          : 'Sesuai paket'}
-                      </span>
-                    </div>
-                    <div className="flex justify-between pt-2 border-t border-slate-200">
-                      <span className="text-slate-600">Estimasi Langganan</span>
-                      <span className="font-mono font-bold text-emerald-700 tabular-nums">
-                        {formatRupiah(pricingPreview.effectiveMonthlySubtotal)}/bln
-                      </span>
-                    </div>
-                    <p className="text-[10px] text-slate-500">
-                      * Uji coba demo gratis dan tidak dipungut biaya.
-                    </p>
-                  </div>
-
-                  {launchError && (
-                    <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-start gap-2">
-                      <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
-                      <span>{launchError}</span>
-                    </div>
-                  )}
-
-                  <button
-                    type="button"
-                    disabled={launching}
-                    data-testid="launch-configured-demo-btn"
-                    onClick={() => void handleLaunchConfiguredDemo()}
-                    className="ka-press w-full py-3 px-4 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-xl flex items-center justify-center gap-2 shadow-xs"
+                {/* Sticky Launch Summary Card (Changes cleanly for CUSTOM_BLANK vs PRESET_DATA) */}
+                {demoStyle === 'CUSTOM_BLANK' ? (
+                  <aside
+                    data-testid="trial-7days-form-card"
+                    className="lg:col-span-4 min-w-0 bg-white border border-emerald-300 rounded-2xl p-6 space-y-4 lg:sticky lg:top-24"
                   >
-                    {launching ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>Menyiapkan Ruang Demo...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Play className="w-4 h-4" />
-                        <span>Masuk Akun Demo Sesuai Pilihan</span>
-                      </>
-                    )}
-                  </button>
+                    <div>
+                      <p className="text-xs font-bold text-[#059669] uppercase tracking-wider">
+                        Usaha Sendiri · Trial {durationDays} Hari
+                      </p>
+                      <h3 className="text-base font-bold text-[#1C1917] mt-1">
+                        {activeVerticalObj?.label}
+                      </h3>
+                      <p className="text-xs text-[#57534E] mt-0.5 leading-relaxed">
+                        Mulai bersih tanpa data contoh dengan nama usaha Anda sendiri, langsung
+                        terhubung ke akun uji coba Anda.
+                      </p>
+                    </div>
 
-                  <div className="pt-4 border-t border-slate-200 space-y-2.5">
-                    <p className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
-                      <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>Cocok dengan pilihan di atas?</span>
-                    </p>
+                    {launchError && (
+                      <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 space-y-2">
+                        <div className="flex items-start gap-2">
+                          <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+                          <span>{launchError}</span>
+                        </div>
+                        {launchTrialExpired && (
+                          <button
+                            type="button"
+                            onClick={() => navigate(buildUpgradeFromTrialUrl({ reason: 'expired' }))}
+                            className="w-full py-2 px-3 text-xs font-semibold text-white bg-[#059669] hover:bg-[#047857] rounded-lg"
+                          >
+                            Pilih &amp; Beli Paket Langganan
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void handleLaunchConfiguredDemo('CUSTOM_BLANK');
+                      }}
+                      className="space-y-3.5"
+                    >
+                      <div>
+                        <label className="block text-xs font-semibold text-[#1C1917] mb-1">
+                          Nama Usaha Anda *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          data-testid="trial7-bizname-input"
+                          value={customBusinessName}
+                          onChange={(e) => setCustomBusinessName(e.target.value)}
+                          placeholder={activeVerticalObj?.demoBusinessName || 'Toko Berkah'}
+                          className="w-full h-10 px-3 text-sm border border-[#E7E5E4] rounded-xl focus:outline-none focus:border-[#059669] focus:ring-2 focus:ring-emerald-600/20"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-[#1C1917] mb-1">
+                          Modal Awal Kas (Opsional, Rp)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          data-testid="trial7-capital-input"
+                          value={customInitialCapital}
+                          onChange={(e) => setCustomInitialCapital(e.target.value)}
+                          className="w-full h-10 px-3 text-sm font-mono tabular-nums border border-[#E7E5E4] rounded-xl focus:outline-none focus:border-[#059669] focus:ring-2 focus:ring-emerald-600/20"
+                        />
+                      </div>
+
+                      <div className="p-3.5 rounded-xl bg-[#FAFAF9] border border-[#E7E5E4] text-xs text-[#57534E] space-y-1.5">
+                        <div className="flex justify-between">
+                          <span>Paket Dicoba ({durationDays} Hari Gratis)</span>
+                          <strong className="text-[#1C1917]">{activePlanObj.name}</strong>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>Estimasi Setelah Trial</span>
+                          <strong className="font-mono tabular-nums text-[#059669]">
+                            {formatRupiah(pricingPreview.effectiveMonthlySubtotal)}/bln
+                          </strong>
+                        </div>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={launching}
+                        data-testid="start-real-trial-7days-btn"
+                        className="w-full h-11 px-4 text-sm font-semibold text-white bg-[#059669] hover:bg-[#047857] disabled:opacity-50 rounded-xl flex items-center justify-center gap-2"
+                      >
+                        {launching ? (
+                          <>
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                            <span>Menyiapkan Usaha Anda...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Play className="w-4 h-4" />
+                            <span>Mulai Usaha Trial {durationDays} Hari</span>
+                          </>
+                        )}
+                      </button>
+                    </form>
+                  </aside>
+                ) : (
+                  <aside className="lg:col-span-4 min-w-0 bg-white border border-[#E7E5E4] rounded-2xl p-6 space-y-5 lg:sticky lg:top-24">
+                    <div>
+                      <p className="text-xs font-bold text-[#059669] uppercase tracking-wider">
+                        Akun Demo Siap Pakai
+                      </p>
+                      <h3 className="text-base font-bold text-[#1C1917] mt-1">
+                        {activeVerticalObj?.demoBusinessName}
+                      </h3>
+                      <p className="text-xs text-[#57534E]">
+                        Kategori: {activeVerticalObj?.label}
+                      </p>
+                    </div>
+
+                    <div className="p-3.5 rounded-xl bg-[#FAFAF9] border border-[#E7E5E4] space-y-2 text-xs">
+                      <div className="flex justify-between">
+                        <span className="text-[#57534E]">Paket Pilihan</span>
+                        <span className="font-bold text-[#1C1917]">{activePlanObj.name}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-[#57534E]">Lokasi Usaha</span>
+                        <span
+                          data-testid="demo-summary-branch-mode"
+                          className="font-semibold text-[#1C1917]"
+                        >
+                          {selectedAddOns.includes('ADDON_EXTRA_BRANCH')
+                            ? 'Banyak Cabang'
+                            : '1 Lokasi Usaha'}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-[#57534E]">Fitur Tambahan</span>
+                        <span className="font-semibold text-[#1C1917]">
+                          {pricingPreview.billableAddOns.length > 0
+                            ? `${pricingPreview.billableAddOns.length} fitur`
+                            : 'Sesuai paket'}
+                        </span>
+                      </div>
+                      <div className="flex justify-between pt-2 border-t border-[#E7E5E4]">
+                        <span className="text-[#57534E]">Estimasi Setelah Trial</span>
+                        <span className="font-mono font-bold text-[#059669] tabular-nums">
+                          {formatRupiah(pricingPreview.effectiveMonthlySubtotal)}/bln
+                        </span>
+                      </div>
+                    </div>
+
+                    {launchError && (
+                      <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 space-y-2">
+                        <div className="flex items-start gap-2">
+                          <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+                          <span>{launchError}</span>
+                        </div>
+                        {launchTrialExpired && (
+                          <button
+                            type="button"
+                            onClick={() => navigate(buildUpgradeFromTrialUrl({ reason: 'expired' }))}
+                            className="w-full py-2 px-3 text-xs font-semibold text-white bg-[#059669] hover:bg-[#047857] rounded-lg"
+                          >
+                            Pilih &amp; Beli Paket Langganan
+                          </button>
+                        )}
+                      </div>
+                    )}
+
                     <button
                       type="button"
-                      data-testid="demo-subscribe-real-btn"
-                      onClick={() => navigate(buildSubscribeUrl())}
-                      className="ka-press w-full py-2.5 px-4 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl flex items-center justify-center gap-1.5"
+                      disabled={launching}
+                      data-testid="launch-configured-demo-btn"
+                      onClick={() => void handleLaunchConfiguredDemo('PRESET_DATA')}
+                      className="w-full h-11 px-4 text-sm font-semibold text-white bg-[#059669] hover:bg-[#047857] disabled:opacity-50 rounded-xl flex items-center justify-center gap-2"
                     >
-                      <span>Berlangganan Akun Asli Sesuai Pilihan Ini</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
+                      {launching ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          <span>Menyiapkan Ruang Demo...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Play className="w-4 h-4" />
+                          <span>Masuk Akun Demo Siap Pakai</span>
+                        </>
+                      )}
                     </button>
-                    <p className="text-[11px] text-slate-500 flex items-center gap-1.5">
-                      <ShieldCheck className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                      <span>Data demo terisolasi penuh dari akun berbayar.</span>
-                    </p>
-                  </div>
-                </aside>
+
+                    <div className="pt-4 border-t border-[#E7E5E4] space-y-2.5">
+                      <button
+                        type="button"
+                        data-testid="demo-subscribe-real-btn"
+                        onClick={() => navigate(buildSubscribeUrl())}
+                        className="w-full py-2.5 px-4 text-xs font-semibold text-[#059669] bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl flex items-center justify-center gap-1.5"
+                      >
+                        <span>Langsung Berlangganan Akun Asli</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                      <p className="text-[11px] text-[#57534E] flex items-center gap-1.5">
+                        <ShieldCheck className="w-3.5 h-3.5 text-stone-400 shrink-0" />
+                        <span>Data demo terisolasi penuh dari akun berbayar.</span>
+                      </p>
+                    </div>
+                  </aside>
+                )}
               </section>
             )}
           </div>

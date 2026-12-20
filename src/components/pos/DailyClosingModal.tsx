@@ -3,6 +3,7 @@ import {
   AlertCircle,
   CheckCircle2,
   Clock,
+  CloudUpload,
   Copy,
   ExternalLink,
   FileDown,
@@ -11,9 +12,11 @@ import {
   Package,
   QrCode,
   Settings,
+  Share2,
   Wallet,
 } from 'lucide-react';
 import Decimal from 'decimal.js';
+import { triggerHaptic } from '../../lib/platform/haptics';
 import { useApp } from '../../context/AppContext';
 import {
   computeLiveShiftReconciliation,
@@ -24,7 +27,11 @@ import {
   buildOwnerRecapWaUrl,
   evaluateWhatsappSendingPolicy,
 } from '../../lib/messaging/whatsapp-policy';
-import { downloadDailyClosingPdf } from '../../lib/pdf/tier1-report-pdf';
+import {
+  buildDailyClosingPdfDoc,
+  downloadDailyClosingPdf,
+} from '../../lib/pdf/tier1-report-pdf';
+import { deliverPdfDocument, slugifyPdfFilenamePart } from '../../lib/pdf/pdf-share-service';
 import { formatRupiah } from '../../lib/pos/checkout-service';
 import { ModalShell } from '../ui/ModalShell';
 import { FonnteSendModal } from '../whatsapp/FonnteSendModal';
@@ -40,7 +47,15 @@ interface DailyClosingModalProps {
  * Automatically syncs Penjualan Tunai, QRIS Dinamis (DOKU), Non-Tunai lain & Biaya Keluar.
  */
 export function DailyClosingModal({ open, onClose, onNotify }: DailyClosingModalProps) {
-  const { activeWorkspace, closeActiveCashierShift, hasAddOn, navigate, session } = useApp();
+  const {
+    activeWorkspace,
+    closeActiveCashierShift,
+    triggerManualBackupNow,
+    hasAddOn,
+    isQrisFrozen,
+    navigate,
+    session,
+  } = useApp();
   const tenant = activeWorkspace.tenant;
   const savedOwnerWa = tenant.settings?.businessWhatsappNumber?.trim() || '';
   const openShift = useMemo(
@@ -53,6 +68,7 @@ export function DailyClosingModal({ open, onClose, onNotify }: DailyClosingModal
   const [actualCash, setActualCash] = useState<string>('');
   const [copiedNotice, setCopiedNotice] = useState<string | null>(null);
   const [fonnteOpen, setFonnteOpen] = useState(false);
+  const [backingUp, setBackingUp] = useState(false);
   const [frozenAfterClose, setFrozenAfterClose] = useState<{
     recon: LiveShiftReconciliationResult;
     statusMsg: string;
@@ -119,7 +135,7 @@ export function DailyClosingModal({ open, onClose, onNotify }: DailyClosingModal
     .toDecimalPlaces(0, Decimal.ROUND_HALF_UP)
     .toString();
 
-  const handleConfirmCloseShift = () => {
+  const handleConfirmCloseShift = async (alsoBackupToNeon: boolean) => {
     if (!openShift || frozenAfterClose) return;
     const effectiveActual = actualCash.trim() !== '' ? actualCash : expectedRoundedStr;
     const finalRecon = computeLiveShiftReconciliation({
@@ -134,14 +150,43 @@ export function DailyClosingModal({ open, onClose, onNotify }: DailyClosingModal
     );
     const varianceDec = new Decimal(res.variance || '0');
     const varianceLabel = varianceDec.eq(0)
-      ? 'PAS (Cocok 100%)'
+      ? 'PAS'
       : varianceDec.gt(0)
       ? `LEBIH ${formatRupiah(varianceDec.toFixed(4))}`
       : `KURANG ${formatRupiah(varianceDec.abs().toFixed(4))}`;
-    const statusMsg = `Shift kasir berhasil ditutup. Status selisih laci: ${varianceLabel}.`;
+
+    let statusMsg = `Shift ditutup · Selisih laci: ${varianceLabel}.`;
+    if (alsoBackupToNeon) {
+      setBackingUp(true);
+      try {
+        const backupRes = await triggerManualBackupNow({ refreshMasterCatalog: false });
+        statusMsg = backupRes.ok
+          ? `Shift ditutup (${varianceLabel}) & backup server selesai.`
+          : `Shift ditutup (${varianceLabel}). Backup menyusul saat online.`;
+      } finally {
+        setBackingUp(false);
+      }
+    }
+    triggerHaptic('success');
     setFrozenAfterClose({ recon: finalRecon, statusMsg });
     setCopiedNotice(statusMsg);
     onNotify?.(statusMsg);
+  };
+
+  const handleBackupNowOnly = async () => {
+    if (backingUp) return;
+    setBackingUp(true);
+    try {
+      const backupRes = await triggerManualBackupNow({ refreshMasterCatalog: false });
+      const msg = backupRes.ok
+        ? 'Backup data hari ini ke server berhasil.'
+        : backupRes.error || 'Backup tertunda, akan menyusul otomatis saat online.';
+      triggerHaptic(backupRes.ok ? 'success' : 'warning');
+      setCopiedNotice(msg);
+      onNotify?.(msg);
+    } finally {
+      setBackingUp(false);
+    }
   };
 
   const handleCopyRecap = async () => {
@@ -165,7 +210,7 @@ export function DailyClosingModal({ open, onClose, onNotify }: DailyClosingModal
     [savedOwnerWa, closing.whatsappMessage]
   );
 
-  const handleDownloadPdf = () => {
+  const buildDailyClosingInput = () => {
     const mappedStatus: 'MATCH' | 'SURPLUS' | 'SHORTAGE' =
       closing.varianceStatus === 'PAS'
         ? 'MATCH'
@@ -173,7 +218,7 @@ export function DailyClosingModal({ open, onClose, onNotify }: DailyClosingModal
         ? 'SURPLUS'
         : 'SHORTAGE';
 
-    const fileName = downloadDailyClosingPdf({
+    return {
       tenantName: tenant.name,
       dateLabel: closing.dateLabel,
       orderCount: closing.orderCount,
@@ -188,11 +233,31 @@ export function DailyClosingModal({ open, onClose, onNotify }: DailyClosingModal
       varianceStatus: mappedStatus,
       lowStockCount,
       cashierName: closing.cashierName || session.fullName,
-    });
+    };
+  };
+
+  const handleDownloadPdf = () => {
+    const fileName = downloadDailyClosingPdf(buildDailyClosingInput());
     const msg = `Arsip PDF rekap kasir berhasil diunduh (${fileName}).`;
     setCopiedNotice(msg);
     onNotify?.(msg);
     window.setTimeout(() => setCopiedNotice(null), 4000);
+  };
+
+  const handleSharePdfWa = async () => {
+    const doc = buildDailyClosingPdfDoc(buildDailyClosingInput());
+    const fileName = `Rekap-Tutup-Kasir-${slugifyPdfFilenamePart(tenant.name)}-${new Date().toISOString().slice(0, 10)}.pdf`;
+    const res = await deliverPdfDocument({
+      doc,
+      fileName,
+      title: `Rekap Tutup Kasir ${tenant.name}`,
+      shareText: closing.whatsappMessage,
+      customerWhatsapp: savedOwnerWa || undefined,
+      mode: 'share_wa',
+    });
+    setCopiedNotice(res.message);
+    onNotify?.(res.message);
+    window.setTimeout(() => setCopiedNotice(null), 4500);
   };
 
   const modalTitle =
@@ -204,8 +269,12 @@ export function DailyClosingModal({ open, onClose, onNotify }: DailyClosingModal
 
   const modalSubtitle =
     openShift || frozenAfterClose
-      ? `Shift ${closing.cashierName ?? session.fullName} (buka ${closing.openedAtLabel ?? '-'}) · Penjualan Tunai & QRIS Dinamis otomatis disinkronkan.`
-      : `Ringkasan transaksi Tunai & QRIS Dinamis sistem untuk ${closing.dateLabel}.`;
+      ? `Shift ${closing.cashierName ?? session.fullName} (buka ${closing.openedAtLabel ?? '-'}) · ${
+          isQrisFrozen
+            ? 'Semua penjualan tunai otomatis tercatat di sini.'
+            : 'Penjualan Tunai & Non-Tunai otomatis tersinkron.'
+        }`
+      : `Ringkasan transaksi sistem untuk ${closing.dateLabel}.`;
 
   return (
     <>
@@ -233,6 +302,16 @@ export function DailyClosingModal({ open, onClose, onNotify }: DailyClosingModal
 
               <button
                 type="button"
+                onClick={() => void handleSharePdfWa()}
+                data-testid="daily-closing-share-pdf-wa-btn"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg"
+              >
+                <Share2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <span>Bagikan PDF ke WA</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => void handleCopyRecap()}
                 data-testid="daily-closing-copy-btn"
                 className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-stone-700 bg-white hover:bg-stone-100 border border-stone-200 rounded-lg"
@@ -249,7 +328,7 @@ export function DailyClosingModal({ open, onClose, onNotify }: DailyClosingModal
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg"
                 >
                   <MessageCircle className="w-3.5 h-3.5" strokeWidth={1.75} />
-                  <span>WA Pemilik (Fonnte)</span>
+                  <span>WA Pemilik Otomatis</span>
                 </button>
               )}
 
@@ -271,15 +350,39 @@ export function DailyClosingModal({ open, onClose, onNotify }: DailyClosingModal
                 )}
             </div>
 
-            {openShift && !frozenAfterClose && (
+            {openShift && !frozenAfterClose ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={backingUp}
+                  data-testid="daily-closing-close-shift-btn"
+                  onClick={() => void handleConfirmCloseShift(false)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-stone-800 bg-stone-100 hover:bg-stone-200 disabled:opacity-60 rounded-lg transition-colors"
+                >
+                  <Lock className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  <span>Tutup Shift</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={backingUp}
+                  data-testid="daily-closing-close-and-backup-btn"
+                  onClick={() => void handleConfirmCloseShift(true)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 rounded-lg transition-colors"
+                >
+                  <CloudUpload className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  <span>{backingUp ? 'Membackup...' : 'Tutup Shift & Backup'}</span>
+                </button>
+              </div>
+            ) : (
               <button
                 type="button"
-                data-testid="daily-closing-close-shift-btn"
-                onClick={handleConfirmCloseShift}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors"
+                disabled={backingUp}
+                data-testid="daily-closing-backup-now-btn"
+                onClick={() => void handleBackupNowOnly()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 rounded-lg transition-colors"
               >
-                <Lock className="w-3.5 h-3.5" strokeWidth={1.75} />
-                <span>Sahkan &amp; Tutup Shift</span>
+                <CloudUpload className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <span>{backingUp ? 'Membackup...' : 'Backup Sekarang'}</span>
               </button>
             )}
           </div>
@@ -317,8 +420,8 @@ export function DailyClosingModal({ open, onClose, onNotify }: DailyClosingModal
             </div>
           )}
 
-          {/* Synced System Sales Breakdown (Tunai + QRIS Dinamis + Non-Tunai + Pengeluaran) */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          {/* Synced System Sales Breakdown */}
+          <div className={`grid grid-cols-2 ${isQrisFrozen ? 'sm:grid-cols-3' : 'sm:grid-cols-4'} gap-2.5`}>
             <div className="border border-stone-200 rounded-lg p-3">
               <p className="text-[11px] text-stone-500">Total Sistem</p>
               <p
@@ -341,24 +444,26 @@ export function DailyClosingModal({ open, onClose, onNotify }: DailyClosingModal
               <p className="text-[10px] text-stone-500">{closing.cashOrderCount}x bayar tunai</p>
             </div>
 
-            <div className="border border-stone-200 rounded-lg p-3">
-              <p className="text-[11px] text-stone-500 inline-flex items-center gap-1">
-                <QrCode className="w-3 h-3 text-emerald-700" strokeWidth={1.75} />
-                <span>QRIS Dinamis</span>
-              </p>
-              <p
-                data-testid="closing-qris-sales"
-                className="text-sm font-bold font-mono tabular-nums text-stone-900 mt-0.5"
-              >
-                {formatRupiah(closing.qrisSales)}
-              </p>
-              <p className="text-[10px] text-stone-500">
-                {closing.qrisOrderCount}x DOKU QRIS
-                {new Decimal(closing.otherNonCashSales).gt(0)
-                  ? ` (+${formatRupiah(closing.otherNonCashSales)} lain)`
-                  : ''}
-              </p>
-            </div>
+            {!isQrisFrozen && (
+              <div className="border border-stone-200 rounded-lg p-3">
+                <p className="text-[11px] text-stone-500 inline-flex items-center gap-1">
+                  <QrCode className="w-3 h-3 text-emerald-700" strokeWidth={1.75} />
+                  <span>Non-Tunai / QRIS</span>
+                </p>
+                <p
+                  data-testid="closing-qris-sales"
+                  className="text-sm font-bold font-mono tabular-nums text-stone-900 mt-0.5"
+                >
+                  {formatRupiah(closing.qrisSales)}
+                </p>
+                <p className="text-[10px] text-stone-500">
+                  {closing.qrisOrderCount}x transaksi QRIS
+                  {new Decimal(closing.otherNonCashSales).gt(0)
+                    ? ` (+${formatRupiah(closing.otherNonCashSales)} lain)`
+                    : ''}
+                </p>
+              </div>
+            )}
 
             <div className="border border-stone-200 rounded-lg p-3">
               <p className="text-[11px] text-stone-500">Biaya Keluar</p>

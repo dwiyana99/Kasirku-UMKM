@@ -1816,7 +1816,8 @@ export function AccountManagementPanel({
                       className="w-full px-3 py-2 text-xs bg-white border border-stone-200 rounded-lg"
                     >
                       <option value="MONTHLY">Bulanan</option>
-                      <option value="ANNUAL">Tahunan (Hemat 15%)</option>
+                      <option value="ANNUAL">Tahunan (Gratis 2 Bulan)</option>
+                      <option value="LIFETIME">Lifetime (1x Bayar)</option>
                     </select>
                   </div>
                 )}

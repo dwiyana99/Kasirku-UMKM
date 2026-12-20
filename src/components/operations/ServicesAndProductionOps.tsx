@@ -163,7 +163,7 @@ export function LaundryOpsModule() {
             Antrean Cucian Laundry Kiloan &amp; Satuan
           </h2>
           <p className="text-xs text-stone-600">
-            Update tahapan cucian (Diterima, Dicuci, Setrika, Siap Ambil) lalu klik Kirim WA langsung lewat wa.me gratis tanpa Add-On Fonnte.
+            Perbarui tahapan cucian (Diterima, Dicuci, Setrika, Siap Ambil) lalu kirim kabar langsung ke WhatsApp pelanggan.
           </p>
         </div>
         <button

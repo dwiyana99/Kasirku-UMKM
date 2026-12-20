@@ -437,13 +437,25 @@ export async function syncLocalMasterCatalogBundleIfNeeded(params: {
   const qs = currentRev ? `?sinceRevision=${encodeURIComponent(currentRev)}` : '';
 
   try {
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      Authorization: `Bearer ${params.authToken}`,
+    };
+    if (currentRev) {
+      headers['If-None-Match'] = `W/"${currentRev}"`;
+    }
     const res = await fetch(`/api/catalog/master/bundle${qs}`, {
       method: 'GET',
-      headers: {
-        Accept: 'application/json',
-        Authorization: `Bearer ${params.authToken}`,
-      },
+      headers,
     });
+    if (res.status === 304 && existing) {
+      return {
+        ok: true,
+        upToDate: true,
+        revision: currentRev ?? existing.revision,
+        totalItems: existing.items.length,
+      };
+    }
     if (!res.ok) {
       return {
         ok: false,

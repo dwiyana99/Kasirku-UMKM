@@ -12,6 +12,7 @@ import {
   Loader2,
   Lock,
   Mail,
+  ShoppingBag,
   Store,
   User,
 } from 'lucide-react';
@@ -43,6 +44,7 @@ import {
   detectNativeBiometricStatus,
   type NativeBiometricStatus,
 } from '../lib/platform/native-biometric';
+import { buildUpgradeFromTrialUrl } from '../lib/platform/app-experience';
 
 interface LoginPageProps {
   /** Retained as optional prop for route backwards compatibility; login is now unified across all roles */
@@ -126,6 +128,7 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
 
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [trialExpiredInfo, setTrialExpiredInfo] = useState<{ expiresAt?: string } | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
   const [isPasskeyLoading, setIsPasskeyLoading] = useState(false);
@@ -159,10 +162,16 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
 
   useEffect(() => {
     setMode(initialMode);
-    setRecoveryView('NONE');
     setError(null);
+    setTrialExpiredInfo(null);
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
+      if (params.get('forgot') === '1') {
+        setRecoveryView('FORGOT_PASSWORD');
+        setRecStep('REQUEST');
+      } else {
+        setRecoveryView('NONE');
+      }
       if (params.get('oauth_callback') === '1') {
         setIsOAuthCallbackPending(true);
       } else {
@@ -254,6 +263,9 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
       setIsGoogleLoading(false);
       if (!res.ok) {
         setError(res.error || 'Gagal memuat sesi Google.');
+        if (res.trialExpired) {
+          setTrialExpiredInfo({ expiresAt: res.expiresAt });
+        }
         return;
       }
       if (res.needsOnboarding) {
@@ -308,6 +320,9 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
       setIsGoogleLoading(false);
       if (!res.ok) {
         setError(res.error || 'Gagal memuat sesi Google di aplikasi Android.');
+        if (res.trialExpired) {
+          setTrialExpiredInfo({ expiresAt: res.expiresAt });
+        }
         return;
       }
       if (res.needsOnboarding) {
@@ -618,6 +633,7 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
     }
 
     setIsSubmitting(true);
+    setTrialExpiredInfo(null);
     try {
       const res = await loginAsCustomer(idTrim, password, {
         captchaChallengeToken: humanPayload.captchaChallengeToken,
@@ -626,6 +642,9 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
       });
       if (!res.ok) {
         setError(res.error || 'Username/email atau kata sandi tidak sesuai.');
+        if (res.trialExpired) {
+          setTrialExpiredInfo({ expiresAt: res.expiresAt });
+        }
         if (res.nextChallenge) {
           setExternalChallenge(res.nextChallenge);
         } else {
@@ -914,9 +933,25 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
             </div>
           )}
           {error && (
-            <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
-              <span>{error}</span>
+            <div
+              data-testid="login-error-banner"
+              className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-xs text-rose-700 space-y-2.5"
+            >
+              <div className="flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                <span className="leading-relaxed">{error}</span>
+              </div>
+              {trialExpiredInfo && (
+                <button
+                  type="button"
+                  data-testid="login-trial-expired-buy-btn"
+                  onClick={() => navigate(buildUpgradeFromTrialUrl({ reason: 'expired' }))}
+                  className="w-full py-2.5 px-3.5 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+                >
+                  <ShoppingBag className="w-4 h-4" strokeWidth={1.75} />
+                  <span>Pilih &amp; Beli Paket Langganan</span>
+                </button>
+              )}
             </div>
           )}
 

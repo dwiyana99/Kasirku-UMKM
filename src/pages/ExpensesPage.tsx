@@ -196,7 +196,7 @@ export function ExpensesPage() {
               <h2 className="text-base font-bold text-stone-900">Catat Pengeluaran Baru</h2>
               <p className="text-xs text-stone-500 mt-0.5">
                 {hasProAccountingOrTax
-                  ? 'Otomatis membuat Jurnal Double-Entry seimbang pada Buku Besar'
+                  ? 'Otomatis tercatat rapi di laporan laba rugi dan catatan kas usaha'
                   : 'Tersedia di semua paket untuk mencatat listrik, air, Wi-Fi, gaji, dan biaya rutin lainnya'}
               </p>
             </div>

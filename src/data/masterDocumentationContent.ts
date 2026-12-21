@@ -84,7 +84,15 @@ Dukung 22 jenis usaha UMKM Indonesia secara native dalam registry terpadu (ACTIV
 - POS Mobile Bottom Sheet + Quick Cash 1-Ketuk, Haptic Feedback (Capacitor Haptics + fallback vibrate), dan Pull-to-Refresh pada layar mobile.
 - Mode Malam (Dark Mode) opsional untuk Kasir & KDS menggunakan Tailwind v4 @custom-variant dark dengan palet Warm Stone gelap, Quick Unlock PIN (4-6 digit) + Biometrik untuk ganti shift cepat tanpa login ulang, serta 1-klik Tutup Shift & Backup langsung ke Neon.
 - Pengurangan keterangan/notifikasi tidak perlu: indikator offline diam saat operasional normal siang hari, dismiss Passkey permanen di localStorage, lonceng notifikasi hanya muncul saat ada alert aktif, serta kartu build .AAB disembunyikan dari tenant reguler.
-- Master Admin -> Pelanggan & Pengaturan Per User (Bagian 3c): atur mode database, jam & zona backup (WITA/WIB/WIT), impor katalog saat login, mode shift kasir, mode malam default, dan reset PIN cepat untuk tiap pelanggan.`;
+- Master Admin -> Pelanggan & Pengaturan Per User (Bagian 3c): atur mode database, jam & zona backup (WITA/WIB/WIT), impor katalog saat login, mode shift kasir, mode malam default, dan reset PIN cepat untuk tiap pelanggan.
+
+[FASE 8 — LOGIN OTP & QR, KATALOG CSV OPENFOODFACTS, LOG 7 HARI, PEMISAHAN MENU UMKM, ATURAN SEWA & CEK ENV/SSE]
+- Metode Login Anti-Bentrok Tambahan: Kode Masuk 1x Pakai (OTP 6 angka via Email/WA, berlaku 5 menit maks 5 percobaan) + QR / Kode Pairing Lintas Perangkat (6 karakter, berlaku 3 menit, disetujui dari perangkat yang sudah login), melengkapi Google OAuth & Passkey/Sidik Jari.
+- Katalog Produk Pusat & Impor CSV OpenFoodFacts: kolom barcode dibuat nullable (IS NULLABLE = YES) agar barang tanpa barcode bisa langsung disimpan; impor CSV otomatis mendeteksi format OpenFoodFacts multibahasa (1.061 kolom TSV), menyaring fragmen multi-baris, mengelompokkan 9.203 produk lengkap ke 13 kategori UMKM Indonesia (total 10.569 produk terindeks), serta memisahkan 420 produk hanya-barcode ke antrean pengayaan Web/Google.
+- Log Aktivitas Menyeluruh & Backup Retensi 7 Hari: mencatat aktivitas pengguna, aksi Master Admin, percobaan login berhasil/gagal, dan error sistem; backup otomatis ke database dengan pembersihan otomatis log >7 hari; fitur saring per akun/peran/kategori/status, unduh CSV/JSON, dan arsip ke Neon Object Storage.
+- Validasi & Pengalaman Pengguna: pesan error form modal tampil langsung di dalam modal (sticky atas), penghitung batas panjang karakter (sisa huruf & min/maks) aktif di seluruh modul, dan penyederhanaan bahasa non-teknis di Landing Page, Demo, Onboarding, dan Akun Asli.
+- Pemisahan Menu & Sub-Menu Fungsional 20+ UMKM Khusus (kecuali Warung Sembako & Toko Retail yang dipertahankan utuh) + Aturan Seragam Usaha Sewa & Booking: Uang Jaminan/Deposit bersifat opsional, Denda Keterlambatan bersifat opsional atas keputusan pengelola, serta formulir Catat Bayar seragam dengan Buat Tagihan dan dibedakan warna tombol + status (Merah=Telat, Kuning=Jatuh Tempo/H-3, Hijau=Lebih Awal/Normal).
+- Menu Cek Status Env & SSE Live di Konsol Master Admin: mengecek pembacaan 22 variabel Vercel & melakukan ping nyata Upstash Redis (PONG) + uji live EventSource SSE tanpa membangunkan database Neon (disertai opsi ping SQL Neon terpisah dan panduan pengecekan mandiri 3 langkah).`;
 
 export const API_KEY_DOCS: ApiKeyDocEntry[] = [
   {
@@ -409,6 +417,18 @@ export const SETUP_AUTOMATION_SECTIONS: SetupStepSection[] = [
       'Buka tab GitHub Actions -> pilih Build Android APK & Play Store AAB -> klik Run workflow -> unduh artefak .aab & .apk.',
     ],
   },
+  {
+    id: 'verify-env-sse',
+    title: '7. Cara Mengecek Status Env Variable & Koneksi SSE/Upstash di Vercel',
+    summary: 'Pastikan seluruh variabel Vercel sudah aktif terbaca dan SSE lintas perangkat jalan tanpa membangunkan Neon DB.',
+    autoNote: 'Otomatis: cek standar langsung ping Upstash Redis (PONG) dan uji stream SSE dengan 0 query ke Neon PostgreSQL.',
+    steps: [
+      'Setelah mengisi atau mengubah variabel di Vercel (Settings -> Environment Variables), wajib klik Redeploy agar server memuat nilai baru.',
+      'Masuk Konsol Master Admin -> menu Cek Status Env & SSE -> klik Cek Cepat (Tanpa Bangunkan DB) untuk melihat status 22 variabel, hasil ping Upstash (PONG + latensi ms), dan hasil uji live jalur SSE dari browser.',
+      'Untuk verifikasi manual lewat browser, buka https://DOMAIN-ANDA/api/realtime/events?channel=display:cek-koneksi dan pastikan tertulis "upstashEnabled":true, lalu buka https://DOMAIN-ANDA/api/auth/diagnostics untuk memastikan domain dan Google OAuth sudah cocok.',
+      'Uji nyata di 2 perangkat (Kasir di perangkat A + Layar Pelanggan/Dapur di perangkat B): tambahkan 1 item di kasir, layar B akan berubah dalam 1-2 detik, di Upstash Console muncul perintah RPUSH/LRANGE, dan compute Neon tetap bisa tidur (Idle).',
+    ],
+  },
 ];
 
 export const GOOGLE_APPS_SCRIPT_CODE = `/**
@@ -618,6 +638,11 @@ export const NEON_WAKEUP_MATRIX = [
     mechanism: 'Langsung mengirim seluruh antrean IndexedDB + delta ke Neon kapan saja.',
   },
   {
+    activity: 'Cek Status Env & Ping SSE/Upstash (Cek Cepat di Master Admin)',
+    neonStatus: 'TIDUR (0 Query)',
+    mechanism: 'Membaca process.env server + ping langsung Upstash Redis REST (/ping) & EventSource SSE tanpa menyentuh Prisma Neon (ping DB hanya berjalan bila tombol + Ping Neon DB diklik).',
+  },
+  {
     activity: 'Webhook DOKU QRIS Kasir (saat kasir aktif di SSE)',
     neonStatus: 'TIDUR (0 Query)',
     mechanism: 'Status lunas dikirim lewat SSE/Upstash; hanya tulis ke Neon jika tidak ada listener SSE.',
@@ -678,6 +703,36 @@ export const AUDIT_FIXES_LOG = [
     scope: 'Daftar-Dulu Coba Demo 7 Hari, Cek Duplikat & Bypass Master Admin',
     issue: 'Pengunjung sebelumnya bisa masuk demo tanpa akun tersimpan, form usaha sendiri duplikat, Google exchange belum memblokir trial habis, dan reset password masih menulis plaintext ke passwordDemo.',
     fix: 'Menu Coba Demo (Web & APK/AAB) kini daftar dulu via Google atau Username/Password dengan cek ketersediaan real-time, pilih Demo Siap Pakai atau Usaha Sendiri 7 hari, tersimpan ke DB + Lupa Sandi + paywall habis 7 hari, serta akses bypass langsung 22 demo & tabel akun trial di Master Admin.',
+  },
+  {
+    severity: 'LOGIN & LOG',
+    scope: 'Login OTP 6-Digit, QR Pairing Lintas Perangkat & Log Aktivitas Retensi 7 Hari',
+    issue: 'Pengguna memerlukan alternatif login selain sidik jari yang anti-bentrok, serta audit menyeluruh atas semua aktivitas user, Master Admin, percobaan login, dan error dengan backup 7 hari + arsip Neon Storage.',
+    fix: 'Ditambahkan login OTP 6 angka dan QR Pairing lintas perangkat, panel Log Aktivitas & Backup (7 Hari) dengan pembersihan otomatis >7 hari, ekspor CSV/JSON, dan arsip Neon Object Storage.',
+  },
+  {
+    severity: 'KATALOG & DB',
+    scope: 'Katalog Pusat Barcode Nullable & Sinkronisasi CSV OpenFoodFacts (10.569 Produk)',
+    issue: 'Barang tanpa barcode sebelumnya gagal disimpan karena kolom database belum nullable, dan ekspor OpenFoodFacts TSV multibahasa (product_name_id/_en/_fr) belum otomatis dipilah.',
+    fix: 'Kolom barcode & field opsional lain diselaraskan menjadi nullable (IS NULLABLE = YES); parser CSV otomatis menyortir 9.203 produk lengkap ke 13 kategori UMKM + memisahkan 420 baris hanya-barcode ke antrean pengayaan Web/Google.',
+  },
+  {
+    severity: 'UX & 22 UMKM',
+    scope: 'Pemisahan Menu Sub-Fungsi UMKM Khusus, Aturan Sewa/Booking & Bahasa Non-Teknis',
+    issue: 'Tampilan operasional kost/sewa/jasa sebelumnya bercampur dalam satu halaman, deposit terasa wajib, error modal kadang tertutup, dan belum ada penghitung sisa karakter.',
+    fix: 'Semua UMKM khusus (kecuali Warung Sembako & Retail) dipisahkan ke menu & sub-menu fungsional; deposit & denda keterlambatan bersifat opsional; tombol Catat Bayar seragam dengan Buat Tagihan dibedakan warna status; error tampil di dalam modal + penghitung sisa huruf aktif di seluruh modul.',
+  },
+  {
+    severity: 'ISOLASI DEMO',
+    scope: 'Perlindungan Template Demo Bawaan saat Pindah Bidang Usaha',
+    issue: 'Berpindah jenis usaha saat login akun demo bawaan (seperti Kost) sempat menimpa metadata vertikal demo tersebut.',
+    fix: 'Mutasi profil uji coba di /api/auth/demo-instant dikunci hanya untuk akun trial personal agar 22 template demo bawaan tetap utuh.',
+  },
+  {
+    severity: 'ENV & SSE',
+    scope: 'Menu Cek Status Env & Koneksi SSE Live (0-Query Neon)',
+    issue: 'Pemilik platform memerlukan menu khusus untuk memastikan 22 env Vercel sudah aktif dan SSE + Upstash benar-benar terhubung tanpa membangunkan Neon DB.',
+    fix: 'Ditambahkan menu Cek Status Env & SSE di Konsol Master Admin lengkap dengan ping live Upstash (PONG), uji EventSource SSE dari browser, opsi ping SQL Neon terpisah, dan panduan pengecekan mandiri 3 langkah.',
   },
 ];
 

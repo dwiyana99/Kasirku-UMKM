@@ -87,6 +87,12 @@ import { mountMasterCatalogRoutes } from './src/server/master-catalog-routes.ts'
 import { getMasterCatalogStore } from './src/lib/catalog/master-catalog-db.ts';
 import { mountPasskeyRoutes } from './src/server/passkey-routes.ts';
 import { mountRealtimeRoutes, publishRealtimeEvent } from './src/server/realtime-bus.ts';
+import { mountSystemLogsRoutes } from './src/server/system-logs-routes.ts';
+import { mountAuthExtraRoutes } from './src/server/auth-extra-routes.ts';
+import {
+  getSystemActivityLogStore,
+  recordSystemActivityLog,
+} from './src/lib/security/system-activity-log.ts';
 import { createSubdomainRewriteMiddleware } from './src/middleware.ts';
 import { getRuntimeSecretHex } from './src/lib/security/runtime-secret.ts';
 import {
@@ -497,7 +503,9 @@ const customFieldSchema = z.object({
 });
 
 const MASTER_LOGIN_EMAIL = process.env.MASTER_ADMIN_EMAIL || 'master@kasirakun.id';
-const MASTER_LOGIN_PASSWORD = process.env.MASTER_ADMIN_PASSWORD || 'Master2026!';
+const MASTER_LOGIN_PASSWORD =
+  process.env.MASTER_ADMIN_PASSWORD ||
+  (process.env.NODE_ENV === 'production' || process.env.VERCEL ? '' : 'Master2026!');
 const MASTER_GOOGLE_ADMIN_EMAIL = (
   process.env.MASTER_ADMIN_GOOGLE_EMAIL || 'dwiyana99@gmail.com'
 )
@@ -1806,6 +1814,17 @@ export async function createExpressApp(
     }
 
     if (!verified) {
+      recordSystemActivityLog({
+        actorEmail: resolvedEmail,
+        actorName: displayName,
+        actorRole: 'MASTER_ADMIN',
+        category: 'AUTH_LOGIN',
+        action: 'MASTER_LOGIN_FAILED',
+        status: 'FAILED',
+        summary: `Percobaan masuk Master Admin gagal untuk "${identifierNorm}".`,
+        ipAddress: req.ip || '',
+        userAgent: String(req.headers['user-agent'] || '').slice(0, 220),
+      });
       return res.status(401).json({ error: 'Email/username atau kata sandi Master Admin tidak sesuai.' });
     }
 
@@ -1823,6 +1842,18 @@ export async function createExpressApp(
       email: resolvedEmail,
       allowedTenantIds: [],
       issuedAt: Date.now(),
+    });
+
+    recordSystemActivityLog({
+      actorEmail: resolvedEmail,
+      actorName: displayName,
+      actorRole: 'MASTER_ADMIN',
+      category: 'AUTH_LOGIN',
+      action: 'MASTER_LOGIN_SUCCESS',
+      status: 'SUCCESS',
+      summary: `Master Admin "${displayName}" (${resolvedEmail}) berhasil masuk.`,
+      ipAddress: req.ip || '',
+      userAgent: String(req.headers['user-agent'] || '').slice(0, 220),
     });
 
     clearBetterAuthCookies(res);
@@ -1924,6 +1955,17 @@ export async function createExpressApp(
           email: resolvedMasterEmail,
           allowedTenantIds: [],
           issuedAt: Date.now(),
+        });
+        recordSystemActivityLog({
+          actorEmail: resolvedMasterEmail,
+          actorName: masterAcc.fullName,
+          actorRole: 'MASTER_ADMIN',
+          category: 'AUTH_LOGIN',
+          action: 'LOGIN_MASTER_SUCCESS',
+          status: 'SUCCESS',
+          summary: `Master Admin "${masterAcc.fullName}" masuk melalui halaman login.`,
+          ipAddress: clientIp || req.ip || '',
+          userAgent: String(req.headers['user-agent'] || '').slice(0, 220),
         });
         clearBetterAuthCookies(res);
         return res.status(200).json({
@@ -2030,6 +2072,18 @@ export async function createExpressApp(
           allowedTenantIds: customer.tenantIds,
           issuedAt: Date.now(),
         });
+        recordSystemActivityLog({
+          actorEmail: customer.email,
+          actorName: customer.fullName,
+          actorRole: 'OWNER',
+          tenantId: customer.tenantIds[0] || '',
+          category: 'AUTH_LOGIN',
+          action: 'LOGIN_OWNER_SUCCESS',
+          status: 'SUCCESS',
+          summary: `Pemilik usaha "${customer.fullName}" (${scope}) berhasil masuk.`,
+          ipAddress: clientIp || req.ip || '',
+          userAgent: String(req.headers['user-agent'] || '').slice(0, 220),
+        });
 
         clearBetterAuthCookies(res);
         return res.status(200).json({
@@ -2078,6 +2132,18 @@ export async function createExpressApp(
         staffId: staffHit.staff.id,
         staffTenantId: staffHit.workspace.tenant.id,
         issuedAt: Date.now(),
+      });
+      recordSystemActivityLog({
+        actorEmail: staffHit.staff.email,
+        actorName: staffHit.staff.fullName,
+        actorRole: 'STAFF',
+        tenantId: staffHit.workspace.tenant.id,
+        category: 'AUTH_LOGIN',
+        action: 'LOGIN_STAFF_SUCCESS',
+        status: 'SUCCESS',
+        summary: `Pegawai "${staffHit.staff.fullName}" (${staffHit.staff.roleTitle}) masuk ke usaha "${staffHit.workspace.tenant.name}".`,
+        ipAddress: clientIp || req.ip || '',
+        userAgent: String(req.headers['user-agent'] || '').slice(0, 220),
       });
 
       clearBetterAuthCookies(res);
@@ -2190,6 +2256,18 @@ export async function createExpressApp(
         workspaces: [sanitizeWorkspaceStaffForApi(hydratedStaff.workspace)],
       });
     }
+
+    recordSystemActivityLog({
+      actorEmail: identifierNorm,
+      actorName: 'Percobaan Masuk',
+      actorRole: 'GUEST',
+      category: 'AUTH_LOGIN',
+      action: 'LOGIN_FAILED_CREDENTIALS',
+      status: 'FAILED',
+      summary: `Gagal masuk untuk "${identifierNorm}" — email/username atau kata sandi tidak cocok.`,
+      ipAddress: clientIp || req.ip || '',
+      userAgent: String(req.headers['user-agent'] || '').slice(0, 220),
+    });
 
     const replacement = generateCodeCaptchaChallenge();
     return res.status(401).json({
@@ -4918,7 +4996,13 @@ export async function createExpressApp(
     let registeredTrialCustomer: ManagedCustomerAccount | null | undefined;
     if (verifiedTrial) {
       registeredTrialCustomer = tenantDb.findCustomerById(verifiedTrial.customerId);
-    } else if (bearerSession && bearerSession.role === 'CUSTOMER' && bearerSession.accountScope === 'DEMO') {
+    } else if (
+      bearerSession &&
+      bearerSession.role === 'CUSTOMER' &&
+      bearerSession.accountScope === 'DEMO' &&
+      (bearerSession.ownerAccountId.startsWith('cust-demo-reg-') ||
+        bearerSession.ownerAccountId.startsWith('cust-demo-apv-'))
+    ) {
       registeredTrialCustomer = tenantDb.findCustomerById(bearerSession.ownerAccountId);
     }
 
@@ -6723,6 +6807,32 @@ export async function createExpressApp(
     loadJsonFile,
     saveJsonFile,
   });
+
+  // Mount System Activity Logs (7-Day Auto-Retention, DB Backup, Download & Neon Object Storage Archive)
+  mountSystemLogsRoutes(app, {
+    extractSessionFromRequest,
+  });
+
+  // Mount Extra Frictionless Non-Colliding Login Methods (1-Time OTP & Cross-Device QR Login Pairing)
+  mountAuthExtraRoutes(app, {
+    tenantDb,
+    extractSessionFromRequest,
+    signSessionToken,
+    clearBetterAuthCookies,
+  });
+
+  // Automatic 6-hour log backup & 7-day retention purge scheduler (non-blocking)
+  if (!process.env.VERCEL) {
+    const logBackupTimer = setInterval(() => {
+      void getSystemActivityLogStore()
+        .backupAndPurge({ triggerType: 'AUTO_BACKUP', createdBy: 'system-scheduler' })
+        .catch(() => {});
+    }, 6 * 60 * 60 * 1000);
+    if (typeof logBackupTimer.unref === 'function') {
+      logBackupTimer.unref();
+    }
+  }
+
   app.use(createSubdomainRewriteMiddleware());
 
   app.all('/api/*', (_req, res) => {

@@ -115,6 +115,9 @@ export function isPlaceholderEnvValue(raw: string | undefined | null): boolean {
     s.includes('<PASSWORD>') ||
     s.includes('<ISI_') ||
     s.includes('your-project.vercel.app') ||
+    s.includes('br-xxxx.') ||
+    s.includes('ep-xxxx') ||
+    s.startsWith('GantiPassword') ||
     s === 'nak_live_xxxx' ||
     s === 'nsk_live_xxxx'
   );

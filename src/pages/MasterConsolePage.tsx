@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import Decimal from 'decimal.js';
 import {
+  Activity,
   ArrowUpRight,
   BookOpen,
   Check,
@@ -16,6 +17,7 @@ import {
   MessageSquareText,
   Package,
   Play,
+  Radio,
   Settings2,
   ShieldCheck,
   UserCheck,
@@ -30,6 +32,7 @@ import { AccountManagementPanel } from '../components/master/AccountManagementPa
 import { ContractTemplatesPanel } from '../components/master/ContractTemplatesPanel';
 import { DemoControlPanel } from '../components/master/DemoControlPanel';
 import { EnvSecretsPanel } from '../components/master/EnvSecretsPanel';
+import { EnvStatusCheckerPanel } from '../components/master/EnvStatusCheckerPanel';
 import { InfraMigrationPanel } from '../components/master/InfraMigrationPanel';
 import { MasterCatalogPanel } from '../components/master/MasterCatalogPanel';
 import { MasterDocumentationPanel } from '../components/master/MasterDocumentationPanel';
@@ -39,6 +42,7 @@ import { WaFonnteGatewayPanel } from '../components/master/WaFonnteGatewayPanel'
 import { WaTemplatesPanel } from '../components/master/WaTemplatesPanel';
 import { PaymentAssistancePanel } from '../components/master/PaymentAssistancePanel';
 import { PlatformModulesPanel } from '../components/master/PlatformModulesPanel';
+import { SystemActivityLogsPanel } from '../components/master/SystemActivityLogsPanel';
 import { DataTable, type DataTableColumn } from '../components/ui/DataTable';
 import { getAuthenticatedHomeRoute, useApp } from '../context/AppContext';
 import { FEATURE_MODULES } from '../data/seedData';
@@ -120,7 +124,9 @@ export function MasterConsolePage() {
     | 'WA_FONNTE'
     | 'WA_TEMPLATES'
     | 'ENV_SECRETS'
+    | 'ENV_CHECK'
     | 'INFRA_MIGRATION'
+    | 'SYSTEM_LOGS'
     | 'DOCS_GUIDE'
   >('CUSTOMERS');
   const [pendingLandingAssistCount, setPendingLandingAssistCount] = useState(0);
@@ -380,10 +386,20 @@ export function MasterConsolePage() {
       subtitle:
         'Kelola variabel API serta bandingkan kesiapan runtime Vercel, Brankas Neon, dan konfigurasi lokal secara transparan.',
     },
+    ENV_CHECK: {
+      title: 'Cek Status Env & Koneksi SSE Live',
+      subtitle:
+        'Pastikan 22 variabel environment Vercel sudah aktif terbaca dan uji langsung jalur real-time SSE + Upstash tanpa membangunkan database Neon.',
+    },
     INFRA_MIGRATION: {
       title: 'Migrasi Database, Storage & Sinkronisasi',
       subtitle:
         'Kelola kesiapan Neon PostgreSQL, Object Storage, Better Auth, Google OAuth, dan pemindahan server ke VPS atau cloud lain.',
+    },
+    SYSTEM_LOGS: {
+      title: 'Log Aktivitas Sistem & Backup (Retensi 7 Hari)',
+      subtitle:
+        'Pantau seluruh aktivitas pengguna, Master Admin, percobaan login, dan error sistem. Backup otomatis ke database, unduh salinan CSV/JSON, atau arsipkan ke Neon Object Storage.',
     },
     DOCS_GUIDE: {
       title: 'Dokumentasi Master & Panduan Setup',
@@ -662,6 +678,22 @@ export function MasterConsolePage() {
           </button>
           <button
             type="button"
+            data-testid="master-tab-env-check"
+            onClick={() => {
+              setMasterTab('ENV_CHECK');
+              setMobileMenuOpen(false);
+            }}
+            className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors ${
+              masterTab === 'ENV_CHECK'
+                ? 'bg-emerald-50 text-emerald-900 border border-emerald-200/80'
+                : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900 border border-transparent'
+            }`}
+          >
+            <Radio className="w-4 h-4 shrink-0 text-emerald-700" strokeWidth={1.75} />
+            <span className="truncate">Cek Status Env &amp; SSE</span>
+          </button>
+          <button
+            type="button"
             data-testid="master-tab-infra-migration"
             onClick={() => {
               setMasterTab('INFRA_MIGRATION');
@@ -675,6 +707,22 @@ export function MasterConsolePage() {
           >
             <Database className="w-4 h-4 shrink-0 text-emerald-700" strokeWidth={1.75} />
             <span className="truncate">Migrasi DB, Storage &amp; Sync</span>
+          </button>
+          <button
+            type="button"
+            data-testid="master-tab-system-logs"
+            onClick={() => {
+              setMasterTab('SYSTEM_LOGS');
+              setMobileMenuOpen(false);
+            }}
+            className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors ${
+              masterTab === 'SYSTEM_LOGS'
+                ? 'bg-emerald-50 text-emerald-900 border border-emerald-200/80'
+                : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900 border border-transparent'
+            }`}
+          >
+            <Activity className="w-4 h-4 shrink-0 text-emerald-700" strokeWidth={1.75} />
+            <span className="truncate">Log Aktivitas &amp; Backup (7 Hari)</span>
           </button>
           <button
             type="button"
@@ -849,10 +897,20 @@ export function MasterConsolePage() {
             <WaTemplatesPanel authToken={session.token} />
           ) : masterTab === 'ENV_SECRETS' ? (
             <EnvSecretsPanel />
+          ) : masterTab === 'ENV_CHECK' ? (
+            <EnvStatusCheckerPanel
+              authToken={session.token || ''}
+              onOpenEnvSecrets={() => setMasterTab('ENV_SECRETS')}
+            />
           ) : masterTab === 'INFRA_MIGRATION' ? (
             <InfraMigrationPanel />
+          ) : masterTab === 'SYSTEM_LOGS' ? (
+            <SystemActivityLogsPanel authToken={session.token || ''} />
           ) : masterTab === 'DOCS_GUIDE' ? (
-            <MasterDocumentationPanel onOpenEnvSecrets={() => setMasterTab('ENV_SECRETS')} />
+            <MasterDocumentationPanel
+              onOpenEnvSecrets={() => setMasterTab('ENV_SECRETS')}
+              onOpenEnvChecker={() => setMasterTab('ENV_CHECK')}
+            />
           ) : (
         /* Main Workspace Split: Customers DataTable + Per-User Settings Panel */
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">

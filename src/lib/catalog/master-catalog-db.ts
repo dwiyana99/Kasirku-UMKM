@@ -213,7 +213,7 @@ export async function ensureMasterCatalogPostgresTables(): Promise<{
       await prisma.$executeRawUnsafe(`
         CREATE TABLE IF NOT EXISTS master_catalog_products (
           id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-          barcode VARCHAR(40) NOT NULL UNIQUE,
+          barcode VARCHAR(40) UNIQUE,
           sku_ref VARCHAR(60) DEFAULT '',
           name VARCHAR(200) NOT NULL,
           normalized_name VARCHAR(220) NOT NULL,
@@ -233,6 +233,9 @@ export async function ensureMasterCatalogPostgresTables(): Promise<{
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
       `);
+      await prisma.$executeRawUnsafe(
+        `ALTER TABLE master_catalog_products ALTER COLUMN barcode DROP NOT NULL;`,
+      );
       await prisma.$executeRawUnsafe(
         `ALTER TABLE master_catalog_products ADD COLUMN IF NOT EXISTS variant VARCHAR(120) NOT NULL DEFAULT '';`,
       );
@@ -341,7 +344,7 @@ function pgRowToRecord(row: PgMasterRow): MasterCatalogRecord {
 
   return {
     id: String(row.id),
-    barcode: String(row.barcode),
+    barcode: row.barcode ? String(row.barcode) : '',
     skuRef: String(row.sku_ref || ''),
     name: String(row.name),
     normalizedName: String(row.normalized_name),
@@ -562,9 +565,10 @@ export class MasterCatalogStore {
     opts?: { preserveAdminEdited?: boolean },
   ): 'INSERTED' | 'UPDATED' | 'SKIPPED_ADMIN_EDITED' {
     this.ensureLoaded();
-    const normKey = normalizeMasterBarcodeKey(record.barcode);
+    const cleanBarcode = normalizeBarcodeCode(record.barcode || '');
+    const normKey = cleanBarcode ? normalizeMasterBarcodeKey(cleanBarcode) : '';
     const existing =
-      this.exactBarcodeIndex.get(normalizeBarcodeCode(record.barcode).toUpperCase()) ??
+      (cleanBarcode ? this.exactBarcodeIndex.get(cleanBarcode.toUpperCase()) : undefined) ??
       (normKey ? this.barcodeIndex.get(normKey) : undefined) ??
       this.idIndex.get(record.id);
 
@@ -639,6 +643,7 @@ export class MasterCatalogStore {
     query?: string;
     category?: string;
     verticalScope?: string;
+    sortBy?: 'UPDATED' | 'CATEGORY' | 'NAME';
     limit?: number;
     offset?: number;
   }): Promise<{
@@ -650,6 +655,7 @@ export class MasterCatalogStore {
     const qNorm = normalizeMasterSearchText(params.query || '');
     const catFilter = (params.category || '').trim();
     const scopeFilter = (params.verticalScope || '').trim();
+    const sortBy = params.sortBy || 'UPDATED';
     const limit = Math.min(100, Math.max(1, Number(params.limit || 25)));
     const offset = Math.max(0, Number(params.offset || 0));
 
@@ -670,7 +676,7 @@ export class MasterCatalogStore {
             const likePattern = `%${qNorm}%`;
             const rawQ = `%${(params.query || '').trim()}%`;
             conditions.push(
-              Prisma.sql`(normalized_name LIKE ${likePattern} OR barcode LIKE ${rawQ})`,
+              Prisma.sql`(normalized_name LIKE ${likePattern} OR COALESCE(barcode, '') LIKE ${rawQ})`,
             );
           }
 
@@ -678,6 +684,12 @@ export class MasterCatalogStore {
             conditions.length > 0
               ? Prisma.sql`WHERE ${Prisma.join(conditions, ' AND ')}`
               : Prisma.empty;
+          const orderSql =
+            sortBy === 'CATEGORY'
+              ? Prisma.sql`ORDER BY category_name ASC, name ASC`
+              : sortBy === 'NAME'
+                ? Prisma.sql`ORDER BY name ASC`
+                : Prisma.sql`ORDER BY updated_at DESC, name ASC`;
 
           const countRows = await prisma.$queryRaw<Array<{ total: bigint | number }>>(
             Prisma.sql`SELECT COUNT(*)::bigint AS total FROM master_catalog_products ${whereSql}`,
@@ -691,7 +703,7 @@ export class MasterCatalogStore {
                        is_tax_exempt, source, is_admin_edited, created_at, updated_at
                 FROM master_catalog_products
                 ${whereSql}
-                ORDER BY updated_at DESC, name ASC
+                ${orderSql}
                 LIMIT ${limit} OFFSET ${offset}
               `,
             );
@@ -714,10 +726,20 @@ export class MasterCatalogStore {
       if (catFilter && catFilter !== 'ALL' && item.categoryName !== catFilter) return false;
       if (scopeFilter && scopeFilter !== 'ALL' && item.verticalScope !== scopeFilter) return false;
       if (tokens.length === 0 && !rawNeedle) return true;
-      if (rawNeedle && item.barcode.toLowerCase().includes(rawNeedle)) return true;
-      if (rawNeedle && item.skuRef.toLowerCase().includes(rawNeedle)) return true;
+      if (rawNeedle && (item.barcode || '').toLowerCase().includes(rawNeedle)) return true;
+      if (rawNeedle && (item.skuRef || '').toLowerCase().includes(rawNeedle)) return true;
       return tokens.every((tok) => item.normalizedName.includes(tok));
     });
+
+    if (sortBy === 'CATEGORY') {
+      filtered.sort(
+        (a, b) =>
+          a.categoryName.localeCompare(b.categoryName, 'id-ID') ||
+          a.name.localeCompare(b.name, 'id-ID'),
+      );
+    } else if (sortBy === 'NAME') {
+      filtered.sort((a, b) => a.name.localeCompare(b.name, 'id-ID'));
+    }
 
     return {
       items: filtered.slice(offset, offset + limit),
@@ -1015,7 +1037,29 @@ export class MasterCatalogStore {
     if (!prisma) return 'LOCAL_ONLY';
 
     try {
+      const dbBarcode: string | null = record.barcode && record.barcode.trim() ? record.barcode.trim() : null;
+
       if (opts?.insertOnlyIfMissing) {
+        if (!dbBarcode) {
+          await prisma.$executeRaw(
+            Prisma.sql`
+              INSERT INTO master_catalog_products (
+                id, barcode, sku_ref, name, normalized_name, category_name, product_type,
+                brand, variant, size_label, unit, vertical_scope, item_type, is_tax_exempt,
+                source, is_admin_edited, created_at, updated_at
+              )
+              VALUES (
+                ${record.id}::uuid, NULL, ${record.skuRef}, ${record.name},
+                ${record.normalizedName}, ${record.categoryName}, ${record.productType},
+                ${record.brand}, ${record.variant}, ${record.sizeLabel}, ${record.unit}, ${record.verticalScope},
+                ${record.itemType}, ${record.isTaxExempt}, ${record.source}, ${record.isAdminEdited},
+                NOW(), NOW()
+              )
+              ON CONFLICT (id) DO NOTHING
+            `,
+          );
+          return 'INSERTED';
+        }
         const rows = await prisma.$queryRaw<Array<{ barcode: string }>>(
           Prisma.sql`
             INSERT INTO master_catalog_products (
@@ -1024,7 +1068,7 @@ export class MasterCatalogStore {
               source, is_admin_edited, created_at, updated_at
             )
             VALUES (
-              ${record.id}::uuid, ${record.barcode}, ${record.skuRef}, ${record.name},
+              ${record.id}::uuid, ${dbBarcode}, ${record.skuRef}, ${record.name},
               ${record.normalizedName}, ${record.categoryName}, ${record.productType},
               ${record.brand}, ${record.variant}, ${record.sizeLabel}, ${record.unit}, ${record.verticalScope},
               ${record.itemType}, ${record.isTaxExempt}, ${record.source}, ${record.isAdminEdited},
@@ -1040,6 +1084,7 @@ export class MasterCatalogStore {
       const updateWhereClause = opts?.preserveAdminEdited
         ? Prisma.sql`WHERE master_catalog_products.is_admin_edited = FALSE`
         : Prisma.empty;
+      const conflictTarget = dbBarcode ? Prisma.sql`(barcode)` : Prisma.sql`(id)`;
       await prisma.$executeRaw(
         Prisma.sql`
           INSERT INTO master_catalog_products (
@@ -1048,13 +1093,14 @@ export class MasterCatalogStore {
             source, is_admin_edited, created_at, updated_at
           )
           VALUES (
-            ${record.id}::uuid, ${record.barcode}, ${record.skuRef}, ${record.name},
+            ${record.id}::uuid, ${dbBarcode}, ${record.skuRef}, ${record.name},
             ${record.normalizedName}, ${record.categoryName}, ${record.productType},
             ${record.brand}, ${record.variant}, ${record.sizeLabel}, ${record.unit}, ${record.verticalScope},
             ${record.itemType}, ${record.isTaxExempt}, ${record.source}, ${record.isAdminEdited},
             NOW(), NOW()
           )
-          ON CONFLICT (barcode) DO UPDATE SET
+          ON CONFLICT ${conflictTarget} DO UPDATE SET
+            barcode = EXCLUDED.barcode,
             sku_ref = EXCLUDED.sku_ref,
             name = EXCLUDED.name,
             normalized_name = EXCLUDED.normalized_name,
@@ -1082,7 +1128,7 @@ export class MasterCatalogStore {
 
   async upsertItem(input: {
     id?: string;
-    barcode: string;
+    barcode?: string | null;
     skuRef?: string;
     name: string;
     categoryName: string;
@@ -1099,16 +1145,21 @@ export class MasterCatalogStore {
   }): Promise<{ action: 'INSERTED' | 'UPDATED'; item: MasterCatalogRecord }> {
     return this.enqueueMutation(async () => {
       this.ensureLoaded();
-      const cleanBarcode = normalizeBarcodeCode(input.barcode);
-      if (!cleanBarcode || cleanBarcode.length < 4) {
-        throw new Error('Kode barcode atau SKU referensi minimal 4 karakter.');
+      const rawBarcode = String(input.barcode ?? '').trim();
+      const cleanBarcode = rawBarcode ? normalizeBarcodeCode(rawBarcode) : '';
+      if (rawBarcode && cleanBarcode.length < 4) {
+        throw new Error('Jika diisi, kode barcode minimal 4 karakter (atau kosongkan jika belum punya barcode).');
       }
       const cleanName = input.name.trim();
       if (!cleanName) {
         throw new Error('Nama produk master wajib diisi.');
       }
 
-      const existing = input.id ? this.idIndex.get(input.id) : await this.lookupByBarcode(cleanBarcode);
+      const existing = input.id
+        ? this.idIndex.get(input.id)
+        : cleanBarcode
+          ? await this.lookupByBarcode(cleanBarcode)
+          : undefined;
       const cleanVariant = (input.variant ?? '').trim();
       const now = new Date().toISOString();
 
@@ -1609,7 +1660,7 @@ export class MasterCatalogStore {
 
   async bulkImportItems(
     rows: Array<{
-      barcode: string;
+      barcode?: string | null;
       skuRef?: string;
       name: string;
       categoryName: string;
@@ -1632,15 +1683,16 @@ export class MasterCatalogStore {
       const pgBatch: MasterCatalogRecord[] = [];
 
       for (const row of rows) {
-        const cleanBarcode = normalizeBarcodeCode(row.barcode || '');
+        const rawBarcode = String(row.barcode || '').trim();
+        const cleanBarcode = rawBarcode ? normalizeBarcodeCode(rawBarcode) : '';
         const cleanName = (row.name || '').trim();
-        if (cleanBarcode.length < 4 || !cleanName) {
+        if (!cleanName || (rawBarcode && cleanBarcode.length < 4)) {
           skipped += 1;
           continue;
         }
         if (
           this.items.length >= MASTER_CATALOG_SCALE_TARGET &&
-          !this.barcodeIndex.has(normalizeMasterBarcodeKey(cleanBarcode))
+          (!cleanBarcode || !this.barcodeIndex.has(normalizeMasterBarcodeKey(cleanBarcode)))
         ) {
           skipped += 1;
           continue;

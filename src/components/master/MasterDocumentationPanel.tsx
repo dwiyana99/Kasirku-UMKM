@@ -10,6 +10,7 @@ import {
   ExternalLink,
   FileCode2,
   KeyRound,
+  Radio,
   Search,
   Settings2,
   ShieldCheck,
@@ -30,9 +31,13 @@ type DocSubTab = 'PROMPT' | 'API_KEYS' | 'AUTO_SETUP' | 'GOOGLE_SCRIPT' | 'AUDIT
 
 interface MasterDocumentationPanelProps {
   onOpenEnvSecrets: () => void;
+  onOpenEnvChecker?: () => void;
 }
 
-export function MasterDocumentationPanel({ onOpenEnvSecrets }: MasterDocumentationPanelProps) {
+export function MasterDocumentationPanel({
+  onOpenEnvSecrets,
+  onOpenEnvChecker,
+}: MasterDocumentationPanelProps) {
   const [activeTab, setActiveTab] = useState<DocSubTab>('PROMPT');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [keyQuery, setKeyQuery] = useState('');
@@ -156,6 +161,16 @@ export function MasterDocumentationPanel({ onOpenEnvSecrets }: MasterDocumentati
             <Code2 className="w-3.5 h-3.5 text-emerald-700" strokeWidth={1.75} />
             Unduh Script (.gs)
           </button>
+          {onOpenEnvChecker && (
+            <button
+              type="button"
+              onClick={onOpenEnvChecker}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+            >
+              <Radio className="w-3.5 h-3.5 text-emerald-700" strokeWidth={1.75} />
+              Cek Status Env &amp; SSE
+            </button>
+          )}
           <button
             type="button"
             onClick={onOpenEnvSecrets}
@@ -197,7 +212,7 @@ export function MasterDocumentationPanel({ onOpenEnvSecrets }: MasterDocumentati
           <div className="px-5 py-4 border-b border-stone-200 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-bold text-stone-900">
-                Cetak Biru Prompt Lengkap (Fase 1 sampai Fase 6)
+                Cetak Biru Prompt Lengkap (Fase 1 sampai Fase 8 — Terbaru)
               </h3>
               <p className="text-xs text-stone-500 mt-0.5">
                 Dokumentasi arsitektur dari awal inisiasi hingga audit akhir Web, PWA, Android APK, dan Play Store AAB.

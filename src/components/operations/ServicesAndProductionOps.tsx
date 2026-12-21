@@ -8,9 +8,11 @@ import {
   Users,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { ModalShell, ViewportPortal } from '../ui/ModalShell';
+import { ModalShell } from '../ui/ModalShell';
+import { FieldCharCounter } from '../ui/FormFieldMeta';
 import { UnifiedWaActionButton } from '../whatsapp/UnifiedWaActionButton';
 import { formatRupiah } from '../../lib/pos/checkout-service';
+import { classifyPaymentTiming } from '../../lib/verticals/rental-billing-rules';
 import {
   addDaysIsoDate,
   computeDueCountdown,
@@ -61,13 +63,13 @@ function aggregateStaffCommissions(
   }));
 }
 
-export function LaundryOpsModule() {
+export function LaundryOpsModule({ section = 'active' }: { section?: string }) {
   const { activeWorkspace, updateVerticalOps } = useApp();
   const tenant = activeWorkspace.tenant;
   const orders = activeWorkspace.verticalOps?.laundryOrders ?? [];
 
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'PROSES' | 'SIAP_AMBIL' | 'SELESAI'>('ALL');
   const [showAdd, setShowAdd] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [serviceType, setServiceType] = useState<LaundryOrder['serviceType']>('KILOAN');
@@ -77,12 +79,10 @@ export function LaundryOpsModule() {
   const [rackLocation, setRackLocation] = useState('RAK-A3');
 
   const filteredOrders = useMemo(() => {
-    if (statusFilter === 'ALL') return orders;
-    if (statusFilter === 'PROSES') {
-      return orders.filter((o) => o.status !== 'SIAP_AMBIL' && o.status !== 'SELESAI');
-    }
-    return orders.filter((o) => o.status === statusFilter);
-  }, [orders, statusFilter]);
+    if (section === 'ready') return orders.filter((o) => o.status === 'SIAP_AMBIL');
+    if (section === 'history') return orders.filter((o) => o.status === 'SELESAI');
+    return orders.filter((o) => o.status !== 'SIAP_AMBIL' && o.status !== 'SELESAI');
+  }, [orders, section]);
 
   const STATUS_FLOW: LaundryOrder['status'][] = [
     'DITERIMA',
@@ -94,14 +94,18 @@ export function LaundryOpsModule() {
 
   const handleAddOrder = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!customerName.trim()) return;
+    setFormError(null);
+    if (customerName.trim().length < 2) {
+      setFormError('Nama pelanggan minimal 2 karakter.');
+      return;
+    }
     const qty = Math.max(0.5, Number(weightKg) || 1);
     const total = new Decimal(qty).times(new Decimal(pricePerUnit || '8000')).toFixed(4);
     const newOrder: LaundryOrder = {
       id: `lnd-${Date.now()}`,
       ticketNumber: `LND-${String(orders.length + 1).padStart(3, '0')}`,
       customerName: customerName.trim(),
-      customerPhone: customerPhone.trim() || '0812-0000-0000',
+      customerPhone: customerPhone.trim() || '-',
       serviceType,
       itemSummary:
         serviceType === 'KILOAN'
@@ -155,72 +159,48 @@ export function LaundryOpsModule() {
     );
   };
 
+  const sectionHeading =
+    section === 'ready'
+      ? `Cucian Siap Diambil (${filteredOrders.length})`
+      : section === 'history'
+      ? `Riwayat Cucian Selesai (${filteredOrders.length})`
+      : `Antrean Cucian Diproses (${filteredOrders.length})`;
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-bold text-stone-900">
-            Antrean Cucian Laundry Kiloan &amp; Satuan
-          </h2>
-          <p className="text-xs text-stone-600">
-            Perbarui tahapan cucian (Diterima, Dicuci, Setrika, Siap Ambil) lalu kirim kabar langsung ke WhatsApp pelanggan.
+          <h2 className="text-base font-bold text-stone-900">{sectionHeading}</h2>
+          <p className="text-xs text-stone-500">
+            {section === 'ready'
+              ? 'Daftar cucian yang sudah rapi di rak dan siap diambil pelanggan.'
+              : section === 'history'
+              ? 'Arsip cucian yang sudah diambil dan lunas.'
+              : 'Kelola cucian yang sedang dicuci atau disetrika.'}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowAdd(true)}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
-        >
-          <Plus className="h-4 w-4" strokeWidth={1.75} />
-          Terima Cucian Baru
-        </button>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-1.5" data-testid="laundry-status-filter-bar">
-        {(
-          [
-            { id: 'ALL', label: 'Semua', count: orders.length },
-            {
-              id: 'PROSES',
-              label: 'Sedang Proses',
-              count: orders.filter((o) => o.status !== 'SIAP_AMBIL' && o.status !== 'SELESAI').length,
-            },
-            {
-              id: 'SIAP_AMBIL',
-              label: 'Siap Ambil',
-              count: orders.filter((o) => o.status === 'SIAP_AMBIL').length,
-            },
-            {
-              id: 'SELESAI',
-              label: 'Selesai',
-              count: orders.filter((o) => o.status === 'SELESAI').length,
-            },
-          ] as const
-        ).map((f) => (
+        {section === 'active' && (
           <button
-            key={f.id}
             type="button"
-            onClick={() => setStatusFilter(f.id)}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
-              statusFilter === f.id
-                ? 'bg-stone-900 text-white'
-                : 'border border-stone-200 bg-white text-stone-700 hover:bg-stone-50'
-            }`}
+            onClick={() => {
+              setFormError(null);
+              setShowAdd(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
           >
-            <span>{f.label}</span>
-            <span className="font-mono text-[10px] opacity-80">{f.count}</span>
+            <Plus className="h-4 w-4" strokeWidth={1.75} />
+            Terima Cucian Baru
           </button>
-        ))}
+        )}
       </div>
 
-      <div className="overflow-hidden rounded-xl border border-stone-200 bg-white">
-        <div className="divide-y divide-stone-100">
-          {filteredOrders.length === 0 ? (
-            <div className="p-8 text-center text-xs text-stone-500">
-              Tidak ada cucian pada filter status ini.
-            </div>
-          ) : (
-            filteredOrders.map((order) => {
+      <div className="overflow-hidden rounded-xl border border-stone-200 bg-white divide-y divide-stone-100">
+        {filteredOrders.length === 0 ? (
+          <div className="p-8 text-center text-xs text-stone-500">
+            Belum ada cucian di daftar ini.
+          </div>
+        ) : (
+          filteredOrders.map((order) => {
             const isPaid = order.paymentStatus === 'PAID';
             const waMessage = buildLaundryReadyWaMessage({
               businessName: tenant.name,
@@ -237,9 +217,7 @@ export function LaundryOpsModule() {
               >
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-xs font-bold text-stone-900">
-                      {order.ticketNumber}
-                    </span>
+                    <span className="font-mono text-xs font-bold text-stone-900">{order.ticketNumber}</span>
                     <span className="rounded bg-stone-100 px-2 py-0.5 text-[11px] font-semibold text-stone-700">
                       {order.serviceType === 'KILOAN'
                         ? 'Kiloan'
@@ -266,7 +244,7 @@ export function LaundryOpsModule() {
                   <div className="text-xs text-stone-600">
                     {order.itemSummary} ·{' '}
                     {Number(order.weightKg) > 0 ? `${order.weightKg} Kg` : `${order.pieceCount} pcs`} · Parfum:{' '}
-                    {order.parfum || 'Reguler'} · Status Bayar:{' '}
+                    {order.parfum || 'Reguler'} ·{' '}
                     <strong className={isPaid ? 'text-emerald-700' : 'text-amber-700'}>
                       {isPaid ? 'Lunas' : order.paymentStatus === 'DP' ? 'DP Masuk' : 'Bayar saat ambil'}
                     </strong>
@@ -282,7 +260,7 @@ export function LaundryOpsModule() {
                       onClick={() => advanceStatus(order)}
                       className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
                     >
-                      Lanjut Tahap Berikutnya
+                      {order.status === 'SIAP_AMBIL' ? 'Diambil & Lunas' : 'Lanjut Tahap'}
                     </button>
                   )}
                   <UnifiedWaActionButton
@@ -300,117 +278,124 @@ export function LaundryOpsModule() {
               </div>
             );
           })
-          )}
-        </div>
+        )}
       </div>
 
-      {showAdd && (
-        <ViewportPortal>
-          <div className="ka-backdrop-enter fixed inset-0 z-[90] flex items-center justify-center bg-stone-900/60 backdrop-blur-[2px] p-2.5 sm:p-4 overscroll-contain">
-            <form
-              onSubmit={handleAddOrder}
-              className="ka-modal-enter max-h-[92dvh] sm:max-h-[90vh] overflow-y-auto w-full max-w-md rounded-2xl sm:rounded-xl border border-stone-200 bg-white p-5 shadow-2xl overscroll-contain"
+      <ModalShell
+        open={showAdd}
+        onClose={() => {
+          setFormError(null);
+          setShowAdd(false);
+        }}
+        headerId="laundry-add-modal"
+        title="Terima Nota Cucian Baru"
+        maxWidthClass="max-w-md"
+        error={formError}
+        onDismissError={() => setFormError(null)}
+      >
+        <form onSubmit={handleAddOrder} className="space-y-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-semibold text-stone-700">Nama Pelanggan</label>
+              <input
+                type="text"
+                required
+                maxLength={80}
+                value={customerName}
+                onChange={(e) => setCustomerName(e.target.value)}
+                className="w-full rounded-lg border border-stone-200 px-3 py-2 text-sm"
+              />
+              <FieldCharCounter value={customerName} min={2} max={80} />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-semibold text-stone-700">No. WhatsApp (Opsional)</label>
+              <input
+                type="text"
+                maxLength={20}
+                value={customerPhone}
+                onChange={(e) => setCustomerPhone(e.target.value)}
+                placeholder="0812-xxxx-xxxx"
+                className="w-full rounded-lg border border-stone-200 px-3 py-2 text-sm"
+              />
+              <FieldCharCounter value={customerPhone} max={20} />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-stone-700">Jenis Layanan</label>
+              <select
+                value={serviceType}
+                onChange={(e) => setServiceType(e.target.value as LaundryOrder['serviceType'])}
+                className="w-full rounded-lg border border-stone-200 px-3 py-2 text-sm"
+              >
+                <option value="KILOAN">Cuci Kiloan</option>
+                <option value="SATUAN">Cuci Satuan</option>
+                <option value="EXPRESS">Express Kilat</option>
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-stone-700">
+                {serviceType === 'KILOAN' ? 'Berat (Kg)' : 'Jumlah Item'}
+              </label>
+              <input
+                type="number"
+                step="0.5"
+                min="0.5"
+                value={weightKg}
+                onChange={(e) => setWeightKg(e.target.value)}
+                className="w-full rounded-lg border border-stone-200 px-3 py-2 font-mono text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-stone-700">Tarif per Kg/Item (Rp)</label>
+              <input
+                type="number"
+                value={pricePerUnit}
+                onChange={(e) => setPricePerUnit(e.target.value)}
+                className="w-full rounded-lg border border-stone-200 px-3 py-2 font-mono text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-stone-700">Kode Rak</label>
+              <input
+                type="text"
+                maxLength={20}
+                value={rackLocation}
+                onChange={(e) => setRackLocation(e.target.value)}
+                className="w-full rounded-lg border border-stone-200 px-3 py-2 font-mono text-sm"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-xs font-semibold text-stone-700">Pilihan Parfum</label>
+              <input
+                type="text"
+                maxLength={40}
+                value={parfum}
+                onChange={(e) => setParfum(e.target.value)}
+                className="w-full rounded-lg border border-stone-200 px-3 py-2 text-sm"
+              />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setShowAdd(false)}
+              className="rounded-lg border border-stone-300 px-4 py-2 text-xs font-semibold text-stone-700"
             >
-            <h3 className="text-base font-bold text-stone-900">Terima Nota Cucian Baru</h3>
-            <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs font-semibold text-stone-700">Nama Pelanggan</label>
-                <input
-                  type="text"
-                  required
-                  value={customerName}
-                  onChange={(e) => setCustomerName(e.target.value)}
-                  className="w-full rounded-lg border border-stone-200 px-3 py-2 text-sm"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs font-semibold text-stone-700">Nomor WhatsApp Pelanggan</label>
-                <input
-                  type="text"
-                  required
-                  value={customerPhone}
-                  onChange={(e) => setCustomerPhone(e.target.value)}
-                  placeholder="0812-xxxx-xxxx"
-                  className="w-full rounded-lg border border-stone-200 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-stone-700">Jenis Layanan</label>
-                <select
-                  value={serviceType}
-                  onChange={(e) => setServiceType(e.target.value as LaundryOrder['serviceType'])}
-                  className="w-full rounded-lg border border-stone-200 px-3 py-2 text-sm"
-                >
-                  <option value="KILOAN">Cuci Kiloan</option>
-                  <option value="SATUAN">Cuci Satuan</option>
-                  <option value="EXPRESS">Express Kilat</option>
-                </select>
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-stone-700">
-                  {serviceType === 'KILOAN' ? 'Berat (Kg)' : 'Jumlah Item'}
-                </label>
-                <input
-                  type="number"
-                  step="0.5"
-                  min="0.5"
-                  value={weightKg}
-                  onChange={(e) => setWeightKg(e.target.value)}
-                  className="w-full rounded-lg border border-stone-200 px-3 py-2 font-mono text-sm"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-stone-700">Tarif per Kg/Item (Rp)</label>
-                <input
-                  type="number"
-                  value={pricePerUnit}
-                  onChange={(e) => setPricePerUnit(e.target.value)}
-                  className="w-full rounded-lg border border-stone-200 px-3 py-2 font-mono text-sm"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-stone-700">Kode Rak</label>
-                <input
-                  type="text"
-                  value={rackLocation}
-                  onChange={(e) => setRackLocation(e.target.value)}
-                  className="w-full rounded-lg border border-stone-200 px-3 py-2 font-mono text-sm"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs font-semibold text-stone-700">Pilihan Parfum</label>
-                <input
-                  type="text"
-                  value={parfum}
-                  onChange={(e) => setParfum(e.target.value)}
-                  className="w-full rounded-lg border border-stone-200 px-3 py-2 text-sm"
-                />
-              </div>
-            </div>
-            <div className="mt-5 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setShowAdd(false)}
-                className="rounded-lg border border-stone-300 px-4 py-2 text-xs font-semibold text-stone-700"
-              >
-                Batal
-              </button>
-              <button
-                type="submit"
-                className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
-              >
-                Simpan Nota
-              </button>
-            </div>
-          </form>
-        </div>
-        </ViewportPortal>
-      )}
+              Batal
+            </button>
+            <button
+              type="submit"
+              className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+            >
+              Simpan Nota
+            </button>
+          </div>
+        </form>
+      </ModalShell>
     </div>
   );
 }
 
-export function BimbelKursusGymModule() {
+export function BimbelKursusGymModule({ section = 'billing' }: { section?: string }) {
   const { activeWorkspace, updateVerticalOps } = useApp();
   const tenant = activeWorkspace.tenant;
   const ops = activeWorkspace.verticalOps ?? {};
@@ -418,55 +403,58 @@ export function BimbelKursusGymModule() {
   const invoices = ops.academyInvoices ?? [];
   const attendances = ops.academyAttendances ?? [];
   const tutorSessions = ops.tutorSessions ?? [];
+  const todayIso = getTodayIsoDate();
 
-  const [tab, setTab] = useState<'BILLING' | 'ATTENDANCE' | 'HONOR'>('BILLING');
-  const [billingFilter, setBillingFilter] = useState<'ALL' | 'OVERDUE' | 'UNPAID' | 'PAID'>('ALL');
   const [tutorName, setTutorName] = useState('Kak Nadia (Tutor Matematika)');
   const [classLabel, setClassLabel] = useState('Kelas Intensif SMA');
   const [ratePerSession, setRatePerSession] = useState('125000');
 
+  // Unified Catat Bayar modal for SPP / Iuran
+  const [payBill, setPayBill] = useState<(typeof invoices)[number] | null>(null);
+  const [payDate, setPayDate] = useState(todayIso);
+  const [applyLateFee, setApplyLateFee] = useState(false);
+  const [lateFeeAmount, setLateFeeAmount] = useState('0');
+  const [payError, setPayError] = useState<string | null>(null);
+
   const honorSummary = useMemo(() => calculateTutorHonorSummary(tutorSessions), [tutorSessions]);
 
-  const billingCounts = useMemo(() => {
-    let overdue = 0;
-    let unpaid = 0;
-    let paid = 0;
-    for (const inv of invoices) {
-      if (inv.status === 'PAID') {
-        paid++;
-      } else {
-        const cd = computeDueCountdown(inv.dueDate);
-        if (inv.status === 'OVERDUE' || cd.status === 'OVERDUE') overdue++;
-        else unpaid++;
-      }
+  const openPayModal = (bill: (typeof invoices)[number]) => {
+    setPayBill(bill);
+    setPayDate(todayIso);
+    setApplyLateFee(false);
+    setLateFeeAmount('0');
+    setPayError(null);
+  };
+
+  const handleConfirmPayBilling = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!payBill) return;
+    const fee = applyLateFee ? new Decimal(lateFeeAmount || '0') : new Decimal(0);
+    if (fee.lt(0)) {
+      setPayError('Nominal denda tidak boleh negatif.');
+      return;
     }
-    return { all: invoices.length, overdue, unpaid, paid };
-  }, [invoices]);
-
-  const filteredInvoices = useMemo(() => {
-    if (billingFilter === 'ALL') return invoices;
-    return invoices.filter((inv) => {
-      if (billingFilter === 'PAID') return inv.status === 'PAID';
-      if (inv.status === 'PAID') return false;
-      const isOverdue =
-        inv.status === 'OVERDUE' || computeDueCountdown(inv.dueDate).status === 'OVERDUE';
-      return billingFilter === 'OVERDUE' ? isOverdue : !isOverdue;
-    });
-  }, [invoices, billingFilter]);
-
-  const handlePayBilling = (billId: string, memberName: string, amount: string) => {
+    const totalPay = new Decimal(payBill.amount || '0').plus(fee);
     updateVerticalOps(
       (prev) => ({
         ...prev,
         academyInvoices: (prev.academyInvoices ?? []).map((b) =>
-          b.id === billId ? { ...b, status: 'PAID', paidAt: new Date().toISOString() } : b
+          b.id === payBill.id
+            ? {
+                ...b,
+                amount: totalPay.toFixed(4),
+                status: 'PAID',
+                paidAt: `${payDate}T00:00:00.000Z`,
+              }
+            : b
         ),
       }),
       {
-        grossAmount: amount,
-        description: `Pembayaran SPP / Membership (${memberName})`,
+        grossAmount: totalPay.toFixed(4),
+        description: `Pembayaran SPP / Iuran (${payBill.memberName})`,
       }
     );
+    setPayBill(null);
   };
 
   const handleMarkAttendance = (
@@ -514,63 +502,17 @@ export function BimbelKursusGymModule() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap gap-2">
-        {[
-          { id: 'BILLING' as const, label: `Tagihan SPP / Member (${invoices.length})` },
-          { id: 'ATTENDANCE' as const, label: `Absensi Kehadiran (${members.length} Peserta)` },
-          { id: 'HONOR' as const, label: `Honor Tutor / Instruktur (${honorSummary.byTutor.length})` },
-        ].map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setTab(t.id)}
-            className={`rounded-lg px-3.5 py-2 text-xs font-semibold ${
-              tab === t.id
-                ? 'bg-emerald-600 text-white'
-                : 'border border-stone-200 bg-white text-stone-700 hover:bg-stone-50'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
-
-      {tab === 'BILLING' && (
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-center gap-1.5" data-testid="bimbel-billing-filter-bar">
-            {(
-              [
-                { id: 'ALL', label: 'Semua', count: billingCounts.all },
-                { id: 'OVERDUE', label: 'Telat Bayar', count: billingCounts.overdue },
-                { id: 'UNPAID', label: 'Belum Jatuh Tempo', count: billingCounts.unpaid },
-                { id: 'PAID', label: 'Lunas', count: billingCounts.paid },
-              ] as const
-            ).map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                onClick={() => setBillingFilter(f.id)}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
-                  billingFilter === f.id
-                    ? 'bg-stone-900 text-white'
-                    : 'border border-stone-200 bg-white text-stone-700 hover:bg-stone-50'
-                }`}
-              >
-                <span>{f.label}</span>
-                <span className="font-mono text-[10px] opacity-80">{f.count}</span>
-              </button>
-            ))}
+      {section === 'billing' && (
+        <div className="overflow-hidden rounded-xl border border-stone-200 bg-white divide-y divide-stone-100">
+          <div className="border-b border-stone-200 bg-stone-50 px-4 py-3 text-sm font-bold text-stone-900">
+            Tagihan SPP &amp; Iuran Peserta ({invoices.length})
           </div>
-          <div className="overflow-hidden rounded-xl border border-stone-200 bg-white">
-            <div className="divide-y divide-stone-100">
-              {filteredInvoices.length === 0 ? (
-                <div className="p-8 text-center text-xs text-stone-500">
-                  Tidak ada tagihan SPP pada filter status ini.
-                </div>
-              ) : (
-                filteredInvoices.map((b) => {
+          {invoices.length === 0 ? (
+            <div className="p-8 text-center text-xs text-stone-500">Belum ada tagihan SPP / Iuran.</div>
+          ) : (
+            invoices.map((b) => {
               const dueReadable = formatDateIndo(b.dueDate);
-              const dueCountdown = b.status !== 'PAID' ? computeDueCountdown(b.dueDate) : null;
+              const timing = classifyPaymentTiming(b.dueDate, todayIso);
               const periodReadable = formatMonthIndo(b.periodLabel);
               const waMessage = buildDueReminderWaMessage({
                 businessName: tenant.name,
@@ -589,33 +531,11 @@ export function BimbelKursusGymModule() {
                       <span className="text-sm font-bold text-stone-900">{b.memberName}</span>
                       <span
                         className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
-                          b.status === 'PAID'
-                            ? 'bg-emerald-50 text-emerald-700'
-                            : b.status === 'OVERDUE'
-                            ? 'bg-rose-50 text-rose-700'
-                            : 'bg-amber-50 text-amber-800'
+                          b.status === 'PAID' ? 'bg-emerald-50 text-emerald-700' : timing.badgeClass
                         }`}
                       >
-                        {b.status === 'PAID'
-                          ? 'Lunas'
-                          : b.status === 'OVERDUE'
-                          ? 'Telat Bayar'
-                          : 'Belum Jatuh Tempo'}
+                        {b.status === 'PAID' ? 'Lunas' : timing.badgeLabel}
                       </span>
-                      {dueCountdown && dueCountdown.status !== 'UNKNOWN' && (
-                        <span
-                          className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-semibold ${
-                            dueCountdown.tone === 'rose'
-                              ? 'bg-rose-50 text-rose-700'
-                              : dueCountdown.tone === 'amber'
-                              ? 'bg-amber-50 text-amber-800'
-                              : 'bg-stone-100 text-stone-700'
-                          }`}
-                        >
-                          <CalendarClock className="h-3 w-3" strokeWidth={1.75} />
-                          {dueCountdown.label}
-                        </span>
-                      )}
                     </div>
                     <div className="mt-0.5 text-xs text-stone-600">
                       {b.programName} · Periode {periodReadable} · Jatuh tempo:{' '}
@@ -627,37 +547,35 @@ export function BimbelKursusGymModule() {
                       {formatRupiah(b.amount)}
                     </span>
                     {b.status !== 'PAID' && (
-                      <button
-                        type="button"
-                        onClick={() => handlePayBilling(b.id, b.memberName, b.amount)}
-                        className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
-                      >
-                        Tandai Lunas
-                      </button>
-                    )}
-                    {b.status !== 'PAID' && (
-                      <UnifiedWaActionButton
-                        customerPhone={b.phone}
-                        customerName={b.memberName}
-                        message={waMessage}
-                        modalTitle={`Ingatkan Tagihan SPP - ${b.memberName}`}
-                        documentType="INVOICE"
-                        referenceNo={b.id}
-                        label="Ingatkan WA"
-                        variant="emerald"
-                      />
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => openPayModal(b)}
+                          className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${timing.buttonClass}`}
+                        >
+                          {timing.buttonLabel}
+                        </button>
+                        <UnifiedWaActionButton
+                          customerPhone={b.phone}
+                          customerName={b.memberName}
+                          message={waMessage}
+                          modalTitle={`Ingatkan Tagihan SPP - ${b.memberName}`}
+                          documentType="INVOICE"
+                          referenceNo={b.id}
+                          label="WA"
+                          variant="outline"
+                        />
+                      </>
                     )}
                   </div>
                 </div>
               );
             })
-              )}
-            </div>
-          </div>
+          )}
         </div>
       )}
 
-      {tab === 'ATTENDANCE' && (
+      {section === 'attendance' && (
         <div className="space-y-4">
           <div className="overflow-hidden rounded-xl border border-stone-200 bg-white">
             <div className="border-b border-stone-200 bg-stone-50 px-4 py-3 text-xs font-bold text-stone-700">
@@ -717,7 +635,7 @@ export function BimbelKursusGymModule() {
         </div>
       )}
 
-      {tab === 'HONOR' && (
+      {section === 'honor' && (
         <div className="space-y-4">
           <form
             onSubmit={handleAddTutorSession}
@@ -725,6 +643,7 @@ export function BimbelKursusGymModule() {
           >
             <input
               type="text"
+              maxLength={60}
               value={tutorName}
               onChange={(e) => setTutorName(e.target.value)}
               placeholder="Nama Tutor / Instruktur"
@@ -732,6 +651,7 @@ export function BimbelKursusGymModule() {
             />
             <input
               type="text"
+              maxLength={60}
               value={classLabel}
               onChange={(e) => setClassLabel(e.target.value)}
               placeholder="Nama Kelas / Sesi"
@@ -785,15 +705,91 @@ export function BimbelKursusGymModule() {
           </div>
         </div>
       )}
+
+      <ModalShell
+        open={Boolean(payBill)}
+        onClose={() => {
+          setPayError(null);
+          setPayBill(null);
+        }}
+        headerId="academy-pay-modal"
+        title={`Catat Pembayaran SPP — ${payBill?.memberName ?? ''}`}
+        subtitle="Isian seragam untuk bayar lebih awal maupun lewat jatuh tempo. Denda bersifat opsional."
+        maxWidthClass="max-w-md"
+        error={payError}
+        onDismissError={() => setPayError(null)}
+      >
+        {payBill && (
+          <form onSubmit={handleConfirmPayBilling} className="space-y-3.5">
+            <div className="rounded-lg border border-stone-200 bg-stone-50 p-3 text-xs space-y-1">
+              <div className="font-semibold text-stone-900">
+                {payBill.programName} · {formatMonthIndo(payBill.periodLabel)}
+              </div>
+              <div className="text-stone-600">
+                Jatuh Tempo: <strong>{formatDateIndo(payBill.dueDate)}</strong>
+              </div>
+              <div className="text-stone-600">
+                Tagihan Pokok: <strong className="font-mono text-stone-900">{formatRupiah(payBill.amount)}</strong>
+              </div>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-stone-700">Tanggal Bayar</label>
+              <input
+                type="date"
+                required
+                value={payDate}
+                onChange={(e) => setPayDate(e.target.value)}
+                className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <label className="flex items-center gap-2 text-xs font-semibold text-stone-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={applyLateFee}
+                onChange={(e) => setApplyLateFee(e.target.checked)}
+                className="rounded border-stone-300 text-emerald-600"
+              />
+              Tambahkan Denda Keterlambatan (Opsional)
+            </label>
+            {applyLateFee && (
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-stone-700">Nominal Denda (Rp)</label>
+                <input
+                  type="number"
+                  min="0"
+                  value={lateFeeAmount}
+                  onChange={(e) => setLateFeeAmount(e.target.value)}
+                  className="w-full rounded-lg border border-stone-300 px-3 py-2 font-mono text-sm"
+                />
+              </div>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setPayBill(null)}
+                className="rounded-lg border border-stone-300 px-4 py-2 text-xs font-semibold text-stone-700"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+              >
+                Simpan Pembayaran
+              </button>
+            </div>
+          </form>
+        )}
+      </ModalShell>
     </div>
   );
 }
 
-export function ManufakturKecilModule() {
+export function ManufakturKecilModule({ section = 'work-orders' }: { section?: string }) {
   const { activeWorkspace, updateVerticalOps } = useApp();
   const orders = activeWorkspace.verticalOps?.manufacturingOrders ?? [];
-  const [spkFilter, setSpkFilter] = useState<'ALL' | 'ACTIVE' | 'COMPLETED'>('ALL');
   const [showAdd, setShowAdd] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const [productName, setProductName] = useState('');
   const [customerOrBatch, setCustomerOrBatch] = useState('Batch Produksi Reguler');
   const [qty, setQty] = useState('20');
@@ -802,10 +798,9 @@ export function ManufakturKecilModule() {
   const [overheadCost, setOverheadCost] = useState('200000');
 
   const filteredSpk = useMemo(() => {
-    if (spkFilter === 'ALL') return orders;
-    if (spkFilter === 'COMPLETED') return orders.filter((o) => o.status === 'COMPLETED');
+    if (section === 'history') return orders.filter((o) => o.status === 'COMPLETED');
     return orders.filter((o) => o.status !== 'COMPLETED');
-  }, [orders, spkFilter]);
+  }, [orders, section]);
 
   const liveHpp = useMemo(
     () =>
@@ -820,7 +815,11 @@ export function ManufakturKecilModule() {
 
   const handleAddSpk = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!productName.trim()) return;
+    setFormError(null);
+    if (productName.trim().length < 2) {
+      setFormError('Nama produk jadi minimal 2 karakter.');
+      return;
+    }
     const newSpk: ManufacturingWorkOrder = {
       id: `spk-${Date.now()}`,
       code: `SPK-${String(orders.length + 1).padStart(3, '0')}`,
@@ -874,223 +873,201 @@ export function ManufakturKecilModule() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-bold text-stone-900">
-            SPK Produksi Konveksi, Butik Jahit &amp; Mebel
+            {section === 'history'
+              ? `Riwayat Produksi Selesai (${filteredSpk.length})`
+              : `Perintah Kerja Produksi Aktif (${filteredSpk.length})`}
           </h2>
-          <p className="text-xs text-stone-600">
-            Olah bahan mentah (kain, kayu, benang) menjadi barang jadi lengkap dengan perhitungan HPP otomatis per unit.
+          <p className="text-xs text-stone-500">
+            {section === 'history'
+              ? 'Daftar produksi yang sudah rampung beserta modal per satuan.'
+              : 'Pantau pengerjaan produksi dan hitung modal per unit otomatis.'}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowAdd(true)}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
-        >
-          <Plus className="h-4 w-4" strokeWidth={1.75} />
-          Buat SPK Produksi
-        </button>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-1.5" data-testid="spk-status-filter-bar">
-        {(
-          [
-            { id: 'ALL', label: 'Semua SPK', count: orders.length },
-            {
-              id: 'ACTIVE',
-              label: 'Sedang Berjalan',
-              count: orders.filter((o) => o.status !== 'COMPLETED').length,
-            },
-            {
-              id: 'COMPLETED',
-              label: 'Selesai Produksi',
-              count: orders.filter((o) => o.status === 'COMPLETED').length,
-            },
-          ] as const
-        ).map((f) => (
+        {section !== 'history' && (
           <button
-            key={f.id}
             type="button"
-            onClick={() => setSpkFilter(f.id)}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
-              spkFilter === f.id
-                ? 'bg-stone-900 text-white'
-                : 'border border-stone-200 bg-white text-stone-700 hover:bg-stone-50'
-            }`}
+            onClick={() => {
+              setFormError(null);
+              setShowAdd(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
           >
-            <span>{f.label}</span>
-            <span className="font-mono text-[10px] opacity-80">{f.count}</span>
+            <Plus className="h-4 w-4" strokeWidth={1.75} />
+            Buat Perintah Kerja
           </button>
-        ))}
+        )}
       </div>
 
       <div className="space-y-3">
         {filteredSpk.length === 0 ? (
           <div className="rounded-xl border border-stone-200 bg-white p-8 text-center text-xs text-stone-500">
-            Tidak ada SPK produksi pada filter ini.
+            Belum ada data produksi di bagian ini.
           </div>
         ) : (
           filteredSpk.map((spk) => (
-          <div key={spk.id} className="rounded-xl border border-stone-200 bg-white p-4">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-xs font-bold text-stone-900">{spk.code}</span>
-                  <span
-                    className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
-                      spk.status === 'COMPLETED'
-                        ? 'bg-emerald-50 text-emerald-700'
-                        : 'bg-amber-50 text-amber-800'
-                    }`}
+            <div key={spk.id} className="rounded-xl border border-stone-200 bg-white p-4">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-xs font-bold text-stone-900">{spk.code}</span>
+                    <span
+                      className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
+                        spk.status === 'COMPLETED'
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : 'bg-amber-50 text-amber-800'
+                      }`}
+                    >
+                      {spk.status === 'COMPLETED'
+                        ? 'Selesai Produksi'
+                        : formatVerticalStatusLabel(spk.status)}
+                    </span>
+                    <span className="text-xs text-stone-600">
+                      Target selesai: <strong>{formatDateIndo(spk.dueDate)}</strong>
+                    </span>
+                  </div>
+                  <div className="mt-1 text-sm font-bold text-stone-900">
+                    {spk.productName} ({spk.targetQty} {spk.unit})
+                  </div>
+                  <div className="mt-0.5 text-xs text-stone-500">{spk.customerOrBatch}</div>
+                  <div className="mt-1 text-xs text-stone-600">
+                    Total Biaya:{' '}
+                    <strong className="font-mono tabular-nums">{formatRupiah(spk.totalHpp)}</strong> · Modal /{' '}
+                    {spk.unit}:{' '}
+                    <strong className="font-mono tabular-nums text-emerald-700">
+                      {formatRupiah(spk.hppPerUnit)}
+                    </strong>
+                  </div>
+                </div>
+                {spk.status !== 'COMPLETED' && (
+                  <button
+                    type="button"
+                    onClick={() => advanceSpk(spk)}
+                    className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
                   >
-                    {spk.status === 'COMPLETED'
-                      ? 'Selesai Produksi'
-                      : formatVerticalStatusLabel(spk.status)}
-                  </span>
-                  <span className="text-xs text-stone-600">
-                    Target selesai: <strong>{formatDateIndo(spk.dueDate)}</strong>
-                  </span>
-                </div>
-                <div className="mt-1 text-sm font-bold text-stone-900">
-                  {spk.productName} ({spk.targetQty} {spk.unit})
-                </div>
-                <div className="mt-0.5 text-xs text-stone-500">{spk.customerOrBatch}</div>
-                <div className="mt-1 text-xs text-stone-600">
-                  Total Biaya Produksi:{' '}
-                  <strong className="font-mono tabular-nums">
-                    {formatRupiah(spk.totalHpp)}
-                  </strong>{' '}
-                  · HPP Otomatis / {spk.unit}:{' '}
-                  <strong className="font-mono tabular-nums text-emerald-700">
-                    {formatRupiah(spk.hppPerUnit)}
-                  </strong>
-                </div>
+                    Lanjut Tahap
+                  </button>
+                )}
               </div>
-              {spk.status !== 'COMPLETED' && (
-                <button
-                  type="button"
-                  onClick={() => advanceSpk(spk)}
-                  className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
-                >
-                  Lanjut Tahap Produksi
-                </button>
-              )}
             </div>
-          </div>
-        ))
+          ))
         )}
       </div>
 
-      {showAdd && (
-        <ViewportPortal>
-          <div className="ka-backdrop-enter fixed inset-0 z-[90] flex items-center justify-center bg-stone-900/60 backdrop-blur-[2px] p-2.5 sm:p-4 overscroll-contain">
-            <form
-              onSubmit={handleAddSpk}
-              className="ka-modal-enter max-h-[92dvh] sm:max-h-[90vh] overflow-y-auto w-full max-w-md rounded-2xl sm:rounded-xl border border-stone-200 bg-white p-5 shadow-2xl overscroll-contain"
+      <ModalShell
+        open={showAdd}
+        onClose={() => {
+          setFormError(null);
+          setShowAdd(false);
+        }}
+        headerId="manufaktur-add-modal"
+        title="Buat Perintah Kerja Produksi"
+        maxWidthClass="max-w-md"
+        error={formError}
+        onDismissError={() => setFormError(null)}
+      >
+        <form onSubmit={handleAddSpk} className="space-y-3">
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-stone-700">Nama Produk Jadi</label>
+            <input
+              type="text"
+              required
+              maxLength={80}
+              value={productName}
+              onChange={(e) => setProductName(e.target.value)}
+              placeholder="Contoh: Kemeja Linen / Meja Jati"
+              className="w-full rounded-lg border border-stone-200 px-3 py-2 text-sm"
+            />
+            <FieldCharCounter value={productName} min={2} max={80} />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-stone-700">Pemesan / Batch</label>
+            <input
+              type="text"
+              maxLength={60}
+              value={customerOrBatch}
+              onChange={(e) => setCustomerOrBatch(e.target.value)}
+              className="w-full rounded-lg border border-stone-200 px-3 py-2 text-sm"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-stone-700">Target Jumlah (pcs)</label>
+              <input
+                type="number"
+                min="1"
+                value={qty}
+                onChange={(e) => setQty(e.target.value)}
+                className="w-full rounded-lg border border-stone-200 px-3 py-2 font-mono text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-stone-700">Biaya Bahan Baku (Rp)</label>
+              <input
+                type="number"
+                value={materialCost}
+                onChange={(e) => setMaterialCost(e.target.value)}
+                className="w-full rounded-lg border border-stone-200 px-3 py-2 font-mono text-sm"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-stone-700">Upah Jahit/Tukang (Rp)</label>
+              <input
+                type="number"
+                value={laborCost}
+                onChange={(e) => setLaborCost(e.target.value)}
+                className="w-full rounded-lg border border-stone-200 px-3 py-2 font-mono text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-stone-700">Biaya Listrik/Tambahan (Rp)</label>
+              <input
+                type="number"
+                value={overheadCost}
+                onChange={(e) => setOverheadCost(e.target.value)}
+                className="w-full rounded-lg border border-stone-200 px-3 py-2 font-mono text-sm"
+              />
+            </div>
+          </div>
+          <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs">
+            <div className="flex justify-between">
+              <span className="text-emerald-800">Total Modal Produksi</span>
+              <strong className="font-mono tabular-nums text-emerald-900">
+                {formatRupiah(liveHpp.totalHpp)}
+              </strong>
+            </div>
+            <div className="mt-1 flex justify-between font-bold text-emerald-900">
+              <span>Modal per Satuan</span>
+              <span className="font-mono tabular-nums">{formatRupiah(liveHpp.hppPerUnit)}</span>
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setShowAdd(false)}
+              className="rounded-lg border border-stone-300 px-4 py-2 text-xs font-semibold text-stone-700"
             >
-            <h3 className="text-base font-bold text-stone-900">Buat SPK Produksi Baru</h3>
-            <div className="mt-4 space-y-3">
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-stone-700">Nama Produk Jadi</label>
-                <input
-                  type="text"
-                  required
-                  value={productName}
-                  onChange={(e) => setProductName(e.target.value)}
-                  placeholder="Contoh: Kemeja Linen Custom / Meja Jati"
-                  className="w-full rounded-lg border border-stone-200 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-stone-700">Pemesan / Batch</label>
-                <input
-                  type="text"
-                  value={customerOrBatch}
-                  onChange={(e) => setCustomerOrBatch(e.target.value)}
-                  className="w-full rounded-lg border border-stone-200 px-3 py-2 text-sm"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-stone-700">Target Jumlah (pcs)</label>
-                  <input
-                    type="number"
-                    min="1"
-                    value={qty}
-                    onChange={(e) => setQty(e.target.value)}
-                    className="w-full rounded-lg border border-stone-200 px-3 py-2 font-mono text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-stone-700">Biaya Bahan Baku (Rp)</label>
-                  <input
-                    type="number"
-                    value={materialCost}
-                    onChange={(e) => setMaterialCost(e.target.value)}
-                    className="w-full rounded-lg border border-stone-200 px-3 py-2 font-mono text-sm"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-stone-700">Upah Jahit/Tukang (Rp)</label>
-                  <input
-                    type="number"
-                    value={laborCost}
-                    onChange={(e) => setLaborCost(e.target.value)}
-                    className="w-full rounded-lg border border-stone-200 px-3 py-2 font-mono text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-stone-700">Overhead Listrik/Benang (Rp)</label>
-                  <input
-                    type="number"
-                    value={overheadCost}
-                    onChange={(e) => setOverheadCost(e.target.value)}
-                    className="w-full rounded-lg border border-stone-200 px-3 py-2 font-mono text-sm"
-                  />
-                </div>
-              </div>
-              <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs">
-                <div className="flex justify-between">
-                  <span className="text-emerald-800">Total Modal Produksi</span>
-                  <strong className="font-mono tabular-nums text-emerald-900">
-                    {formatRupiah(liveHpp.totalHpp)}
-                  </strong>
-                </div>
-                <div className="mt-1 flex justify-between font-bold text-emerald-900">
-                  <span>Estimasi HPP per Unit</span>
-                  <span className="font-mono tabular-nums">{formatRupiah(liveHpp.hppPerUnit)}</span>
-                </div>
-              </div>
-            </div>
-            <div className="mt-5 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setShowAdd(false)}
-                className="rounded-lg border border-stone-300 px-4 py-2 text-xs font-semibold text-stone-700"
-              >
-                Batal
-              </button>
-              <button
-                type="submit"
-                className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
-              >
-                Simpan SPK
-              </button>
-            </div>
-          </form>
-        </div>
-        </ViewportPortal>
-      )}
+              Batal
+            </button>
+            <button
+              type="submit"
+              className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+            >
+              Simpan Produksi
+            </button>
+          </div>
+        </form>
+      </ModalShell>
     </div>
   );
 }
 
-export function GeneralVerticalOpsModule() {
+export function GeneralVerticalOpsModule({ section }: { section?: string }) {
   const { activeWorkspace, updateVerticalOps, regionalTaxRegistry } = useApp();
   const tenant = activeWorkspace.tenant;
   const vertical = tenant.vertical;
   const ops = activeWorkspace.verticalOps ?? {};
-  const [listFilter, setListFilter] = useState<'ALL' | 'ACTIVE' | 'DONE'>('ALL');
   const regionalTaxInfo = resolveEffectiveRegionalTax(
     vertical,
     tenant.settings.regionalTax,
@@ -1173,72 +1150,72 @@ export function GeneralVerticalOpsModule() {
       setShowQuickAdd(false);
     };
 
+    const washSection = section === 'commission' || section === 'history' ? section : 'queue';
+    const washList =
+      washSection === 'history'
+        ? orders.filter((o) => o.status === 'SELESAI')
+        : orders.filter((o) => o.status !== 'SELESAI');
+
     return (
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-bold text-stone-900">Antrean Cuci Mobil &amp; Motor</h2>
-            <p className="text-xs text-stone-600">
-              Catat kendaraan masuk, pantau komisi petugas cuci, dan kirim kabar WA saat kendaraan selesai.
+            <h2 className="text-base font-bold text-stone-900">
+              {washSection === 'commission'
+                ? 'Rekap Komisi Petugas Cuci'
+                : washSection === 'history'
+                ? `Riwayat Cuci Selesai (${washList.length})`
+                : `Antrean Cuci Aktif (${washList.length})`}
+            </h2>
+            <p className="text-xs text-stone-500">
+              {washSection === 'commission'
+                ? 'Ringkasan komisi tiap petugas berdasarkan kendaraan yang ditangani.'
+                : washSection === 'history'
+                ? 'Daftar kendaraan yang sudah selesai dicuci dan lunas.'
+                : 'Catat kendaraan masuk dan perbarui tahap pencucian.'}
             </p>
           </div>
-          <button
-            type="button"
-            data-testid="ops-add-wash-btn"
-            onClick={() => {
-              resetQuickForm('55000');
-              setFSecondary('MOBIL_KECIL');
-              setShowQuickAdd(true);
-            }}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
-          >
-            <Plus className="h-4 w-4" strokeWidth={1.75} />
-            <span>Catat Antrean Cuci</span>
-          </button>
-        </div>
-
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {commissionSummary.map((c) => (
-            <div key={c.staffName} className="rounded-xl border border-stone-200 bg-white p-4">
-              <div className="text-xs text-stone-500">Komisi Petugas Cuci</div>
-              <div className="mt-0.5 text-sm font-bold text-stone-900">{c.staffName}</div>
-              <div className="mt-1 font-mono text-sm font-bold tabular-nums text-emerald-700">
-                {formatRupiah(c.totalCommission)} ({c.jobCount} kendaraan)
-              </div>
-            </div>
-          ))}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          {(
-            [
-              { id: 'ALL', label: 'Semua', count: orders.length },
-              { id: 'ACTIVE', label: 'Sedang Antre / Proses', count: orders.filter((o) => o.status !== 'SELESAI').length },
-              { id: 'DONE', label: 'Selesai', count: orders.filter((o) => o.status === 'SELESAI').length },
-            ] as const
-          ).map((f) => (
+          {washSection === 'queue' && (
             <button
-              key={f.id}
               type="button"
-              onClick={() => setListFilter(f.id)}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
-                listFilter === f.id
-                  ? 'bg-stone-900 text-white'
-                  : 'border border-stone-200 bg-white text-stone-700 hover:bg-stone-50'
-              }`}
+              data-testid="ops-add-wash-btn"
+              onClick={() => {
+                resetQuickForm('55000');
+                setFSecondary('MOBIL_KECIL');
+                setShowQuickAdd(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
             >
-              <span>{f.label}</span>
-              <span className="font-mono text-[10px] opacity-80">{f.count}</span>
+              <Plus className="h-4 w-4" strokeWidth={1.75} />
+              <span>Catat Antrean Cuci</span>
             </button>
-          ))}
+          )}
         </div>
 
+        {washSection === 'commission' ? (
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {commissionSummary.length === 0 ? (
+              <div className="col-span-full rounded-xl border border-stone-200 bg-white p-8 text-center text-xs text-stone-500">
+                Belum ada catatan komisi petugas cuci.
+              </div>
+            ) : (
+              commissionSummary.map((c) => (
+                <div key={c.staffName} className="rounded-xl border border-stone-200 bg-white p-4">
+                  <div className="text-xs text-stone-500">Komisi Petugas Cuci</div>
+                  <div className="mt-0.5 text-sm font-bold text-stone-900">{c.staffName}</div>
+                  <div className="mt-1 font-mono text-sm font-bold tabular-nums text-emerald-700">
+                    {formatRupiah(c.totalCommission)} ({c.jobCount} kendaraan)
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        ) : (
         <div className="overflow-hidden rounded-xl border border-stone-200 bg-white divide-y divide-stone-100">
-          {orders
-            .filter((o) =>
-              listFilter === 'ALL' ? true : listFilter === 'DONE' ? o.status === 'SELESAI' : o.status !== 'SELESAI'
-            )
-            .map((o) => {
+          {washList.length === 0 ? (
+            <div className="p-8 text-center text-xs text-stone-500">Belum ada data antrean di bagian ini.</div>
+          ) : (
+          washList.map((o) => {
             const waMessage = buildGenericBookingWaMessage({
               businessName: tenant.name,
               customerName: o.customerName,
@@ -1286,8 +1263,10 @@ export function GeneralVerticalOpsModule() {
                 </div>
               </div>
             );
-          })}
+          })
+          )}
         </div>
+        )}
 
         <ModalShell
           open={showQuickAdd}
@@ -1440,61 +1419,57 @@ export function GeneralVerticalOpsModule() {
       setShowQuickAdd(false);
     };
 
+    const bakerySection =
+      section === 'production' || section === 'history' ? section : 'orders';
+    const bakeryList =
+      bakerySection === 'history'
+        ? orders.filter((o) => o.status === 'SELESAI')
+        : bakerySection === 'production'
+        ? orders.filter((o) => o.status === 'PRODUKSI' || o.status === 'SIAP_KIRIM')
+        : orders.filter((o) => o.status === 'PO_MASUK');
+
     return (
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-bold text-stone-900">Jadwal Pre-Order Kue, Hampers &amp; Catering</h2>
-            <p className="text-xs text-stone-600">
-              Catat pesanan PO, pantau DP dan sisa pelunasan, serta jadwal kirim agar produksi dapur tepat waktu.
+            <h2 className="text-base font-bold text-stone-900">
+              {bakerySection === 'production'
+                ? `Dapur & Siap Kirim (${bakeryList.length})`
+                : bakerySection === 'history'
+                ? `Riwayat Pesanan Selesai (${bakeryList.length})`
+                : `Pesanan Masuk & DP (${bakeryList.length})`}
+            </h2>
+            <p className="text-xs text-stone-500">
+              {bakerySection === 'production'
+                ? 'Pantau pesanan yang sedang dimasak atau siap dikirim ke pemesan.'
+                : bakerySection === 'history'
+                ? 'Daftar pesanan kue dan catering yang sudah selesai dan lunas.'
+                : 'Catat pesanan baru beserta uang muka (opsional) dan jadwal kirim.'}
             </p>
           </div>
-          <button
-            type="button"
-            data-testid="ops-add-bakery-btn"
-            onClick={() => {
-              resetQuickForm('450000');
-              setFSecondary('20');
-              setFDp('200000');
-              setShowQuickAdd(true);
-            }}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
-          >
-            <Plus className="h-4 w-4" strokeWidth={1.75} />
-            <span>Catat Pre-Order Baru</span>
-          </button>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          {(
-            [
-              { id: 'ALL', label: 'Semua PO', count: orders.length },
-              { id: 'ACTIVE', label: 'Aktif / Belum Selesai', count: orders.filter((o) => o.status !== 'SELESAI').length },
-              { id: 'DONE', label: 'Selesai', count: orders.filter((o) => o.status === 'SELESAI').length },
-            ] as const
-          ).map((f) => (
+          {bakerySection === 'orders' && (
             <button
-              key={f.id}
               type="button"
-              onClick={() => setListFilter(f.id)}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
-                listFilter === f.id
-                  ? 'bg-stone-900 text-white'
-                  : 'border border-stone-200 bg-white text-stone-700 hover:bg-stone-50'
-              }`}
+              data-testid="ops-add-bakery-btn"
+              onClick={() => {
+                resetQuickForm('450000');
+                setFSecondary('20');
+                setFDp('0');
+                setShowQuickAdd(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
             >
-              <span>{f.label}</span>
-              <span className="font-mono text-[10px] opacity-80">{f.count}</span>
+              <Plus className="h-4 w-4" strokeWidth={1.75} />
+              <span>Catat Pesanan Baru</span>
             </button>
-          ))}
+          )}
         </div>
 
         <div className="overflow-hidden rounded-xl border border-stone-200 bg-white divide-y divide-stone-100">
-          {orders
-            .filter((o) =>
-              listFilter === 'ALL' ? true : listFilter === 'DONE' ? o.status === 'SELESAI' : o.status !== 'SELESAI'
-            )
-            .map((o) => {
+          {bakeryList.length === 0 ? (
+            <div className="p-8 text-center text-xs text-stone-500">Belum ada pesanan di bagian ini.</div>
+          ) : (
+          bakeryList.map((o) => {
             const deliveryReadable = formatDateIndo(o.deliveryDate);
             const countdown = o.status !== 'SELESAI' ? computeDueCountdown(o.deliveryDate) : null;
             const waMessage = buildGenericBookingWaMessage({
@@ -1569,7 +1544,8 @@ export function GeneralVerticalOpsModule() {
                 </div>
               </div>
             );
-          })}
+          })
+          )}
         </div>
 
         <ModalShell
@@ -1678,59 +1654,54 @@ export function GeneralVerticalOpsModule() {
       setShowQuickAdd(false);
     };
 
+    const petSection = section === 'boarding' || section === 'history' ? section : 'grooming';
+    const petList =
+      petSection === 'history'
+        ? petOrders.filter((p) => p.status === 'SELESAI')
+        : petSection === 'boarding'
+        ? petOrders.filter((p) => p.serviceKind === 'PENITIPAN_HOTEL' && p.status !== 'SELESAI')
+        : petOrders.filter((p) => p.serviceKind !== 'PENITIPAN_HOTEL' && p.status !== 'SELESAI');
+
     return (
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-bold text-stone-900">Antrean Grooming &amp; Pet Hotel</h2>
-            <p className="text-xs text-stone-600">
-              Catat jadwal grooming atau penitipan anabul lalu kirim kabar WA saat sudah siap dijemput.
+            <h2 className="text-base font-bold text-stone-900">
+              {petSection === 'boarding'
+                ? `Penitipan Hewan / Pet Hotel (${petList.length})`
+                : petSection === 'history'
+                ? `Riwayat Layanan Selesai (${petList.length})`
+                : `Antrean Grooming (${petList.length})`}
+            </h2>
+            <p className="text-xs text-stone-500">
+              {petSection === 'boarding'
+                ? 'Pantau anabul yang sedang menginap beserta catatan makan dan kandang.'
+                : petSection === 'history'
+                ? 'Arsip layanan grooming dan penitipan yang sudah selesai.'
+                : 'Catat jadwal grooming anabul dan kirim kabar saat siap dijemput.'}
             </p>
           </div>
-          <button
-            type="button"
-            data-testid="ops-add-pet-btn"
-            onClick={() => {
-              resetQuickForm('85000');
-              setShowQuickAdd(true);
-            }}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
-          >
-            <Plus className="h-4 w-4" strokeWidth={1.75} />
-            <span>Catat Grooming / Pet Hotel</span>
-          </button>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          {(
-            [
-              { id: 'ALL', label: 'Semua', count: petOrders.length },
-              { id: 'ACTIVE', label: 'Aktif / Proses', count: petOrders.filter((p) => p.status !== 'SELESAI').length },
-              { id: 'DONE', label: 'Selesai', count: petOrders.filter((p) => p.status === 'SELESAI').length },
-            ] as const
-          ).map((f) => (
+          {petSection !== 'history' && (
             <button
-              key={f.id}
               type="button"
-              onClick={() => setListFilter(f.id)}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
-                listFilter === f.id
-                  ? 'bg-stone-900 text-white'
-                  : 'border border-stone-200 bg-white text-stone-700 hover:bg-stone-50'
-              }`}
+              data-testid="ops-add-pet-btn"
+              onClick={() => {
+                resetQuickForm('85000');
+                setShowQuickAdd(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
             >
-              <span>{f.label}</span>
-              <span className="font-mono text-[10px] opacity-80">{f.count}</span>
+              <Plus className="h-4 w-4" strokeWidth={1.75} />
+              <span>{petSection === 'boarding' ? 'Catat Penitipan' : 'Catat Grooming'}</span>
             </button>
-          ))}
+          )}
         </div>
 
         <div className="overflow-hidden rounded-xl border border-stone-200 bg-white divide-y divide-stone-100">
-          {petOrders
-            .filter((p) =>
-              listFilter === 'ALL' ? true : listFilter === 'DONE' ? p.status === 'SELESAI' : p.status !== 'SELESAI'
-            )
-            .map((p) => {
+          {petList.length === 0 ? (
+            <div className="p-8 text-center text-xs text-stone-500">Belum ada data di bagian ini.</div>
+          ) : (
+          petList.map((p) => {
             const waMessage = buildGenericBookingWaMessage({
               businessName: tenant.name,
               customerName: p.ownerName,
@@ -1787,7 +1758,8 @@ export function GeneralVerticalOpsModule() {
                 </div>
               </div>
             );
-          })}
+          })
+          )}
         </div>
 
         <ModalShell
@@ -1876,63 +1848,48 @@ export function GeneralVerticalOpsModule() {
       setShowQuickAdd(false);
     };
 
+    const deliverySection = section === 'history' ? 'history' : 'deliveries';
+    const deliveryList =
+      deliverySection === 'history'
+        ? deliveries.filter((d) => d.status === 'DITERIMA_PROYEK')
+        : deliveries.filter((d) => d.status !== 'DITERIMA_PROYEK');
+
     return (
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-bold text-stone-900">Surat Jalan &amp; Pengiriman Material Proyek</h2>
-            <p className="text-xs text-stone-600">
-              Buat surat jalan pengiriman pasir, semen, atau besi dan pantau status barang sampai di lokasi proyek.
+            <h2 className="text-base font-bold text-stone-900">
+              {deliverySection === 'history'
+                ? `Riwayat Pengiriman Diterima (${deliveryList.length})`
+                : `Surat Jalan Aktif (${deliveryList.length})`}
+            </h2>
+            <p className="text-xs text-stone-500">
+              {deliverySection === 'history'
+                ? 'Arsip surat jalan material yang sudah tiba di lokasi proyek.'
+                : 'Buat surat jalan pengiriman material dan pantau status armada.'}
             </p>
           </div>
-          <button
-            type="button"
-            data-testid="ops-add-delivery-btn"
-            onClick={() => {
-              resetQuickForm('2500000');
-              setShowQuickAdd(true);
-            }}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
-          >
-            <Plus className="h-4 w-4" strokeWidth={1.75} />
-            <span>Buat Surat Jalan</span>
-          </button>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          {(
-            [
-              { id: 'ALL', label: 'Semua Surat Jalan', count: deliveries.length },
-              { id: 'ACTIVE', label: 'Dalam Pengiriman', count: deliveries.filter((d) => d.status !== 'DITERIMA_PROYEK').length },
-              { id: 'DONE', label: 'Diterima Proyek', count: deliveries.filter((d) => d.status === 'DITERIMA_PROYEK').length },
-            ] as const
-          ).map((f) => (
+          {deliverySection === 'deliveries' && (
             <button
-              key={f.id}
               type="button"
-              onClick={() => setListFilter(f.id)}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
-                listFilter === f.id
-                  ? 'bg-stone-900 text-white'
-                  : 'border border-stone-200 bg-white text-stone-700 hover:bg-stone-50'
-              }`}
+              data-testid="ops-add-delivery-btn"
+              onClick={() => {
+                resetQuickForm('2500000');
+                setShowQuickAdd(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
             >
-              <span>{f.label}</span>
-              <span className="font-mono text-[10px] opacity-80">{f.count}</span>
+              <Plus className="h-4 w-4" strokeWidth={1.75} />
+              <span>Buat Surat Jalan</span>
             </button>
-          ))}
+          )}
         </div>
 
         <div className="overflow-hidden rounded-xl border border-stone-200 bg-white divide-y divide-stone-100">
-          {deliveries
-            .filter((d) =>
-              listFilter === 'ALL'
-                ? true
-                : listFilter === 'DONE'
-                ? d.status === 'DITERIMA_PROYEK'
-                : d.status !== 'DITERIMA_PROYEK'
-            )
-            .map((d) => (
+          {deliveryList.length === 0 ? (
+            <div className="p-8 text-center text-xs text-stone-500">Belum ada surat jalan di bagian ini.</div>
+          ) : (
+          deliveryList.map((d) => (
             <div key={d.id} className="flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between">
               <div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -1964,7 +1921,8 @@ export function GeneralVerticalOpsModule() {
                 )}
               </div>
             </div>
-          ))}
+          ))
+          )}
         </div>
 
         <ModalShell
@@ -2069,89 +2027,82 @@ export function GeneralVerticalOpsModule() {
     setShowQuickAdd(false);
   };
 
+  const beautySection = section === 'commission' || section === 'history' ? section : 'queue';
+  const beautyList =
+    beautySection === 'history'
+      ? appointments.filter((a) => a.status === 'SELESAI')
+      : appointments.filter((a) => a.status !== 'SELESAI');
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-bold text-stone-900">
-            Jadwal Antrean &amp; Komisi {staffRoleLabel}
+            {beautySection === 'commission'
+              ? `Rekap Komisi ${staffRoleLabel}`
+              : beautySection === 'history'
+              ? `Riwayat Layanan Selesai (${beautyList.length})`
+              : `Jadwal & Antrean Aktif (${beautyList.length})`}
           </h2>
-          <p className="text-xs text-stone-600">
-            Catat antrean pelanggan, pantau komisi {staffRoleLabel.toLowerCase()}, dan kirim pengingat jadwal lewat WA.
+          <p className="text-xs text-stone-500">
+            {beautySection === 'commission'
+              ? `Ringkasan komisi tiap ${staffRoleLabel.toLowerCase()} dari layanan yang ditangani.`
+              : beautySection === 'history'
+              ? 'Arsip layanan pelanggan yang sudah selesai dan lunas.'
+              : 'Catat jadwal pelanggan dan ubah status saat layanan dimulai.'}
           </p>
         </div>
-        <button
-          type="button"
-          data-testid="ops-add-appointment-btn"
-          onClick={() => {
-            resetQuickForm('85000');
-            setFSecondary('45');
-            setShowQuickAdd(true);
-          }}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
-        >
-          <Plus className="h-4 w-4" strokeWidth={1.75} />
-          <span>Buat Jadwal / Antrean</span>
-        </button>
-      </div>
-
-      {staffSummary.length > 0 && (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {staffSummary.map((s) => (
-            <div key={s.staffName} className="rounded-xl border border-stone-200 bg-white p-4">
-              <div className="text-xs text-stone-500">Komisi {staffRoleLabel}</div>
-              <div className="mt-0.5 text-sm font-bold text-stone-900">{s.staffName}</div>
-              <div className="mt-1 font-mono text-sm font-bold tabular-nums text-emerald-700">
-                {formatRupiah(s.totalCommission)} ({s.jobCount} layanan)
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {vertical === 'SPA_WELLNESS' && regionalTaxInfo.applies && (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs text-emerald-950">
-          <strong>Pajak Daerah Aktif ({regionalTaxInfo.regionName}):</strong>{' '}
-          {regionalTaxInfo.taxLabel} ({regionalTaxInfo.ratePercentLabel}) sesuai {regionalTaxInfo.perdaReference}. Tarif otomatis masuk perhitungan kasir &amp; laporan pajak daerah.
-        </div>
-      )}
-
-      <div className="flex flex-wrap items-center gap-1.5">
-        {(
-          [
-            { id: 'ALL', label: 'Semua Jadwal', count: appointments.length },
-            { id: 'ACTIVE', label: 'Terjadwal / Berlangsung', count: appointments.filter((a) => a.status !== 'SELESAI').length },
-            { id: 'DONE', label: 'Selesai', count: appointments.filter((a) => a.status === 'SELESAI').length },
-          ] as const
-        ).map((f) => (
+        {beautySection === 'queue' && (
           <button
-            key={f.id}
             type="button"
-            onClick={() => setListFilter(f.id)}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
-              listFilter === f.id
-                ? 'bg-stone-900 text-white'
-                : 'border border-stone-200 bg-white text-stone-700 hover:bg-stone-50'
-            }`}
+            data-testid="ops-add-appointment-btn"
+            onClick={() => {
+              resetQuickForm('85000');
+              setFSecondary('45');
+              setShowQuickAdd(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
           >
-            <span>{f.label}</span>
-            <span className="font-mono text-[10px] opacity-80">{f.count}</span>
+            <Plus className="h-4 w-4" strokeWidth={1.75} />
+            <span>Buat Jadwal / Antrean</span>
           </button>
-        ))}
+        )}
       </div>
 
+      {vertical === 'SPA_WELLNESS' && regionalTaxInfo.applies && beautySection === 'queue' && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs text-emerald-950">
+          <strong>Pajak Daerah ({regionalTaxInfo.regionName}):</strong>{' '}
+          {regionalTaxInfo.taxLabel} ({regionalTaxInfo.ratePercentLabel}).
+        </div>
+      )}
+
+      {beautySection === 'commission' ? (
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {staffSummary.length === 0 ? (
+            <div className="col-span-full rounded-xl border border-stone-200 bg-white p-8 text-center text-xs text-stone-500">
+              Belum ada rekap komisi {staffRoleLabel.toLowerCase()}.
+            </div>
+          ) : (
+            staffSummary.map((s) => (
+              <div key={s.staffName} className="rounded-xl border border-stone-200 bg-white p-4">
+                <div className="text-xs text-stone-500">Komisi {staffRoleLabel}</div>
+                <div className="mt-0.5 text-sm font-bold text-stone-900">{s.staffName}</div>
+                <div className="mt-1 font-mono text-sm font-bold tabular-nums text-emerald-700">
+                  {formatRupiah(s.totalCommission)} ({s.jobCount} layanan)
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      ) : (
       <div className="overflow-hidden rounded-xl border border-stone-200 bg-white divide-y divide-stone-100">
-        {appointments.length === 0 ? (
+        {beautyList.length === 0 ? (
           <div className="p-6 text-center text-sm text-stone-500">
             <ClipboardCheck className="mx-auto mb-2 h-6 w-6 text-stone-400" strokeWidth={1.75} />
-            Belum ada jadwal antrean treatment aktif.
+            Belum ada data di bagian ini.
           </div>
         ) : (
-          appointments
-            .filter((a) =>
-              listFilter === 'ALL' ? true : listFilter === 'DONE' ? a.status === 'SELESAI' : a.status !== 'SELESAI'
-            )
-            .map((a) => {
+          beautyList.map((a) => {
             const waMessage = buildGenericBookingWaMessage({
               businessName: tenant.name,
               customerName: a.customerName,
@@ -2209,6 +2160,7 @@ export function GeneralVerticalOpsModule() {
           })
         )}
       </div>
+      )}
 
       <ModalShell
         open={showQuickAdd}

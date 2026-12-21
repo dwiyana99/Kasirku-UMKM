@@ -19,9 +19,15 @@ import {
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
 import { ModalShell } from '../components/ui/ModalShell';
+import { FieldCharCounter } from '../components/ui/FormFieldMeta';
 import { OwnerWaReminderModal } from '../components/whatsapp/OwnerWaReminderModal';
 import { UnifiedWaActionButton } from '../components/whatsapp/UnifiedWaActionButton';
 import { useApp } from '../context/AppContext';
+import {
+  classifyPaymentTiming,
+  computeOptionalLateFee,
+  normalizeOptionalDeposit,
+} from '../lib/verticals/rental-billing-rules';
 import { formatRupiah } from '../lib/pos/checkout-service';
 import { calculateBoardingInvoice } from '../lib/verticals/kost-agro-engine';
 import {
@@ -62,6 +68,7 @@ import type {
 } from '../types/domain';
 
 type KostTab = 'ROOMS' | 'TENANTS' | 'INVOICES';
+export type KostSectionKey = 'rooms' | 'tenants' | 'billing' | 'reminders';
 
 function buildKostReminderMessage(params: {
   businessName: string;
@@ -87,7 +94,7 @@ function buildKostReminderMessage(params: {
   ].join('\n');
 }
 
-export function KostManagementPage() {
+export function KostManagementPage({ section = 'rooms' }: { section?: KostSectionKey }) {
   const {
     activeWorkspace,
     addBoardingRoom,
@@ -127,13 +134,23 @@ export function KostManagementPage() {
     ]
   );
 
-  const [activeTab, setActiveTab] = useState<KostTab>('ROOMS');
+  const activeTab: KostTab =
+    section === 'tenants' ? 'TENANTS' : section === 'billing' ? 'INVOICES' : 'ROOMS';
+  const setActiveTab = (tab: KostTab) => {
+    navigate(tab === 'TENANTS' ? '/kost/tenants' : tab === 'INVOICES' ? '/kost/billing' : '/kost/rooms');
+  };
   const [roomFilter, setRoomFilter] = useState<'ALL' | BoardingRoomStatus>('ALL');
   const [dueAlertFilter, setDueAlertFilter] = useState<KostDueAlertFilter>('ALL');
   const [tenantFilter, setTenantFilter] = useState<KostTenantStatusFilter>('ALL');
   const [invoiceFilter, setInvoiceFilter] = useState<KostInvoiceStatusFilter>('ALL');
   const [feedback, setFeedback] = useState<string | null>(null);
   const [waReminderModalOpen, setWaReminderModalOpen] = useState(false);
+
+  // Contextual Modal Error States (shown INSIDE each modal, never behind it)
+  const [roomModalError, setRoomModalError] = useState<string | null>(null);
+  const [checkInModalError, setCheckInModalError] = useState<string | null>(null);
+  const [invoiceModalError, setInvoiceModalError] = useState<string | null>(null);
+  const [payModalError, setPayModalError] = useState<string | null>(null);
 
   // Modal: Add Room
   const [showRoomModal, setShowRoomModal] = useState(false);
@@ -146,7 +163,7 @@ export function KostManagementPage() {
   ]);
   const [roomNotes, setRoomNotes] = useState('');
 
-  // Modal: Check-In Tenant
+  // Modal: Check-In Tenant (Deposit is strictly OPTIONAL — defaults empty = Rp0)
   const todayIso = getTodayIsoDate();
   const [showCheckInModal, setShowCheckInModal] = useState(false);
   const [selectedRoomId, setSelectedRoomId] = useState('');
@@ -161,7 +178,7 @@ export function KostManagementPage() {
   const [nextDueDate, setNextDueDate] = useState(
     computePrepaidDueDate(todayIso, 1)
   );
-  const [depositAmount, setDepositAmount] = useState('1000000');
+  const [depositAmount, setDepositAmount] = useState('');
   const [depositPayAcc, setDepositPayAcc] = useState<'1101' | '1102'>('1102');
   const [checkInIncludedFacilities, setCheckInIncludedFacilities] = useState<string[]>([
     ...DEFAULT_KOST_INCLUDED_FACILITIES,
@@ -186,12 +203,29 @@ export function KostManagementPage() {
   const [invLateFeePerDay, setInvLateFeePerDay] = useState('25000');
   const [invLateFee, setInvLateFee] = useState('0');
 
-  // Modal: Confirm Pay Invoice
+  // Modal: Unified "Catat Bayar" (same structured fields as Buat Tagihan + optional late fee toggle)
   const [payModalInv, setPayModalInv] = useState<BoardingInvoice | null>(null);
   const [payAccountCode, setPayAccountCode] = useState<'1101' | '1102'>('1102');
+  const [payDate, setPayDate] = useState(todayIso);
+  const [payApplyLateFee, setPayApplyLateFee] = useState(false);
+  const [payLateFeePerDay, setPayLateFeePerDay] = useState('25000');
+  const [payLateFeeCustom, setPayLateFeeCustom] = useState('');
+  const [payNotes, setPayNotes] = useState('');
 
   // Modal: Confirm Check-Out
   const [checkOutTarget, setCheckOutTarget] = useState<BoardingTenant | null>(null);
+
+  const openPayModalForInvoice = (inv: BoardingInvoice) => {
+    const existingLate = Number(inv.lateFee || '0');
+    setPayModalInv(inv);
+    setPayAccountCode('1102');
+    setPayDate(todayIso);
+    setPayApplyLateFee(existingLate > 0);
+    setPayLateFeePerDay('25000');
+    setPayLateFeeCustom(existingLate > 0 ? String(Math.round(existingLate)) : '');
+    setPayNotes('');
+    setPayModalError(null);
+  };
 
   const showNotice = (msg: string) => {
     setFeedback(msg);
@@ -546,20 +580,29 @@ export function KostManagementPage() {
 
   const handleCheckIn = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedRoomId || !tenantName.trim()) return;
+    setCheckInModalError(null);
+    if (!selectedRoomId) {
+      setCheckInModalError('Pilih kamar yang tersedia terlebih dahulu.');
+      return;
+    }
+    if (!tenantName.trim() || tenantName.trim().length < 2) {
+      setCheckInModalError('Nama lengkap penghuni wajib diisi minimal 2 karakter.');
+      return;
+    }
+    const cleanDeposit = normalizeOptionalDeposit(depositAmount);
     checkInBoardingTenant({
       roomId: selectedRoomId,
-      fullName: tenantName,
-      nikKtp,
-      phoneWa,
-      emergencyContact,
+      fullName: tenantName.trim(),
+      nikKtp: nikKtp.trim(),
+      phoneWa: phoneWa.trim(),
+      emergencyContact: emergencyContact.trim(),
       checkInDate,
       billingCycle,
       monthsPaid: checkInMonthsPaid,
       collectOpeningRentNow,
       openingRentAmount: checkInRentTotal,
       nextDueDate,
-      depositAmount,
+      depositAmount: String(cleanDeposit),
       paymentAccountCode: depositPayAcc,
       includedFacilities: checkInIncludedFacilities,
       facilityAddOns: checkInAddOns,
@@ -568,10 +611,11 @@ export function KostManagementPage() {
     setNikKtp('');
     setPhoneWa('');
     setEmergencyContact('');
+    setDepositAmount('');
     setCheckInAddOns([]);
     setShowCheckInModal(false);
     showNotice(
-      `Check-In ${tenantName} (${checkInMonthsPaid} bulan di muka${collectOpeningRentNow ? ', sewa awal tercatat lunas' : ''}) berhasil. Jatuh tempo berikutnya: ${formatDateIndo(nextDueDate)}.`
+      `Check-In ${tenantName.trim()} (${checkInMonthsPaid} bulan di muka${collectOpeningRentNow ? ', sewa awal tercatat lunas' : ''}) berhasil. Jatuh tempo berikutnya: ${formatDateIndo(nextDueDate)}.`
     );
   };
 
@@ -616,8 +660,16 @@ export function KostManagementPage() {
 
   const handleCreateInvoice = (e: React.FormEvent) => {
     e.preventDefault();
+    setInvoiceModalError(null);
     const bt = activeTenants.find((t) => t.id === invTenantId);
-    if (!bt || !bt.roomId) return;
+    if (!bt || !bt.roomId) {
+      setInvoiceModalError('Pilih penghuni aktif yang akan dibuatkan tagihan.');
+      return;
+    }
+    if (Number(invRentAmount || '0') <= 0) {
+      setInvoiceModalError('Nominal sewa kamar harus lebih besar dari Rp 0.');
+      return;
+    }
     createBoardingInvoice({
       roomId: bt.roomId,
       boardingTenantId: bt.id,
@@ -640,12 +692,56 @@ export function KostManagementPage() {
     );
   };
 
-  const handleConfirmPay = () => {
+  const payModalTiming = useMemo(
+    () => (payModalInv ? classifyPaymentTiming(payModalInv.dueDate || '', payDate) : null),
+    [payModalInv, payDate]
+  );
+
+  const payEffectiveLateFee = useMemo(() => {
+    if (!payApplyLateFee) return '0';
+    if (payLateFeeCustom.trim() !== '') {
+      return String(
+        computeOptionalLateFee({
+          applyLateFee: true,
+          overdueDays: Math.max(1, payModalTiming?.overdueDays ?? 1),
+          feePerDay: Number(payLateFeePerDay || '0'),
+          manualOverrideFee: Number(payLateFeeCustom),
+        })
+      );
+    }
+    return String(
+      computeOptionalLateFee({
+        applyLateFee: true,
+        overdueDays: Math.max(1, payModalTiming?.overdueDays ?? 1),
+        feePerDay: Number(payLateFeePerDay || '0'),
+      })
+    );
+  }, [payApplyLateFee, payLateFeeCustom, payLateFeePerDay, payModalTiming]);
+
+  const payComputedGrandTotal = useMemo(() => {
+    if (!payModalInv) return '0';
+    const baseWithoutOldLate = new Decimal(payModalInv.totalAmount || '0').minus(
+      new Decimal(payModalInv.lateFee || '0')
+    );
+    const total = baseWithoutOldLate.plus(new Decimal(payEffectiveLateFee || '0'));
+    return (total.isNegative() ? new Decimal(0) : total).toFixed(4);
+  }, [payModalInv, payEffectiveLateFee]);
+
+  const handleConfirmPay = (e?: React.FormEvent) => {
+    e?.preventDefault();
     if (!payModalInv) return;
-    payBoardingInvoice(payModalInv.id, payAccountCode);
+    setPayModalError(null);
+    if (!payDate) {
+      setPayModalError('Tanggal pembayaran wajib dipilih.');
+      return;
+    }
+    payBoardingInvoice(payModalInv.id, payAccountCode, {
+      lateFeeOverride: payEffectiveLateFee,
+      paidAt: payDate,
+    });
     setPayModalInv(null);
     showNotice(
-      'Pembayaran sewa berhasil dicatat lunas dan tanggal jatuh tempo berikutnya sudah maju otomatis.'
+      'Pembayaran sewa berhasil dicatat lunas dan tanggal jatuh tempo berikutnya otomatis diperbarui.'
     );
   };
 
@@ -876,39 +972,103 @@ export function KostManagementPage() {
     );
   };
 
+  const sectionMeta =
+    section === 'tenants'
+      ? {
+          title: 'Penghuni Aktif Kost',
+          subtitle: 'Kelola data penghuni, masa sewa, dan proses check-out.',
+        }
+      : section === 'billing'
+      ? {
+          title: 'Tagihan & Pembayaran Kost',
+          subtitle: 'Buat tagihan sewa, catat bayar lebih awal atau telat, dan atur denda opsional.',
+        }
+      : section === 'reminders'
+      ? {
+          title: 'Pengingat Jatuh Tempo',
+          subtitle: 'Pantau penghuni yang telat atau segera jatuh tempo dan kirim pengingat WhatsApp.',
+        }
+      : {
+          title: 'Daftar Kamar Kost',
+          subtitle: 'Pantau kamar kosong, terisi, dan tarif sewa bulanan atau tahunan.',
+        };
+
   return (
     <AppShell
-      title="Kamar & Tagihan Kost"
-      subtitle="Pantau kamar kosong, paket bulanan atau tahunan, jatuh tempo penghuni, dan kirim pengingat WhatsApp"
+      title={sectionMeta.title}
+      subtitle={sectionMeta.subtitle}
       primaryAction={
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            data-testid="kost-btn-add-room"
-            onClick={() => setShowRoomModal(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50"
-          >
-            <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
-            <span>Tambah Kamar</span>
-          </button>
-          <button
-            type="button"
-            data-testid="kost-btn-create-invoice"
-            onClick={() => openCreateInvoiceForTenant()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
-          >
-            <Receipt className="h-3.5 w-3.5" strokeWidth={1.75} />
-            <span>Buat Tagihan</span>
-          </button>
-          <button
-            type="button"
-            data-testid="kost-btn-checkin"
-            onClick={() => openCheckInForRoom()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
-          >
-            <UserPlus className="h-3.5 w-3.5" strokeWidth={1.75} />
-            <span>Check-In Penghuni</span>
-          </button>
+          {section === 'rooms' && (
+            <>
+              <button
+                type="button"
+                data-testid="kost-btn-add-room"
+                onClick={() => {
+                  setRoomModalError(null);
+                  setShowRoomModal(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50"
+              >
+                <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <span>Tambah Kamar</span>
+              </button>
+              <button
+                type="button"
+                data-testid="kost-btn-checkin"
+                onClick={() => {
+                  setCheckInModalError(null);
+                  openCheckInForRoom();
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+              >
+                <UserPlus className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <span>Check-In Penghuni</span>
+              </button>
+            </>
+          )}
+          {section === 'tenants' && (
+            <>
+              <button
+                type="button"
+                data-testid="kost-btn-create-invoice"
+                onClick={() => {
+                  setInvoiceModalError(null);
+                  openCreateInvoiceForTenant();
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+              >
+                <Receipt className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <span>Buat Tagihan</span>
+              </button>
+              <button
+                type="button"
+                data-testid="kost-btn-checkin"
+                onClick={() => {
+                  setCheckInModalError(null);
+                  openCheckInForRoom();
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+              >
+                <UserPlus className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <span>Check-In Penghuni</span>
+              </button>
+            </>
+          )}
+          {(section === 'billing' || section === 'reminders') && (
+            <button
+              type="button"
+              data-testid="kost-btn-create-invoice"
+              onClick={() => {
+                setInvoiceModalError(null);
+                openCreateInvoiceForTenant();
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+            >
+              <Receipt className="h-3.5 w-3.5" strokeWidth={1.75} />
+              <span>Buat Tagihan</span>
+            </button>
+          )}
         </div>
       }
     >
@@ -933,8 +1093,8 @@ export function KostManagementPage() {
           </div>
         )}
 
-        {/* Owner WA Reminder Banner (Shown ONLY when Owner WA is unset & Fonnte inactive) */}
-        {waPolicy.needsOwnerWaReminder && (
+        {/* Owner WA Reminder Banner (Shown ONLY on Reminders/Billing when Owner WA is unset) */}
+        {waPolicy.needsOwnerWaReminder && (section === 'reminders' || section === 'billing') && (
           <section
             data-testid="kost-owner-wa-reminder"
             className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between"
@@ -946,10 +1106,10 @@ export function KostManagementPage() {
               />
               <div className="text-xs leading-relaxed text-stone-700">
                 <p className="font-semibold text-stone-900">
-                  Isi Nomor WhatsApp Pemilik untuk Mengaktifkan Pengingat Sewa
+                  Nomor WhatsApp Pemilik Belum Diisi
                 </p>
                 <p className="mt-0.5 max-w-[65ch]">
-                  Tombol Kirim Pengingat WA ke penghuni disembunyikan sementara sampai Anda menambahkan nomor WhatsApp pemilik di Pengaturan.
+                  Tambahkan nomor WhatsApp di Pengaturan agar tombol kirim pengingat tagihan langsung aktif.
                 </p>
               </div>
             </div>
@@ -976,137 +1136,126 @@ export function KostManagementPage() {
           </section>
         )}
 
-        {/* Unified 4-Column Hairline KPI Strip (Warm Stone, Clickable Shortcuts) */}
-        <section
-          aria-label="Ringkasan Kost"
-          className="grid grid-cols-1 divide-y divide-stone-200 rounded-xl border border-stone-200 bg-white sm:grid-cols-2 sm:divide-y-0 sm:divide-x lg:grid-cols-4"
-        >
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('ROOMS');
-              setRoomFilter('ALL');
-            }}
-            className="p-4 text-left transition-colors hover:bg-stone-50/70 sm:p-5"
+        {/* Focused Summary Strip per Section (Simplified, no mixed information) */}
+        {section === 'rooms' && (
+          <section
+            aria-label="Ringkasan Kamar"
+            className="grid grid-cols-1 divide-y divide-stone-200 rounded-xl border border-stone-200 bg-white sm:grid-cols-3 sm:divide-y-0 sm:divide-x"
           >
-            <p className="text-xs font-medium text-stone-500">Kamar Terisi</p>
-            <p className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-stone-900">
-              {stats.occupiedRooms} / {stats.totalRooms}
-            </p>
-            <p className="mt-1.5 text-xs text-stone-500">
-              {stats.occupancyPct}% terisi · {stats.availableRooms} kamar kosong
-            </p>
-          </button>
+            <div className="p-4">
+              <p className="text-xs font-medium text-stone-500">Kamar Terisi</p>
+              <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-stone-900">
+                {stats.occupiedRooms} / {stats.totalRooms}
+              </p>
+              <p className="mt-1 text-xs text-stone-500">{stats.occupancyPct}% terisi</p>
+            </div>
+            <div className="p-4">
+              <p className="text-xs font-medium text-stone-500">Kamar Kosong</p>
+              <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-emerald-700">
+                {stats.availableRooms}
+              </p>
+              <p className="mt-1 text-xs text-stone-500">Siap ditempati penghuni baru</p>
+            </div>
+            <div className="p-4">
+              <p className="text-xs font-medium text-stone-500">Dalam Perbaikan</p>
+              <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-amber-700">
+                {rooms.filter((r) => r.status === 'MAINTENANCE').length}
+              </p>
+              <p className="mt-1 text-xs text-stone-500">Sementara tidak disewakan</p>
+            </div>
+          </section>
+        )}
 
-          <button
-            type="button"
-            data-testid="kost-kpi-due"
-            onClick={() => {
-              setActiveTab('TENANTS');
-              setTenantFilter(
-                dueAlertCounts.overdue > 0
-                  ? 'OVERDUE'
-                  : dueAlertCounts.today > 0
-                  ? 'DUE_TODAY'
-                  : dueAlertCounts.soon > 0
-                  ? 'DUE_SOON'
-                  : 'ALL'
-              );
-            }}
-            className="p-4 text-left transition-colors hover:bg-stone-50/70 sm:p-5"
+        {section === 'tenants' && (
+          <section
+            aria-label="Ringkasan Penghuni"
+            className="grid grid-cols-1 divide-y divide-stone-200 rounded-xl border border-stone-200 bg-white sm:grid-cols-2 sm:divide-y-0 sm:divide-x"
           >
-            <p className="text-xs font-medium text-stone-500">Jatuh Tempo &amp; Tagihan</p>
-            <p
-              className={`mt-1.5 font-mono text-2xl font-bold tabular-nums ${
-                stats.dueAlertCount > 0 ? 'text-rose-700' : 'text-emerald-700'
-              }`}
-            >
-              {stats.dueAlertCount} Penghuni
-            </p>
-            <p className="mt-1.5 text-xs text-stone-500">
-              {dueAlertCounts.overdue} telat · {dueAlertCounts.today + dueAlertCounts.soon} segera jatuh tempo ({formatRupiah(stats.unpaidAmount)})
-            </p>
-          </button>
+            <div className="p-4">
+              <p className="text-xs font-medium text-stone-500">Total Penghuni Aktif</p>
+              <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-stone-900">
+                {activeTenants.length} Orang
+              </p>
+              <p className="mt-1 text-xs text-stone-500">Menempati {stats.occupiedRooms} kamar</p>
+            </div>
+            <div className="p-4">
+              <p className="text-xs font-medium text-stone-500">Total Titipan Deposit (Opsional)</p>
+              <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-stone-900">
+                {formatRupiah(stats.totalDeposits)}
+              </p>
+              <p className="mt-1 text-xs text-stone-500">
+                Dana titipan jaminan yang dikembalikan saat check-out
+              </p>
+            </div>
+          </section>
+        )}
 
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('TENANTS');
-              setTenantFilter('ALL');
-            }}
-            className="p-4 text-left transition-colors hover:bg-stone-50/70 sm:p-5"
+        {section === 'billing' && (
+          <section
+            aria-label="Ringkasan Tagihan"
+            className="grid grid-cols-1 divide-y divide-stone-200 rounded-xl border border-stone-200 bg-white sm:grid-cols-3 sm:divide-y-0 sm:divide-x"
           >
-            <p className="text-xs font-medium text-stone-500">
-              Uang Jaminan (Deposit) Penghuni
-            </p>
-            <p className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-stone-900">
-              {formatRupiah(stats.totalDeposits)}
-            </p>
-            <p className="mt-1.5 text-xs text-stone-500">
-              {hasAccountingOrTax
-                ? 'Tercatat sebagai titipan deposit (Akun 2106), bukan omzet'
-                : 'Dana titipan penghuni yang dikembalikan saat check-out'}
-            </p>
-          </button>
+            <div className="p-4">
+              <p className="text-xs font-medium text-stone-500">Tagihan Belum Dibayar</p>
+              <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-rose-700">
+                {formatRupiah(stats.unpaidAmount)}
+              </p>
+              <p className="mt-1 text-xs text-stone-500">
+                {dueAlertCounts.overdue} telat · {dueAlertCounts.today + dueAlertCounts.soon} mendekati tempo
+              </p>
+            </div>
+            <div className="p-4">
+              <p className="text-xs font-medium text-stone-500">Jumlah Nota Lunas</p>
+              <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-emerald-700">
+                {invoices.filter((i) => i.paymentStatus === 'PAID').length} Nota
+              </p>
+              <p className="mt-1 text-xs text-stone-500">Sudah masuk ke laporan kas usaha</p>
+            </div>
+            <div className="p-4">
+              <p className="text-xs font-medium text-stone-500">Sisihan Pajak Sewa (10%)</p>
+              <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-stone-900">
+                {formatRupiah(stats.totalPph42)}
+              </p>
+              <p className="mt-1 text-xs text-stone-500">Dari tagihan sewa yang sudah lunas</p>
+            </div>
+          </section>
+        )}
 
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('INVOICES');
-              setInvoiceFilter('PAID');
-            }}
-            className="p-4 text-left transition-colors hover:bg-stone-50/70 sm:p-5"
-          >
-            <p className="text-xs font-medium text-stone-500">
-              {hasAccountingOrTax ? 'PPh Final Sewa (Pasal 4(2) 10%)' : 'Sisihan Pajak Sewa (10%)'}
-            </p>
-            <p className="mt-1.5 font-mono text-2xl font-bold tabular-nums text-emerald-700">
-              {formatRupiah(stats.totalPph42)}
-            </p>
-            <p className="mt-1.5 text-xs text-stone-500">
-              Dihitung otomatis dari tagihan sewa yang sudah lunas
-            </p>
-          </button>
-        </section>
-
-        {/* Pengingat Jatuh Tempo Sewa (Terlambat, Hari Ini, & <= 7 Hari Lagi) */}
-        {dueAlertItems.length > 0 && (
+        {/* SUB-MENU: PENGINGAT TEMPO (/kost/reminders) */}
+        {section === 'reminders' && (
           <section
             data-testid="kost-due-alerts-banner"
             aria-label="Pengingat Jatuh Tempo Sewa"
-            className="rounded-xl border border-amber-200 bg-white overflow-hidden"
+            className="rounded-xl border border-stone-200 bg-white overflow-hidden"
           >
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50/70 px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 bg-stone-50/70 px-4 py-3">
               <div className="flex items-center gap-2">
                 <CalendarClock className="h-4 w-4 text-amber-800 shrink-0" strokeWidth={1.75} />
                 <div>
                   <h2 className="text-sm font-bold text-stone-900">
-                    Pengingat Jatuh Tempo Sewa ({dueAlertItems.length} Penghuni Perlu Perhatian)
+                    Daftar Penghuni Perlu Pengingat ({dueAlertItems.length})
                   </h2>
-                  <p className="text-xs text-stone-600">
-                    Saring cepat penghuni yang telat bayar, jatuh tempo hari ini, atau segera jatuh tempo dalam 7 hari.
+                  <p className="text-xs text-stone-500">
+                    Warna tombol Catat Bayar otomatis membedakan yang telat (merah), mendekati tempo (kuning), dan lebih awal (hijau).
                   </p>
                 </div>
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  setActiveTab('INVOICES');
-                  setInvoiceFilter('OVERDUE');
-                }}
+                onClick={() => navigate('/kost/billing')}
                 className="text-xs font-semibold text-emerald-700 hover:underline"
               >
-                Kelola Tagihan Terlambat
+                Buka Semua Tagihan →
               </button>
             </div>
 
             <div
               data-testid="kost-due-filter-bar"
-              className="flex flex-wrap items-center gap-1.5 border-b border-stone-100 bg-stone-50/60 px-4 py-2.5"
+              className="flex flex-wrap items-center gap-1.5 border-b border-stone-100 bg-stone-50/40 px-4 py-2.5"
             >
               {(
                 [
-                  { id: 'ALL', label: 'Semua Perlu Tindakan', count: dueAlertCounts.all },
+                  { id: 'ALL', label: 'Semua', count: dueAlertCounts.all },
                   { id: 'OVERDUE', label: 'Telat Bayar', count: dueAlertCounts.overdue },
                   { id: 'DUE_TODAY', label: 'Jatuh Tempo Hari Ini', count: dueAlertCounts.today },
                   { id: 'DUE_SOON', label: 'Segera (<=7 Hari)', count: dueAlertCounts.soon },
@@ -1139,168 +1288,99 @@ export function KostManagementPage() {
 
             <div className="divide-y divide-stone-100">
               {filteredDueAlertItems.length === 0 ? (
-                <div className="px-4 py-6 text-center text-xs text-stone-500">
-                  Tidak ada penghuni pada kategori filter ini.
+                <div className="px-4 py-10 text-center text-xs text-stone-500">
+                  Tidak ada penghuni yang perlu diingatkan pada kategori ini. Semua pembayaran aman.
                 </div>
               ) : (
                 filteredDueAlertItems.map((item) => {
-                const roomNo = item.room?.roomNumber ?? '-';
-                const periodLabel = item.unpaidInvoice
-                  ? formatMonthIndo(item.unpaidInvoice.periodMonth)
-                  : item.billingCycle === 'TAHUNAN'
-                  ? 'Periode Tahunan Berikutnya'
-                  : 'Periode Bulanan Berikutnya';
-                const reminderMessage = buildKostReminderMessage({
-                  businessName: activeWorkspace.tenant.name,
-                  tenantName: item.tenant.fullName,
-                  roomNumber: roomNo,
-                  billingCycle: item.billingCycle,
-                  dueDateIso: item.dueDateIso,
-                  periodLabel,
-                  totalAmount: item.amountEstimate,
-                  countdownLabel: item.countdown.label,
-                });
+                  const roomNo = item.room?.roomNumber ?? '-';
+                  const periodLabel = item.unpaidInvoice
+                    ? formatMonthIndo(item.unpaidInvoice.periodMonth)
+                    : item.billingCycle === 'TAHUNAN'
+                    ? 'Periode Tahunan Berikutnya'
+                    : 'Periode Bulanan Berikutnya';
+                  const timing = classifyPaymentTiming(item.dueDateIso || '');
+                  const reminderMessage = buildKostReminderMessage({
+                    businessName: activeWorkspace.tenant.name,
+                    tenantName: item.tenant.fullName,
+                    roomNumber: roomNo,
+                    billingCycle: item.billingCycle,
+                    dueDateIso: item.dueDateIso,
+                    periodLabel,
+                    totalAmount: item.amountEstimate,
+                    countdownLabel: item.countdown.label,
+                  });
 
-                return (
-                  <div
-                    key={item.tenant.id}
-                    data-testid={`kost-due-item-${roomNo}`}
-                    className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-xs font-bold text-stone-900">
-                          Kamar {roomNo}
-                        </span>
-                        <span className="text-sm font-semibold text-stone-900">
-                          {item.tenant.fullName}
-                        </span>
-                        <span className="rounded border border-stone-200 bg-stone-100 px-1.5 py-0.5 text-[11px] font-medium text-stone-700">
-                          {item.billingCycle === 'TAHUNAN' ? 'Tahunan' : 'Bulanan'}
-                        </span>
-                        <span
-                          className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
-                            item.countdown.tone === 'rose'
-                              ? 'bg-rose-100 text-rose-800'
-                              : 'bg-amber-100 text-amber-900'
-                          }`}
-                        >
-                          {item.countdown.label}
-                        </span>
+                  return (
+                    <div
+                      key={item.tenant.id}
+                      data-testid={`kost-due-item-${roomNo}`}
+                      className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-xs font-bold text-stone-900">
+                            Kamar {roomNo}
+                          </span>
+                          <span className="text-sm font-semibold text-stone-900">
+                            {item.tenant.fullName}
+                          </span>
+                          <span className={`rounded border px-2 py-0.5 text-[11px] font-semibold ${timing.badgeClass}`}>
+                            {timing.badgeLabel}
+                          </span>
+                        </div>
+                        <p className="text-xs text-stone-600">
+                          Jatuh tempo:{' '}
+                          <strong className="text-stone-800">{formatDateIndo(item.dueDateIso)}</strong>{' '}
+                          · Tagihan:{' '}
+                          <span className="font-mono font-semibold tabular-nums text-stone-900">
+                            {formatRupiah(item.amountEstimate)}
+                          </span>
+                        </p>
                       </div>
-                      <p className="text-xs text-stone-600">
-                        Jatuh tempo:{' '}
-                        <strong className="text-stone-800">
-                          {formatDateIndo(item.dueDateIso)}
-                        </strong>{' '}
-                        · Tagihan:{' '}
-                        <span className="font-mono font-semibold tabular-nums text-stone-900">
-                          {formatRupiah(item.amountEstimate)}
-                        </span>
-                        {item.unpaidInvoice
-                          ? ` (${formatMonthIndo(item.unpaidInvoice.periodMonth)})`
-                          : ' (Belum dibuatkan nota tagihan)'}
-                      </p>
-                    </div>
 
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      <UnifiedWaActionButton
-                        customerPhone={item.tenant.phoneWa}
-                        customerName={item.tenant.fullName}
-                        message={reminderMessage}
-                        modalTitle={`Kirim Pengingat Sewa — Kamar ${roomNo}`}
-                        documentType="INVOICE"
-                        referenceNo={`KMR-${roomNo}`}
-                        label="Ingatkan WA"
-                        variant="amber"
-                        testId={`kost-due-wa-${roomNo}`}
-                      />
-                      {item.unpaidInvoice ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setPayModalInv(item.unpaidInvoice!);
-                            setPayAccountCode('1102');
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
-                        >
-                          <CreditCard className="h-3.5 w-3.5" strokeWidth={1.75} />
-                          <span>Catat Bayar</span>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => openCreateInvoiceForTenant(item.tenant.id)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-50"
-                        >
-                          <Receipt className="h-3.5 w-3.5" strokeWidth={1.75} />
-                          <span>Buat Tagihan</span>
-                        </button>
-                      )}
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <UnifiedWaActionButton
+                          customerPhone={item.tenant.phoneWa}
+                          customerName={item.tenant.fullName}
+                          message={reminderMessage}
+                          modalTitle={`Kirim Pengingat Sewa — Kamar ${roomNo}`}
+                          documentType="INVOICE"
+                          referenceNo={`KMR-${roomNo}`}
+                          label="Ingatkan WA"
+                          variant="amber"
+                          testId={`kost-due-wa-${roomNo}`}
+                        />
+                        {item.unpaidInvoice ? (
+                          <button
+                            type="button"
+                            onClick={() => openPayModalForInvoice(item.unpaidInvoice!)}
+                            className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${timing.buttonClass}`}
+                          >
+                            <CreditCard className="h-3.5 w-3.5" strokeWidth={1.75} />
+                            <span>{timing.buttonLabel}</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => openCreateInvoiceForTenant(item.tenant.id)}
+                            className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${timing.buttonClass}`}
+                          >
+                            <Receipt className="h-3.5 w-3.5" strokeWidth={1.75} />
+                            <span>Buat Tagihan · {timing.badgeLabel}</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                );
-              })
+                  );
+                })
               )}
             </div>
           </section>
         )}
 
-        {/* Clear Tab Bar */}
-        <div
-          role="tablist"
-          aria-label="Bagian Pengelolaan Kost"
-          className="flex flex-wrap items-center gap-1 border-b border-stone-200"
-        >
-          {[
-            { id: 'ROOMS' as const, label: 'Peta Kamar', count: rooms.length, icon: Building2 },
-            {
-              id: 'TENANTS' as const,
-              label: 'Penghuni & Jatuh Tempo',
-              count: activeTenants.length,
-              icon: Users,
-            },
-            {
-              id: 'INVOICES' as const,
-              label: 'Tagihan & Pembayaran',
-              count: invoices.length,
-              icon: Receipt,
-            },
-          ].map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                data-testid={`kost-tab-${tab.id.toLowerCase()}`}
-                onClick={() => setActiveTab(tab.id)}
-                className={`inline-flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold transition-colors ${
-                  active
-                    ? 'border-emerald-600 text-emerald-800'
-                    : 'border-transparent text-stone-500 hover:text-stone-800'
-                }`}
-              >
-                <Icon className="h-4 w-4" strokeWidth={1.75} />
-                <span>{tab.label}</span>
-                <span
-                  className={`rounded px-1.5 py-0.5 font-mono text-[11px] tabular-nums ${
-                    active
-                      ? 'bg-emerald-50 text-emerald-700'
-                      : 'bg-stone-100 text-stone-600'
-                  }`}
-                >
-                  {tab.count}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* TAB 1: PETA KAMAR */}
-        {activeTab === 'ROOMS' && (
+        {/* SUB-MENU 1: DAFTAR KAMAR (/kost/rooms) */}
+        {section === 'rooms' && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5">
@@ -1569,7 +1649,7 @@ export function KostManagementPage() {
         )}
 
         {/* TAB 2: DAFTAR PENGHUNI & JATUH TEMPO */}
-        {activeTab === 'TENANTS' && (
+        {section === 'tenants' && (
           <div className="space-y-3">
             <div
               data-testid="kost-tenant-filter-bar"
@@ -1760,7 +1840,7 @@ export function KostManagementPage() {
         )}
 
         {/* TAB 3: TAGIHAN & PEMBAYARAN */}
-        {activeTab === 'INVOICES' && (
+        {section === 'billing' && (
           <div className="space-y-3">
             <div
               data-testid="kost-invoice-filter-bar"
@@ -1929,19 +2009,20 @@ export function KostManagementPage() {
                                       variant={isPaid ? 'outline' : 'amber'}
                                     />
                                   )}
-                                  {!isPaid && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setPayModalInv(inv);
-                                        setPayAccountCode('1102');
-                                      }}
-                                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
-                                    >
-                                      <CreditCard className="h-3.5 w-3.5" strokeWidth={1.75} />
-                                      <span>Bayar Lunas</span>
-                                    </button>
-                                  )}
+                                  {!isPaid && (() => {
+                                    const timing = classifyPaymentTiming(dueIso || '');
+                                    return (
+                                      <button
+                                        type="button"
+                                        data-testid={`kost-pay-btn-${inv.id}`}
+                                        onClick={() => openPayModalForInvoice(inv)}
+                                        className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors ${timing.buttonClass}`}
+                                      >
+                                        <CreditCard className="h-3.5 w-3.5" strokeWidth={1.75} />
+                                        <span>{timing.buttonLabel}</span>
+                                      </button>
+                                    );
+                                  })()}
                                 </div>
                               </td>
                             </tr>
@@ -1960,11 +2041,16 @@ export function KostManagementPage() {
       {/* MODAL: TAMBAH KAMAR */}
       <ModalShell
         open={showRoomModal}
-        onClose={() => setShowRoomModal(false)}
+        onClose={() => {
+          setShowRoomModal(false);
+          setRoomModalError(null);
+        }}
         headerId="kost-modal-add-room"
         title="Tambah Kamar Kost Baru"
         subtitle="Masukkan nomor kamar, tipe, serta tarif sewa bulanan dan tahunan."
         maxWidthClass="max-w-md"
+        error={roomModalError}
+        onDismissError={() => setRoomModalError(null)}
       >
         <form onSubmit={handleAddRoom} className="space-y-3.5">
           <div className="grid grid-cols-2 gap-3">
@@ -2083,14 +2169,19 @@ export function KostManagementPage() {
         </form>
       </ModalShell>
 
-      {/* MODAL: CHECK-IN PENGHUNI (DENGAN PILIHAN BULANAN / TAHUNAN & JATUH TEMPO OTOMATIS) */}
+      {/* MODAL: CHECK-IN PENGHUNI */}
       <ModalShell
         open={showCheckInModal}
-        onClose={() => setShowCheckInModal(false)}
+        onClose={() => {
+          setShowCheckInModal(false);
+          setCheckInModalError(null);
+        }}
         headerId="kost-modal-checkin"
         title="Check-In Penghuni Baru"
-        subtitle="Pilih kamar kosong, tipe sewa bulanan atau tahunan, dan sistem menghitung tanggal jatuh tempo otomatis."
+        subtitle="Pilih kamar kosong, durasi sewa, dan deposit (opsional)."
         maxWidthClass="max-w-lg"
+        error={checkInModalError}
+        onDismissError={() => setCheckInModalError(null)}
       >
         <form onSubmit={handleCheckIn} className="space-y-3.5">
           <div>
@@ -2299,15 +2390,19 @@ export function KostManagementPage() {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-xs font-semibold text-stone-700">
-                Uang Jaminan / Deposit (Rp)
+                Uang Jaminan / Deposit (Rp) <span className="font-normal text-stone-400">· Opsional</span>
               </label>
               <input
                 type="number"
                 min="0"
                 value={depositAmount}
                 onChange={(e) => setDepositAmount(e.target.value)}
+                placeholder="Kosongkan jika tanpa deposit (Rp 0)"
                 className="w-full rounded-lg border border-stone-300 px-3 py-2 font-mono text-sm tabular-nums text-stone-900"
               />
+              <p className="mt-1 text-[11px] text-stone-500">
+                Boleh dikosongkan. Jika diisi, dicatat terpisah sebagai titipan jaminan.
+              </p>
             </div>
             <div>
               <label className="mb-1 block text-xs font-semibold text-stone-700">
@@ -2583,11 +2678,16 @@ export function KostManagementPage() {
       {/* MODAL: BUAT TAGIHAN / PERPANJANGAN SEWA (FLEKSIBEL BULANAN & TAHUNAN + DENDA PER HARI OPSIONAL) */}
       <ModalShell
         open={showInvoiceModal}
-        onClose={() => setShowInvoiceModal(false)}
+        onClose={() => {
+          setInvoiceModalError(null);
+          setShowInvoiceModal(false);
+        }}
         headerId="kost-modal-invoice"
         title="Buat Tagihan / Perpanjangan Sewa"
         subtitle="Penghuni bulanan maupun tahunan bebas memperpanjang berapa bulan saja. Saat lunas, jatuh tempo otomatis maju dari tanggal jatuh tempo saat ini."
         maxWidthClass="max-w-lg"
+        error={invoiceModalError}
+        onDismissError={() => setInvoiceModalError(null)}
       >
         <form onSubmit={handleCreateInvoice} className="space-y-3.5">
           <div>
@@ -2998,70 +3098,208 @@ export function KostManagementPage() {
         </form>
       </ModalShell>
 
-      {/* MODAL: KONFIRMASI PEMBAYARAN SEWA */}
+      {/* MODAL: CATAT BAYAR SERAGAM DENGAN BUAT TAGIHAN (BEDA WARNA & STATUS SAJA) */}
       <ModalShell
         open={Boolean(payModalInv)}
-        onClose={() => setPayModalInv(null)}
+        onClose={() => {
+          setPayModalInv(null);
+          setPayModalError(null);
+        }}
         headerId="kost-modal-pay"
-        title="Catat Pembayaran Sewa Lunas"
-        subtitle="Uang sewa akan masuk ke laporan keuangan dan jatuh tempo penghuni otomatis diperbarui."
-        maxWidthClass="max-w-md"
+        title={
+          payModalTiming
+            ? `Catat Pembayaran Sewa · ${payModalTiming.badgeLabel}`
+            : 'Catat Pembayaran Sewa'
+        }
+        subtitle="Isian seragam dengan menu Buat Tagihan. Anda bebas menentukan apakah denda keterlambatan dikenakan atau tidak."
+        maxWidthClass="max-w-lg"
+        error={payModalError}
+        onDismissError={() => setPayModalError(null)}
       >
-        {payModalInv && (
-          <div className="space-y-4">
-            <div className="rounded-lg border border-stone-200 bg-stone-50 p-3.5 space-y-1.5 text-xs">
-              <div className="flex justify-between">
-                <span className="text-stone-500">Periode</span>
-                <span className="font-semibold text-stone-900">
-                  {formatMonthIndo(payModalInv.periodMonth)}
-                </span>
+        {payModalInv && payModalTiming && (() => {
+          const payRoom = roomById.get(payModalInv.roomId);
+          const payTenant = tenants.find((t) => t.id === payModalInv.boardingTenantId);
+          const addOnLabel = formatAddOnsSummary(payModalInv.facilityAddOns);
+          return (
+            <form onSubmit={handleConfirmPay} className="space-y-4">
+              {/* Status Timing Pill (Distinguishes Early vs Due Soon vs Overdue cleanly) */}
+              <div
+                data-testid="kost-pay-timing-banner"
+                className={`rounded-lg border px-3.5 py-2.5 text-xs ${payModalTiming.badgeClass}`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold">{payModalTiming.badgeLabel}</span>
+                  <span className="font-mono text-[11px]">
+                    Jatuh Tempo: {formatDateIndo(payModalInv.dueDate)}
+                  </span>
+                </div>
+                <p className="mt-1 opacity-90">{payModalTiming.helperNotice}</p>
               </div>
-              <div className="flex justify-between">
-                <span className="text-stone-500">Jatuh Tempo</span>
-                <span className="font-semibold text-stone-900">
-                  {formatDateIndo(payModalInv.dueDate)}
-                </span>
-              </div>
-              <div className="flex justify-between border-t border-stone-200 pt-1.5">
-                <span className="font-semibold text-stone-700">Total Dibayar</span>
-                <span className="font-mono text-sm font-bold tabular-nums text-emerald-700">
-                  {formatRupiah(payModalInv.totalAmount)}
-                </span>
-              </div>
-            </div>
 
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-stone-700">
-                Uang Diterima Lewat
-              </label>
-              <select
-                value={payAccountCode}
-                onChange={(e) => setPayAccountCode(e.target.value as '1101' | '1102')}
-                className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900"
-              >
-                <option value="1102">Transfer Bank / QRIS</option>
-                <option value="1101">Tunai</option>
-              </select>
-            </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-stone-700">
+                    Penghuni &amp; Kamar
+                  </label>
+                  <div className="rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-sm font-semibold text-stone-900">
+                    Kamar {payRoom?.roomNumber ?? '-'} · {payTenant?.fullName ?? 'Penghuni'}
+                  </div>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-stone-700">
+                    Periode Sewa
+                  </label>
+                  <div className="rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-sm font-semibold text-stone-900">
+                    {formatMonthIndo(payModalInv.periodMonth)} ({payModalInv.monthsCount ?? 1} bln)
+                  </div>
+                </div>
+              </div>
 
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setPayModalInv(null)}
-                className="rounded-lg border border-stone-300 px-4 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50"
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmPay}
-                className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
-              >
-                Konfirmasi Lunas
-              </button>
-            </div>
-          </div>
-        )}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-stone-700">
+                    Tanggal Pembayaran
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    data-testid="kost-pay-date-input"
+                    value={payDate}
+                    onChange={(e) => setPayDate(e.target.value)}
+                    className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm text-stone-900"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-stone-700">
+                    Uang Diterima Lewat
+                  </label>
+                  <select
+                    value={payAccountCode}
+                    onChange={(e) => setPayAccountCode(e.target.value as '1101' | '1102')}
+                    className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900"
+                  >
+                    <option value="1102">Transfer Bank / QRIS</option>
+                    <option value="1101">Tunai</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Denda Keterlambatan Opsional — Keputusan Pengelola */}
+              <div className="rounded-lg border border-stone-200 bg-stone-50/70 p-3 space-y-2.5">
+                <label className="flex items-start gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    data-testid="kost-pay-late-fee-toggle"
+                    checked={payApplyLateFee}
+                    onChange={(e) => setPayApplyLateFee(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-stone-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                  <span className="text-xs">
+                    <strong className="text-stone-900">
+                      Tambahkan Denda Keterlambatan (Opsional)
+                    </strong>
+                    <span className="block text-[11px] text-stone-500">
+                      {payModalTiming.state === 'OVERDUE'
+                        ? `Terlambat ${payModalTiming.overdueDays} hari dari jatuh tempo. Pengelola bebas memilih mengenakan denda atau membebaskannya.`
+                        : 'Pembayaran tidak terlambat. Biarkan tidak dicentang jika tanpa denda.'}
+                    </span>
+                  </span>
+                </label>
+
+                {payApplyLateFee && (
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 pt-1">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-stone-700">
+                        Tarif Denda per Hari (Rp)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={payLateFeePerDay}
+                        onChange={(e) => {
+                          setPayLateFeePerDay(e.target.value);
+                          setPayLateFeeCustom('');
+                        }}
+                        className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 font-mono text-xs tabular-nums text-stone-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-stone-700">
+                        Atau Nominal Denda Total (Rp)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={payLateFeeCustom}
+                        onChange={(e) => setPayLateFeeCustom(e.target.value)}
+                        placeholder={String(Math.round(Number(payEffectiveLateFee || '0')))}
+                        className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 font-mono text-xs tabular-nums text-stone-900"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-stone-700">
+                  Catatan Pembayaran (Opsional)
+                </label>
+                <input
+                  type="text"
+                  maxLength={120}
+                  value={payNotes}
+                  onChange={(e) => setPayNotes(e.target.value)}
+                  placeholder="Contoh: Transfer BCA a.n. penghuni"
+                  className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm text-stone-900"
+                />
+                <FieldCharCounter value={payNotes} max={120} optional />
+              </div>
+
+              {/* Ringkasan Rincian Seragam dengan Buat Tagihan */}
+              <div className="rounded-lg border border-stone-200 bg-stone-50 p-3.5 space-y-1.5 text-xs">
+                <div className="flex justify-between text-stone-600">
+                  <span>Sewa Kamar</span>
+                  <span className="font-mono tabular-nums">{formatRupiah(payModalInv.rentAmount)}</span>
+                </div>
+                {Number(payModalInv.utilityFee || '0') > 0 && (
+                  <div className="flex justify-between text-stone-600">
+                    <span>Tambahan Fasilitas{addOnLabel ? ` (${addOnLabel})` : ''}</span>
+                    <span className="font-mono tabular-nums">{formatRupiah(payModalInv.utilityFee)}</span>
+                  </div>
+                )}
+                {Number(payEffectiveLateFee || '0') > 0 && (
+                  <div className="flex justify-between text-rose-700 font-medium">
+                    <span>Denda Keterlambatan (Opsional)</span>
+                    <span className="font-mono tabular-nums">+ {formatRupiah(payEffectiveLateFee)}</span>
+                  </div>
+                )}
+                <div className="flex justify-between border-t border-stone-200 pt-1.5">
+                  <span className="font-semibold text-stone-800">Total Dibayar</span>
+                  <span className="font-mono text-base font-bold tabular-nums text-stone-900">
+                    {formatRupiah(payComputedGrandTotal)}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPayModalInv(null)}
+                  className="rounded-lg border border-stone-300 px-4 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  data-testid="kost-pay-confirm-btn"
+                  className={`rounded-lg px-4 py-2 text-xs font-semibold transition-colors ${payModalTiming.buttonClass}`}
+                >
+                  Simpan Lunas · {payModalTiming.badgeLabel}
+                </button>
+              </div>
+            </form>
+          );
+        })()}
       </ModalShell>
 
       {/* MODAL: KONFIRMASI CHECK-OUT PENGHUNI */}

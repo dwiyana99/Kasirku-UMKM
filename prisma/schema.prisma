@@ -513,8 +513,8 @@ model BoardingTenant {
   tenantId         String            @map("tenant_id") @db.Uuid
   roomId           String?           @map("room_id") @db.Uuid
   fullName         String            @map("full_name") @db.VarChar(150)
-  nikKtp           String            @map("nik_ktp") @db.VarChar(20)
-  phoneWa          String            @map("phone_wa") @db.VarChar(30)
+  nikKtp           String?           @map("nik_ktp") @db.VarChar(20)
+  phoneWa          String?           @map("phone_wa") @db.VarChar(30)
   emergencyContact String?           @map("emergency_contact") @db.VarChar(120)
   checkInDate      DateTime          @map("check_in_date") @db.Date
   depositAmount    Decimal           @default(0) @map("deposit_amount") @db.Decimal(19, 4)
@@ -1549,7 +1549,7 @@ model IdempotencyRecord {
 
 model MasterCatalogProduct {
   id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  barcode       String   @unique @db.VarChar(40)
+  barcode       String?  @unique @db.VarChar(40)
   skuRef        String?  @map("sku_ref") @db.VarChar(60)
   name          String   @db.VarChar(200)
   normalizedName String  @map("normalized_name") @db.VarChar(220)
@@ -1589,4 +1589,41 @@ model MasterCatalogSyncState {
   updatedAt           DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
 
   @@map("master_catalog_sync_state")
+}
+
+model SystemActivityLog {
+  id           String   @id @db.VarChar(64)
+  actorEmail   String?  @map("actor_email") @db.VarChar(180)
+  actorName    String?  @map("actor_name") @db.VarChar(150)
+  actorRole    String   @default("USER") @map("actor_role") @db.VarChar(40)
+  tenantId     String?  @map("tenant_id") @db.VarChar(80)
+  category     String   @default("USER_ACTION") @db.VarChar(40)
+  action       String   @db.VarChar(100)
+  status       String   @default("SUCCESS") @db.VarChar(20)
+  summary      String   @db.Text
+  ipAddress    String?  @map("ip_address") @db.VarChar(64)
+  userAgent    String?  @map("user_agent") @db.VarChar(250)
+  metadataJson Json     @default("{}") @map("metadata_json") @db.JsonB
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  @@index([createdAt(sort: Desc)], map: "idx_sys_logs_created_at")
+  @@index([actorEmail, createdAt(sort: Desc)], map: "idx_sys_logs_actor_created")
+  @@index([actorRole, category], map: "idx_sys_logs_role_category")
+  @@index([status, createdAt(sort: Desc)], map: "idx_sys_logs_status_created")
+  @@map("system_activity_logs")
+}
+
+model SystemLogBackupArchive {
+  id          String   @id @db.VarChar(64)
+  triggerType String   @default("AUTO_BACKUP") @map("trigger_type") @db.VarChar(30)
+  recordCount Int      @default(0) @map("record_count")
+  purgedCount Int      @default(0) @map("purged_count")
+  storageType String   @default("DATABASE") @map("storage_type") @db.VarChar(30)
+  objectKey   String?  @map("object_key") @db.VarChar(255)
+  objectUrl   String?  @map("object_url") @db.Text
+  createdBy   String?  @map("created_by") @db.VarChar(180)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  @@index([createdAt(sort: Desc)], map: "idx_sys_log_backups_created")
+  @@map("system_log_backups")
 }

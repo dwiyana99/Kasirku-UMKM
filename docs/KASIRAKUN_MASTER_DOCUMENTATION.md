@@ -159,6 +159,7 @@ Default kebijakan sinkronisasi di Web, PWA, Android APK, dan Play Store AAB adal
 | Backup Otomatis Harian pukul **00:00 WITA + jitter 0–299 detik** | **BANGUN (1x konsolidasi)** | 1x request `POST /api/db/workspace/:id/delta` (Delta + Gzip / `__gzipBase64` di Android; `deferPostgresWrite: true` mencegah tulis ganda saat replay offline queue). |
 | Perangkat mati/offline saat **00:00 WITA** (misal tutup toko / Android Doze) | **BANGUN 1x keesokan hari** | Detektor *missed-midnight catch-up* otomatis menyusul saat **login**, saat perangkat **kembali online** (background/PWA sync), atau saat aplikasi **dibuka kembali** (`visibilitychange` / `focus` / Capacitor `appStateChange`). |
 | Klik tombol opsional **"Backup Sekarang"** (Pengaturan / Bar Offline) | **BANGUN (1x langsung)** | Memaksa pengiriman Delta + Gzip + seluruh antrean lokal saat itu juga kapan pun dibutuhkan. |
+| Cek Status Env & Ping SSE/Upstash (**Cek Cepat** di Master Admin) | **TIDUR (0 Query)** | Membaca status 22 variabel server, ping langsung Upstash Redis REST (`/ping`), dan uji `EventSource` SSE tanpa menyentuh Neon DB (database baru di-ping bila tombol **+ Ping Neon DB** diklik). |
 | Webhook DOKU QRIS Kasir (saat kasir aktif di SSE/Upstash) | **TIDUR (0 Query)** | Event status lunas langsung didorong via SSE/Upstash ke kasir; baru menulis ke Neon bila mode `REALTIME` atau tidak ada kasir yang mendengarkan SSE. |
 
 ### Solusi Batas Payload 4,5 MB Vercel & Kompatibilitas Android CapacitorHttp
@@ -266,6 +267,18 @@ Proyek ini sudah dilengkapi workflow `.github/workflows/android-playstore-aab.ym
 2. Buka tab **Actions** di GitHub -> pilih workflow **Build Android APK & Play Store AAB** -> klik **Run workflow**.
 3. Setelah selesai (~4-6 menit), unduh artefak **`app-release.aab`** (siap unggah ke Google Play Console) dan **`app-release.apk`** (siap pasang langsung di perangkat Android).
 
+### F. Cara Mengecek Status Environment Variables & Koneksi SSE/Upstash di Vercel
+1. **Wajib Redeploy setelah isi Env di Vercel**: Setelah menambah atau mengubah variabel di **Vercel -> Settings -> Environment Variables**, tekan **Deployments -> Redeploy** agar server membaca nilai terbaru.
+2. **Gunakan Menu Khusus di Konsol Master Admin (`Cek Status Env & SSE`)**:
+   - Buka **Konsol Master Admin -> Sistem & Cloud -> `Cek Status Env & SSE`**.
+   - Klik **Cek Cepat (Tanpa Bangunkan DB)** untuk memeriksa pembacaan seluruh 22 variabel, melakukan ping langsung ke Upstash Redis (`PONG` + latensi ms), dan menguji sambungan `EventSource` SSE langsung dari browser — semuanya dengan **0 query ke Neon DB**.
+   - Gunakan tombol **Cek Lengkap (+ Ping Neon DB)** hanya saat ingin menguji sambungan SQL database Neon secara langsung.
+3. **Verifikasi Cepat Langsung via URL Browser**:
+   - Buka `https://DOMAIN-ANDA/api/realtime/events?channel=display:cek-koneksi` -> pastikan muncul `"upstashEnabled":true`.
+   - Buka `https://DOMAIN-ANDA/api/auth/diagnostics` -> pastikan domain cocok (`betterAuthUrlMatchesRequestHost: true`) dan daftar `hints` kosong.
+4. **Tes Nyata 2 Perangkat**:
+   - Buka **Kasir** di perangkat A dan **Layar Pelanggan / Dapur** di perangkat B, lalu tambahkan 1 item. Layar B akan langsung berubah dalam 1–2 detik, di **Upstash Console** muncul perintah `RPUSH`/`LRANGE`, sementara compute **Neon Console** tetap dapat tidur (*Idle/Suspended*).
+
 ---
 
 ## 6. Integrasi Google Apps Script (Backup Otomatis ke Google Sheets & Drive)
@@ -323,4 +336,13 @@ KasirAkun UMKM menyediakan skrip siap pakai di **`/docs/GOOGLE_APPS_SCRIPT_BACKU
    - *Perbaikan*: Menambahkan POS Mobile Bottom Sheet + Quick Cash 1-ketuk, Haptic Feedback + Pull-to-Refresh, Mode Malam (Dark Mode) untuk Kasir & KDS, Quick Unlock PIN (4–6 digit) + Biometrik ganti shift, 1-klik **Tutup Shift & Backup** pada `DailyClosingModal`, penyederhanaan teks/notifikasi di seluruh Web & APK/AAB, serta kontrol pengaturan backup & preferensi kasir per-user di **Master Admin -> Pelanggan & Pengaturan Per User (Bagian 3c)**.
 7. **[ALUR DAFTAR-DULU COBA DEMO 7 HARI, CEK DUPLIKAT & BYPASS MASTER ADMIN]**:
    - *Perbaikan*: Menu **Coba Demo** (`/demo` Web & Android APK/AAB) kini mewajibkan pendaftaran akun demo terlebih dahulu melalui **Google** atau **Username + Email + Kata Sandi** lengkap dengan pengecekan ketersediaan akun real-time (`POST /api/auth/check-availability`). Setelah terdaftar, pengguna memilih **Pakai Akun Demo Siap Pakai** atau **Buat Usaha Sendiri (0 Dummy)** untuk masa trial 7 hari. Akun disimpan permanen di database (`tenantDb` + Neon PostgreSQL) agar dapat login kembali via Google/Username dan mendukung **Lupa Kata Sandi** (`/login?forgot=1`), lalu otomatis diarahkan ke pembelian paket saat 7 hari berakhir. Pembuat aplikasi (**Master Admin**) tetap dapat masuk langsung dan membuka semua 22 demo tanpa daftar melalui **Master Admin -> Kontrol Demo** maupun halaman `/demo`, sekaligus memantau, memperpanjang (`+7 Hari`), atau masuk ke akun demo terdaftar.
+8. **[FASE 8 — LOGIN OTP & QR, KATALOG CSV OPENFOODFACTS, LOG 7 HARI, PEMISAHAN MENU UMKM, ATURAN SEWA & MENU CEK ENV/SSE]**:
+   - **Metode Login Anti-Bentrok**: Menambahkan **Kode Masuk 1x Pakai (OTP 6 angka)** (berlaku 5 menit, maks 5 percobaan) dan **QR / Kode Pairing Lintas Perangkat** (6 karakter, berlaku 3 menit, disetujui dari perangkat yang sudah login), melengkapi Google OAuth dan Sidik Jari/Passkey.
+   - **Katalog Pusat Nullable Barcode & Sinkronisasi CSV OpenFoodFacts**: Menyelaraskan kolom `barcode` dan field opsional agar `nullable` (`IS NULLABLE = YES`), menyempurnakan parser CSV untuk ekspor OpenFoodFacts multibahasa (`product_name_id`/`_en`/`_fr`, 1.061 kolom TSV), mengelompokkan **9.203 produk lengkap** ke **13 kategori UMKM Indonesia** (total **10.569** produk terindeks), serta memisahkan **420 produk hanya-barcode** untuk pengayaan otomatis lewat pencarian Web/Google.
+   - **Log Aktivitas Menyeluruh & Backup Retensi 7 Hari**: Menambahkan pencatatan aktivitas user, aksi Master Admin, percobaan login (berhasil/gagal), dan error sistem dengan backup otomatis ke DB + penghapusan otomatis >7 hari, filter per akun/peran/kategori/status, ekspor CSV/JSON, serta arsip ke Neon Object Storage.
+   - **Notifikasi Error di Dalam Modal & Penghitung Batas Karakter**: Pesan kesalahan formulir modal tampil langsung di bagian atas modal (sticky) dan kolom input seluruh modul menampilkan penghitung sisa huruf serta batas min/maks.
+   - **Pemisahan Menu & Sub-Menu Fungsional UMKM Khusus + Aturan Seragam Sewa/Booking**: Seluruh 20+ UMKM khusus (kecuali Warung Sembako & Toko Retail yang tetap dipertahankan) kini memiliki menu induk dan sub-menu fungsional yang bersih; pada seluruh UMKM sewa-menyewa & booking, **Deposit** dan **Denda Keterlambatan** bersifat opsional, serta formulir **Catat Bayar** seragam dengan **Buat Tagihan** dan dibedakan lewat warna tombol & status (Merah = Telat, Kuning = Jatuh Tempo/H-3, Hijau = Lebih Awal/Normal).
+   - **Isolasi Template Demo Bawaan**: Memperbaiki `/api/auth/demo-instant` agar perpindahan vertikal demo tidak menimpa template demo bawaan (`cust-kost-griya`, dll.).
+   - **Menu Cek Status Env & SSE Live**: Menambahkan menu khusus **`Cek Status Env & SSE`** di Konsol Master Admin (`POST /api/master/env-secrets/verify-live`) untuk memeriksa pembacaan 22 variabel Vercel, ping langsung Upstash Redis (`PONG`), dan uji live jalur `EventSource` SSE dengan **0 query ke Neon DB** (disertai opsi ping SQL Neon terpisah dan panduan 3 langkah pengecekan mandiri).
+
 

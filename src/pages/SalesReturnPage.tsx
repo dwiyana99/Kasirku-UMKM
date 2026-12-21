@@ -428,7 +428,7 @@ export function SalesReturnPage() {
                 {/* Accounting & Stock Auto-Impact Preview */}
                 <div className="rounded-lg border border-stone-200 bg-stone-50 p-3.5 space-y-2">
                   <p className="text-[11px] font-bold uppercase tracking-wider text-stone-600">
-                    Pratinjau Dampak Stok &amp; Jurnal Double-Entry
+                    Pratinjau Dampak Stok &amp; Laporan Keuangan
                   </p>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                     <div>

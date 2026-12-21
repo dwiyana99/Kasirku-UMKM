@@ -77,6 +77,178 @@ export interface BuildSidebarInput {
   notifBadgeCount: number;
 }
 
+export function getVerticalOperationsSubMenus(vertical: BusinessVertical): {
+  parentLabel: string;
+  iconKey: SidebarIconKey;
+  children: SidebarSubItem[];
+} | null {
+  switch (vertical) {
+    case 'KOST_KONTRAKAN':
+      return {
+        parentLabel: 'Kelola Kost',
+        iconKey: 'kost',
+        children: [
+          { path: '/kost/rooms', label: 'Daftar Kamar' },
+          { path: '/kost/tenants', label: 'Penghuni Aktif' },
+          { path: '/kost/billing', label: 'Tagihan & Bayar' },
+          { path: '/kost/reminders', label: 'Pengingat Tempo' },
+        ],
+      };
+    case 'RENTAL_KENDARAAN':
+      return {
+        parentLabel: 'Kelola Rental',
+        iconKey: 'operations',
+        children: [
+          { path: '/operations/fleet', label: 'Daftar Armada' },
+          { path: '/operations/active', label: 'Sewa Aktif' },
+          { path: '/operations/returns', label: 'Pengembalian & Denda' },
+          { path: '/operations/history', label: 'Riwayat Sewa' },
+        ],
+      };
+    case 'HOMESTAY_VILLA':
+      return {
+        parentLabel: 'Kelola Penginapan',
+        iconKey: 'kost',
+        children: [
+          { path: '/operations/units', label: 'Daftar Unit & Villa' },
+          { path: '/operations/bookings', label: 'Jadwal & Booking' },
+          { path: '/operations/billing', label: 'Tagihan & Pelunasan' },
+        ],
+      };
+    case 'SEWA_LAPANGAN':
+      return {
+        parentLabel: 'Kelola Lapangan',
+        iconKey: 'operations',
+        children: [
+          { path: '/operations/courts', label: 'Daftar Lapangan' },
+          { path: '/operations/bookings', label: 'Jadwal Main' },
+          { path: '/operations/billing', label: 'Pelunasan & DP' },
+        ],
+      };
+    case 'SEWA_GARASI':
+      return {
+        parentLabel: 'Kelola Garasi',
+        iconKey: 'operations',
+        children: [
+          { path: '/operations/slots', label: 'Petak Garasi' },
+          { path: '/operations/tenants', label: 'Penyewa & Mobil' },
+          { path: '/operations/billing', label: 'Tagihan Bulanan' },
+        ],
+      };
+    case 'BIMBEL_KURSUS_GYM':
+      return {
+        parentLabel: 'Akademi & Member',
+        iconKey: 'operations',
+        children: [
+          { path: '/operations/billing', label: 'Tagihan SPP / Iuran' },
+          { path: '/operations/attendance', label: 'Absensi Kehadiran' },
+          { path: '/operations/honor', label: 'Honor Pengajar' },
+        ],
+      };
+    case 'LAUNDRY':
+      return {
+        parentLabel: 'Operasional Laundry',
+        iconKey: 'operations',
+        children: [
+          { path: '/operations/active', label: 'Cucian Diproses' },
+          { path: '/operations/ready', label: 'Siap Diambil' },
+          { path: '/operations/history', label: 'Riwayat Selesai' },
+        ],
+      };
+    case 'CUCI_KENDARAAN':
+      return {
+        parentLabel: 'Operasional Cuci',
+        iconKey: 'operations',
+        children: [
+          { path: '/operations/queue', label: 'Antrean Kendaraan' },
+          { path: '/operations/commission', label: 'Komisi Petugas' },
+          { path: '/operations/history', label: 'Riwayat Selesai' },
+        ],
+      };
+    case 'BARBERSHOP':
+    case 'BARBERSHOP_SALON':
+      return {
+        parentLabel: 'Layanan Barbershop',
+        iconKey: 'operations',
+        children: [
+          { path: '/operations/queue', label: 'Antrean Kursi' },
+          { path: '/operations/commission', label: 'Komisi Kapster' },
+          { path: '/operations/history', label: 'Riwayat Layanan' },
+        ],
+      };
+    case 'SALON_KECANTIKAN':
+      return {
+        parentLabel: 'Layanan Salon',
+        iconKey: 'operations',
+        children: [
+          { path: '/operations/queue', label: 'Jadwal Treatment' },
+          { path: '/operations/commission', label: 'Komisi Stylist' },
+          { path: '/operations/history', label: 'Riwayat Treatment' },
+        ],
+      };
+    case 'SPA_WELLNESS':
+      return {
+        parentLabel: 'Ruang & Terapis SPA',
+        iconKey: 'operations',
+        children: [
+          { path: '/operations/queue', label: 'Jadwal Sesi SPA' },
+          { path: '/operations/commission', label: 'Komisi Terapis' },
+          { path: '/operations/history', label: 'Riwayat Sesi' },
+        ],
+      };
+    case 'BAKERY_CATERING':
+      return {
+        parentLabel: 'Pesanan Pre-Order',
+        iconKey: 'operations',
+        children: [
+          { path: '/operations/orders', label: 'Jadwal Pesanan' },
+          { path: '/operations/production', label: 'Proses Dapur' },
+          { path: '/operations/history', label: 'Riwayat Selesai' },
+        ],
+      };
+    case 'PET_SHOP':
+      return {
+        parentLabel: 'Grooming & Penitipan',
+        iconKey: 'operations',
+        children: [
+          { path: '/operations/grooming', label: 'Antrean Grooming' },
+          { path: '/operations/boarding', label: 'Penitipan Hewan' },
+          { path: '/operations/history', label: 'Riwayat Layanan' },
+        ],
+      };
+    case 'TOKO_BANGUNAN':
+      return {
+        parentLabel: 'Pengiriman Proyek',
+        iconKey: 'operations',
+        children: [
+          { path: '/operations/deliveries', label: 'Surat Jalan Aktif' },
+          { path: '/operations/history', label: 'Riwayat Pengiriman' },
+        ],
+      };
+    case 'MANUFAKTUR_KECIL':
+      return {
+        parentLabel: 'Produksi Barang',
+        iconKey: 'operations',
+        children: [
+          { path: '/operations/work-orders', label: 'Perintah Kerja Aktif' },
+          { path: '/operations/history', label: 'Selesai Produksi' },
+        ],
+      };
+    case 'PETERNAKAN_PERTANIAN':
+      return {
+        parentLabel: 'Ternak & Panen',
+        iconKey: 'agro',
+        children: [
+          { path: '/agro/batches', label: 'Siklus Aktif' },
+          { path: '/agro/usage', label: 'Catat Pakan & Biaya' },
+          { path: '/agro/harvest', label: 'Hasil Panen' },
+        ],
+      };
+    default:
+      return null;
+  }
+}
+
 export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup[] {
   const { vertical, plan, hasAddOn, session, notifBadgeCount } = input;
   const verticalCaps = getVerticalCapabilities(vertical);
@@ -104,7 +276,7 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
     },
   ];
 
-  // 2. TRANSAKSI & PELANGGAN — Daily selling, specialized vertical workflow, history & customer relationships
+  // 2. TRANSAKSI & PELANGGAN — Daily selling, separated specialized vertical sub-menus, history & customer relationships
   const supportsPromoMenu = verticalMeta.supportsPromoMenu;
 
   const promoLabel =
@@ -139,18 +311,47 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
         };
 
   const transaksiItems: SidebarNavItem[] = [];
+  const opsSubMenu = getVerticalOperationsSubMenus(vertical);
 
-  if (vertical === 'KOST_KONTRAKAN') {
+  if (vertical === 'WARUNG_SEMBAKO' || vertical === 'TOKO_RETAIL') {
+    // Keep Warung Sembako and Toko Retail navigation clean and intact (per explicit user requirement)
     transaksiItems.push(
-      { path: '/kost', label: 'Kamar & Tagihan Kost', iconKey: 'kost' },
+      {
+        path: '/pos',
+        label: verticalMeta.primarySalesLabel ?? 'Kasir POS',
+        iconKey: 'pos',
+      },
       { path: '/transactions', label: 'Riwayat Transaksi', iconKey: 'history' },
+      customerItem
+    );
+  } else if (vertical === 'KOST_KONTRAKAN') {
+    transaksiItems.push(
+      {
+        path: 'dd-kost',
+        label: opsSubMenu!.parentLabel,
+        iconKey: 'kost',
+        children: opsSubMenu!.children,
+      },
+      { path: '/transactions', label: 'Riwayat Pembayaran', iconKey: 'history' },
       customerItem
     );
   } else if (vertical === 'PETERNAKAN_PERTANIAN') {
     transaksiItems.push(
-      { path: '/agro', label: 'Siklus Ternak & Panen', iconKey: 'agro' },
-      { path: '/pos', label: 'Kasir Penjualan Panen', iconKey: 'pos' },
-      { path: '/transactions', label: 'Riwayat Transaksi', iconKey: 'history' },
+      {
+        path: 'dd-agro',
+        label: opsSubMenu!.parentLabel,
+        iconKey: 'agro',
+        children: opsSubMenu!.children,
+      },
+      {
+        path: 'dd-agro-sales',
+        label: 'Penjualan Panen',
+        iconKey: 'pos',
+        children: [
+          { path: '/pos', label: 'Kasir Jual Panen' },
+          { path: '/transactions', label: 'Riwayat Penjualan' },
+        ],
+      },
       customerItem
     );
   } else if (
@@ -159,18 +360,27 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
     vertical === 'SEWA_GARASI' ||
     vertical === 'BIMBEL_KURSUS_GYM'
   ) {
-    // Pure specialized operational module without retail POS clutter
+    // Pure specialized operational module with clearly separated sub-menus (no retail POS clutter)
     transaksiItems.push(
       {
-        path: '/operations',
-        label: verticalMeta.dedicatedMenuLabel ?? 'Operasional Usaha',
-        iconKey: vertical === 'HOMESTAY_VILLA' ? 'kost' : 'operations',
+        path: 'dd-operations',
+        label: opsSubMenu!.parentLabel,
+        iconKey: opsSubMenu!.iconKey,
+        children: opsSubMenu!.children,
       },
-      { path: '/transactions', label: 'Riwayat Transaksi', iconKey: 'history' },
+      { path: '/transactions', label: 'Riwayat Pembayaran', iconKey: 'history' },
       customerItem
     );
   } else if (vertical === 'KEDAI_MAKAN' || vertical === 'RESTORAN') {
-    transaksiItems.push({ path: '/pos', label: 'Kasir POS', iconKey: 'pos' });
+    transaksiItems.push({
+      path: 'dd-fnb-kasir',
+      label: 'Kasir & Pesanan',
+      iconKey: 'pos',
+      children: [
+        { path: '/pos', label: 'Kasir Pembayaran' },
+        { path: '/transactions', label: 'Riwayat Transaksi' },
+      ],
+    });
     if (hasRestoQrKds) {
       transaksiItems.push({
         path: 'dd-meja-dapur',
@@ -182,41 +392,72 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
         ],
       });
     }
+    transaksiItems.push(customerItem);
+  } else if (vertical === 'TOKO_FASHION') {
     transaksiItems.push(
-      { path: '/transactions', label: 'Riwayat Transaksi', iconKey: 'history' },
+      {
+        path: 'dd-fashion-sales',
+        label: 'Penjualan & Tukar',
+        iconKey: 'pos',
+        children: [
+          { path: '/pos', label: 'Kasir Fashion & Ukuran' },
+          { path: '/transactions', label: 'Riwayat Penjualan' },
+          ...(verticalSupportsSalesReturns(vertical)
+            ? [{ path: '/returns', label: 'Tukar Ukuran / Retur' }]
+            : []),
+        ],
+      },
       customerItem
     );
+  } else if (vertical === 'FREELANCE') {
+    transaksiItems.push({
+      path: 'dd-freelance',
+      label: 'Proyek & Tagihan',
+      iconKey: 'pos',
+      children: [
+        { path: '/pos', label: 'Buat Tagihan Proyek' },
+        { path: '/transactions', label: 'Riwayat Tagihan' },
+        ...(verticalSupportsDigitalContracts(vertical, plan)
+          ? [{ path: '/contracts', label: 'Kontrak Kerja' }]
+          : []),
+        { path: '/crm', label: hasPromoCrm ? crmCopy.sidebarLabelPro : crmCopy.sidebarLabelLite },
+      ],
+    });
   } else {
-    // Verticals with a dedicated workflow page AND/OR POS Kasir
-    if (verticalMeta.dedicatedRoute === '/operations' && verticalMeta.dedicatedMenuLabel) {
+    // Specialized operational verticals that ALSO have a POS/Cashier (Laundry, Cuci, Barbershop, Salon, SPA, Bakery, Pet Shop, Bangunan, Manufaktur, Sewa Lapangan)
+    if (opsSubMenu) {
       transaksiItems.push({
-        path: '/operations',
-        label: verticalMeta.dedicatedMenuLabel,
-        iconKey: 'operations',
+        path: 'dd-operations',
+        label: opsSubMenu.parentLabel,
+        iconKey: opsSubMenu.iconKey,
+        children: opsSubMenu.children,
       });
     }
     if (verticalMeta.supportsPos) {
       transaksiItems.push({
-        path: '/pos',
-        label: verticalMeta.primarySalesLabel ?? 'Kasir POS',
+        path: 'dd-kasir-riwayat',
+        label: 'Kasir & Riwayat',
         iconKey: 'pos',
+        children: [
+          { path: '/pos', label: verticalMeta.primarySalesLabel ?? 'Kasir Utama' },
+          { path: '/transactions', label: 'Riwayat Transaksi' },
+        ],
       });
+    } else {
+      transaksiItems.push({ path: '/transactions', label: 'Riwayat Transaksi', iconKey: 'history' });
     }
-    transaksiItems.push(
-      { path: '/transactions', label: 'Riwayat Transaksi', iconKey: 'history' },
-      customerItem
-    );
+    transaksiItems.push(customerItem);
   }
 
   // Vertical-gated Transaksi additions: Retur Penjualan (goods verticals) & Kontrak Digital (rental/service/property verticals)
-  if (verticalSupportsSalesReturns(vertical)) {
+  if (verticalSupportsSalesReturns(vertical) && vertical !== 'TOKO_FASHION') {
     transaksiItems.push({
       path: '/returns',
       label: 'Retur Penjualan',
       iconKey: 'returns',
     });
   }
-  if (verticalSupportsDigitalContracts(vertical, plan)) {
+  if (verticalSupportsDigitalContracts(vertical, plan) && vertical !== 'FREELANCE') {
     transaksiItems.push({
       path: '/contracts',
       label: 'Kontrak Digital',

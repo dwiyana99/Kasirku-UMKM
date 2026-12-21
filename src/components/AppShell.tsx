@@ -345,6 +345,14 @@ export function AppShell({
   const isSubRouteActive = (subPath: string): boolean => {
     if (route === subPath) return true;
     if (subPath === '/catalog/products' && route === '/catalog') return true;
+    if (subPath === '/kost/rooms' && route === '/kost') return true;
+    if (subPath === '/agro/batches' && route === '/agro') return true;
+    if (route === '/operations' && subPath.startsWith('/operations/')) {
+      const opsGroup = navGroups
+        .flatMap((g) => g.items)
+        .find((i) => i.path === 'dd-operations');
+      if (opsGroup?.children?.[0]?.path === subPath) return true;
+    }
     if (subPath === '/purchasing/po' && (route === '/purchasing' || route === '/procurement')) {
       return true;
     }

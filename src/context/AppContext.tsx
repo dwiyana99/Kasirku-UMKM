@@ -475,6 +475,18 @@ interface AppContextValue {
     identifier?: string;
   }) => Promise<{ ok: boolean; error?: string; defaultRoute?: string }>;
   loginWithNativeBiometric: () => Promise<{ ok: boolean; error?: string; defaultRoute?: string }>;
+  completeServerAuthPayload: (payload: {
+    role?: string;
+    email?: string;
+    fullName?: string;
+    tenantId?: string;
+    staffId?: string;
+    staffRoleTitle?: string;
+    staffPermissions?: StaffPermission[];
+    customer?: ManagedCustomerAccount;
+    defaultRoute?: string;
+    idleTimeoutMinutes?: number;
+  }) => { ok: boolean; defaultRoute?: string; error?: string };
   impersonateCustomer: (customerId: string) => void;
   exitImpersonation: () => void;
   updateOwnAccountProfile: (patch: {
@@ -649,7 +661,11 @@ interface AppContextValue {
     lateFeePerDay?: string;
     daysOverdue?: number;
   }) => BoardingInvoice;
-  payBoardingInvoice: (invoiceId: string, paymentAccountCode: '1101' | '1102') => void;
+  payBoardingInvoice: (
+    invoiceId: string,
+    paymentAccountCode: '1101' | '1102',
+    options?: { lateFeeOverride?: string; paidAt?: string }
+  ) => void;
   // Peternakan & Pertanian
   createAgroBatch: (input: {
     name: string;
@@ -2704,6 +2720,79 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
     },
     [navigate, syncWorkspaceToServer]
+  );
+
+  const completeServerAuthPayload: AppContextValue['completeServerAuthPayload'] = useCallback(
+    (rawData) => {
+      const data = rawData as {
+        role?: string;
+        token?: string;
+        accountScope?: 'REAL' | 'DEMO' | 'SIMULATION';
+        username?: string;
+        email?: string;
+        fullName?: string;
+        phone?: string;
+        idleTimeoutMinutes?: number;
+        customers?: ManagedCustomerAccount[];
+        customer?: ManagedCustomerAccount;
+        workspaces?: TenantWorkspaceData[];
+      };
+      if (!data || !data.token) {
+        return { ok: false, error: 'Token sesi login tidak valid.' };
+      }
+
+      if (data.role === 'MASTER_ADMIN') {
+        if (Array.isArray(data.customers)) {
+          setCustomers(data.customers);
+        }
+        if (Array.isArray(data.workspaces) && data.workspaces.length > 0) {
+          const upgraded = normalizeAndUpgradeWorkspaces(data.workspaces);
+          setWorkspaces(upgraded);
+          setActiveTenantId(upgraded[0].tenant.id);
+        }
+        justLoggedOutRef.current = false;
+        setSession({
+          role: 'MASTER_ADMIN',
+          accountScope: data.accountScope ?? 'REAL',
+          username: data.username,
+          email: data.email || 'master@kasirakun.id',
+          fullName: data.fullName || 'Master Pemilik KasirAkun',
+          phone: data.phone,
+          idleTimeoutMinutes: data.idleTimeoutMinutes ?? 30,
+          token: data.token,
+        });
+        setSyncStatus('synced');
+        navigate('/master', { replace: true });
+        return { ok: true, defaultRoute: '/master' };
+      }
+
+      const isolatedWorkspaces = normalizeAndUpgradeWorkspaces(data.workspaces ?? []);
+      if (data.role === 'CUSTOMER' && data.customer) {
+        setCustomers([data.customer]);
+        if (isolatedWorkspaces.length > 0) {
+          setWorkspaces(isolatedWorkspaces);
+          setActiveTenantId(data.customer.primaryTenantId || isolatedWorkspaces[0].tenant.id);
+        }
+        justLoggedOutRef.current = false;
+        setSession({
+          role: 'CUSTOMER',
+          accountScope: data.accountScope ?? data.customer.accountScope ?? 'REAL',
+          username: data.customer.username,
+          email: data.customer.email,
+          fullName: data.customer.fullName,
+          phone: data.customer.phone,
+          customerId: data.customer.id,
+          idleTimeoutMinutes: data.idleTimeoutMinutes ?? data.customer.idleTimeoutMinutes ?? 0,
+          token: data.token,
+        });
+        setSyncStatus('synced');
+        navigate('/dashboard', { replace: true });
+        return { ok: true, defaultRoute: '/dashboard' };
+      }
+
+      return { ok: false, error: 'Respons login tidak lengkap.' };
+    },
+    [navigate],
   );
 
   const loginWithPasskey: AppContextValue['loginWithPasskey'] = useCallback(
@@ -6319,38 +6408,65 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const payBoardingInvoice: AppContextValue['payBoardingInvoice'] = useCallback(
-    (invoiceId, paymentAccountCode) => {
+    (invoiceId, paymentAccountCode, options) => {
       const ws = activeWorkspace;
       const inv = (ws.boardingInvoices ?? []).find((i) => i.id === invoiceId);
       if (!inv || inv.paymentStatus === 'PAID') return;
       const bt = (ws.boardingTenants ?? []).find((t) => t.id === inv.boardingTenantId);
       const room = (ws.boardingRooms ?? []).find((r) => r.id === inv.roomId);
+
+      // Apply optional late-fee override chosen by the Kost manager inside the unified Catat Bayar modal
+      let effectiveInv = inv;
+      if (options?.lateFeeOverride !== undefined) {
+        const nextLate = new Decimal(options.lateFeeOverride || '0');
+        const safeLate = nextLate.isNegative() ? new Decimal(0) : nextLate;
+        const oldLate = new Decimal(inv.lateFee || '0');
+        const diff = safeLate.minus(oldLate);
+        const nextTotal = new Decimal(inv.totalAmount || '0').plus(diff);
+        effectiveInv = {
+          ...inv,
+          lateFee: safeLate.toFixed(4),
+          totalAmount: (nextTotal.isNegative() ? new Decimal(0) : nextTotal).toFixed(4),
+        };
+      }
+
       const je = createBoardingRentPaymentJournal({
         tenantId: ws.tenant.id,
-        branchId: inv.branchId ?? ws.branches?.[0]?.id ?? null,
-        invoice: inv,
+        branchId: effectiveInv.branchId ?? ws.branches?.[0]?.id ?? null,
+        invoice: effectiveInv,
         tenantName: bt?.fullName ?? 'Penghuni',
         roomNumber: room?.roomNumber ?? '-',
         paymentAccountCode,
         accounts: ws.accounts,
         entrySeq: ws.journalEntries.length + 1,
       });
-      const paidAt = new Date().toISOString();
+      const paidAt = options?.paidAt
+        ? new Date(`${options.paidAt.slice(0, 10)}T12:00:00.000Z`).toISOString()
+        : new Date().toISOString();
       const monthsToExtend = Math.max(
         1,
-        Math.round(inv.monthsCount ?? ((inv.billingCycle ?? bt?.billingCycle) === 'TAHUNAN' ? 12 : 1))
+        Math.round(
+          effectiveInv.monthsCount ??
+            ((effectiveInv.billingCycle ?? bt?.billingCycle) === 'TAHUNAN' ? 12 : 1)
+        )
       );
       // Prepaid Kost rule: advance from the tenant's CURRENT nextDueDate (or invoice dueDate)
       // so paying early BEFORE the due date extends seamlessly from the due date!
-      const baseDue = bt?.nextDueDate || inv.dueDate;
+      const baseDue = bt?.nextDueDate || effectiveInv.dueDate;
       const nextDueAfterPay = baseDue ? computePrepaidDueDate(baseDue, monthsToExtend) : undefined;
       updateWorkspaceById(ws.tenant.id, (prev) => ({
         ...prev,
         boardingInvoices: (prev.boardingInvoices ?? []).map((i) =>
-          i.id === invoiceId ? { ...i, paymentStatus: 'PAID', paidAt } : i
+          i.id === invoiceId
+            ? {
+                ...effectiveInv,
+                paymentStatus: 'PAID',
+                paidAt,
+              }
+            : i
         ),
         boardingTenants: (prev.boardingTenants ?? []).map((t) =>
-          t.id === inv.boardingTenantId && nextDueAfterPay
+          t.id === effectiveInv.boardingTenantId && nextDueAfterPay
             ? { ...t, nextDueDate: nextDueAfterPay }
             : t
         ),
@@ -7853,6 +7969,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     loginAsMaster,
     loginAsCustomer,
     loginWithPasskey,
+    completeServerAuthPayload,
     loginWithNativeBiometric,
     impersonateCustomer,
     exitImpersonation,

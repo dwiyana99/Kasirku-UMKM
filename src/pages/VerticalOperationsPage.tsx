@@ -18,11 +18,25 @@ import {
   ManufakturKecilModule,
 } from '../components/operations/ServicesAndProductionOps';
 
-export function VerticalOperationsPage() {
+import { getVerticalOperationsSubMenus } from '../lib/navigation/sidebar-config';
+
+export function VerticalOperationsPage({ section }: { section?: string }) {
   const { activeWorkspace, navigate, hasAddOn, session } = useApp();
   const tenant = activeWorkspace.tenant;
   const meta = getVerticalMeta(tenant.vertical);
   const [waReminderModalOpen, setWaReminderModalOpen] = useState(false);
+
+  const subMenus = useMemo(
+    () => getVerticalOperationsSubMenus(tenant.vertical)?.children ?? [],
+    [tenant.vertical]
+  );
+  const activeSubPath = section ? `/operations/${section}` : subMenus[0]?.path;
+  const activeSectionKey =
+    section || (subMenus[0]?.path ? subMenus[0].path.replace('/operations/', '') : undefined);
+  const activeSubLabel =
+    subMenus.find((s) => s.path === activeSubPath)?.label ??
+    meta.dedicatedMenuLabel ??
+    `Operasional ${meta.shortLabel}`;
 
   const waPolicy = useMemo(
     () =>
@@ -39,36 +53,38 @@ export function VerticalOperationsPage() {
   const renderVerticalBody = () => {
     switch (tenant.vertical) {
       case 'RENTAL_KENDARAAN':
-        return <RentalKendaraanModule />;
+        return <RentalKendaraanModule section={activeSectionKey} />;
       case 'HOMESTAY_VILLA':
-        return <HomestayVillaModule />;
+        return <HomestayVillaModule section={activeSectionKey} />;
       case 'SEWA_LAPANGAN':
-        return <SewaLapanganModule />;
+        return <SewaLapanganModule section={activeSectionKey} />;
       case 'SEWA_GARASI':
-        return <SewaGarasiModule />;
+        return <SewaGarasiModule section={activeSectionKey} />;
       case 'LAUNDRY':
-        return <LaundryOpsModule />;
+        return <LaundryOpsModule section={activeSectionKey} />;
       case 'BIMBEL_KURSUS_GYM':
-        return <BimbelKursusGymModule />;
+        return <BimbelKursusGymModule section={activeSectionKey} />;
       case 'MANUFAKTUR_KECIL':
-        return <ManufakturKecilModule />;
+        return <ManufakturKecilModule section={activeSectionKey} />;
       default:
-        return <GeneralVerticalOpsModule />;
+        return <GeneralVerticalOpsModule section={activeSectionKey} />;
     }
   };
 
   return (
     <div className="space-y-5">
-      {/* Page Header */}
+      {/* Page Header — Focused on the Active Sub-Menu */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <div className="flex items-center gap-2 text-stone-900">
             <ClipboardList className="h-5 w-5 text-emerald-700" strokeWidth={1.75} />
             <h1 className="text-xl font-bold tracking-[-0.02em] sm:text-2xl">
-              {meta.dedicatedMenuLabel || `Operasional ${meta.shortLabel}`}
+              {activeSubLabel}
             </h1>
           </div>
-          <p className="mt-1 max-w-[65ch] text-sm text-stone-600">{meta.headline}</p>
+          <p className="mt-1 max-w-[65ch] text-xs text-stone-500">
+            {meta.shortLabel} · Tampilan dipisahkan per fungsi agar lebih ringkas dan mudah digunakan.
+          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

@@ -7,6 +7,7 @@ import {
   KeyRound,
   Loader2,
   LogOut,
+  QrCode,
   RefreshCw,
   Smartphone,
   Store,
@@ -38,6 +39,7 @@ import {
 import type { PublicPasskeySummary } from '../lib/auth/passkey-service';
 import { STAFF_PERMISSIONS_META } from '../lib/rbac/staff-rbac';
 import { ModalShell } from './ui/ModalShell';
+import { FieldCharCounter } from './ui/FormFieldMeta';
 
 const PRESET_MINUTES_SET = new Set(IDLE_TIMEOUT_PRESETS.map((p) => p.minutes));
 
@@ -89,6 +91,10 @@ export function AccountModal({
     enrolled: false,
     meta: null,
   });
+  const [qrApproveCode, setQrApproveCode] = useState('');
+  const [qrApproveBusy, setQrApproveBusy] = useState(false);
+  const [qrApproveNotice, setQrApproveNotice] = useState<string | null>(null);
+  const [qrApproveError, setQrApproveError] = useState<string | null>(null);
 
   const isMaster = session.role === 'MASTER_ADMIN';
   const isStaff = session.role === 'STAFF';
@@ -229,6 +235,38 @@ export function AccountModal({
       setPasskeyFeedback('Passkey berhasil dicabut dari akun Anda.');
     } finally {
       setRevokingId(null);
+    }
+  };
+
+  const handleApproveQrDevice = async () => {
+    const clean = qrApproveCode.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+    if (clean.length !== 6) {
+      setQrApproveError('Masukkan 6 karakter kode perangkat yang tampil di layar login.');
+      return;
+    }
+    setQrApproveBusy(true);
+    setQrApproveError(null);
+    setQrApproveNotice(null);
+    try {
+      const res = await fetch('/api/auth/qr-login/approve', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(session.token ? { Authorization: `Bearer ${session.token}` } : {}),
+        },
+        body: JSON.stringify({ pairCode: clean }),
+      });
+      const data = (await res.json()) as { ok?: boolean; message?: string; error?: string };
+      if (!res.ok || !data.ok) {
+        setQrApproveError(data.error || 'Kode perangkat tidak cocok atau kedaluwarsa.');
+      } else {
+        setQrApproveCode('');
+        setQrApproveNotice(data.message || 'Perangkat baru berhasil disetujui.');
+      }
+    } catch {
+      setQrApproveError('Gagal menghubungi server untuk menyetujui perangkat.');
+    } finally {
+      setQrApproveBusy(false);
     }
   };
 
@@ -702,6 +740,54 @@ export function AccountModal({
               )}
         </div>
 
+        {/* Cross-Device QR Login Approval */}
+        {!isStaff && (
+          <div className="rounded-xl border border-stone-200 bg-stone-50/70 p-4 space-y-2.5">
+            <div className="flex items-center gap-2">
+              <QrCode className="w-4 h-4 text-emerald-700 shrink-0" strokeWidth={1.75} />
+              <div>
+                <p className="text-xs font-semibold text-stone-900">
+                  Setujui Login Perangkat Lain (Kode QR)
+                </p>
+                <p className="text-[11px] text-stone-500">
+                  Izinkan tablet kasir atau komputer lain masuk ke akun Anda tanpa mengetik sandi.
+                </p>
+              </div>
+            </div>
+            {qrApproveError && (
+              <p className="text-[11px] font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5">
+                {qrApproveError}
+              </p>
+            )}
+            {qrApproveNotice && (
+              <p className="text-[11px] font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5">
+                {qrApproveNotice}
+              </p>
+            )}
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="text"
+                maxLength={6}
+                value={qrApproveCode}
+                onChange={(e) => {
+                  setQrApproveCode(e.target.value.toUpperCase().slice(0, 6));
+                  if (qrApproveError) setQrApproveError(null);
+                }}
+                placeholder="Kode 6 karakter (mis. K7M9P2)"
+                className="flex-1 px-3 py-2 text-xs font-mono tracking-widest uppercase bg-white border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600"
+              />
+              <button
+                type="button"
+                disabled={qrApproveBusy || qrApproveCode.trim().length !== 6}
+                onClick={() => void handleApproveQrDevice()}
+                className="px-3.5 py-2 text-xs font-semibold text-white bg-stone-900 hover:bg-stone-800 rounded-lg disabled:opacity-50 shrink-0"
+              >
+                {qrApproveBusy ? 'Menyetujui...' : 'Setujui Perangkat'}
+              </button>
+            </div>
+          </div>
+        )}
+
         {!isStaff && (
           <div className="space-y-3">
             <div>
@@ -712,10 +798,12 @@ export function AccountModal({
                 id="acc-fullname"
                 type="text"
                 required
+                maxLength={120}
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
                 className="w-full px-3 py-2 text-sm border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600"
               />
+              <FieldCharCounter value={fullName} min={2} max={120} />
             </div>
 
             <div>
@@ -725,11 +813,13 @@ export function AccountModal({
               <input
                 id="acc-phone"
                 type="tel"
+                maxLength={30}
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
                 placeholder="0812-xxxx-xxxx"
                 className="w-full px-3 py-2 text-sm border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600"
               />
+              <FieldCharCounter value={phone} max={30} optional />
             </div>
           </div>
         )}

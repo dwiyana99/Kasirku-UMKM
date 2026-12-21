@@ -114,7 +114,10 @@ test('KOST_KONTRAKAN hides all inventory, POS, PO, Opname, and F&B items complet
     'Kost must not show Produk & Gudang section'
   );
   const allPaths = collectAllPaths(groups);
-  assert.ok(allPaths.includes('/kost'));
+  assert.ok(allPaths.includes('/kost/rooms'));
+  assert.ok(allPaths.includes('/kost/tenants'));
+  assert.ok(allPaths.includes('/kost/billing'));
+  assert.ok(allPaths.includes('/kost/reminders'));
   assert.ok(allPaths.includes('/transactions'));
   assert.ok(allPaths.includes('/crm'));
   assert.ok(!allPaths.includes('/pos'));
@@ -160,7 +163,7 @@ test('RESTORAN with QR/KDS groups Meja QR & Layar Dapur cleanly and includes Bah
   assert.ok(allPaths.includes('dd-pelanggan-crm'));
 });
 
-test('Specialized verticals expose exact tailored menus and hide irrelevant modules', () => {
+test('Specialized verticals expose exact tailored separated sub-menus and hide irrelevant modules', () => {
   const laundryGroups = buildSidebarNavGroups({
     vertical: 'LAUNDRY',
     plan: 'LITE',
@@ -168,8 +171,11 @@ test('Specialized verticals expose exact tailored menus and hide irrelevant modu
     session: OWNER_SESSION,
     notifBadgeCount: 1,
   });
-  assert.ok(collectAllPaths(laundryGroups).includes('/operations'));
-  assert.ok(!collectAllPaths(laundryGroups).includes('/purchasing/po'));
+  const laundryPaths = collectAllPaths(laundryGroups);
+  assert.ok(laundryPaths.includes('/operations/active'));
+  assert.ok(laundryPaths.includes('/operations/ready'));
+  assert.ok(laundryPaths.includes('/operations/history'));
+  assert.ok(!laundryPaths.includes('/purchasing/po'));
 
   const rentalGroups = buildSidebarNavGroups({
     vertical: 'RENTAL_KENDARAAN',
@@ -179,9 +185,13 @@ test('Specialized verticals expose exact tailored menus and hide irrelevant modu
     notifBadgeCount: 0,
   });
   assert.equal(rentalGroups.some((g) => g.id === 'STOK_GUDANG'), false);
-  assert.ok(collectAllPaths(rentalGroups).includes('/operations'));
-  assert.ok(collectAllPaths(rentalGroups).includes('/contracts'), 'Rental Kendaraan shows Kontrak Digital');
-  assert.ok(!collectAllPaths(rentalGroups).includes('/returns'), 'Rental Kendaraan hides Retur Penjualan');
+  const rentalPaths = collectAllPaths(rentalGroups);
+  assert.ok(rentalPaths.includes('/operations/fleet'));
+  assert.ok(rentalPaths.includes('/operations/active'));
+  assert.ok(rentalPaths.includes('/operations/returns'));
+  assert.ok(rentalPaths.includes('/operations/history'));
+  assert.ok(rentalPaths.includes('/contracts'), 'Rental Kendaraan shows Kontrak Digital');
+  assert.ok(!rentalPaths.includes('/returns'), 'Rental Kendaraan hides Retur Penjualan');
 
   const homestayGroups = buildSidebarNavGroups({
     vertical: 'HOMESTAY_VILLA',
@@ -191,7 +201,10 @@ test('Specialized verticals expose exact tailored menus and hide irrelevant modu
     notifBadgeCount: 0,
   });
   assert.equal(homestayGroups.some((g) => g.id === 'STOK_GUDANG'), false);
-  assert.ok(collectAllPaths(homestayGroups).includes('/operations'));
+  const homestayPaths = collectAllPaths(homestayGroups);
+  assert.ok(homestayPaths.includes('/operations/units'));
+  assert.ok(homestayPaths.includes('/operations/bookings'));
+  assert.ok(homestayPaths.includes('/operations/billing'));
 
   const mfgGroups = buildSidebarNavGroups({
     vertical: 'MANUFAKTUR_KECIL',
@@ -200,8 +213,10 @@ test('Specialized verticals expose exact tailored menus and hide irrelevant modu
     session: OWNER_SESSION,
     notifBadgeCount: 0,
   });
-  assert.ok(collectAllPaths(mfgGroups).includes('/operations'));
-  assert.ok(collectAllPaths(mfgGroups).includes('/catalog/raw-materials'));
+  const mfgPaths = collectAllPaths(mfgGroups);
+  assert.ok(mfgPaths.includes('/operations/work-orders'));
+  assert.ok(mfgPaths.includes('/operations/history'));
+  assert.ok(mfgPaths.includes('/catalog/raw-materials'));
 });
 
 test('Every UMKM vertical (all 22 active + legacy) only exposes valid non-empty groups', () => {

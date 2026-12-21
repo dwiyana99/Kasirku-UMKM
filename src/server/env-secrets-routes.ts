@@ -26,6 +26,8 @@ import { resetBetterAuthCache } from '../lib/auth.ts';
 import { getPrismaClient, resetPrismaClientCache } from '../lib/prisma.ts';
 import { resetS3ClientCache } from '../lib/storage/s3-client.ts';
 import type { SignedSessionPayload } from '../lib/db/tenant-db.ts';
+import { evaluateEnvVerification } from '../lib/security/env-verification.ts';
+import { recordSystemActivityLog } from '../lib/security/system-activity-log.ts';
 
 export type EnvSecretCategory =
   | 'AUTH_SSO'
@@ -1280,6 +1282,180 @@ export function mountMasterEnvSecretsRoutes(
       fileName: `kasirakun-env-backup-${exportedAt.slice(0, 10)}.env`,
       envContent: lines.join('\n') + '\n',
     });
+  });
+
+  // POST /api/master/env-secrets/verify-live — Check all 22 Env vars + real Upstash Redis ping (0 Neon DB queries by default)
+  app.post('/api/master/env-secrets/verify-live', async (req, res) => {
+    const session = extractSessionFromRequest(req);
+    if (!session || session.role !== 'MASTER_ADMIN') {
+      return res.status(403).json({
+        error: 'Hanya Master Admin yang berwenang menjalankan pengecekan Environment Variables.',
+      });
+    }
+
+    const includeDbPing = Boolean(req.body?.includeDbPing);
+    const localVault = readVault();
+    const localVaultKeys = new Set<string>(Object.keys(localVault));
+
+    const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost:3000').trim();
+    const proto = String(
+      req.headers['x-forwarded-proto'] || (rawHost.includes('localhost') || rawHost.startsWith('127.') ? 'http' : 'https'),
+    )
+      .split(',')[0]
+      .trim();
+    const origin = `${proto}://${rawHost}`;
+
+    const report = evaluateEnvVerification({
+      env: process.env,
+      localVaultKeys,
+      host: rawHost,
+      origin,
+      neonDbWokenDuringCheck: includeDbPing,
+    });
+
+    const nowIso = new Date().toISOString();
+
+    // 1. Live Upstash Redis Ping (NEVER wakes Neon DB)
+    const sseGroup = report.groups.find((g) => g.id === 'SSE_UPSTASH');
+    if (sseGroup) {
+      if (report.summary.sseUpstashConfigured) {
+        const upstashUrl = (process.env.UPSTASH_REDIS_REST_URL || '').trim().replace(/\/+$/, '');
+        const upstashToken = (process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
+        const startedAt = Date.now();
+        try {
+          const pingRes = await fetch(`${upstashUrl}/ping`, {
+            method: 'GET',
+            headers: { Authorization: `Bearer ${upstashToken}` },
+            signal: AbortSignal.timeout(4000),
+          });
+          const latencyMs = Date.now() - startedAt;
+          const pingJson = (await pingRes.json().catch(() => ({}))) as { result?: unknown; error?: string };
+          const isPong = pingRes.ok && String(pingJson.result || '').toUpperCase() === 'PONG';
+          sseGroup.liveTest = {
+            tested: true,
+            ok: isPong,
+            latencyMs,
+            summary: isPong
+              ? `Terhubung nyata ke Upstash Redis (PONG · ${latencyMs} ms). SSE lintas perangkat aktif tanpa membangunkan Neon DB.`
+              : `Upstash menolak koneksi (HTTP ${pingRes.status}${pingJson.error ? `: ${pingJson.error}` : ''}). Periksa kembali URL & Token di Vercel.`,
+            checkedAt: nowIso,
+          };
+          if (!isPong) {
+            sseGroup.status = 'PARTIAL';
+            sseGroup.statusLabel = 'Kunci Tidak Valid';
+            sseGroup.actionHint =
+              'Env Upstash sudah terbaca di server, namun ping gagal. Pastikan salin REST URL dan REST Token (bukan Redis CLI password) lalu Redeploy Vercel.';
+          }
+        } catch (err) {
+          sseGroup.liveTest = {
+            tested: true,
+            ok: false,
+            latencyMs: Date.now() - startedAt,
+            summary: `Gagal menjangkau server Upstash: ${err instanceof Error ? err.message : 'Timeout jaringan'}.`,
+            checkedAt: nowIso,
+          };
+          sseGroup.status = 'PARTIAL';
+          sseGroup.statusLabel = 'Gagal Terhubung';
+        }
+      } else {
+        sseGroup.liveTest = {
+          tested: false,
+          ok: false,
+          latencyMs: null,
+          summary:
+            'Upstash belum diisi. SSE tetap jalan untuk perangkat pada server yang sama, namun di Vercel multi-instance disarankan mengisi Upstash Redis.',
+          checkedAt: nowIso,
+        };
+      }
+    }
+
+    // 2. Auth & Domain live validation (0 Neon DB queries)
+    const authGroup = report.groups.find((g) => g.id === 'AUTH_GOOGLE');
+    if (authGroup) {
+      const domainNote = !report.betterAuthUrl
+        ? 'BETTER_AUTH_URL belum diisi.'
+        : report.betterAuthUrlMatchesHost
+          ? `Domain cocok dengan server aktif (${rawHost}).`
+          : `BETTER_AUTH_URL (${report.betterAuthUrl}) berbeda dengan domain saat ini (${origin}).`;
+      authGroup.liveTest = {
+        tested: true,
+        ok: Boolean(report.betterAuthUrlMatchesHost && authGroup.requiredReadyCount === authGroup.requiredTotalCount),
+        latencyMs: 0,
+        summary: `${domainNote} Login Google: ${report.summary.googleOAuthConfigured ? 'Aktif' : 'Belum diisi'}.`,
+        checkedAt: nowIso,
+      };
+    }
+
+    // 3. Optional Live Neon PostgreSQL Ping (ONLY when explicitly requested)
+    const neonGroup = report.groups.find((g) => g.id === 'NEON_DB');
+    if (neonGroup) {
+      if (includeDbPing) {
+        const prisma = getPrismaClient();
+        if (!prisma || !report.summary.neonDatabaseConfigured) {
+          neonGroup.liveTest = {
+            tested: true,
+            ok: false,
+            latencyMs: null,
+            summary: 'DATABASE_URL belum aktif di server ini sehingga ping database tidak bisa dijalankan.',
+            checkedAt: nowIso,
+          };
+        } else {
+          const startedAt = Date.now();
+          try {
+            await prisma.$queryRaw`SELECT 1`;
+            const latencyMs = Date.now() - startedAt;
+            neonGroup.liveTest = {
+              tested: true,
+              ok: true,
+              latencyMs,
+              summary: `Koneksi database Neon PostgreSQL sukses merespons (${latencyMs} ms).`,
+              checkedAt: nowIso,
+            };
+          } catch (err) {
+            neonGroup.liveTest = {
+              tested: true,
+              ok: false,
+              latencyMs: Date.now() - startedAt,
+              summary: `Gagal terhubung ke Neon PostgreSQL: ${err instanceof Error ? err.message : 'Koneksi ditolak'}.`,
+              checkedAt: nowIso,
+            };
+            neonGroup.status = 'PARTIAL';
+            neonGroup.statusLabel = 'Koneksi Gagal';
+          }
+        }
+      } else {
+        neonGroup.liveTest = {
+          tested: false,
+          ok: report.summary.neonDatabaseConfigured,
+          latencyMs: null,
+          summary: report.summary.neonDatabaseConfigured
+            ? 'Variabel Neon terbaca. Database sengaja TIDAK dibangunkan pada cek cepat ini (hemat kuota Neon).'
+            : 'DATABASE_URL belum diisi di server ini.',
+          checkedAt: nowIso,
+        };
+      }
+    }
+
+    recordSystemActivityLog({
+      category: 'MASTER_ACTION',
+      action: 'ENV_LIVE_CHECK',
+      actorRole: 'MASTER_ADMIN',
+      actorEmail: session.email,
+      actorName: session.email,
+      status: 'SUCCESS',
+      summary: `Pengecekan status Env & SSE selesai (${report.summary.activeKeys}/${report.summary.totalKeys} aktif, Upstash: ${report.summary.sseUpstashConfigured ? 'aktif' : 'kosong'}, Ping Neon DB: ${includeDbPing ? 'ya' : 'tidak'}).`,
+      ipAddress: String(req.headers['x-forwarded-for'] || req.ip || 'unknown').split(',')[0].trim(),
+      userAgent: String(req.headers['user-agent'] || '').slice(0, 240),
+      metadata: {
+        activeKeys: report.summary.activeKeys,
+        totalKeys: report.summary.totalKeys,
+        sseUpstashConfigured: report.summary.sseUpstashConfigured,
+        includeDbPing,
+      },
+    });
+
+    res.setHeader('Cache-Control', 'no-store');
+    return res.status(200).json({ ok: true, report });
   });
 
   return { ensureSynced };

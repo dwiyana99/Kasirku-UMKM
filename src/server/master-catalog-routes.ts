@@ -16,11 +16,19 @@
  */
 
 import type express from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
 import zlib from 'node:zlib';
 import { z } from 'zod';
 import { getCurrentSession, type UnifiedCurrentSession } from '../lib/auth.ts';
 import type { SignedSessionPayload } from '../lib/db/tenant-db.ts';
 import { getMasterCatalogStore } from '../lib/catalog/master-catalog-db.ts';
+import {
+  mapToIndonesianCategory,
+  parseCatalogCsvText,
+} from '../lib/catalog/csv-catalog-importer.ts';
+import { resolveBarcodeFromWebFallback } from '../lib/catalog/web-barcode-fallback.ts';
+import { recordSystemActivityLog } from '../lib/security/system-activity-log.ts';
 
 const VERTICAL_SCOPE_ENUM = [
   'RETAIL_SEMBAKO',
@@ -35,15 +43,33 @@ const VERTICAL_SCOPE_ENUM = [
 ] as const;
 
 const masterItemBodySchema = z.object({
-  barcode: z.string().trim().min(4, 'Barcode/SKU minimal 4 karakter.').max(40),
-  skuRef: z.string().trim().max(60).optional().default(''),
-  name: z.string().trim().min(2, 'Nama produk minimal 2 karakter.').max(200),
-  categoryName: z.string().trim().min(2, 'Kategori produk wajib diisi.').max(120),
-  productType: z.string().trim().max(120).optional().default(''),
-  brand: z.string().trim().max(120).optional().default(''),
-  variant: z.string().trim().max(120).optional().default(''),
-  sizeLabel: z.string().trim().max(80).optional().default(''),
-  unit: z.string().trim().max(30).optional().default('pcs'),
+  barcode: z
+    .string()
+    .trim()
+    .max(40, 'Barcode/SKU maksimal 40 karakter.')
+    .optional()
+    .nullable()
+    .transform((v) => (v ?? '').trim())
+    .refine(
+      (v) => v.length === 0 || v.length >= 4,
+      'Jika diisi, kode barcode minimal 4 karakter (atau kosongkan jika barang tidak memiliki barcode).',
+    ),
+  skuRef: z.string().trim().max(60, 'Kode internal maksimal 60 karakter.').optional().default(''),
+  name: z
+    .string()
+    .trim()
+    .min(2, 'Nama produk minimal 2 karakter.')
+    .max(200, 'Nama produk maksimal 200 karakter.'),
+  categoryName: z
+    .string()
+    .trim()
+    .min(2, 'Kategori produk minimal 2 karakter.')
+    .max(120, 'Kategori produk maksimal 120 karakter.'),
+  productType: z.string().trim().max(120, 'Jenis produk maksimal 120 karakter.').optional().default(''),
+  brand: z.string().trim().max(120, 'Merek maksimal 120 karakter.').optional().default(''),
+  variant: z.string().trim().max(120, 'Varian maksimal 120 karakter.').optional().default(''),
+  sizeLabel: z.string().trim().max(80, 'Ukuran maksimal 80 karakter.').optional().default(''),
+  unit: z.string().trim().max(30, 'Satuan maksimal 30 karakter.').optional().default('pcs'),
   verticalScope: z.enum(VERTICAL_SCOPE_ENUM).optional().default('RETAIL_SEMBAKO'),
   itemType: z.enum(['RETAIL_GOODS', 'RAW_MATERIAL']).optional().default('RETAIL_GOODS'),
   isTaxExempt: z.boolean().optional().default(false),
@@ -264,11 +290,14 @@ export function mountMasterCatalogRoutes(
     const query = String(req.query.q || '').trim().slice(0, 120);
     const category = String(req.query.category || '').trim().slice(0, 120);
     const verticalScope = String(req.query.verticalScope || '').trim().slice(0, 40);
+    const rawSort = String(req.query.sortBy || 'UPDATED').trim().toUpperCase();
+    const sortBy =
+      rawSort === 'CATEGORY' || rawSort === 'NAME' ? rawSort : 'UPDATED';
     const limit = Math.min(100, Math.max(1, Number(req.query.limit || 25)));
     const offset = Math.max(0, Number(req.query.offset || 0));
 
     const store = getMasterCatalogStore();
-    const result = await store.search({ query, category, verticalScope, limit, offset });
+    const result = await store.search({ query, category, verticalScope, sortBy, limit, offset });
     return res.status(200).json(result);
   });
 
@@ -395,6 +424,270 @@ export function mountMasterCatalogRoutes(
       return res.status(404).json({ error: 'Produk tidak ditemukan di Katalog Pusat.' });
     }
     const stats = await store.getStats();
+    recordSystemActivityLog({
+      actorEmail: session.email,
+      actorName: session.fullName,
+      actorRole: 'MASTER_ADMIN',
+      category: 'MASTER_ACTION',
+      action: 'MASTER_CATALOG_DELETE',
+      status: 'SUCCESS',
+      summary: `Menghapus 1 produk dari Katalog Pusat (ID ${id}).`,
+      ipAddress: req.ip || '',
+    });
     return res.status(200).json({ ok: true, deletedId: id, stats });
+  });
+
+  // Master Admin: Parse, Sort, Group & Sync an uploaded CSV/TSV file text
+  app.post('/api/master/catalog/import-file', async (req, res) => {
+    const session = await requireMasterSession(req, res);
+    if (!session) return;
+
+    const schema = z.object({
+      csvText: z.string().min(5, 'Isi file CSV kosong atau tidak terbaca.').max(25_000_000),
+      filename: z.string().trim().max(180).optional().default('upload.csv'),
+      syncToDb: z.boolean().optional().default(true),
+    });
+    const parsedBody = schema.safeParse(req.body ?? {});
+    if (!parsedBody.success) {
+      return res.status(400).json({
+        error: parsedBody.error.issues[0]?.message || 'File CSV tidak valid.',
+      });
+    }
+
+    const parsedCsv = parseCatalogCsvText(parsedBody.data.csvText);
+    let syncOutcome = { inserted: 0, updated: 0, skipped: 0, totalAfter: 0 };
+
+    if (parsedBody.data.syncToDb && parsedCsv.completeItems.length > 0) {
+      const store = getMasterCatalogStore();
+      syncOutcome = await store.bulkImportItems(
+        parsedCsv.completeItems.map((it) => ({
+          barcode: it.barcode,
+          name: it.name,
+          categoryName: it.category,
+          productType: it.productType,
+          brand: it.brand,
+          variant: it.variant,
+          sizeLabel: it.sizeLabel,
+          unit: it.unit,
+          verticalScope: 'RETAIL_SEMBAKO',
+          itemType: 'RETAIL_GOODS',
+        })),
+        'CSV_IMPORT',
+      );
+    }
+
+    const store = getMasterCatalogStore();
+    const stats = await store.getStats();
+
+    recordSystemActivityLog({
+      actorEmail: session.email,
+      actorName: session.fullName,
+      actorRole: 'MASTER_ADMIN',
+      category: 'MASTER_ACTION',
+      action: 'MASTER_CATALOG_CSV_IMPORT',
+      status: 'SUCCESS',
+      summary: `Impor CSV "${parsedBody.data.filename}": ${syncOutcome.inserted} baru, ${syncOutcome.updated} diperbarui, ${parsedCsv.barcodeOnlyItems.length} hanya barcode (siap dicari di web).`,
+      ipAddress: req.ip || '',
+    });
+
+    return res.status(200).json({
+      ok: true,
+      filename: parsedBody.data.filename,
+      detectedFormat: parsedCsv.detectedFormat,
+      totalDataRows: parsedCsv.totalDataRows,
+      completeCount: parsedCsv.completeItems.length,
+      barcodeOnlyCount: parsedCsv.barcodeOnlyItems.length,
+      categoryGroups: parsedCsv.categoryGroups,
+      barcodeOnlySample: parsedCsv.barcodeOnlyItems.slice(0, 60).map((b) => ({
+        barcode: b.barcode,
+        sourceRow: b.sourceRow,
+        rawCategory: b.rawCategory,
+      })),
+      syncOutcome,
+      stats,
+    });
+  });
+
+  // Master Admin: Analyze & Sync the attached OpenFoodFacts CSV in public/assets/aistudio/
+  app.post('/api/master/catalog/import-uploaded-csv', async (req, res) => {
+    const session = await requireMasterSession(req, res);
+    if (!session) return;
+
+    const csvPath = path.join(
+      process.cwd(),
+      'public',
+      'assets',
+      'aistudio',
+      'openfoodfacts_export_1665982e.csv',
+    );
+    if (!fs.existsSync(csvPath)) {
+      return res.status(404).json({
+        error: 'File CSV OpenFoodFacts tidak ditemukan di folder aset aplikasi.',
+      });
+    }
+
+    try {
+      const rawText = fs.readFileSync(csvPath, 'utf8');
+      const syncToDb = req.body?.syncToDb !== false;
+      const parsedCsv = parseCatalogCsvText(rawText);
+      const store = getMasterCatalogStore();
+      let syncOutcome = { inserted: 0, updated: 0, skipped: 0, totalAfter: (await store.getStats()).totalItems };
+
+      if (syncToDb && parsedCsv.completeItems.length > 0) {
+        syncOutcome = await store.bulkImportItems(
+          parsedCsv.completeItems.map((it) => ({
+            barcode: it.barcode,
+            name: it.name,
+            categoryName: it.category,
+            productType: it.productType,
+            brand: it.brand,
+            variant: it.variant,
+            sizeLabel: it.sizeLabel,
+            unit: it.unit,
+            verticalScope: 'RETAIL_SEMBAKO',
+            itemType: 'RETAIL_GOODS',
+          })),
+          'CSV_IMPORT',
+        );
+      }
+
+      const stats = await store.getStats();
+      recordSystemActivityLog({
+        actorEmail: session.email,
+        actorName: session.fullName,
+        actorRole: 'MASTER_ADMIN',
+        category: 'MASTER_ACTION',
+        action: 'MASTER_CATALOG_SYNC_UPLOADED_CSV',
+        status: 'SUCCESS',
+        summary: `Sinkronisasi CSV OpenFoodFacts: ${parsedCsv.completeItems.length} produk lengkap dikelompokkan ke ${parsedCsv.categoryGroups.length} kategori, ${parsedCsv.barcodeOnlyItems.length} kode hanya barcode.`,
+        ipAddress: req.ip || '',
+      });
+
+      return res.status(200).json({
+        ok: true,
+        filename: 'openfoodfacts_export_1665982e.csv',
+        detectedFormat: parsedCsv.detectedFormat,
+        totalDataRows: parsedCsv.totalDataRows,
+        completeCount: parsedCsv.completeItems.length,
+        barcodeOnlyCount: parsedCsv.barcodeOnlyItems.length,
+        categoryGroups: parsedCsv.categoryGroups,
+        barcodeOnlySample: parsedCsv.barcodeOnlyItems.slice(0, 60).map((b) => ({
+          barcode: b.barcode,
+          sourceRow: b.sourceRow,
+          rawCategory: b.rawCategory,
+        })),
+        syncOutcome,
+        stats,
+      });
+    } catch (err) {
+      return res.status(500).json({
+        error: err instanceof Error ? err.message : 'Gagal membaca dan menyinkronkan file CSV.',
+      });
+    }
+  });
+
+  // Master Admin: Look up missing details for barcode-only items via Web / Google / OpenFoodFacts
+  app.post('/api/master/catalog/enrich-barcode', async (req, res) => {
+    const session = await requireMasterSession(req, res);
+    if (!session) return;
+
+    const schema = z.object({
+      barcodes: z.array(z.string().trim().min(6).max(40)).min(1).max(10),
+      autoSave: z.boolean().optional().default(true),
+    });
+    const parsed = schema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: 'Masukkan 1 sampai 10 kode barcode valid (minimal 6 digit) untuk dicari di web.',
+      });
+    }
+
+    const store = getMasterCatalogStore();
+    const results: Array<{
+      barcode: string;
+      found: boolean;
+      saved: boolean;
+      source: string;
+      name: string;
+      brand: string;
+      categoryName: string;
+      sizeLabel: string;
+      unit: string;
+    }> = [];
+
+    for (const rawCode of parsed.data.barcodes) {
+      const lookup = await resolveBarcodeFromWebFallback(rawCode);
+      if (lookup.found && lookup.product) {
+        const rawCats = Array.isArray(lookup.product.categoriesTags)
+          ? lookup.product.categoriesTags.join(', ')
+          : '';
+        const prodName = lookup.product.productName || '';
+        const prodBrand = lookup.product.brands || '';
+        const prodSize = lookup.product.quantity || '';
+        const mapped = mapToIndonesianCategory(rawCats, `${prodName} ${prodBrand}`);
+        let saved = false;
+        if (parsed.data.autoSave && prodName) {
+          try {
+            await store.upsertItem({
+              barcode: rawCode,
+              name: prodName,
+              brand: prodBrand,
+              categoryName: mapped.category,
+              productType: mapped.productType,
+              sizeLabel: prodSize,
+              unit: 'Pcs',
+              source: 'OPEN_FOOD_FACTS',
+              isAdminEdited: false,
+            });
+            saved = true;
+          } catch {
+            saved = false;
+          }
+        }
+        results.push({
+          barcode: rawCode,
+          found: true,
+          saved,
+          source: lookup.source,
+          name: prodName,
+          brand: prodBrand,
+          categoryName: mapped.category,
+          sizeLabel: prodSize,
+          unit: 'Pcs',
+        });
+      } else {
+        results.push({
+          barcode: rawCode,
+          found: false,
+          saved: false,
+          source: 'NOT_FOUND',
+          name: '',
+          brand: '',
+          categoryName: '',
+          sizeLabel: '',
+          unit: 'Pcs',
+        });
+      }
+    }
+
+    const foundCount = results.filter((r) => r.found).length;
+    recordSystemActivityLog({
+      actorEmail: session.email,
+      actorName: session.fullName,
+      actorRole: 'MASTER_ADMIN',
+      category: 'MASTER_ACTION',
+      action: 'MASTER_CATALOG_WEB_ENRICH',
+      status: foundCount > 0 ? 'SUCCESS' : 'WARNING',
+      summary: `Pencarian web/Google untuk ${parsed.data.barcodes.length} barcode: ${foundCount} ditemukan & dilengkapi.`,
+      ipAddress: req.ip || '',
+    });
+
+    const stats = await store.getStats();
+    return res.status(200).json({
+      ok: true,
+      foundCount,
+      results,
+      stats,
+    });
   });
 }

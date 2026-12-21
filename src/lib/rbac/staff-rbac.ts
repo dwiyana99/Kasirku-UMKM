@@ -180,6 +180,20 @@ export function canAccessRouteWithStaffPermissions(
   if (session.role === 'GUEST') return false;
   if (isOwnerOrMaster(session)) return true;
 
+  if (route === '/operations' || route.startsWith('/operations/')) {
+    return (
+      hasStaffPermission(session, 'POS_CASHIER') ||
+      hasStaffPermission(session, 'CATALOG_MANAGE') ||
+      hasStaffPermission(session, 'INVENTORY_RESTOCK')
+    );
+  }
+  if (route === '/kost' || route.startsWith('/kost/')) {
+    return hasStaffPermission(session, 'POS_CASHIER') || hasStaffPermission(session, 'ACCOUNTING_TAX');
+  }
+  if (route === '/agro' || route.startsWith('/agro/')) {
+    return hasStaffPermission(session, 'INVENTORY_RESTOCK') || hasStaffPermission(session, 'CATALOG_MANAGE');
+  }
+
   switch (route) {
     case '/dashboard':
     case '/notifications':
@@ -191,16 +205,6 @@ export function canAccessRouteWithStaffPermissions(
     case '/promo-crm':
     case '/crm':
       return hasStaffPermission(session, 'POS_CASHIER');
-    case '/operations':
-      return (
-        hasStaffPermission(session, 'POS_CASHIER') ||
-        hasStaffPermission(session, 'CATALOG_MANAGE') ||
-        hasStaffPermission(session, 'INVENTORY_RESTOCK')
-      );
-    case '/kost':
-      return hasStaffPermission(session, 'POS_CASHIER') || hasStaffPermission(session, 'ACCOUNTING_TAX');
-    case '/agro':
-      return hasStaffPermission(session, 'INVENTORY_RESTOCK') || hasStaffPermission(session, 'CATALOG_MANAGE');
     case '/catalog':
       return canAccessAnyCatalogTab(session);
     case '/catalog/products':

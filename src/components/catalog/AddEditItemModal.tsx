@@ -41,6 +41,7 @@ import { useHardwareBarcodeScanner } from '../../hooks/useHardwareBarcodeScanner
 import { playScannerBeep } from '../../lib/pos/barcode-scanner-engine';
 import { BarcodeScannerModal } from '../BarcodeScannerModal';
 import { ModalShell } from '../ui/ModalShell';
+import { FieldCharCounter } from '../ui/FormFieldMeta';
 import { UnifiedPricingSection } from './UnifiedPricingSection';
 import { WholesalePricingSection } from './WholesalePricingSection';
 import { evaluateWholesalePrice } from '../../lib/catalog/wholesale-pricing-engine';
@@ -1071,21 +1072,15 @@ export function AddEditItemModal({
       }
       subtitle={
         isWarungSembako
-          ? 'Pilih kategori, jenis, merek, varian, ukuran & satuan dari master. Unggah bukti nota pembelian bila ada.'
-          : 'Kolom formulir otomatis menyesuaikan jenis item (Menu BOM vs Barang Ritel/Stok).'
+          ? 'Pilih kategori, merek, ukuran & satuan barang. Unggah foto nota pembelian jika ada.'
+          : 'Lengkapi data barang atau menu. Barcode boleh dikosongkan bila tidak ada.'
       }
       testId="add-item-modal"
       maxWidthClass="max-w-2xl"
+      error={localError}
+      onDismissError={() => setLocalError(null)}
     >
       <form onSubmit={handleSubmit} className="px-6 py-5 space-y-5">
-        {localError && (
-          <div
-            role="alert"
-            className="px-3.5 py-2.5 text-xs font-medium text-rose-800 bg-rose-50 border border-rose-200 rounded-lg"
-          >
-            {localError}
-          </div>
-        )}
 
         {isScanOrLookupLocked && (
           <div
@@ -1122,6 +1117,7 @@ export function AddEditItemModal({
             <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
               <input
                 type="text"
+                maxLength={128}
                 data-testid="quick-barcode-lookup-input"
                 aria-label="Scan atau ketik kode barcode produk"
                 disabled={isScanOrLookupLocked}
@@ -1133,7 +1129,7 @@ export function AddEditItemModal({
                     void runBarcodeAutofill(barcodeQr);
                   }
                 }}
-                placeholder="Scan pakai scanner / kamera, atau ketik 899..."
+                placeholder="Scan pakai scanner / kamera, atau kosongkan bila tanpa barcode"
                 className="flex-1 min-w-[180px] px-3 py-2 text-xs font-mono tabular-nums bg-white border border-stone-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600 disabled:bg-stone-100 disabled:opacity-60"
               />
               <button
@@ -1161,6 +1157,7 @@ export function AddEditItemModal({
                 <span>Scan Kamera</span>
               </button>
             </div>
+            <FieldCharCounter value={barcodeQr} max={128} optional />
 
             {barcodeLookupStatus === 'FOUND' && barcodeLookupMessage && (
               <div

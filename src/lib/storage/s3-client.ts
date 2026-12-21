@@ -357,3 +357,72 @@ export async function uploadFileToStorage(
     message: 'Gambar berhasil diunggah ke Object Storage.',
   };
 }
+
+export interface UploadArchiveInput {
+  buffer: Buffer;
+  fileName: string;
+  contentType: 'application/json' | 'text/csv';
+  folder?: string;
+}
+
+const MAX_ARCHIVE_BYTES = 15 * 1024 * 1024; // 15 MB cap for system log exports
+
+/**
+ * Uploads a JSON or CSV system log archive to Neon Object Storage (S3-compatible).
+ */
+export async function uploadArchiveToStorage(
+  input: UploadArchiveInput,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<UploadFileResult> {
+  if (!input.buffer || input.buffer.length === 0) {
+    throw new Error('File arsip log kosong.');
+  }
+  if (input.buffer.length > MAX_ARCHIVE_BYTES) {
+    throw new Error('Ukuran arsip log melebihi batas maksimal 15 MB.');
+  }
+
+  const config = resolveS3StorageConfig(env);
+  if (!config) {
+    return {
+      ok: false,
+      configured: false,
+      url: null,
+      key: null,
+      storage: 'unconfigured',
+      message:
+        'Neon Object Storage belum aktif. Lengkapi kunci S3 / Neon Object Storage di Master Admin > Pengaturan API agar salinan log bisa disimpan ke Object Storage.',
+    };
+  }
+
+  const safeFolder = sanitizeSegment(input.folder || 'system-logs', 'system-logs', 40);
+  const safeName = sanitizeSegment(
+    input.fileName.replace(/\.(json|csv)$/i, ''),
+    'kasirakun-log',
+    80,
+  );
+  const ext = input.contentType === 'text/csv' ? 'csv' : 'json';
+  const datePrefix = new Date().toISOString().slice(0, 10);
+  const key = `${safeFolder}/${datePrefix}/${Date.now()}-${safeName}.${ext}`;
+
+  const client = getOrCreateS3Client(config);
+  await client.send(
+    new PutObjectCommand({
+      Bucket: config.bucket,
+      Key: key,
+      Body: input.buffer,
+      ContentType: input.contentType,
+      CacheControl: 'private, max-age=86400',
+    }),
+  );
+
+  const url = buildPublicObjectUrl(config, key);
+  return {
+    ok: true,
+    configured: true,
+    url,
+    key,
+    storage: 's3',
+    message: 'Salinan log sistem berhasil disimpan ke Neon Object Storage.',
+  };
+}
+

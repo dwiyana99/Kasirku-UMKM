@@ -108,25 +108,25 @@ function buildHeroSummaryPoints(qrisFrozen: boolean) {
   return [
     {
       number: '01',
-      title: 'Menu pas untuk usaha Anda',
+      title: 'Menu pas sesuai jenis usaha',
       detail: 'Warung tidak melihat menu meja restoran. Pemilik kost tidak direpotkan menu gudang.',
     },
     {
       number: '02',
-      title: 'Tetap jalan saat internet terputus',
-      detail: 'Catatan kasir tetap berjalan di perangkat Anda dan bisa selesai tanpa printer struk.',
+      title: 'Tetap jalan saat sinyal putus',
+      detail: 'Kasir tetap mencatat transaksi di perangkat Anda dan tetap bisa jalan tanpa printer struk.',
     },
     {
       number: '03',
-      title: 'Stok, kulakan & untung langsung cocok',
+      title: 'Stok, belanja & untung langsung cocok',
       detail: qrisFrozen
-        ? 'Penjualan tunai, belanja stok, hingga retur barang otomatis masuk laporan tanpa rekap ulang.'
-        : 'Penjualan tunai, QRIS Dinamis, hingga retur barang otomatis masuk laporan tanpa rekap ulang.',
+        ? 'Penjualan tunai, belanja stok, hingga retur otomatis masuk laporan tanpa rekap ulang.'
+        : 'Penjualan tunai, QRIS, hingga retur barang otomatis masuk laporan tanpa rekap ulang.',
     },
     {
       number: '04',
-      title: 'Siap aturan pajak nasional & daerah',
-      detail: 'Pantau batas bebas pajak Rp500 juta, PPN, dan tarif pajak daerah sesuai kota Anda.',
+      title: 'Hitungan pajak nasional & daerah otomatis',
+      detail: 'Pantau batas bebas pajak Rp500 juta, PPN, dan pajak daerah sesuai kota Anda.',
     },
   ];
 }
@@ -137,36 +137,36 @@ function buildAdvantages(qrisFrozen: boolean) {
       number: '01',
       title: 'Tampilan bersih, hanya tampilkan yang dipakai',
       detail:
-        'Setiap jenis usaha punya cara kerja berbeda. Saat mendaftar, menu kasir, stok, dan laporan otomatis mengikuti bidang usaha Anda agar tidak penuh fitur yang tidak perlu.',
+        'Menu kasir, stok, dan laporan otomatis mengikuti bidang usaha Anda. Setiap fungsi terpisah rapi agar pemilik maupun staf tidak bingung.',
       span: 'lg:col-span-2',
     },
     {
       number: '02',
-      title: 'Kasir cepat, tetap jalan tanpa sinyal & tanpa printer',
+      title: 'Kasir cepat, bisa tanpa sinyal & tanpa printer',
       detail:
-        'Dilengkapi data barcode barang siap scan. Bila belum punya printer, cukup unduh bukti PDF atau bagikan langsung ke WhatsApp pembeli.',
+        'Dilengkapi ribuan data barcode barang siap scan. Belum punya printer? Unduh nota PDF atau kirim langsung ke WhatsApp pembeli.',
       span: 'lg:col-span-1',
     },
     {
       number: '03',
-      title: 'Tutup kasir tidak bikin pusing',
+      title: 'Tutup kasir jadi lebih tenang',
       detail: qrisFrozen
-        ? 'Setoran tunai harian terhitung otomatis sehingga selisih laci langsung terlihat. Untuk usaha tanpa kasir, fitur buka/tutup shift bisa dimatikan.'
-        : 'Penjualan tunai dan QRIS Dinamis tersinkron otomatis sehingga selisih laci langsung terlihat. Untuk usaha tanpa kasir, fitur buka/tutup shift bisa dimatikan.',
+        ? 'Setoran tunai harian terhitung otomatis sehingga selisih laci langsung terlihat. Shift kasir juga bisa dimatikan bila tidak diperlukan.'
+        : 'Penjualan tunai dan QRIS tersinkron otomatis sehingga selisih laci langsung terlihat. Shift kasir juga bisa dimatikan bila tidak diperlukan.',
       span: 'lg:col-span-1',
     },
     {
       number: '04',
-      title: 'Laporan rapi tanpa harus jadi akuntan',
+      title: 'Laporan rapi tanpa harus paham akuntansi',
       detail:
-        'Cukup catat transaksi harian, belanja kulakan, dan pengeluaran rutin. Laporan untung-rugi dan catatan keuangan tersusun otomatis serta bisa diunduh dalam format PDF.',
+        'Cukup catat transaksi harian, belanja stok, dan pengeluaran. Laporan untung-rugi langsung jadi dan bisa diunduh dalam PDF.',
       span: 'lg:col-span-1',
     },
     {
       number: '05',
       title: 'Harga jelas & fitur tambahan fleksibel',
       detail:
-        'Mulai Rp39.000 per bulan atau pilih Bayar Sekali Seumur Hidup. Bagikan bukti transaksi PDF ke WhatsApp pembeli gratis di semua paket.',
+        'Mulai Rp39.000/bulan atau Bayar Sekali Seumur Hidup. Kirim nota PDF ke WhatsApp pembeli gratis di semua paket.',
       span: 'lg:col-span-1',
     },
   ];
@@ -401,17 +401,17 @@ export function LandingPage() {
               <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-stone-500">
                 <span className="text-emerald-700 font-semibold">Untuk 22 Jenis UMKM Indonesia</span>
                 <span aria-hidden="true">·</span>
-                <span>Mulai Rp39.000/bulan · Tersedia Lifetime</span>
+                <span>Mulai Rp39.000/bln</span>
                 <span aria-hidden="true">·</span>
-                <span>Bisa dipakai tanpa printer</span>
+                <span>Bisa tanpa printer</span>
               </div>
 
               <h1 className="text-[clamp(2.15rem,3.8vw,3.35rem)] font-bold tracking-[-0.03em] text-stone-900 leading-[1.08] text-balance">
-                Kasir, Stok, dan Pembukuan Rapi untuk 22 Jenis UMKM
+                Kasir, Stok, dan Laporan Rapi untuk 22 Jenis UMKM
               </h1>
 
-              <p className="text-base text-stone-600 leading-relaxed max-w-[54ch]">
-                Pilih bidang usaha Anda saat mendaftar. Menu kasir, catatan stok, kirim nota WhatsApp, sampai hitungan pajak otomatis menyesuaikan supaya pekerjaan harian di toko jadi jauh lebih ringan.
+              <p className="text-base text-stone-600 leading-relaxed max-w-[52ch]">
+                Pilih jenis usaha Anda saat mendaftar. Menu kasir, catatan stok, nota WhatsApp, sampai hitungan pajak otomatis menyesuaikan kebutuhan usaha Anda.
               </p>
 
               <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -438,15 +438,15 @@ export function LandingPage() {
               <div className="pt-4 border-t border-stone-200 grid grid-cols-3 gap-4 text-xs">
                 <div>
                   <p className="font-mono text-base font-bold tabular-nums text-stone-900">22</p>
-                  <p className="text-stone-500 mt-0.5">Bidang usaha siap pakai</p>
+                  <p className="text-stone-500 mt-0.5">Jenis usaha siap pakai</p>
                 </div>
                 <div>
                   <p className="font-mono text-base font-bold tabular-nums text-stone-900">Rp39rb</p>
                   <p className="text-stone-500 mt-0.5">Paket mulai per bulan</p>
                 </div>
                 <div>
-                  <p className="font-mono text-base font-bold tabular-nums text-stone-900">Offline</p>
-                  <p className="text-stone-500 mt-0.5">Kasir tetap jalan saat sinyal putus</p>
+                  <p className="font-mono text-base font-bold tabular-nums text-stone-900">Tetap Jalan</p>
+                  <p className="text-stone-500 mt-0.5">Kasir aman saat sinyal putus</p>
                 </div>
               </div>
             </div>
@@ -733,7 +733,7 @@ export function LandingPage() {
                       : 'text-stone-600 hover:text-stone-900'
                   }`}
                 >
-                  Lifetime · 1x Bayar
+                  Seumur Hidup · 1x Bayar
                 </button>
               </div>
             </div>
@@ -1149,20 +1149,13 @@ export function LandingPage() {
               >
                 Kebijakan Privasi
               </button>
-              <button
-                type="button"
-                onClick={() => navigate('/login')}
-                className="hover:text-white transition-colors"
-              >
-                Masuk Akun
-              </button>
             </div>
           </div>
 
           <div className="pt-6 border-t border-stone-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-[11px] text-stone-500">
             <span>© 2026 KasirAkun UMKM · Seluruh hak dilindungi.</span>
             <span>
-              Penggunaan layanan mengikuti Syarat &amp; Ketentuan serta Kebijakan Privasi (UU PDP).
+              Data usaha Anda terlindungi sesuai Syarat &amp; Ketentuan dan Kebijakan Privasi.
             </span>
           </div>
         </div>

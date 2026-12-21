@@ -3,12 +3,14 @@ import {
   CheckCircle2,
   Database,
   FileSpreadsheet,
+  Globe,
   Loader2,
   Package,
   Pencil,
   Plus,
   RefreshCw,
   Search,
+  Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -17,7 +19,19 @@ import type {
   MasterCatalogStats,
 } from '../../lib/catalog/master-catalog-db';
 import type { MasterCatalogVerticalScope } from '../../lib/catalog/master-catalog-seed';
-import { ViewportPortal } from '../ui/ModalShell';
+import { ModalShell } from '../ui/ModalShell';
+import { FieldCharCounter, reportClientActivityLog } from '../ui/FormFieldMeta';
+
+interface CsvImportSummary {
+  filename: string;
+  detectedFormat: string;
+  totalDataRows: number;
+  completeCount: number;
+  barcodeOnlyCount: number;
+  categoryGroups: Array<{ category: string; count: number; sampleNames: string[] }>;
+  barcodeOnlySample: Array<{ barcode: string; sourceRow: number; rawCategory: string }>;
+  syncOutcome: { inserted: number; updated: number; skipped: number; totalAfter: number };
+}
 
 interface MasterCatalogPanelProps {
   authToken?: string | null;
@@ -80,6 +94,7 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
+  const [sortBy, setSortBy] = useState<'UPDATED' | 'CATEGORY' | 'NAME'>('CATEGORY');
   const [page, setPage] = useState(0);
   const [refreshTick, setRefreshTick] = useState(0);
   const pageSize = 20;
@@ -88,9 +103,23 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
   const abortControllerRef = useRef<AbortController | null>(null);
 
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [csvSummary, setCsvSummary] = useState<CsvImportSummary | null>(null);
+  const [syncingUploadedCsv, setSyncingUploadedCsv] = useState(false);
+  const [enrichingBarcodes, setEnrichingBarcodes] = useState(false);
+  const [enrichResults, setEnrichResults] = useState<
+    Array<{
+      barcode: string;
+      found: boolean;
+      saved: boolean;
+      source: string;
+      name: string;
+      categoryName: string;
+    }>
+  >([]);
 
   // Add/Edit Modal State
   const [editorOpen, setEditorOpen] = useState(false);
+  const [editorError, setEditorError] = useState<string | null>(null);
   const [editingItem, setEditingItem] = useState<MasterCatalogRecord | null>(null);
   const [formBarcode, setFormBarcode] = useState('');
   const [formName, setFormName] = useState('');
@@ -107,7 +136,9 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
 
   // Bulk CSV Import Modal State
   const [importOpen, setImportOpen] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
   const [csvText, setCsvText] = useState('');
+  const [csvFileName, setCsvFileName] = useState('upload.csv');
 
   const buildHeaders = useCallback(
     (isJson = false): Record<string, string> => {
@@ -120,7 +151,7 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
   );
 
   const loadData = useCallback(async () => {
-    const queryKey = `${searchQuery.trim()}|${categoryFilter}|${pageSize}|${page}`;
+    const queryKey = `${searchQuery.trim()}|${categoryFilter}|${sortBy}|${pageSize}|${page}`;
     const cachedPage = masterCatalogSessionCache.pages.get(queryKey);
     if (cachedPage && masterCatalogSessionCache.stats) {
       setStats(masterCatalogSessionCache.stats);
@@ -144,6 +175,7 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
       const qs = new URLSearchParams({
         q: searchQuery.trim(),
         category: categoryFilter,
+        sortBy,
         limit: String(pageSize),
         offset: String(page * pageSize),
       });
@@ -214,7 +246,7 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
         setLoading(false);
       }
     }
-  }, [buildHeaders, searchQuery, categoryFilter, page]);
+  }, [buildHeaders, searchQuery, categoryFilter, sortBy, page]);
 
   useEffect(() => {
     void loadData();
@@ -266,6 +298,7 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
 
   const openAddModal = () => {
     setEditingItem(null);
+    setEditorError(null);
     setFormBarcode('');
     setFormName('');
     setFormCategory('Bahan Pokok');
@@ -282,7 +315,8 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
 
   const openEditModal = (item: MasterCatalogRecord) => {
     setEditingItem(item);
-    setFormBarcode(item.barcode);
+    setEditorError(null);
+    setFormBarcode(item.barcode || '');
     setFormName(item.name);
     setFormCategory(item.categoryName);
     setFormProductType(item.productType);
@@ -298,6 +332,27 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
 
   const handleSaveItem = async (e: React.FormEvent) => {
     e.preventDefault();
+    setEditorError(null);
+
+    const cleanBarcode = formBarcode.trim();
+    const cleanName = formName.trim();
+    const cleanCat = formCategory.trim();
+
+    if (cleanBarcode && cleanBarcode.length < 4) {
+      setEditorError(
+        'Jika barcode diisi, panjangnya minimal 4 karakter. Atau kosongkan saja bila barang belum memiliki barcode.',
+      );
+      return;
+    }
+    if (cleanName.length < 2) {
+      setEditorError('Nama produk wajib diisi minimal 2 karakter.');
+      return;
+    }
+    if (cleanCat.length < 2) {
+      setEditorError('Kategori wajib diisi minimal 2 karakter.');
+      return;
+    }
+
     setSavingForm(true);
     setFeedback(null);
     try {
@@ -309,9 +364,9 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
         headers: buildHeaders(true),
         credentials: 'include',
         body: JSON.stringify({
-          barcode: formBarcode.trim(),
-          name: formName.trim(),
-          categoryName: formCategory.trim() || 'Umum',
+          barcode: cleanBarcode,
+          name: cleanName,
+          categoryName: cleanCat || 'Umum',
           productType: formProductType.trim(),
           brand: formBrand.trim(),
           variant: formVariant.trim(),
@@ -324,20 +379,29 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
       });
       const data = (await resp.json()) as { error?: string };
       if (!resp.ok) {
-        setFeedback({ type: 'err', text: data.error || 'Gagal menyimpan produk pusat.' });
+        const errMsg = data.error || 'Gagal menyimpan produk pusat. Periksa kembali isian Anda.';
+        setEditorError(errMsg);
+        reportClientActivityLog({
+          token: authToken,
+          category: 'APP_ERROR',
+          action: 'MASTER_CATALOG_SAVE_FAILED',
+          status: 'FAILED',
+          summary: `Gagal menyimpan produk katalog "${cleanName}": ${errMsg}`,
+        });
       } else {
         clearMasterCatalogSessionCache();
         setEditorOpen(false);
+        setEditorError(null);
         setFeedback({
           type: 'ok',
           text: editingItem
-            ? `Produk "${formName.trim()}" berhasil diperbarui.`
-            : `Produk "${formName.trim()}" berhasil ditambahkan ke Katalog Pusat.`,
+            ? `Produk "${cleanName}" berhasil diperbarui.`
+            : `Produk "${cleanName}" berhasil ditambahkan ke Katalog Pusat${cleanBarcode ? '' : ' (tanpa barcode)'}.`,
         });
         setRefreshTick((t) => t + 1);
       }
     } catch {
-      setFeedback({ type: 'err', text: 'Gagal menghubungi server.' });
+      setEditorError('Koneksi ke server terputus. Silakan coba simpan kembali.');
     } finally {
       setSavingForm(false);
     }
@@ -365,83 +429,150 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
 
   const handleCsvImport = async (e: React.FormEvent) => {
     e.preventDefault();
-    const lines = csvText
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(Boolean);
-    if (lines.length === 0) return;
-
-    const parsedItems: Array<{
-      barcode: string;
-      name: string;
-      categoryName: string;
-      productType: string;
-      brand: string;
-      variant: string;
-      sizeLabel: string;
-      unit: string;
-      verticalScope: MasterCatalogVerticalScope;
-      isTaxExempt: boolean;
-    }> = [];
-
-    for (let idx = 0; idx < lines.length; idx++) {
-      const cols = lines[idx].split(/[;,]/).map((c) => c.trim().replace(/^"|"$/g, ''));
-      if (idx === 0 && cols[0]?.toLowerCase() === 'barcode') continue;
-      if (cols.length < 2 || cols[0].length < 4 || !cols[1]) continue;
-      const hasVariantCol = cols.length >= 8;
-      parsedItems.push({
-        barcode: cols[0],
-        name: cols[1],
-        categoryName: cols[2] || 'Bahan Pokok',
-        productType: cols[3] || '',
-        brand: cols[4] || '',
-        variant: hasVariantCol ? cols[5] || '' : '',
-        sizeLabel: hasVariantCol ? cols[6] || '' : cols[5] || '',
-        unit: hasVariantCol ? cols[7] || 'pcs' : cols[6] || 'pcs',
-        verticalScope: 'RETAIL_SEMBAKO',
-        isTaxExempt: false,
-      });
-    }
-
-    if (parsedItems.length === 0) {
-      setFeedback({
-        type: 'err',
-        text: 'Format CSV belum sesuai. Gunakan: barcode,nama,kategori,jenis,merek,varian,ukuran,satuan',
-      });
+    setImportError(null);
+    if (!csvText.trim()) {
+      setImportError('Tempel isi CSV atau pilih file CSV/TSV terlebih dahulu.');
       return;
     }
 
     setImporting(true);
     setFeedback(null);
     try {
-      const resp = await fetch('/api/master/catalog/import', {
+      const resp = await fetch('/api/master/catalog/import-file', {
         method: 'POST',
         headers: buildHeaders(true),
         credentials: 'include',
-        body: JSON.stringify({ items: parsedItems, source: 'CSV_IMPORT' }),
+        body: JSON.stringify({
+          csvText,
+          filename: csvFileName || 'upload.csv',
+          syncToDb: true,
+        }),
       });
-      const data = (await resp.json()) as {
-        inserted?: number;
-        updated?: number;
+      const data = (await resp.json()) as Partial<CsvImportSummary> & {
+        ok?: boolean;
         error?: string;
+        stats?: MasterCatalogStats;
       };
-      if (!resp.ok) {
-        setFeedback({ type: 'err', text: data.error || 'Impor CSV gagal.' });
+      if (!resp.ok || !data.ok) {
+        setImportError(data.error || 'Impor CSV gagal. Periksa format kolom file Anda.');
       } else {
         clearMasterCatalogSessionCache();
+        if (data.stats) {
+          masterCatalogSessionCache.stats = data.stats;
+          setStats(data.stats);
+        }
+        setCsvSummary(data as CsvImportSummary);
         setImportOpen(false);
         setCsvText('');
         setFeedback({
           type: 'ok',
-          text: `Impor CSV berhasil: +${data.inserted ?? 0} produk baru, ${data.updated ?? 0} diperbarui.`,
+          text: `CSV "${data.filename}" tersinkron: +${data.syncOutcome?.inserted ?? 0} baru, ${data.syncOutcome?.updated ?? 0} diperbarui, dikelompokkan ke ${data.categoryGroups?.length ?? 0} kategori. Ditemukan ${data.barcodeOnlyCount ?? 0} barcode tanpa nama (siap dilengkapi via Google/Web).`,
         });
         setPage(0);
         setRefreshTick((t) => t + 1);
       }
     } catch {
-      setFeedback({ type: 'err', text: 'Gagal mengimpor data.' });
+      setImportError('Koneksi bermasalah saat mengimpor data CSV.');
     } finally {
       setImporting(false);
+    }
+  };
+
+  const handleSyncUploadedOpenFoodFactsCsv = async () => {
+    setSyncingUploadedCsv(true);
+    setFeedback(null);
+    try {
+      const resp = await fetch('/api/master/catalog/import-uploaded-csv', {
+        method: 'POST',
+        headers: buildHeaders(true),
+        credentials: 'include',
+        body: JSON.stringify({ syncToDb: true }),
+      });
+      const data = (await resp.json()) as Partial<CsvImportSummary> & {
+        ok?: boolean;
+        error?: string;
+        stats?: MasterCatalogStats;
+      };
+      if (!resp.ok || !data.ok) {
+        setFeedback({ type: 'err', text: data.error || 'Gagal membaca file CSV terlampir.' });
+      } else {
+        clearMasterCatalogSessionCache();
+        if (data.stats) {
+          masterCatalogSessionCache.stats = data.stats;
+          setStats(data.stats);
+        }
+        setCsvSummary(data as CsvImportSummary);
+        setFeedback({
+          type: 'ok',
+          text: `Sinkronisasi CSV selesai: ${data.completeCount?.toLocaleString('id-ID')} barang lengkap disortir ke ${data.categoryGroups?.length ?? 0} kategori (+${data.syncOutcome?.inserted ?? 0} baru). ${data.barcodeOnlyCount?.toLocaleString('id-ID')} baris hanya memiliki barcode dan siap dicari detailnya di web.`,
+        });
+        setPage(0);
+        setRefreshTick((t) => t + 1);
+      }
+    } catch {
+      setFeedback({ type: 'err', text: 'Gagal menghubungi server untuk menyinkronkan CSV.' });
+    } finally {
+      setSyncingUploadedCsv(false);
+    }
+  };
+
+  const handleEnrichBarcodeBatch = async (barcodes: string[]) => {
+    if (barcodes.length === 0) return;
+    setEnrichingBarcodes(true);
+    setFeedback(null);
+    try {
+      const resp = await fetch('/api/master/catalog/enrich-barcode', {
+        method: 'POST',
+        headers: buildHeaders(true),
+        credentials: 'include',
+        body: JSON.stringify({ barcodes: barcodes.slice(0, 6), autoSave: true }),
+      });
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        foundCount?: number;
+        results?: Array<{
+          barcode: string;
+          found: boolean;
+          saved: boolean;
+          source: string;
+          name: string;
+          categoryName: string;
+        }>;
+        stats?: MasterCatalogStats;
+        error?: string;
+      };
+      if (!resp.ok || !data.ok) {
+        setFeedback({ type: 'err', text: data.error || 'Pencarian detail barcode gagal.' });
+      } else {
+        setEnrichResults(data.results || []);
+        if (data.stats) {
+          masterCatalogSessionCache.stats = data.stats;
+          setStats(data.stats);
+        }
+        clearMasterCatalogSessionCache();
+        setFeedback({
+          type: 'ok',
+          text: `Pencarian web selesai: ${data.foundCount ?? 0} dari ${barcodes.slice(0, 6).length} kode barcode berhasil ditemukan dan otomatis disimpan ke Katalog Pusat.`,
+        });
+        setRefreshTick((t) => t + 1);
+      }
+    } catch {
+      setFeedback({ type: 'err', text: 'Koneksi pencarian web terputus.' });
+    } finally {
+      setEnrichingBarcodes(false);
+    }
+  };
+
+  const handleFileInputSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImportError(null);
+    setCsvFileName(file.name);
+    try {
+      const text = await file.text();
+      setCsvText(text);
+    } catch {
+      setImportError('File tidak dapat dibaca. Pastikan formatnya CSV atau TSV.');
     }
   };
 
@@ -466,17 +597,13 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
                 }`}
               >
                 {stats?.storageEngine === 'NEON_POSTGRES_INDEXED'
-                  ? 'Neon PostgreSQL Terindeks'
-                  : 'Indeks Lokal Cepat (Siap Neon)'}
+                  ? 'Database Pusat Aktif'
+                  : 'Penyimpanan Cepat Lokal'}
               </span>
-              {servedFromCache && (
-                <span className="text-[11px] font-medium px-2 py-0.5 rounded border bg-stone-50 text-stone-600 border-stone-200">
-                  Cache Sesi (Mode Hemat DB)
-                </span>
-              )}
             </div>
             <p className="text-xs text-stone-500">
-              Rujukan lengkap saat kasir atau pemilik toko memindai barcode / mencari sembako, F&amp;B, ATK, obat bebas, kesehatan, &amp; rumah tangga.
+              Daftar produk rujukan bersama untuk kasir &amp; pemilik usaha. Barcode boleh dikosongkan
+              jika barang belum memiliki kode batang.
             </p>
           </div>
 
@@ -493,12 +620,29 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
             </button>
             <button
               type="button"
+              data-testid="master-catalog-sync-csv-btn"
+              disabled={syncingUploadedCsv}
+              onClick={() => void handleSyncUploadedOpenFoodFactsCsv()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg disabled:opacity-50"
+            >
+              {syncingUploadedCsv ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />
+              )}
+              <span>{syncingUploadedCsv ? 'Menyinkronkan CSV...' : 'Sinkronkan CSV OpenFoodFacts'}</span>
+            </button>
+            <button
+              type="button"
               data-testid="master-catalog-import-btn"
-              onClick={() => setImportOpen(true)}
+              onClick={() => {
+                setImportError(null);
+                setImportOpen(true);
+              }}
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-stone-700 bg-white hover:bg-stone-50 border border-stone-200 rounded-lg"
             >
               <FileSpreadsheet className="w-3.5 h-3.5 text-stone-600" strokeWidth={1.75} />
-              <span>Impor CSV</span>
+              <span>Impor File CSV</span>
             </button>
             <button
               type="button"
@@ -507,7 +651,7 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-stone-800 bg-stone-100 hover:bg-stone-200 rounded-lg"
             >
               <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
-              <span>Tambah Produk Pusat</span>
+              <span>Tambah Produk</span>
             </button>
             <button
               type="button"
@@ -521,7 +665,7 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
               ) : (
                 <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />
               )}
-              <span>{syncing ? 'Memperbarui...' : 'Update Katalog Pusat (1-Klik)'}</span>
+              <span>{syncing ? 'Memperbarui...' : 'Update Katalog (1-Klik)'}</span>
             </button>
           </div>
         </div>
@@ -608,6 +752,103 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
         </div>
       </section>
 
+      {/* CSV Category Grouping & Web/Google Barcode Enrichment Result Card */}
+      {csvSummary && (
+        <section className="bg-white border border-emerald-200 rounded-xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-stone-900">
+                Hasil Pengelompokan CSV: {csvSummary.filename}
+              </h3>
+              <p className="text-xs text-stone-500 mt-0.5">
+                {csvSummary.completeCount.toLocaleString('id-ID')} barang lengkap telah disortir ke{' '}
+                {csvSummary.categoryGroups.length} kategori. Ditemukan{' '}
+                <strong>{csvSummary.barcodeOnlyCount.toLocaleString('id-ID')}</strong> kode yang hanya
+                memiliki barcode tanpa nama barang.
+              </p>
+            </div>
+            {csvSummary.barcodeOnlySample.length > 0 && (
+              <button
+                type="button"
+                disabled={enrichingBarcodes}
+                onClick={() =>
+                  void handleEnrichBarcodeBatch(
+                    csvSummary.barcodeOnlySample.slice(0, 5).map((b) => b.barcode),
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-stone-900 hover:bg-stone-800 rounded-lg disabled:opacity-60"
+              >
+                {enrichingBarcodes ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Globe className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {enrichingBarcodes
+                    ? 'Mencari di Google & Web...'
+                    : 'Cari Detail 5 Barcode Pertama di Google/Web'}
+                </span>
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
+            {csvSummary.categoryGroups.map((grp) => (
+              <button
+                key={grp.category}
+                type="button"
+                onClick={() => {
+                  setCategoryFilter(grp.category);
+                  setSortBy('CATEGORY');
+                  setPage(0);
+                }}
+                className="text-left p-3 rounded-lg border border-stone-200 bg-stone-50 hover:border-emerald-400 hover:bg-emerald-50/40 transition-colors"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-stone-900 truncate">{grp.category}</span>
+                  <span className="text-[11px] font-mono font-semibold text-emerald-700">
+                    {grp.count.toLocaleString('id-ID')}
+                  </span>
+                </div>
+                <p className="text-[11px] text-stone-500 mt-1 truncate">
+                  {grp.sampleNames.join(', ') || 'Lihat daftar produk'}
+                </p>
+              </button>
+            ))}
+          </div>
+
+          {enrichResults.length > 0 && (
+            <div className="pt-3 border-t border-stone-200 space-y-2">
+              <p className="text-xs font-semibold text-stone-800">
+                Hasil Pencarian Kelengkapan Barcode di Google &amp; Basis Data Web:
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {enrichResults.map((r) => (
+                  <div
+                    key={r.barcode}
+                    className={`p-2.5 rounded-lg border text-xs ${
+                      r.found
+                        ? 'bg-emerald-50/60 border-emerald-200 text-emerald-900'
+                        : 'bg-stone-50 border-stone-200 text-stone-600'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-semibold">{r.barcode}</span>
+                      <span className="text-[10px] font-semibold">
+                        {r.found ? (r.saved ? 'Tersimpan' : 'Ditemukan') : 'Belum ditemukan'}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 truncate">
+                      {r.found ? `${r.name} · ${r.categoryName} (${r.source})` : 'Silakan lengkapi manual jika perlu.'}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Search, Category Filter & Data Table */}
       <section className="bg-white border border-stone-200 rounded-xl overflow-hidden">
         <div className="p-4 border-b border-stone-200 flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
@@ -630,23 +871,39 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
             />
           </div>
 
-          <select
-            aria-label="Filter kategori katalog pusat"
-            data-testid="master-catalog-category-filter"
-            value={categoryFilter}
-            onChange={(e) => {
-              setCategoryFilter(e.target.value);
-              setPage(0);
-            }}
-            className="px-3 py-2 text-xs bg-white border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600"
-          >
-            <option value="ALL">Semua Kategori ({stats?.totalItems ?? totalMatches})</option>
-            {(stats?.byCategory ?? []).map((cat) => (
-              <option key={cat.categoryName} value={cat.categoryName}>
-                {cat.categoryName} ({cat.count})
-              </option>
-            ))}
-          </select>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Urutkan katalog pusat"
+              value={sortBy}
+              onChange={(e) => {
+                setSortBy(e.target.value as 'UPDATED' | 'CATEGORY' | 'NAME');
+                setPage(0);
+              }}
+              className="px-3 py-2 text-xs bg-white border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600"
+            >
+              <option value="CATEGORY">Urutkan: per Kategori (A–Z)</option>
+              <option value="NAME">Urutkan: Nama Barang (A–Z)</option>
+              <option value="UPDATED">Urutkan: Terbaru Diubah</option>
+            </select>
+
+            <select
+              aria-label="Filter kategori katalog pusat"
+              data-testid="master-catalog-category-filter"
+              value={categoryFilter}
+              onChange={(e) => {
+                setCategoryFilter(e.target.value);
+                setPage(0);
+              }}
+              className="px-3 py-2 text-xs bg-white border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600"
+            >
+              <option value="ALL">Semua Kategori ({stats?.totalItems ?? totalMatches})</option>
+              {(stats?.byCategory ?? []).map((cat) => (
+                <option key={cat.categoryName} value={cat.categoryName}>
+                  {cat.categoryName} ({cat.count})
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
 
         <div className="overflow-x-auto">
@@ -693,7 +950,11 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
                 items.map((item) => (
                   <tr key={item.id} className="hover:bg-stone-50/80 transition-colors">
                     <td className="px-4 py-3 font-mono text-[11px] text-stone-700 whitespace-nowrap">
-                      {item.barcode}
+                      {item.barcode ? (
+                        item.barcode
+                      ) : (
+                        <span className="font-sans text-[11px] italic text-stone-400">Tanpa barcode</span>
+                      )}
                     </td>
                     <td className="px-4 py-3">
                       <p className="font-semibold text-stone-900">{item.name}</p>
@@ -774,253 +1035,291 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
         </div>
       </section>
 
-      {/* Add/Edit Master Item Modal */}
-      {editorOpen && (
-        <ViewportPortal>
-          <div className="ka-backdrop-enter fixed inset-0 z-[90] bg-stone-900/60 backdrop-blur-[2px] flex items-center justify-center p-2.5 sm:p-5 overscroll-contain">
-            <div className="ka-modal-enter bg-white border border-stone-200 rounded-xl max-w-lg w-full max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden">
-            <div className="px-5 py-4 border-b border-stone-200 flex items-center justify-between">
-              <h3 className="text-sm font-bold text-stone-900">
-                {editingItem ? 'Edit Produk Katalog Pusat' : 'Tambah Produk ke Katalog Pusat'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setEditorOpen(false)}
-                className="text-xs font-semibold text-stone-500 hover:text-stone-900"
-              >
-                Tutup
-              </button>
-            </div>
-            <form onSubmit={handleSaveItem} className="p-5 space-y-3 text-xs overflow-y-auto flex-1 overscroll-contain">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="mc-barcode" className="block font-semibold text-stone-700 mb-1">
-                    Barcode / Kode Referensi *
-                  </label>
-                  <input
-                    id="mc-barcode"
-                    data-testid="master-catalog-form-barcode"
-                    required
-                    value={formBarcode}
-                    onChange={(e) => setFormBarcode(e.target.value)}
-                    placeholder="mis. 8996001600146 atau REF-..."
-                    className="w-full px-3 py-2 font-mono border border-stone-200 rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="mc-unit" className="block font-semibold text-stone-700 mb-1">
-                    Satuan Dasar *
-                  </label>
-                  <input
-                    id="mc-unit"
-                    required
-                    value={formUnit}
-                    onChange={(e) => setFormUnit(e.target.value)}
-                    placeholder="pcs, botol, pack, kg..."
-                    className="w-full px-3 py-2 border border-stone-200 rounded-lg"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label htmlFor="mc-name" className="block font-semibold text-stone-700 mb-1">
-                  Nama Produk Lengkap *
-                </label>
-                <input
-                  id="mc-name"
-                  data-testid="master-catalog-form-name"
-                  required
-                  value={formName}
-                  onChange={(e) => setFormName(e.target.value)}
-                  placeholder="mis. Kecap Bango Manis Refill 520 ml"
-                  className="w-full px-3 py-2 border border-stone-200 rounded-lg"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="mc-cat" className="block font-semibold text-stone-700 mb-1">
-                    Kategori *
-                  </label>
-                  <input
-                    id="mc-cat"
-                    required
-                    value={formCategory}
-                    onChange={(e) => setFormCategory(e.target.value)}
-                    className="w-full px-3 py-2 border border-stone-200 rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="mc-type" className="block font-semibold text-stone-700 mb-1">
-                    Jenis Barang
-                  </label>
-                  <input
-                    id="mc-type"
-                    value={formProductType}
-                    onChange={(e) => setFormProductType(e.target.value)}
-                    className="w-full px-3 py-2 border border-stone-200 rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="mc-brand" className="block font-semibold text-stone-700 mb-1">
-                    Merek
-                  </label>
-                  <input
-                    id="mc-brand"
-                    value={formBrand}
-                    onChange={(e) => setFormBrand(e.target.value)}
-                    className="w-full px-3 py-2 border border-stone-200 rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="mc-variant" className="block font-semibold text-stone-700 mb-1">
-                    Varian / Rasa / Seri
-                  </label>
-                  <input
-                    id="mc-variant"
-                    data-testid="master-catalog-form-variant"
-                    value={formVariant}
-                    onChange={(e) => setFormVariant(e.target.value)}
-                    placeholder="mis. Coffee Candy, Mi Goreng Original..."
-                    className="w-full px-3 py-2 border border-stone-200 rounded-lg"
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <label htmlFor="mc-size" className="block font-semibold text-stone-700 mb-1">
-                    Ukuran / Berat
-                  </label>
-                  <input
-                    id="mc-size"
-                    value={formSizeLabel}
-                    onChange={(e) => setFormSizeLabel(e.target.value)}
-                    className="w-full px-3 py-2 border border-stone-200 rounded-lg"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="mc-scope" className="block font-semibold text-stone-700 mb-1">
-                    Cakupan Usaha
-                  </label>
-                  <select
-                    id="mc-scope"
-                    value={formScope}
-                    onChange={(e) => setFormScope(e.target.value as MasterCatalogVerticalScope)}
-                    className="w-full px-3 py-2 bg-white border border-stone-200 rounded-lg"
-                  >
-                    {Object.entries(SCOPE_LABELS).map(([k, label]) => (
-                      <option key={k} value={k}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="mc-itype" className="block font-semibold text-stone-700 mb-1">
-                    Tipe Barang
-                  </label>
-                  <select
-                    id="mc-itype"
-                    value={formItemType}
-                    onChange={(e) =>
-                      setFormItemType(e.target.value as 'RETAIL_GOODS' | 'RAW_MATERIAL')
-                    }
-                    className="w-full px-3 py-2 bg-white border border-stone-200 rounded-lg"
-                  >
-                    <option value="RETAIL_GOODS">Barang Dagangan / Eceran</option>
-                    <option value="RAW_MATERIAL">Bahan Baku Dapur / Usaha</option>
-                  </select>
-                </div>
-              </div>
-
-              <label className="flex items-center gap-2 pt-1 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={formTaxExempt}
-                  onChange={(e) => setFormTaxExempt(e.target.checked)}
-                  className="rounded border-stone-300 text-emerald-600"
-                />
-                <span>Termasuk bahan pokok bebas PPN (PP 49/2022)</span>
+      {/* Add/Edit Master Item Modal — uses ModalShell so errors render INSIDE the modal */}
+      <ModalShell
+        open={editorOpen}
+        onClose={() => {
+          setEditorOpen(false);
+          setEditorError(null);
+        }}
+        headerId="master-catalog-editor-header"
+        testId="master-catalog-editor-modal"
+        maxWidthClass="max-w-lg"
+        title={editingItem ? 'Edit Produk Katalog Pusat' : 'Tambah Produk ke Katalog Pusat'}
+        subtitle="Barcode boleh dikosongkan bila barang tidak memiliki kode batang."
+        error={editorError}
+        onDismissError={() => setEditorError(null)}
+      >
+        <form onSubmit={handleSaveItem} className="p-5 space-y-3.5 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="mc-barcode" className="block font-semibold text-stone-700 mb-1">
+                Barcode / Kode Barang <span className="font-normal text-stone-400">(Opsional)</span>
               </label>
-
-              <div className="pt-3 border-t border-stone-100 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setEditorOpen(false)}
-                  className="px-3.5 py-2 font-semibold text-stone-600 hover:bg-stone-100 rounded-lg"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  data-testid="master-catalog-form-submit"
-                  disabled={savingForm}
-                  className="px-4 py-2 font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg disabled:opacity-50"
-                >
-                  {savingForm ? 'Menyimpan...' : 'Simpan Produk'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-        </ViewportPortal>
-      )}
-
-      {/* Bulk CSV Import Modal */}
-      {importOpen && (
-        <ViewportPortal>
-          <div className="ka-backdrop-enter fixed inset-0 z-[90] bg-stone-900/60 backdrop-blur-[2px] flex items-center justify-center p-2.5 sm:p-5 overscroll-contain">
-            <div className="ka-modal-enter bg-white border border-stone-200 rounded-xl max-w-lg w-full max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden">
-            <div className="px-5 py-4 border-b border-stone-200 flex items-center justify-between">
-              <h3 className="text-sm font-bold text-stone-900">
-                Impor Massal Katalog Pusat (CSV)
-              </h3>
-              <button
-                type="button"
-                onClick={() => setImportOpen(false)}
-                className="text-xs font-semibold text-stone-500 hover:text-stone-900"
-              >
-                Tutup
-              </button>
-            </div>
-            <form onSubmit={handleCsvImport} className="p-5 space-y-3 text-xs">
-              <p className="text-stone-600">
-                Tempel baris CSV dengan urutan kolom:{' '}
-                <code className="font-mono text-[11px] bg-stone-100 px-1.5 py-0.5 rounded">
-                  barcode,nama,kategori,jenis,merek,varian,ukuran,satuan
-                </code>
-              </p>
-              <textarea
-                rows={7}
-                required
-                value={csvText}
-                onChange={(e) => setCsvText(e.target.value)}
-                placeholder={`barcode,nama,kategori,jenis,merek,varian,ukuran,satuan\n8996001321188,Kopiko Coffee Candy 5 gram,Camilan & Biskuit,Permen & Es Krim,Kopiko,Coffee Candy,5 gram,pcs`}
-                className="w-full p-3 font-mono text-[11px] border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600"
+              <input
+                id="mc-barcode"
+                data-testid="master-catalog-form-barcode"
+                maxLength={40}
+                value={formBarcode}
+                onChange={(e) => {
+                  setFormBarcode(e.target.value);
+                  if (editorError) setEditorError(null);
+                }}
+                placeholder="Kosongkan jika belum ada barcode"
+                className="w-full px-3 py-2 font-mono border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600"
               />
-              <div className="pt-2 border-t border-stone-100 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setImportOpen(false)}
-                  className="px-3.5 py-2 font-semibold text-stone-600 hover:bg-stone-100 rounded-lg"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={importing}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg disabled:opacity-50"
-                >
-                  <Upload className="w-3.5 h-3.5" strokeWidth={1.75} />
-                  <span>{importing ? 'Mengimpor...' : 'Mulai Impor'}</span>
-                </button>
-              </div>
-            </form>
+              <FieldCharCounter value={formBarcode} min={4} max={40} optional />
+            </div>
+            <div>
+              <label htmlFor="mc-unit" className="block font-semibold text-stone-700 mb-1">
+                Satuan Dasar *
+              </label>
+              <input
+                id="mc-unit"
+                required
+                maxLength={30}
+                value={formUnit}
+                onChange={(e) => setFormUnit(e.target.value)}
+                placeholder="pcs, botol, pack, kg..."
+                className="w-full px-3 py-2 border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600"
+              />
+              <FieldCharCounter value={formUnit} min={1} max={30} />
+            </div>
           </div>
-        </div>
-        </ViewportPortal>
-      )}
+
+          <div>
+            <label htmlFor="mc-name" className="block font-semibold text-stone-700 mb-1">
+              Nama Produk Lengkap *
+            </label>
+            <input
+              id="mc-name"
+              data-testid="master-catalog-form-name"
+              required
+              maxLength={200}
+              value={formName}
+              onChange={(e) => {
+                setFormName(e.target.value);
+                if (editorError) setEditorError(null);
+              }}
+              placeholder="mis. Kecap Bango Manis Refill 520 ml"
+              className="w-full px-3 py-2 border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600"
+            />
+            <FieldCharCounter value={formName} min={2} max={200} />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="mc-cat" className="block font-semibold text-stone-700 mb-1">
+                Kategori *
+              </label>
+              <input
+                id="mc-cat"
+                required
+                maxLength={120}
+                value={formCategory}
+                onChange={(e) => setFormCategory(e.target.value)}
+                className="w-full px-3 py-2 border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600"
+              />
+              <FieldCharCounter value={formCategory} min={2} max={120} />
+            </div>
+            <div>
+              <label htmlFor="mc-type" className="block font-semibold text-stone-700 mb-1">
+                Jenis Barang <span className="font-normal text-stone-400">(Opsional)</span>
+              </label>
+              <input
+                id="mc-type"
+                maxLength={120}
+                value={formProductType}
+                onChange={(e) => setFormProductType(e.target.value)}
+                className="w-full px-3 py-2 border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600"
+              />
+              <FieldCharCounter value={formProductType} max={120} optional />
+            </div>
+            <div>
+              <label htmlFor="mc-brand" className="block font-semibold text-stone-700 mb-1">
+                Merek <span className="font-normal text-stone-400">(Opsional)</span>
+              </label>
+              <input
+                id="mc-brand"
+                maxLength={120}
+                value={formBrand}
+                onChange={(e) => setFormBrand(e.target.value)}
+                className="w-full px-3 py-2 border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600"
+              />
+              <FieldCharCounter value={formBrand} max={120} optional />
+            </div>
+            <div>
+              <label htmlFor="mc-variant" className="block font-semibold text-stone-700 mb-1">
+                Varian / Rasa <span className="font-normal text-stone-400">(Opsional)</span>
+              </label>
+              <input
+                id="mc-variant"
+                data-testid="master-catalog-form-variant"
+                maxLength={120}
+                value={formVariant}
+                onChange={(e) => setFormVariant(e.target.value)}
+                placeholder="mis. Original, Pedas, Cokelat..."
+                className="w-full px-3 py-2 border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600"
+              />
+              <FieldCharCounter value={formVariant} max={120} optional />
+            </div>
+            <div className="sm:col-span-2">
+              <label htmlFor="mc-size" className="block font-semibold text-stone-700 mb-1">
+                Ukuran / Berat <span className="font-normal text-stone-400">(Opsional)</span>
+              </label>
+              <input
+                id="mc-size"
+                maxLength={80}
+                value={formSizeLabel}
+                onChange={(e) => setFormSizeLabel(e.target.value)}
+                placeholder="mis. 500 ml, 250 g, 1 kg"
+                className="w-full px-3 py-2 border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600"
+              />
+              <FieldCharCounter value={formSizeLabel} max={80} optional />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="mc-scope" className="block font-semibold text-stone-700 mb-1">
+                Cakupan Usaha
+              </label>
+              <select
+                id="mc-scope"
+                value={formScope}
+                onChange={(e) => setFormScope(e.target.value as MasterCatalogVerticalScope)}
+                className="w-full px-3 py-2 bg-white border border-stone-200 rounded-lg"
+              >
+                {Object.entries(SCOPE_LABELS).map(([k, label]) => (
+                  <option key={k} value={k}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="mc-itype" className="block font-semibold text-stone-700 mb-1">
+                Tipe Barang
+              </label>
+              <select
+                id="mc-itype"
+                value={formItemType}
+                onChange={(e) =>
+                  setFormItemType(e.target.value as 'RETAIL_GOODS' | 'RAW_MATERIAL')
+                }
+                className="w-full px-3 py-2 bg-white border border-stone-200 rounded-lg"
+              >
+                <option value="RETAIL_GOODS">Barang Dagangan / Eceran</option>
+                <option value="RAW_MATERIAL">Bahan Baku Dapur / Usaha</option>
+              </select>
+            </div>
+          </div>
+
+          <label className="flex items-center gap-2 pt-1 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={formTaxExempt}
+              onChange={(e) => setFormTaxExempt(e.target.checked)}
+              className="rounded border-stone-300 text-emerald-600"
+            />
+            <span>Termasuk bahan pokok bebas PPN</span>
+          </label>
+
+          <div className="pt-3 border-t border-stone-100 flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setEditorOpen(false);
+                setEditorError(null);
+              }}
+              className="px-3.5 py-2 font-semibold text-stone-600 hover:bg-stone-100 rounded-lg"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              data-testid="master-catalog-form-submit"
+              disabled={savingForm}
+              className="px-4 py-2 font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg disabled:opacity-50"
+            >
+              {savingForm ? 'Menyimpan...' : 'Simpan Produk'}
+            </button>
+          </div>
+        </form>
+      </ModalShell>
+
+      {/* Bulk CSV / OpenFoodFacts Import Modal — inline errors via ModalShell */}
+      <ModalShell
+        open={importOpen}
+        onClose={() => {
+          setImportOpen(false);
+          setImportError(null);
+        }}
+        headerId="master-catalog-import-header"
+        testId="master-catalog-import-modal"
+        maxWidthClass="max-w-lg"
+        title="Impor & Kelompokkan File CSV Katalog"
+        subtitle="Mendukung file CSV biasa maupun ekspor OpenFoodFacts (otomatis disortir per kategori)."
+        error={importError}
+        onDismissError={() => setImportError(null)}
+      >
+        <form onSubmit={handleCsvImport} className="p-5 space-y-3.5 text-xs">
+          <div className="rounded-xl border border-dashed border-stone-300 bg-stone-50 p-3.5">
+            <label htmlFor="mc-csv-file" className="block font-semibold text-stone-800 mb-1">
+              Pilih File CSV / TSV dari Perangkat
+            </label>
+            <input
+              id="mc-csv-file"
+              type="file"
+              accept=".csv,.tsv,.txt"
+              onChange={(e) => void handleFileInputSelect(e)}
+              className="block w-full text-xs text-stone-600 file:mr-3 file:rounded-lg file:border-0 file:bg-emerald-600 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white hover:file:bg-emerald-700"
+            />
+            <p className="mt-1.5 text-[11px] text-stone-500">
+              Baris yang hanya berisi kode barcode tanpa nama otomatis dipisahkan agar bisa dicari
+              detailnya via Google/Web.
+            </p>
+          </div>
+
+          <div>
+            <label htmlFor="mc-csv-text" className="block font-semibold text-stone-700 mb-1">
+              Atau Tempel Data CSV Langsung
+            </label>
+            <textarea
+              id="mc-csv-text"
+              rows={6}
+              value={csvText}
+              onChange={(e) => {
+                setCsvText(e.target.value);
+                if (importError) setImportError(null);
+              }}
+              placeholder={`barcode,nama,kategori,jenis,merek,varian,ukuran,satuan\n8996001321188,Kopiko Coffee Candy 5 gram,Makanan Ringan,Permen,Kopiko,Coffee Candy,5 gram,pcs`}
+              className="w-full p-3 font-mono text-[11px] border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600"
+            />
+          </div>
+
+          <div className="pt-2 border-t border-stone-100 flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setImportOpen(false);
+                setImportError(null);
+              }}
+              className="px-3.5 py-2 font-semibold text-stone-600 hover:bg-stone-100 rounded-lg"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={importing}
+              className="inline-flex items-center gap-1.5 px-4 py-2 font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg disabled:opacity-50"
+            >
+              <Upload className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <span>{importing ? 'Menyinkronkan...' : 'Impor & Kelompokkan'}</span>
+            </button>
+          </div>
+        </form>
+      </ModalShell>
     </div>
   );
 }

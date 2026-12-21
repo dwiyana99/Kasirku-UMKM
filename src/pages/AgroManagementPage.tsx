@@ -10,12 +10,15 @@ import {
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
 import { ModalShell } from '../components/ui/ModalShell';
+import { FieldCharCounter } from '../components/ui/FormFieldMeta';
 import { useApp } from '../context/AppContext';
 import { formatRupiah } from '../lib/pos/checkout-service';
 import { formatDateIndo } from '../lib/date/indonesia-date';
 import type { AgroBatch, AgroBatchUsage } from '../types/domain';
 
-export function AgroManagementPage() {
+export type AgroSectionKey = 'batches' | 'usage' | 'harvest';
+
+export function AgroManagementPage({ section = 'batches' }: { section?: AgroSectionKey }) {
   const {
     activeWorkspace,
     createAgroBatch,
@@ -25,7 +28,11 @@ export function AgroManagementPage() {
   } = useApp();
 
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'HARVESTED'>('ALL');
+  const [batchModalError, setBatchModalError] = useState<string | null>(null);
+  const [usageModalError, setUsageModalError] = useState<string | null>(null);
+  const [harvestModalError, setHarvestModalError] = useState<string | null>(null);
+  const statusFilter: 'ALL' | 'ACTIVE' | 'HARVESTED' =
+    section === 'harvest' ? 'HARVESTED' : 'ACTIVE';
 
   // Create Batch Modal
   const [batchModalOpen, setBatchModalOpen] = useState(false);
@@ -63,10 +70,7 @@ export function AgroManagementPage() {
   );
 
   const filteredBatches = useMemo(
-    () =>
-      statusFilter === 'ALL'
-        ? batches
-        : batches.filter((b) => b.status === statusFilter),
+    () => batches.filter((b) => b.status === statusFilter),
     [batches, statusFilter]
   );
 
@@ -111,8 +115,9 @@ export function AgroManagementPage() {
 
   const handleCreateBatch = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!batchName.trim()) {
-      setFeedback({ type: 'error', text: 'Nama siklus/blok wajib diisi.' });
+    setBatchModalError(null);
+    if (!batchName.trim() || batchName.trim().length < 2) {
+      setBatchModalError('Nama siklus/blok wajib diisi minimal 2 karakter.');
       return;
     }
     try {
@@ -129,16 +134,18 @@ export function AgroManagementPage() {
       setBatchNotes('');
       setFeedback({ type: 'success', text: `Siklus ${batchName.trim()} berhasil dimulai.` });
     } catch (err) {
-      setFeedback({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Gagal membuat siklus baru.',
-      });
+      setBatchModalError(err instanceof Error ? err.message : 'Gagal membuat siklus baru.');
     }
   };
 
   const handleRecordUsage = (e: React.FormEvent) => {
     e.preventDefault();
+    setUsageModalError(null);
     if (!usageBatch) return;
+    if (Number(usageQty || '0') <= 0) {
+      setUsageModalError('Jumlah pemakaian harus lebih dari 0.');
+      return;
+    }
     try {
       addAgroBatchUsage({
         batchId: usageBatch.id,
@@ -153,20 +160,22 @@ export function AgroManagementPage() {
       setUsageDesc('');
       setFeedback({
         type: 'success',
-        text: 'Pemakaian bahan berhasil dicatat & dijurnal: Debit Aset Biologis/WIP (1109), Kredit Persediaan/Kas.',
+        text: 'Biaya pakan/pupuk/upah berhasil dicatat ke modal siklus dan laporan keuangan.',
       });
     } catch (err) {
-      setFeedback({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Gagal mencatat pemakaian bahan.',
-      });
+      setUsageModalError(err instanceof Error ? err.message : 'Gagal mencatat pemakaian bahan.');
     }
   };
 
   const handleHarvestSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setHarvestModalError(null);
     if (!harvestBatch || !targetProductId) {
-      setFeedback({ type: 'error', text: 'Pilih produk hasil panen tujuan di gudang.' });
+      setHarvestModalError('Pilih produk hasil panen tujuan di gudang terlebih dahulu.');
+      return;
+    }
+    if (Number(netHarvestQty || '0') <= 0) {
+      setHarvestModalError('Berat atau jumlah hasil panen harus lebih dari 0.');
       return;
     }
     try {
@@ -180,29 +189,47 @@ export function AgroManagementPage() {
       setHarvestBatch(null);
       setFeedback({
         type: 'success',
-        text: `Panen selesai! HPP otomatis ${formatRupiah(res.unitHpp)}/${harvestUnit}. Stok hasil panen masuk gudang (Dr 1110 / Cr 1109).`,
+        text: `Panen selesai dicatat! Modal rata-rata ${formatRupiah(res.unitHpp)}/${harvestUnit} dan stok otomatis masuk gudang siap jual.`,
       });
     } catch (err) {
-      setFeedback({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Gagal mencatat panen.',
-      });
+      setHarvestModalError(err instanceof Error ? err.message : 'Gagal mencatat panen.');
     }
   };
 
+  const sectionHeader =
+    section === 'usage'
+      ? {
+          title: 'Catat Pakan, Pupuk & Biaya',
+          subtitle: 'Catat pengeluaran bibit, pakan, pupuk, dan upah per kandang atau blok lahan aktif.',
+        }
+      : section === 'harvest'
+      ? {
+          title: 'Hasil Panen & Modal per Satuan',
+          subtitle: 'Lihat siklus yang sudah selesai dipanen beserta hasil bersih dan modal per kg/ekor.',
+        }
+      : {
+          title: 'Siklus Ternak & Lahan Aktif',
+          subtitle: 'Pantau populasi, penyusutan, dan total biaya setiap kandang atau blok tanam.',
+        };
+
   return (
     <AppShell
-      title="Siklus Ternak, Lahan & Panen (HPP Otomatis)"
-      subtitle="Akumulasi biaya bibit, pakan, pupuk & upah ke Aset Biologis/WIP (1109) hingga konversi otomatis ke Persediaan Hasil Panen (1110)"
+      title={sectionHeader.title}
+      subtitle={sectionHeader.subtitle}
       primaryAction={
-        <button
-          type="button"
-          onClick={() => setBatchModalOpen(true)}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          <span>Mulai Siklus / Blok Baru</span>
-        </button>
+        section === 'batches' ? (
+          <button
+            type="button"
+            onClick={() => {
+              setBatchModalError(null);
+              setBatchModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Mulai Siklus Baru</span>
+          </button>
+        ) : undefined
       }
     >
       <div className="space-y-6">
@@ -232,60 +259,39 @@ export function AgroManagementPage() {
           </div>
         )}
 
-        {/* KPI Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="bg-white border border-stone-200 rounded-xl p-5">
-            <p className="text-xs text-stone-500">Siklus / Blok Aktif</p>
-            <p className="text-2xl font-bold font-mono tabular-nums text-stone-900 mt-1">
-              {kpi.activeCount}
-            </p>
-            <p className="text-xs text-stone-500 mt-1">Sedang berjalan dan mencatat biaya pakan/pupuk</p>
-          </div>
-          <div className="bg-white border border-stone-200 rounded-xl p-5">
-            <p className="text-xs text-stone-500">Total Modal Siklus Berjalan</p>
-            <p className="text-2xl font-bold font-mono tabular-nums text-emerald-700 mt-1">
-              {formatRupiah(kpi.wipTotal)}
-            </p>
-            <p className="text-xs text-stone-500 mt-1">Akumulasi pakan, bibit, pupuk &amp; upah</p>
-          </div>
-          <div className="bg-white border border-stone-200 rounded-xl p-5">
-            <p className="text-xs text-stone-500">Siklus Sudah Panen</p>
-            <p className="text-2xl font-bold font-mono tabular-nums text-stone-900 mt-1">
-              {kpi.harvestedCount}
-            </p>
-            <p className="text-xs text-stone-500 mt-1">Stok otomatis masuk ke gudang hasil panen</p>
-          </div>
-          <div className="bg-white border border-stone-200 rounded-xl p-5">
-            <p className="text-xs text-stone-500">Rata-rata Susut / Kematian</p>
-            <p className="text-2xl font-bold font-mono tabular-nums text-stone-900 mt-1">
-              {kpi.mortalityRatePct}%
-            </p>
-            <p className="text-xs text-stone-500 mt-1">Diperhitungkan pada harga pokok per unit panen</p>
-          </div>
-        </div>
-
-        {/* Filter */}
-        <div className="inline-flex items-center gap-1 p-1 bg-stone-100 rounded-lg">
-          {(
-            [
-              { id: 'ALL', label: `Semua Siklus (${batches.length})` },
-              { id: 'ACTIVE', label: 'Sedang Berjalan' },
-              { id: 'HARVESTED', label: 'Selesai Panen' },
-            ] as const
-          ).map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              onClick={() => setStatusFilter(f.id)}
-              className={`px-3.5 py-2 text-xs font-semibold rounded-md transition-colors ${
-                statusFilter === f.id
-                  ? 'bg-white text-stone-900 shadow-xs'
-                  : 'text-stone-600 hover:text-stone-900'
-              }`}
-            >
-              {f.label}
-            </button>
-          ))}
+        {/* Focused 2-card summary strip */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {section === 'harvest' ? (
+            <>
+              <div className="bg-white border border-stone-200 rounded-xl p-4">
+                <p className="text-xs text-stone-500">Siklus Selesai Panen</p>
+                <p className="text-2xl font-bold font-mono tabular-nums text-emerald-700 mt-1">
+                  {kpi.harvestedCount} Siklus
+                </p>
+              </div>
+              <div className="bg-white border border-stone-200 rounded-xl p-4">
+                <p className="text-xs text-stone-500">Rata-rata Susut / Kematian</p>
+                <p className="text-2xl font-bold font-mono tabular-nums text-stone-900 mt-1">
+                  {kpi.mortalityRatePct}%
+                </p>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="bg-white border border-stone-200 rounded-xl p-4">
+                <p className="text-xs text-stone-500">Siklus Sedang Berjalan</p>
+                <p className="text-2xl font-bold font-mono tabular-nums text-stone-900 mt-1">
+                  {kpi.activeCount} Siklus
+                </p>
+              </div>
+              <div className="bg-white border border-stone-200 rounded-xl p-4">
+                <p className="text-xs text-stone-500">Total Biaya Siklus Berjalan</p>
+                <p className="text-2xl font-bold font-mono tabular-nums text-emerald-700 mt-1">
+                  {formatRupiah(kpi.wipTotal)}
+                </p>
+              </div>
+            </>
+          )}
         </div>
 
         {/* Batch Cards */}
@@ -483,10 +489,15 @@ export function AgroManagementPage() {
       {/* Create Batch Modal */}
       <ModalShell
         open={batchModalOpen}
-        onClose={() => setBatchModalOpen(false)}
+        onClose={() => {
+          setBatchModalOpen(false);
+          setBatchModalError(null);
+        }}
         headerId="create-agro-batch-title"
         title="Mulai Siklus Ternak / Blok Tanam Baru"
         subtitle="Semua biaya bibit, pakan, pupuk, obat & tenaga kerja akan terakumulasi per siklus ini."
+        error={batchModalError}
+        onDismissError={() => setBatchModalError(null)}
       >
         <form onSubmit={handleCreateBatch} className="p-6 space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -495,11 +506,13 @@ export function AgroManagementPage() {
               <input
                 type="text"
                 required
+                maxLength={80}
                 placeholder="Contoh: Ayam Broiler Batch #5 / Padi Ciherang Blok C"
                 value={batchName}
                 onChange={(e) => setBatchName(e.target.value)}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
               />
+              <FieldCharCounter value={batchName} min={2} max={80} />
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Jenis Agro</label>
@@ -575,10 +588,15 @@ export function AgroManagementPage() {
       {/* Record Usage Modal */}
       <ModalShell
         open={Boolean(usageBatch)}
-        onClose={() => setUsageBatch(null)}
+        onClose={() => {
+          setUsageModalError(null);
+          setUsageBatch(null);
+        }}
         headerId="agro-usage-modal-title"
         title={`Catat Pemakaian Bahan — ${usageBatch?.name ?? ''}`}
-        subtitle="Jurnal otomatis: Debit Aset Biologis / WIP (1109), Kredit Persediaan Bahan (1105) atau Kas (1101) untuk upah."
+        subtitle="Biaya pakan, bibit, pupuk, obat, atau upah otomatis ditambahkan ke total modal siklus ini."
+        error={usageModalError}
+        onDismissError={() => setUsageModalError(null)}
       >
         <form onSubmit={handleRecordUsage} className="p-6 space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -680,7 +698,7 @@ export function AgroManagementPage() {
               type="submit"
               className="px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg"
             >
-              Catat &amp; Posting Jurnal WIP
+              Simpan Pemakaian Bahan
             </button>
           </div>
         </form>
@@ -689,10 +707,15 @@ export function AgroManagementPage() {
       {/* Harvest Modal */}
       <ModalShell
         open={Boolean(harvestBatch)}
-        onClose={() => setHarvestBatch(null)}
+        onClose={() => {
+          setHarvestModalError(null);
+          setHarvestBatch(null);
+        }}
         headerId="agro-harvest-modal-title"
-        title={`Catat Panen & Hitung HPP Otomatis — ${harvestBatch?.name ?? ''}`}
-        subtitle="HPP/Unit = Total Biaya Batch / Qty Panen Bersih. Stok hasil panen langsung masuk gudang & dijurnal Dr 1110 / Cr 1109."
+        title={`Catat Panen & Hitung Modal Otomatis — ${harvestBatch?.name ?? ''}`}
+        subtitle="Modal per satuan dihitung dari total biaya siklus dibagi hasil panen bersih, lalu otomatis masuk stok barang jadi."
+        error={harvestModalError}
+        onDismissError={() => setHarvestModalError(null)}
       >
         <form onSubmit={handleHarvestSubmit} className="p-6 space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

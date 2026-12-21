@@ -64,6 +64,7 @@ import {
 } from '../components/auth/DemoAccountRegisterCard';
 import { buildUpgradeFromTrialUrl } from '../lib/platform/app-experience';
 import { useSwipeGesture } from '../lib/ui/useSwipeGesture';
+import { FieldCharCounter } from '../components/ui/FormFieldMeta';
 import type {
   AddOnModuleCode,
   BusinessVertical,
@@ -427,7 +428,7 @@ export function DemoHubPage() {
     if (res.ok) {
       setReqResult({
         type: 'success',
-        text: 'Permintaan jadwal demo berhasil dikirim! Master Admin akan menyetujui dan mengirimkan Magic Link demo terisolasi via WhatsApp.',
+        text: 'Permintaan jadwal demo berhasil dikirim! Admin kami akan menghubungi Anda dan mengirimkan tautan masuk demo via WhatsApp.',
       });
       setReqFullName('');
       setReqBizName('');
@@ -539,11 +540,10 @@ export function DemoHubPage() {
               </div>
               <div>
                 <h2 className="text-lg font-bold text-[#1C1917]">
-                  Ajukan Jadwal Demo Terpandu (Approval Admin)
+                  Ajukan Jadwal Demo Bersama Tim
                 </h2>
                 <p className="text-xs text-[#57534E] mt-1">
-                  Master Admin saat ini mengaktifkan mode demo terjadwal. Isi data singkat berikut untuk
-                  mendapatkan ruang demo terisolasi selama {durationDays} hari beserta Magic Link via WhatsApp.
+                  Isi data singkat di bawah untuk mendapatkan ruang demo khusus selama {durationDays} hari dan tautan masuk via WhatsApp.
                 </p>
               </div>
             </div>
@@ -662,11 +662,13 @@ export function DemoHubPage() {
                 <label className="block text-xs font-semibold text-[#1C1917] mb-1">Kebutuhan Fitur (Opsional)</label>
                 <textarea
                   rows={2}
+                  maxLength={300}
                   value={reqNotes}
                   onChange={(e) => setReqNotes(e.target.value)}
-                  placeholder="Misal: multi-cabang, komisi kapster, stok opname, atau PPh Final UMKM..."
+                  placeholder="Misal: banyak cabang, komisi staf, cek stok, atau hitungan pajak usaha..."
                   className="w-full px-3.5 py-2.5 text-sm border border-[#E7E5E4] rounded-xl"
                 />
+                <FieldCharCounter value={reqNotes} max={300} />
               </div>
 
               <button
@@ -1286,12 +1288,15 @@ export function DemoHubPage() {
                         <input
                           type="text"
                           required
+                          minLength={2}
+                          maxLength={80}
                           data-testid="trial7-bizname-input"
                           value={customBusinessName}
                           onChange={(e) => setCustomBusinessName(e.target.value)}
                           placeholder={activeVerticalObj?.demoBusinessName || 'Toko Berkah'}
                           className="w-full h-10 px-3 text-sm border border-[#E7E5E4] rounded-xl focus:outline-none focus:border-[#059669] focus:ring-2 focus:ring-emerald-600/20"
                         />
+                        <FieldCharCounter value={customBusinessName} min={2} max={80} />
                       </div>
 
                       <div>
@@ -1437,7 +1442,7 @@ export function DemoHubPage() {
                       </button>
                       <p className="text-[11px] text-[#57534E] flex items-center gap-1.5">
                         <ShieldCheck className="w-3.5 h-3.5 text-stone-400 shrink-0" />
-                        <span>Data demo terisolasi penuh dari akun berbayar.</span>
+                        <span>Data contoh demo terpisah aman dari akun usaha asli Anda.</span>
                       </p>
                     </div>
                   </aside>

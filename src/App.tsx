@@ -185,6 +185,32 @@ function AppRouter() {
     return <MagicDemoAccessView magicToken={decodeURIComponent(demoAccessMatch[1])} />;
   }
 
+  // Separated specialized UMKM sub-routes (/kost/:section, /agro/:section, /operations/:section)
+  const kostSectionMatch = route.match(/^\/kost(?:\/([^/]+))?\/?$/);
+  if (kostSectionMatch) {
+    const sec = (kostSectionMatch[1] || 'rooms') as 'rooms' | 'tenants' | 'billing' | 'reminders';
+    return <KostManagementPage section={sec} />;
+  }
+
+  const agroSectionMatch = route.match(/^\/agro(?:\/([^/]+))?\/?$/);
+  if (agroSectionMatch) {
+    const sec = (agroSectionMatch[1] || 'batches') as 'batches' | 'usage' | 'harvest';
+    return <AgroManagementPage section={sec} />;
+  }
+
+  const opsSectionMatch = route.match(/^\/operations(?:\/([^/]+))?\/?$/);
+  if (opsSectionMatch) {
+    const sec = opsSectionMatch[1] || undefined;
+    return (
+      <AppShell
+        title="Operasional Usaha"
+        subtitle="Kelola menu harian secara terpisah dan rapi sesuai fungsi"
+      >
+        <VerticalOperationsPage section={sec} />
+      </AppShell>
+    );
+  }
+
   switch (route) {
     case '/':
       if (isAndroidMode) {

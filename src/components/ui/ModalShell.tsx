@@ -84,6 +84,8 @@ export interface ModalShellProps {
   maxWidthClass?: string;
   headerBgClass?: string;
   closeOnEscape?: boolean;
+  error?: string | null;
+  onDismissError?: () => void;
   children: React.ReactNode;
   footer?: React.ReactNode;
 }
@@ -94,7 +96,7 @@ export interface ModalShellProps {
  * - Supports opt-in Escape key dismissal (`closeOnEscape={true}`) for non-transactional info/preview modals.
  * - Locks background page scroll completely; only the modal's inner body scrolls.
  * - Restores exact window.scrollY on close so the user returns to their pre-click position.
- * - Auto-focuses the modal header without causing scroll jumps.
+ * - Displays contextual `error` inline at the top of the modal and auto-scrolls the modal body to top.
  */
 export function ModalShell({
   open,
@@ -106,6 +108,8 @@ export function ModalShell({
   maxWidthClass = 'max-w-2xl',
   headerBgClass = 'bg-white',
   closeOnEscape = false,
+  error,
+  onDismissError,
   children,
   footer,
 }: ModalShellProps) {
@@ -126,6 +130,12 @@ export function ModalShell({
       window.cancelAnimationFrame(raf);
     };
   }, [open]);
+
+  useEffect(() => {
+    if (open && error && bodyScrollRef.current) {
+      bodyScrollRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, [open, error]);
 
   useEffect(() => {
     if (!open || !closeOnEscape) return;
@@ -176,6 +186,27 @@ export function ModalShell({
               <X className="w-5 h-5" strokeWidth={1.75} />
             </button>
           </div>
+
+          {/* Inline Modal Error Banner (always visible inside the modal, never behind it) */}
+          {error && (
+            <div
+              role="alert"
+              aria-live="assertive"
+              className="px-4 sm:px-6 py-2.5 bg-rose-50 border-b border-rose-200 flex items-start justify-between gap-2.5 shrink-0 text-xs text-rose-800"
+            >
+              <span className="font-medium leading-relaxed">{error}</span>
+              {onDismissError && (
+                <button
+                  type="button"
+                  onClick={onDismissError}
+                  aria-label="Tutup pesan kesalahan"
+                  className="p-0.5 rounded text-rose-500 hover:bg-rose-100 hover:text-rose-800 shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          )}
 
           {/* Independently Scrollable Body */}
           <div ref={bodyScrollRef} className="flex-1 overflow-y-auto overscroll-contain">

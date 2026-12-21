@@ -76,6 +76,7 @@ import {
   type RegionalTaxModuleSuggestion,
 } from '../lib/tax/regional-tax-lookup';
 import { useSwipeGesture } from '../lib/ui/useSwipeGesture';
+import { FieldCharCounter } from '../components/ui/FormFieldMeta';
 import type {
   AddOnModuleCode,
   BillingCycle,
@@ -938,20 +939,23 @@ export function OnboardingPage() {
           </ol>
           <div className="mt-3 pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
             <span>
-              Status Siklus Langganan:{' '}
-              <strong className="font-mono text-slate-800">
+              Tahap saat ini:{' '}
+              <strong className="text-slate-800">
+                Langkah {step} dari 4
+              </strong>
+              <span className="sr-only">
                 {resolveOnboardingLifecycleStage({
                   step,
                   invoiceStatus: invoice?.paymentStatus ?? null,
                 })}
-              </strong>
+              </span>
             </span>
             <span>
-              Paket aktif:{' '}
+              Paket pilihan:{' '}
               <span className="font-mono font-semibold text-emerald-700">
                 {planCode}
                 {pricing.billableAddOns.length > 0
-                  ? ` + ${pricing.billableAddOns.length} Add-On`
+                  ? ` + ${pricing.billableAddOns.length} Fitur Tambahan`
                   : ''}
               </span>
             </span>
@@ -1545,7 +1549,7 @@ export function OnboardingPage() {
               <div>
                 <h2 className="text-base font-bold text-slate-900">Ringkasan Tagihan Paket</h2>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  Harga real sesuai paket terpilih · termasuk perhitungan PPN PMK 131/2024.
+                  Harga sesuai paket pilihan · sudah termasuk perhitungan PPN.
                 </p>
               </div>
 
@@ -1781,7 +1785,7 @@ export function OnboardingPage() {
                 </div>
                 <div className="bg-white/80 rounded-xl p-4 space-y-1.5 text-xs font-mono">
                   <div className="flex justify-between gap-3">
-                    <span className="text-slate-500">Referensi Gateway</span>
+                    <span className="text-slate-500">Kode Referensi Pembayaran</span>
                     <span className="text-slate-900 font-semibold truncate">
                       {invoice.gatewayRefId}
                     </span>
@@ -1923,8 +1927,8 @@ export function OnboardingPage() {
                 </h1>
                 <p className="text-xs sm:text-sm text-stone-500 mt-1">
                   {isSimulationMode
-                    ? 'Ruang kerja simulasi dimulai kosong tanpa data contoh dan dapat dipakai login via Email, Username, maupun Google.'
-                    : 'Akun ini otomatis terdaftar dan langsung siap mencatat pembukuan rapi SAK EMKM.'}
+                    ? 'Ruang simulasi dimulai kosong tanpa data contoh dan bisa dipakai masuk via Email, Username, maupun Google.'
+                    : 'Akun ini langsung aktif untuk mencatat kasir, stok, dan laporan untung-rugi otomatis.'}
                 </p>
               </div>
               {!isSimulationMode && (
@@ -1934,7 +1938,7 @@ export function OnboardingPage() {
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg whitespace-nowrap shrink-0"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
-                  <span>Isi Contoh Data Demo</span>
+                  <span>Isi Contoh Data</span>
                 </button>
               )}
             </div>
@@ -1949,11 +1953,14 @@ export function OnboardingPage() {
                     id="onb-fullname"
                     type="text"
                     required
+                    minLength={2}
+                    maxLength={80}
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
                     placeholder="Contoh: Andi Wijaya"
                     className="w-full px-3.5 py-2.5 text-sm border border-stone-200 rounded-lg"
                   />
+                  <FieldCharCounter value={fullName} min={2} max={80} />
                 </div>
                 <div>
                   <label htmlFor="onb-phone" className="block text-xs font-medium text-slate-700 mb-1">
@@ -1962,6 +1969,7 @@ export function OnboardingPage() {
                   <input
                     id="onb-phone"
                     type="text"
+                    maxLength={20}
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder="0812-xxxx-xxxx"
@@ -2001,6 +2009,7 @@ export function OnboardingPage() {
                     type="password"
                     required={!oauthPendingUser && !isOAuthSource}
                     minLength={6}
+                    maxLength={64}
                     value={passwordDemo}
                     onChange={(e) => setPasswordDemo(e.target.value)}
                     placeholder={
@@ -2010,6 +2019,9 @@ export function OnboardingPage() {
                     }
                     className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg"
                   />
+                  {!oauthPendingUser && !isOAuthSource && (
+                    <FieldCharCounter value={passwordDemo} min={6} max={64} />
+                  )}
                 </div>
                 <div className="sm:col-span-2">
                   <label htmlFor="onb-username" className="block text-xs font-medium text-stone-700 mb-1">
@@ -2018,6 +2030,7 @@ export function OnboardingPage() {
                   <input
                     id="onb-username"
                     type="text"
+                    maxLength={32}
                     value={username}
                     onChange={(e) =>
                       setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9._-]/g, ''))
@@ -2025,6 +2038,7 @@ export function OnboardingPage() {
                     placeholder="contoh: kedai_simulasi (otomatis dibuat dari email jika dikosongkan)"
                     className="w-full px-3.5 py-2.5 text-sm font-mono border border-stone-200 rounded-lg"
                   />
+                  <FieldCharCounter value={username} max={32} />
                 </div>
               </div>
 
@@ -2037,11 +2051,14 @@ export function OnboardingPage() {
                     id="onb-bizname"
                     type="text"
                     required
+                    minLength={2}
+                    maxLength={80}
                     value={businessName}
                     onChange={(e) => setBusinessName(e.target.value)}
                     placeholder="Contoh: Kedai Kopi & Toast Kita"
                     className="w-full px-3.5 py-2.5 text-sm border border-stone-200 rounded-lg"
                   />
+                  <FieldCharCounter value={businessName} min={2} max={80} />
                 </div>
 
                 <div>
@@ -2078,7 +2095,7 @@ export function OnboardingPage() {
 
                 <div>
                   <label htmlFor="onb-npwp" className="block text-xs font-medium text-slate-700 mb-1">
-                    NIK / NPWP 16-Digit (Coretax)
+                    NIK / NPWP 16-Digit (Opsional)
                   </label>
                   <input
                     id="onb-npwp"
@@ -2089,11 +2106,12 @@ export function OnboardingPage() {
                     placeholder="3174081905910002"
                     className="w-full px-3.5 py-2.5 text-sm font-mono border border-slate-200 rounded-lg"
                   />
+                  <FieldCharCounter value={npwp16} max={16} hint="16 angka jika diisi" />
                 </div>
 
                 <div>
                   <label htmlFor="onb-region" className="block text-xs font-medium text-slate-700 mb-1">
-                    Domisili Usaha / Pajak Daerah (PBJT UU HKPD)
+                    Kota / Kabupaten Usaha (Pajak Daerah)
                   </label>
                   <select
                     id="onb-region"
@@ -2384,10 +2402,10 @@ export function OnboardingPage() {
               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
                 <div>
                   <h1 className="text-xl font-bold text-slate-900">
-                    4. Pengaturan Operasional Toko &amp; Kesiapan Buku Besar
+                    4. Pengaturan Awal Toko
                   </h1>
                   <p className="text-xs sm:text-sm text-slate-500 mt-1">
-                    Konfigurasi awal untuk{' '}
+                    Pengaturan awal untuk{' '}
                     <span className="font-semibold text-slate-800">{businessName}</span>. Toko baru
                     dimulai dari katalog kosong (0 produk/menu) agar data usaha Anda bersih.
                   </p>
@@ -2400,14 +2418,14 @@ export function OnboardingPage() {
 
               <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 text-xs text-slate-700 space-y-1.5">
                 <p className="font-semibold text-slate-900">
-                  Alur pengisian barang &amp; menu setelah setup selesai:
+                  Langkah setelah akun siap:
                 </p>
                 <p className="leading-relaxed">
                   {vertical === 'WARUNG_SEMBAKO'
-                    ? 'Setelah masuk ke menu Katalog & Inventori, Anda dapat langsung mengatur Kategori/Jenis/Merek/Ukuran/Satuan, mencatat pembelian stok barang + foto nota, lalu mulai jualan di Kasir POS.'
+                    ? 'Masuk ke Katalog & Stok untuk menambah barang, mencatat belanja stok + foto nota, lalu mulai jualan di Kasir.'
                     : isFnb
-                    ? 'Setelah masuk ke menu Katalog & Inventori, Anda dapat langsung menginput Bahan Mentah, meracik Resep BOM, lalu membuat Menu Jual beserta upload foto menu masing-masing.'
-                    : 'Setelah masuk ke menu Katalog & Inventori, Anda dapat langsung menambahkan paket layanan & tarif jasa Anda dari awal.'}
+                    ? 'Masuk ke Katalog & Stok untuk menambah bahan baku, mengatur takaran resep menu, lalu menambahkan daftar menu jual beserta fotonya.'
+                    : 'Masuk ke Katalog & Stok atau Operasional untuk menambahkan layanan, kamar, atau unit usaha Anda.'}
                 </p>
               </div>
             </section>
@@ -2543,7 +2561,7 @@ export function OnboardingPage() {
             <div className="flex flex-col sm:flex-row items-center justify-between gap-4 bg-white border border-emerald-200 rounded-2xl p-5">
               <div>
                 <p className="text-sm font-bold text-slate-900">
-                  Semua Siap! Akun &amp; Buku Besar SAK EMKM Siap Diaktifkan
+                  Semua Siap! Akun &amp; Laporan Usaha Siap Diaktifkan
                 </p>
                 <p className="text-xs text-slate-500 mt-0.5">
                   {postOnboardingRoute === '/kost'

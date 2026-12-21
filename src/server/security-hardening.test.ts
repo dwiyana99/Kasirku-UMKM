@@ -51,7 +51,10 @@ describe('Security Hardening & Regression Suite', () => {
 
     const demoRes = await fetch(`${baseUrl}/api/auth/demo-instant`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${masterToken}`,
+      },
       body: JSON.stringify({ vertical: 'WARUNG_SEMBAKO', selectedPlan: 'PRO' }),
     });
     assert.equal(demoRes.status, 200);

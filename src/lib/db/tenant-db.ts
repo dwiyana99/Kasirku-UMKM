@@ -54,6 +54,7 @@ export interface SignedSessionPayload {
   allowedTenantIds: string[];
   staffId?: string;
   staffTenantId?: string;
+  sessionId?: string;
   issuedAt: number;
 }
 

@@ -1251,6 +1251,8 @@ export interface AppSession {
   impersonatingCustomerName?: string;
   /** Active idle auto-logout timeout in minutes (0 = disabled; 30 default for Master Admin) */
   idleTimeoutMinutes?: number;
+  sessionId?: string;
+  realtimeUserChannel?: string;
   token?: string;
 }
 

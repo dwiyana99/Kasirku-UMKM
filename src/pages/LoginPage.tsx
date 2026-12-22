@@ -12,13 +12,12 @@ import {
   Loader2,
   Lock,
   Mail,
-  QrCode,
-  RefreshCw,
   ShoppingBag,
   Smartphone,
   Store,
   User,
 } from 'lucide-react';
+import { ModalShell } from '../components/ui/ModalShell';
 import { AUTH_SYNC_CHANNEL_NAME, useApp } from '../context/AppContext';
 import {
   authClient,
@@ -92,21 +91,13 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
   } = useApp();
 
   const [mode, setMode] = useState<'LOGIN' | 'REGISTER'>(initialMode);
-  const [loginMethod, setLoginMethod] = useState<'PASSWORD' | 'OTP' | 'QR'>('PASSWORD');
   const [recoveryView, setRecoveryView] = useState<RecoveryView>('NONE');
-
-  // 1-Time OTP Login state (scoped strictly to 1 registered user — zero collision)
-  const [otpIdentifier, setOtpIdentifier] = useState('');
-  const [otpEmail, setOtpEmail] = useState('');
-  const [otpCode, setOtpCode] = useState('');
-  const [otpPreviewCode, setOtpPreviewCode] = useState<string | null>(null);
-  const [otpStep, setOtpStep] = useState<'REQUEST' | 'VERIFY'>('REQUEST');
-
-  // Cross-Device QR Login Pairing state (approved from user's already signed-in device)
-  const [qrChallengeId, setQrChallengeId] = useState<string | null>(null);
-  const [qrPairCode, setQrPairCode] = useState<string | null>(null);
-  const [qrRemainingSec, setQrRemainingSec] = useState<number>(0);
-  const [qrLoading, setQrLoading] = useState(false);
+  const [sessionConflict, setSessionConflict] = useState<{
+    conflictToken: string;
+    activeDevice: { deviceLabel: string; loggedInAt: string; lastSeenAt: string };
+    incomingDeviceLabel?: string;
+  } | null>(null);
+  const [takeoverBusy, setTakeoverBusy] = useState(false);
 
   // Unified credentials state (works for Master Admin, Owner, and Staff automatically)
   const [identifier, setIdentifier] = useState('');
@@ -682,6 +673,10 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
         turnstileToken: humanPayload.turnstileToken,
       });
       if (!res.ok) {
+        if (res.sessionConflict) {
+          setSessionConflict(res.sessionConflict);
+          return;
+        }
         setError(res.error || 'Username/email atau kata sandi tidak sesuai.');
         if (res.trialExpired) {
           setTrialExpiredInfo({ expiresAt: res.expiresAt });
@@ -864,143 +859,51 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
     }
   };
 
-  const handleOtpRequest = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleConfirmDeviceTakeover = async () => {
+    if (!sessionConflict) return;
+    setTakeoverBusy(true);
     setError(null);
-    setNotice(null);
-    if (!otpIdentifier.trim()) {
-      setError('Masukkan email atau username akun terdaftar terlebih dahulu.');
-      return;
-    }
-    setIsSubmitting(true);
     try {
-      const res = await fetch('/api/auth/otp/request', {
+      const res = await fetch('/api/auth/session/takeover', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifier: otpIdentifier.trim(), channel: 'WHATSAPP' }),
-      });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        email?: string;
-        previewCode?: string;
-        message?: string;
-        error?: string;
-      };
-      if (!res.ok || !data.ok) {
-        setError(data.error || 'Gagal membuat kode masuk 1x pakai.');
-        return;
-      }
-      setOtpEmail(data.email || otpIdentifier.trim());
-      setOtpPreviewCode(data.previewCode ?? null);
-      setOtpStep('VERIFY');
-      setNotice(data.message || 'Kode 6 angka telah dibuat.');
-    } catch {
-      setError('Koneksi ke server terputus. Coba lagi beberapa saat.');
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const handleOtpVerify = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    const cleanCode = otpCode.replace(/\D/g, '');
-    if (cleanCode.length !== 6) {
-      setError('Masukkan tepat 6 angka kode masuk.');
-      return;
-    }
-    setIsSubmitting(true);
-    try {
-      const res = await fetch('/api/auth/otp/verify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: otpEmail, code: cleanCode }),
+        body: JSON.stringify({ conflictToken: sessionConflict.conflictToken }),
       });
       const data = (await res.json()) as Record<string, unknown> & { error?: string };
       if (!res.ok) {
-        setError(data.error || 'Kode masuk tidak cocok atau sudah kedaluwarsa.');
+        setSessionConflict(null);
+        setError(data.error || 'Gagal memindahkan sesi ke perangkat ini. Silakan coba masuk kembali.');
+        setCaptchaRefreshSignal((n) => n + 1);
         return;
       }
+      setSessionConflict(null);
       const applied = completeServerAuthPayload(
-        data as Parameters<typeof completeServerAuthPayload>[0]
+        data as Parameters<typeof completeServerAuthPayload>[0],
       );
       if (!applied.ok) {
-        setError(applied.error || 'Gagal memuat sesi akun.');
+        setError(applied.error || 'Gagal membuka sesi akun.');
       }
     } catch {
-      setError('Koneksi ke server terputus saat verifikasi kode.');
+      setSessionConflict(null);
+      setError('Koneksi ke server terputus saat memindahkan perangkat.');
     } finally {
-      setIsSubmitting(false);
+      setTakeoverBusy(false);
     }
   };
 
-  const startQrPairingChallenge = useCallback(async () => {
-    setQrLoading(true);
-    setError(null);
-    try {
-      const res = await fetch('/api/auth/qr-login/init', {
+  const handleCancelDeviceTakeover = async () => {
+    const tokenToCancel = sessionConflict?.conflictToken;
+    setSessionConflict(null);
+    setNotice('Login dibatalkan. Sesi di perangkat sebelumnya tetap aktif.');
+    setCaptchaRefreshSignal((n) => n + 1);
+    if (tokenToCancel) {
+      void fetch('/api/auth/session/cancel', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          deviceLabel:
-            typeof navigator !== 'undefined' && /Android|iPhone|iPad/i.test(navigator.userAgent)
-              ? 'HP / Tablet Kasir'
-              : 'Komputer / Browser Kasir',
-        }),
-      });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        challengeId?: string;
-        pairCode?: string;
-        expiresInSeconds?: number;
-        error?: string;
-      };
-      if (!res.ok || !data.ok || !data.challengeId || !data.pairCode) {
-        setError(data.error || 'Gagal membuat kode perangkat QR.');
-        return;
-      }
-      setQrChallengeId(data.challengeId);
-      setQrPairCode(data.pairCode);
-      setQrRemainingSec(data.expiresInSeconds || 180);
-    } catch {
-      setError('Tidak dapat terhubung ke server untuk membuat kode perangkat.');
-    } finally {
-      setQrLoading(false);
+        body: JSON.stringify({ conflictToken: tokenToCancel }),
+      }).catch(() => {});
     }
-  }, []);
-
-  useEffect(() => {
-    if (loginMethod !== 'QR' || mode !== 'LOGIN' || recoveryView !== 'NONE') return;
-    if (!qrChallengeId) {
-      void startQrPairingChallenge();
-      return;
-    }
-    const poll = window.setInterval(async () => {
-      try {
-        const res = await fetch(`/api/auth/qr-login/status/${encodeURIComponent(qrChallengeId)}`);
-        const data = (await res.json()) as Record<string, unknown> & {
-          status?: string;
-          remainingSeconds?: number;
-        };
-        if (data.status === 'APPROVED') {
-          window.clearInterval(poll);
-          completeServerAuthPayload(
-            data as Parameters<typeof completeServerAuthPayload>[0]
-          );
-        } else if (data.status === 'EXPIRED') {
-          window.clearInterval(poll);
-          setQrChallengeId(null);
-          setQrPairCode(null);
-          setQrRemainingSec(0);
-        } else if (typeof data.remainingSeconds === 'number') {
-          setQrRemainingSec(data.remainingSeconds);
-        }
-      } catch {
-        // Retry on next tick
-      }
-    }, 2500);
-    return () => window.clearInterval(poll);
-  }, [loginMethod, mode, recoveryView, qrChallengeId, startQrPairingChallenge, completeServerAuthPayload]);
+  };
 
   const busy = isSubmitting || isGoogleLoading || isPasskeyLoading;
 
@@ -1321,201 +1224,6 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
           {/* MAIN UNIFIED LOGIN FORM */}
           {recoveryView === 'NONE' && mode === 'LOGIN' && (
             <div className="space-y-4">
-              {/* Non-Colliding Login Method Switcher */}
-              <div
-                role="tablist"
-                aria-label="Pilih cara masuk"
-                className="grid grid-cols-3 gap-1 rounded-xl bg-stone-100 p-1 text-[11px] font-semibold"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={loginMethod === 'PASSWORD'}
-                  data-testid="login-method-password"
-                  onClick={() => {
-                    setLoginMethod('PASSWORD');
-                    setError(null);
-                  }}
-                  className={`rounded-lg py-1.5 px-2 transition-colors ${
-                    loginMethod === 'PASSWORD'
-                      ? 'bg-white text-stone-900 shadow-xs'
-                      : 'text-stone-600 hover:text-stone-900'
-                  }`}
-                >
-                  Email &amp; Sandi
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={loginMethod === 'OTP'}
-                  data-testid="login-method-otp"
-                  onClick={() => {
-                    setLoginMethod('OTP');
-                    setError(null);
-                  }}
-                  className={`inline-flex items-center justify-center gap-1 rounded-lg py-1.5 px-2 transition-colors ${
-                    loginMethod === 'OTP'
-                      ? 'bg-white text-emerald-800 shadow-xs'
-                      : 'text-stone-600 hover:text-stone-900'
-                  }`}
-                >
-                  <Smartphone className="h-3 w-3 shrink-0" />
-                  <span>Kode 1x Pakai</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={loginMethod === 'QR'}
-                  data-testid="login-method-qr"
-                  onClick={() => {
-                    setLoginMethod('QR');
-                    setError(null);
-                  }}
-                  className={`inline-flex items-center justify-center gap-1 rounded-lg py-1.5 px-2 transition-colors ${
-                    loginMethod === 'QR'
-                      ? 'bg-white text-emerald-800 shadow-xs'
-                      : 'text-stone-600 hover:text-stone-900'
-                  }`}
-                >
-                  <QrCode className="h-3 w-3 shrink-0" />
-                  <span>QR Perangkat</span>
-                </button>
-              </div>
-
-              {loginMethod === 'OTP' && (
-                <div className="space-y-3.5 rounded-xl border border-stone-200 bg-stone-50/70 p-4">
-                  <p className="text-xs text-stone-600 leading-relaxed">
-                    Masuk tanpa mengingat kata sandi. Kode 6 angka dikirim khusus untuk akun Anda
-                    sehingga tidak pernah tertukar dengan pengguna lain.
-                  </p>
-                  {otpStep === 'REQUEST' ? (
-                    <form onSubmit={handleOtpRequest} className="space-y-3">
-                      <div>
-                        <label
-                          htmlFor="login-otp-id"
-                          className="block text-xs font-medium text-stone-700 mb-1"
-                        >
-                          Email atau Username Terdaftar
-                        </label>
-                        <input
-                          id="login-otp-id"
-                          type="text"
-                          required
-                          value={otpIdentifier}
-                          onChange={(e) => setOtpIdentifier(e.target.value)}
-                          placeholder="mis. budi@usaha.id"
-                          className="w-full px-3 py-2.5 text-sm bg-white border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600"
-                        />
-                      </div>
-                      <button
-                        type="submit"
-                        disabled={busy}
-                        data-testid="login-otp-request-btn"
-                        className="w-full py-2.5 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition-colors disabled:opacity-60"
-                      >
-                        {isSubmitting ? 'Membuat kode...' : 'Kirim Kode Masuk 6 Angka'}
-                      </button>
-                    </form>
-                  ) : (
-                    <form onSubmit={handleOtpVerify} className="space-y-3">
-                      {otpPreviewCode && (
-                        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
-                          Kode masuk sementara untuk <strong>{otpEmail}</strong>:{' '}
-                          <span className="font-mono text-sm font-bold tracking-widest">
-                            {otpPreviewCode}
-                          </span>
-                        </div>
-                      )}
-                      <div>
-                        <label
-                          htmlFor="login-otp-code"
-                          className="block text-xs font-medium text-stone-700 mb-1"
-                        >
-                          Masukkan Kode 6 Angka
-                        </label>
-                        <input
-                          id="login-otp-code"
-                          type="text"
-                          inputMode="numeric"
-                          maxLength={6}
-                          required
-                          value={otpCode}
-                          onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                          placeholder="000000"
-                          className="w-full px-3 py-2.5 text-center font-mono text-lg tracking-[0.35em] bg-white border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600"
-                        />
-                      </div>
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setOtpStep('REQUEST');
-                            setOtpCode('');
-                            setOtpPreviewCode(null);
-                          }}
-                          className="px-3 py-2.5 text-xs font-semibold text-stone-600 bg-white border border-stone-200 rounded-lg hover:bg-stone-100"
-                        >
-                          Ganti Akun
-                        </button>
-                        <button
-                          type="submit"
-                          disabled={busy}
-                          data-testid="login-otp-verify-btn"
-                          className="flex-1 py-2.5 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold disabled:opacity-60"
-                        >
-                          {isSubmitting ? 'Memeriksa...' : 'Verifikasi & Masuk'}
-                        </button>
-                      </div>
-                    </form>
-                  )}
-                </div>
-              )}
-
-              {loginMethod === 'QR' && (
-                <div className="space-y-3 rounded-xl border border-stone-200 bg-stone-50/70 p-4 text-center">
-                  <p className="text-xs text-stone-600 leading-relaxed">
-                    Cocok untuk membuka kasir di tablet atau komputer baru tanpa mengetik sandi.
-                    Buka menu <strong>Akun &rarr; Setujui Perangkat Lain</strong> di HP Anda yang
-                    sudah masuk, lalu masukkan kode berikut:
-                  </p>
-                  {qrLoading ? (
-                    <div className="py-6 flex items-center justify-center gap-2 text-xs text-stone-500">
-                      <Loader2 className="h-4 w-4 animate-spin text-emerald-600" />
-                      <span>Menyiapkan kode perangkat...</span>
-                    </div>
-                  ) : qrPairCode ? (
-                    <div className="space-y-2">
-                      <div
-                        data-testid="login-qr-pair-code"
-                        className="mx-auto inline-block rounded-xl border-2 border-emerald-200 bg-white px-6 py-3 font-mono text-2xl font-bold tracking-[0.3em] text-emerald-800"
-                      >
-                        {qrPairCode}
-                      </div>
-                      <p className="text-[11px] text-stone-500">
-                        Menunggu persetujuan dari perangkat utama · Berlaku {qrRemainingSec} detik
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => void startQrPairingChallenge()}
-                        className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:text-emerald-800"
-                      >
-                        <RefreshCw className="h-3 w-3" />
-                        <span>Buat Kode Baru</span>
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => void startQrPairingChallenge()}
-                      className="px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg"
-                    >
-                      Tampilkan Kode Perangkat
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {loginMethod === 'PASSWORD' && (
               <form onSubmit={handleManualLogin} className="space-y-3.5">
                 <div>
                   <label
@@ -1611,7 +1319,6 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
                   )}
                 </button>
               </form>
-              )}
 
               {/* Divider */}
               <div className="relative flex items-center py-0.5">
@@ -1827,6 +1534,54 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
         </div>
         )}
       </main>
+
+      {/* Single-Device Active Session Conflict Modal */}
+      <ModalShell
+        open={Boolean(sessionConflict)}
+        onClose={() => void handleCancelDeviceTakeover()}
+        headerId="session-conflict-title"
+        title="Akun Sedang Aktif di Perangkat Lain"
+        subtitle="Pilih apakah ingin tetap menggunakan perangkat lama atau memindahkan sesi ke perangkat ini."
+        testId="session-conflict-modal"
+        maxWidthClass="max-w-md"
+      >
+        {sessionConflict && (
+          <div className="p-6 space-y-4">
+            <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-4 space-y-1.5 text-xs text-amber-950">
+              <div className="flex items-center gap-2 font-semibold">
+                <Smartphone className="h-4 w-4 text-amber-700 shrink-0" strokeWidth={1.75} />
+                <span>Perangkat Aktif Saat Ini: {sessionConflict.activeDevice.deviceLabel}</span>
+              </div>
+              <p className="text-amber-900/80 leading-relaxed">
+                Jika Anda memilih <strong>Pindah ke Perangkat Ini</strong>, sesi pada perangkat
+                sebelumnya akan otomatis dinonaktifkan agar transaksi dan data tidak bentrok.
+              </p>
+            </div>
+
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                disabled={takeoverBusy}
+                data-testid="session-conflict-takeover-btn"
+                onClick={() => void handleConfirmDeviceTakeover()}
+                className="w-full py-2.5 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition-colors disabled:opacity-60 flex items-center justify-center gap-2"
+              >
+                {takeoverBusy && <Loader2 className="h-4 w-4 animate-spin" />}
+                <span>Pindah ke Perangkat Ini (Nonaktifkan Perangkat Lama)</span>
+              </button>
+              <button
+                type="button"
+                disabled={takeoverBusy}
+                data-testid="session-conflict-stay-old-btn"
+                onClick={() => void handleCancelDeviceTakeover()}
+                className="w-full py-2.5 px-4 rounded-lg border border-stone-200 bg-white hover:bg-stone-50 text-stone-700 text-sm font-semibold transition-colors"
+              >
+                Batalkan (Tetap Aktif di Perangkat Sebelumnya)
+              </button>
+            </div>
+          </div>
+        )}
+      </ModalShell>
     </div>
   );
 }

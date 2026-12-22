@@ -179,7 +179,7 @@ export function UmkmTutorialModal({ open, onClose }: UmkmTutorialModalProps) {
         bullets: [
           'Buat akun login pegawai (Kasir, Gudang, Staf) di menu Pegawai & Hak Akses. Perubahan akun pegawai langsung tersinkron ke server sehingga pegawai bisa langsung login di HP masing-masing.',
           'Punya 2 warung sembako atau usaha berbeda? Klik "+ Tambah Usaha Baru" di daftar Usaha Aktif pada menu samping (usahanya terpisah pembukuan), atau pakai menu Cabang jika ingin stok & omzet digabung.',
-          'Setelah 7 hari masa coba berakhir, Anda dapat memilih paket Bulanan, Tahunan (Gratis 2 Bulan), atau Lifetime 1x bayar, lalu menghubungi Admin atau membayar langsung.',
+          'Setelah 7 hari masa coba berakhir, Anda dapat memilih paket Bulanan atau Tahunan (Gratis 2 Bulan), lalu menghubungi Admin atau membayar langsung.',
         ],
         actionLabel: 'Kelola Akun Pegawai',
         actionRoute: '/staff',

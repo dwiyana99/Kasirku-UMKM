@@ -439,8 +439,9 @@ export function DemoAccountRegisterCard({
       setError(availability.emailMessage || 'Email sudah terdaftar. Silakan masuk di halaman Login.');
       return;
     }
-    if (whatsapp.replace(/\D/g, '').length < 8) {
-      setError('Masukkan nomor WhatsApp aktif.');
+    const cleanPhoneDigits = whatsapp.replace(/\D/g, '');
+    if (cleanPhoneDigits.length < 10 || cleanPhoneDigits.length > 15) {
+      setError('Masukkan nomor WhatsApp aktif yang valid (10–15 digit angka).');
       return;
     }
     if (password.length < 6) {
@@ -461,12 +462,13 @@ export function DemoAccountRegisterCard({
 
     if (!res.ok || !res.registrant || !res.trialAuthToken) {
       setError(res.error || 'Gagal mendaftarkan akun demo.');
-      if (res.trialExpired) {
+      if (res.trialExpired || res.code === 'DEMO_PHONE_EXPIRED') {
         setTrialExpired(true);
       } else if (
         res.code === 'REAL_EXISTS' ||
         res.code === 'MASTER_EXISTS' ||
         res.code === 'DEMO_ACTIVE' ||
+        res.code === 'DEMO_PHONE_EXISTS' ||
         res.code === 'ACCOUNT_EXISTS_REAL' ||
         res.code === 'ACCOUNT_EXISTS_MASTER' ||
         res.code === 'ACCOUNT_EXISTS_DEMO'

@@ -95,7 +95,7 @@ export const HYBRID_PLANS: HybridPlanDefinition[] = [
       'Sudah termasuk Pembayaran Non-Tunai QRIS Dinamis & Layar Pelanggan kasir',
       'Sudah termasuk Cetak Struk 58mm/80mm + Simulasi Harga Jual & Ubah Harga Massal',
       'Kulakan cepat, kontrol buka/tutup laci kasir otomatis, serta buku piutang pelanggan',
-      'Pilihan bayar sekali selamanya paling pas untuk warung, toko, jasa, dan kedai berkembang',
+      'Pilihan paling pas untuk warung, toko, jasa, dan kedai berkembang dengan hemat paket Tahunan gratis 2 bulan',
     ],
     zeroAiTokenNote: 'Lebih hemat dibanding Paket LITE ditambah fitur Cetak Struk & Simulasi Harga secara terpisah.',
   },

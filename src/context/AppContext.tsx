@@ -459,6 +459,7 @@ interface AppContextValue {
       captchaAnswer?: string;
       turnstileToken?: string;
       humanTicket?: string;
+      forceTakeover?: boolean;
     }
   ) => Promise<{
     ok: boolean;
@@ -469,24 +470,40 @@ interface AppContextValue {
     trialExpired?: boolean;
     expiresAt?: string;
     nextChallenge?: { challengeToken: string; svgDataUrl: string; expiresAt: string };
+    sessionConflict?: {
+      conflictToken: string;
+      activeDevice: { deviceLabel: string; loggedInAt: string; lastSeenAt: string };
+      incomingDeviceLabel?: string;
+    };
   }>;
   loginWithPasskey: (params?: {
     targetTab?: PasskeyLoginTab;
     identifier?: string;
   }) => Promise<{ ok: boolean; error?: string; defaultRoute?: string }>;
   loginWithNativeBiometric: () => Promise<{ ok: boolean; error?: string; defaultRoute?: string }>;
-  completeServerAuthPayload: (payload: {
-    role?: string;
-    email?: string;
-    fullName?: string;
-    tenantId?: string;
-    staffId?: string;
-    staffRoleTitle?: string;
-    staffPermissions?: StaffPermission[];
-    customer?: ManagedCustomerAccount;
-    defaultRoute?: string;
-    idleTimeoutMinutes?: number;
-  }) => { ok: boolean; defaultRoute?: string; error?: string };
+  completeServerAuthPayload: (
+    payload: {
+      role?: string;
+      email?: string;
+      fullName?: string;
+      tenantId?: string;
+      staffId?: string;
+      staffRoleTitle?: string;
+      staffPermissions?: StaffPermission[];
+      customer?: ManagedCustomerAccount;
+      staff?: StaffAccount;
+      ownerAccount?: ManagedCustomerAccount | null;
+      workspaces?: TenantWorkspaceData[];
+      customers?: ManagedCustomerAccount[];
+      token?: string;
+      sessionId?: string;
+      realtimeUserChannel?: string;
+      defaultRoute?: string;
+      idleTimeoutMinutes?: number;
+      handoffCompleted?: boolean;
+    },
+    options?: { suppressAppHandoffPrompt?: boolean },
+  ) => { ok: boolean; defaultRoute?: string; error?: string };
   impersonateCustomer: (customerId: string) => void;
   exitImpersonation: () => void;
   updateOwnAccountProfile: (patch: {
@@ -2594,16 +2611,34 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           phone?: string;
           idleTimeoutMinutes?: number;
           token?: string;
+          sessionId?: string;
+          realtimeUserChannel?: string;
           customers?: ManagedCustomerAccount[];
           customer?: ManagedCustomerAccount;
           staff?: StaffAccount;
           ownerAccount?: ManagedCustomerAccount | null;
           workspaces?: TenantWorkspaceData[];
           error?: string;
+          code?: string;
+          conflictToken?: string;
+          activeDevice?: { deviceLabel: string; loggedInAt: string; lastSeenAt: string };
+          incomingDeviceLabel?: string;
           trialExpired?: boolean;
           expiresAt?: string;
           nextChallenge?: { challengeToken: string; svgDataUrl: string; expiresAt: string };
         };
+
+        if (res.status === 409 && data.code === 'SESSION_CONFLICT' && data.conflictToken && data.activeDevice) {
+          return {
+            ok: false,
+            error: data.error || 'Akun ini sedang aktif di perangkat lain.',
+            sessionConflict: {
+              conflictToken: data.conflictToken,
+              activeDevice: data.activeDevice,
+              incomingDeviceLabel: data.incomingDeviceLabel,
+            },
+          };
+        }
 
         if (!res.ok || !data.authenticated || !data.token) {
           return {
@@ -2613,6 +2648,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             expiresAt: data.expiresAt,
             nextChallenge: data.nextChallenge,
           };
+        }
+
+        try {
+          window.sessionStorage.setItem('ka_show_app_handoff_prompt', '1');
+        } catch {
+          // ignore
         }
 
         if (data.role === 'MASTER_ADMIN') {
@@ -2633,6 +2674,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             fullName: data.fullName || 'Master Pemilik KasirAkun',
             phone: data.phone,
             idleTimeoutMinutes: data.idleTimeoutMinutes ?? 30,
+            sessionId: data.sessionId,
+            realtimeUserChannel: data.realtimeUserChannel,
             token: data.token,
           });
           setSyncStatus('synced');
@@ -2659,6 +2702,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             phone: data.customer.phone,
             customerId: data.customer.id,
             idleTimeoutMinutes: data.idleTimeoutMinutes ?? data.customer.idleTimeoutMinutes ?? 0,
+            sessionId: data.sessionId,
+            realtimeUserChannel: data.realtimeUserChannel,
             token: data.token,
           });
           setSyncStatus('synced');
@@ -2699,6 +2744,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             staffRoleTitle: data.staff.roleTitle,
             staffPermissions: data.staff.permissions,
             idleTimeoutMinutes: data.idleTimeoutMinutes ?? data.staff.idleTimeoutMinutes ?? 0,
+            sessionId: data.sessionId,
+            realtimeUserChannel: data.realtimeUserChannel,
             token: data.token,
           };
           const staffHome = getDefaultHomeRouteForSession(nextSession);
@@ -2723,10 +2770,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const completeServerAuthPayload: AppContextValue['completeServerAuthPayload'] = useCallback(
-    (rawData) => {
+    (rawData, options) => {
       const data = rawData as {
         role?: string;
         token?: string;
+        sessionId?: string;
+        realtimeUserChannel?: string;
         accountScope?: 'REAL' | 'DEMO' | 'SIMULATION';
         username?: string;
         email?: string;
@@ -2735,10 +2784,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         idleTimeoutMinutes?: number;
         customers?: ManagedCustomerAccount[];
         customer?: ManagedCustomerAccount;
+        staff?: StaffAccount;
+        ownerAccount?: ManagedCustomerAccount | null;
         workspaces?: TenantWorkspaceData[];
+        handoffCompleted?: boolean;
       };
       if (!data || !data.token) {
         return { ok: false, error: 'Token sesi login tidak valid.' };
+      }
+
+      if (!options?.suppressAppHandoffPrompt && !data.handoffCompleted) {
+        try {
+          window.sessionStorage.setItem('ka_show_app_handoff_prompt', '1');
+        } catch {
+          // ignore
+        }
       }
 
       if (data.role === 'MASTER_ADMIN') {
@@ -2759,6 +2819,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           fullName: data.fullName || 'Master Pemilik KasirAkun',
           phone: data.phone,
           idleTimeoutMinutes: data.idleTimeoutMinutes ?? 30,
+          sessionId: data.sessionId,
+          realtimeUserChannel: data.realtimeUserChannel,
           token: data.token,
         });
         setSyncStatus('synced');
@@ -2783,11 +2845,42 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           phone: data.customer.phone,
           customerId: data.customer.id,
           idleTimeoutMinutes: data.idleTimeoutMinutes ?? data.customer.idleTimeoutMinutes ?? 0,
+          sessionId: data.sessionId,
+          realtimeUserChannel: data.realtimeUserChannel,
           token: data.token,
         });
         setSyncStatus('synced');
         navigate('/dashboard', { replace: true });
         return { ok: true, defaultRoute: '/dashboard' };
+      }
+
+      if (data.role === 'STAFF' && data.staff && isolatedWorkspaces.length > 0) {
+        const staffWs = isolatedWorkspaces[0];
+        setCustomers(data.ownerAccount ? [data.ownerAccount] : []);
+        setWorkspaces([staffWs]);
+        setActiveTenantId(staffWs.tenant.id);
+        const nextSession: AppSession = {
+          role: 'STAFF',
+          accountScope: data.accountScope ?? staffWs.tenant.accountScope ?? 'REAL',
+          username: data.staff.username,
+          email: data.staff.email,
+          fullName: data.staff.fullName,
+          phone: data.staff.phone,
+          staffId: data.staff.id,
+          staffTenantId: staffWs.tenant.id,
+          staffRoleTitle: data.staff.roleTitle,
+          staffPermissions: data.staff.permissions,
+          idleTimeoutMinutes: data.idleTimeoutMinutes ?? data.staff.idleTimeoutMinutes ?? 0,
+          sessionId: data.sessionId,
+          realtimeUserChannel: data.realtimeUserChannel,
+          token: data.token,
+        };
+        const staffHome = getDefaultHomeRouteForSession(nextSession);
+        justLoggedOutRef.current = false;
+        setSession(nextSession);
+        setSyncStatus('synced');
+        navigate(staffHome, { replace: true });
+        return { ok: true, defaultRoute: staffHome };
       }
 
       return { ok: false, error: 'Respons login tidak lengkap.' };
@@ -3229,6 +3322,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const logoutSession = useCallback(
     async (redirectTo: string | null = '/login') => {
+      const currentToken = session.token;
       clearLocalSessionState(redirectTo);
       try {
         if (typeof BroadcastChannel !== 'undefined') {
@@ -3238,6 +3332,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
       } catch {
         // ignore BroadcastChannel errors on unsupported environments
+      }
+      // Release active single-device lock on server
+      if (currentToken) {
+        void fetch('/api/auth/session/logout', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${currentToken}` },
+          keepalive: true,
+        }).catch(() => {});
       }
       // Unconditionally revoke Better Auth DB session AND force-expire all cookie variants (including __Secure-)
       // with keepalive: true so even an immediate reload or tab close completes server-side logout cleanly
@@ -3252,7 +3354,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         // ignore if Better Auth is unconfigured
       });
     },
-    [clearLocalSessionState]
+    [clearLocalSessionState, session.token]
   );
 
   // Cross-tab browser single-session guard & instant logout sync across tabs

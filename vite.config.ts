@@ -21,8 +21,11 @@ export default defineConfig(() => {
           theme_color: '#059669',
           background_color: '#FAFAF9',
           display: 'standalone',
-          start_url: '/',
+          start_url: '/?source=pwa',
           scope: '/',
+          launch_handler: {
+            client_mode: ['focus-existing', 'auto'],
+          },
           icons: [
             {
               src: '/pwa-192x192.png',

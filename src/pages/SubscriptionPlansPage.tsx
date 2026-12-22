@@ -31,7 +31,18 @@ import type {
 } from '../types/domain';
 
 export function SubscriptionPlansPage() {
-  const { activeWorkspace, switchHybridPlan, session, frozenAddOnCodes, isQrisFrozen } = useApp();
+  const {
+    activeWorkspace,
+    activeCustomer,
+    switchHybridPlan,
+    session,
+    navigate,
+    frozenAddOnCodes,
+    isQrisFrozen,
+  } = useApp();
+  const isLifetimeAccount =
+    activeCustomer?.billingCycle === 'LIFETIME' ||
+    activeWorkspace.tenant.billingCycle === 'LIFETIME';
   const visiblePlans = useMemo(
     () => getVisibleHybridPlans(frozenAddOnCodes),
     [frozenAddOnCodes]
@@ -55,7 +66,7 @@ export function SubscriptionPlansPage() {
     activeWorkspace.tenant.settings?.waFonnteQuotaTier ?? '1000'
   );
   const [billingCycle, setBillingCycle] = useState<BillingCycle>(
-    activeWorkspace.tenant.billingCycle ?? 'MONTHLY'
+    activeWorkspace.tenant.billingCycle === 'ANNUAL' ? 'ANNUAL' : 'MONTHLY'
   );
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [gatewayMode, setGatewayMode] = useState<'DOKU' | 'SIMULATOR'>('SIMULATOR');
@@ -312,9 +323,36 @@ export function SubscriptionPlansPage() {
   return (
     <AppShell
       title="Paket Langganan & Fitur Tambahan"
-      subtitle="Mulai Rp39.000/bln dengan harga transparan · Pilih Bulanan, Tahunan (Gratis 2 Bln), atau Lifetime 1x Bayar"
+      subtitle="Mulai Rp39.000/bln dengan harga transparan · Pilih siklus Bulanan atau Tahunan (Gratis 2 Bln)"
     >
       <div className="space-y-6">
+        {isLifetimeAccount && (
+          <div
+            data-testid="billing-lifetime-status-banner"
+            className="p-4 sm:p-5 rounded-2xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-4"
+          >
+            <div className="space-y-1">
+              <p className="text-xs font-bold uppercase tracking-wider text-emerald-700">
+                Status Akun Lifetime Aktif
+              </p>
+              <p className="text-sm font-bold text-stone-900">
+                Akun ini memiliki lisensi Lifetime yang diaktifkan oleh Master Admin.
+              </p>
+              <p className="text-xs text-stone-600">
+                Anda dapat memilih paket Layanan Maintenance khusus Lifetime (mulai Rp20.000/bulan) untuk konsultasi, backup bulanan, dan menu kustom unik akun Anda.
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="billing-goto-maintenance-btn"
+              onClick={() => navigate('/lifetime-maintenance')}
+              className="px-4 py-2.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl whitespace-nowrap transition-colors"
+            >
+              Buka Layanan Maintenance →
+            </button>
+          </div>
+        )}
+
         {savedNotice && (
           <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex items-center justify-between gap-3">
             <span className="flex items-center gap-2 font-medium">
@@ -336,7 +374,7 @@ export function SubscriptionPlansPage() {
           <div>
             <h2 className="text-base font-bold text-slate-900">1. Pilih Paket Dasar</h2>
             <p className="text-xs text-slate-500">
-              Bayar tahunan gratis 2 bulan (LITE Rp32.500/bln, BASIC Rp65.833/bln) atau pilih Lifetime 1x bayar (BASIC Rekomendasi Lifetime).
+              Bayar tahunan gratis 2 bulan (LITE Rp32.500/bln, BASIC Rp65.833/bln).
             </p>
           </div>
           <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
@@ -364,18 +402,6 @@ export function SubscriptionPlansPage() {
             >
               Tahunan (Gratis 2 Bln)
             </button>
-            <button
-              type="button"
-              data-testid="billing-cycle-LIFETIME"
-              onClick={() => setBillingCycle('LIFETIME')}
-              className={`px-3.5 py-2 text-xs font-semibold rounded-md transition-colors ${
-                billingCycle === 'LIFETIME'
-                  ? 'bg-emerald-600 text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Lifetime (1x Bayar)
-            </button>
           </div>
         </div>
 
@@ -384,9 +410,7 @@ export function SubscriptionPlansPage() {
           {visiblePlans.map((plan) => {
             const isSelected = selectedPlan === plan.code;
             const displayPrice =
-              billingCycle === 'LIFETIME'
-                ? plan.lifetimePrice
-                : billingCycle === 'ANNUAL'
+              billingCycle === 'ANNUAL'
                 ? plan.annualMonthlyEquivalent
                 : plan.monthlyPrice;
             return (
@@ -411,16 +435,12 @@ export function SubscriptionPlansPage() {
                   <div>
                     <p className="text-2xl font-bold font-mono tabular-nums text-slate-900">
                       {formatRupiah(displayPrice)}
-                      <span className="text-xs font-sans font-normal text-slate-500">
-                        {billingCycle === 'LIFETIME' ? ' 1x bayar' : '/bulan'}
-                      </span>
+                      <span className="text-xs font-sans font-normal text-slate-500">/bulan</span>
                     </p>
                     <p className="text-[11px] font-mono text-slate-500 mt-0.5 tabular-nums">
-                      {billingCycle === 'LIFETIME'
-                        ? `Aktif selamanya (setara bulanan ${formatRupiah(plan.monthlyPrice)}/bln)`
-                        : billingCycle === 'ANNUAL'
+                      {billingCycle === 'ANNUAL'
                         ? `Ditagih ${formatRupiah(plan.annualPrice)}/thn (Gratis 2 bulan)`
-                        : `Opsi Lifetime: ${formatRupiah(plan.lifetimePrice)}`}
+                        : `Tahunan: ${formatRupiah(plan.annualMonthlyEquivalent)}/bln (Gratis 2 bln)`}
                     </p>
                   </div>
                   <ul className="space-y-2 pt-3 border-t border-slate-100 text-xs text-slate-700">
@@ -471,17 +491,13 @@ export function SubscriptionPlansPage() {
                   const checked = included || sanitizedSelectedAddOns.includes(addon.code);
                   const isWaFonnte = addon.code === 'ADDON_WA_FONNTE';
                   const displayedPrice =
-                    billingCycle === 'LIFETIME' && addon.supportsLifetime && addon.lifetimePrice
-                      ? addon.lifetimePrice
-                      : billingCycle === 'ANNUAL'
+                    billingCycle === 'ANNUAL'
                       ? addon.annualPrice
                       : isWaFonnte
                       ? resolveWaFonnteMonthlyPrice(waFonnteQuotaTier)
                       : addon.monthlyPrice;
                   const priceSuffix =
-                    billingCycle === 'LIFETIME' && addon.supportsLifetime
-                      ? ' (1x bayar)'
-                      : billingCycle === 'ANNUAL' && addon.supportsLifetime
+                    billingCycle === 'ANNUAL' && addon.supportsLifetime
                       ? '/thn'
                       : '/bln';
                   return (
@@ -507,11 +523,6 @@ export function SubscriptionPlansPage() {
                             <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">
                               {addon.description}
                             </p>
-                            {billingCycle === 'LIFETIME' && !addon.supportsLifetime && addon.lifetimeNote && (
-                              <p className="text-[11px] font-medium text-amber-800 mt-1">
-                                {addon.lifetimeNote}
-                              </p>
-                            )}
                           </div>
                         </div>
                         <span className="text-xs font-mono font-semibold tabular-nums whitespace-nowrap shrink-0 text-slate-800">
@@ -707,52 +718,31 @@ export function SubscriptionPlansPage() {
             )}
 
             <div className="space-y-2 text-xs border-t border-b border-slate-100 py-4">
-              {billingCycle === 'LIFETIME' ? (
-                <>
-                  <div className="flex justify-between">
-                    <span className="text-slate-600">Paket &amp; Modul Lifetime (1x Bayar)</span>
-                    <span className="font-mono font-semibold tabular-nums text-slate-900">
-                      {formatRupiah(pricing.lifetimeBaseSubtotal)}
-                    </span>
-                  </div>
-                  {pricing.recurringOnlyAddOns.length > 0 && (
-                    <div className="flex justify-between text-amber-800">
-                      <span>Add-On Server/Kuota Bulanan (Bln 1)</span>
-                      <span className="font-mono font-semibold tabular-nums">
-                        +{formatRupiah(pricing.recurringAddOnsMonthly)}/bln
-                      </span>
-                    </div>
-                  )}
-                </>
-              ) : (
-                <>
-                  <div className="flex justify-between">
-                    <span className="text-slate-600">Paket Dasar ({selectedPlan})</span>
-                    <span className="font-mono font-semibold tabular-nums text-slate-900">
-                      {formatRupiah(pricing.basePlanMonthly)}/bln
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-600">
-                      Add-On Tambahan ({pricing.billableAddOns.length} aktif)
-                    </span>
-                    <span className="font-mono font-semibold tabular-nums text-slate-900">
-                      {formatRupiah(pricing.paidAddOnsMonthly)}/bln
-                    </span>
-                  </div>
-                  {billingCycle === 'ANNUAL' && (
-                    <div className="flex justify-between text-emerald-700">
-                      <span>Gratis 2 Bulan (Hemat Tahunan)</span>
-                      <span className="font-mono font-semibold tabular-nums">
-                        -{formatRupiah(pricing.annualDiscountAmount)}
-                      </span>
-                    </div>
-                  )}
-                </>
+              <div className="flex justify-between">
+                <span className="text-slate-600">Paket Dasar ({selectedPlan})</span>
+                <span className="font-mono font-semibold tabular-nums text-slate-900">
+                  {formatRupiah(pricing.basePlanMonthly)}/bln
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-600">
+                  Add-On Tambahan ({pricing.billableAddOns.length} aktif)
+                </span>
+                <span className="font-mono font-semibold tabular-nums text-slate-900">
+                  {formatRupiah(pricing.paidAddOnsMonthly)}/bln
+                </span>
+              </div>
+              {billingCycle === 'ANNUAL' && (
+                <div className="flex justify-between text-emerald-700">
+                  <span>Gratis 2 Bulan (Hemat Tahunan)</span>
+                  <span className="font-mono font-semibold tabular-nums">
+                    -{formatRupiah(pricing.annualDiscountAmount)}
+                  </span>
+                </div>
               )}
               <div className="flex justify-between pt-2 border-t border-slate-100">
                 <span className="text-slate-600">
-                  Subtotal ({billingCycle === 'LIFETIME' ? 'Lifetime 1x' : billingCycle === 'ANNUAL' ? '12 Bulan' : '1 Bulan'})
+                  Subtotal ({billingCycle === 'ANNUAL' ? '12 Bulan' : '1 Bulan'})
                 </span>
                 <span className="font-mono font-semibold tabular-nums text-slate-900">
                   {formatRupiah(pricing.billingSubtotal)}

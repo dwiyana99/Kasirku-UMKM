@@ -3,6 +3,8 @@ import { Loader2, ShieldAlert } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { IdleTimeoutGuard } from './components/IdleTimeoutGuard';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { PostLoginAppHandoffModal } from './components/auth/PostLoginAppHandoffModal';
+import { SessionRevokedGuard } from './components/auth/SessionRevokedGuard';
 import { AppProvider, getAuthenticatedHomeRoute, useApp } from './context/AppContext';
 import { LandingPage } from './pages/LandingPage';
 import { LoginPage } from './pages/LoginPage';
@@ -36,6 +38,7 @@ const AgroManagementPage = lazy(() => import('./pages/AgroManagementPage').then(
 const MultiBranchInventoryPage = lazy(() => import('./pages/MultiBranchInventoryPage').then((m) => ({ default: m.MultiBranchInventoryPage })));
 const PromoCrmPage = lazy(() => import('./pages/PromoCrmPage').then((m) => ({ default: m.PromoCrmPage })));
 const SubscriptionPlansPage = lazy(() => import('./pages/SubscriptionPlansPage').then((m) => ({ default: m.SubscriptionPlansPage })));
+const LifetimeMaintenancePage = lazy(() => import('./pages/LifetimeMaintenancePage').then((m) => ({ default: m.LifetimeMaintenancePage })));
 const DemoHubPage = lazy(() => import('./pages/DemoHubPage').then((m) => ({ default: m.DemoHubPage })));
 const CustomerDisplayPage = lazy(() => import('./pages/CustomerDisplayPage').then((m) => ({ default: m.CustomerDisplayPage })));
 const PaymentSettingsPage = lazy(() => import('./pages/PaymentSettingsPage').then((m) => ({ default: m.PaymentSettingsPage })));
@@ -109,6 +112,96 @@ function MagicDemoAccessView({ magicToken }: { magicToken: string }) {
               className="px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg"
             >
               Kembali ke Beranda
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function AppHandoffReceiverView() {
+  const { completeServerAuthPayload, navigate } = useApp();
+  const [status, setStatus] = useState<'loading' | 'error'>('loading');
+  const [errorMsg, setErrorMsg] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    const params =
+      typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams();
+    const token = (params.get('token') || '').trim();
+    if (!token) {
+      setStatus('error');
+      setErrorMsg('Kode serah-terima sesi tidak ditemukan. Silakan masuk melalui halaman Login.');
+      return;
+    }
+
+    fetch('/api/auth/handoff/exchange', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        token,
+        deviceLabel: typeof navigator !== 'undefined' ? navigator.userAgent : 'Aplikasi',
+      }),
+    })
+      .then(async (res) => {
+        const data = await res.json();
+        if (!active) return;
+        if (!res.ok || (!data?.authenticated && !data?.ok)) {
+          setStatus('error');
+          setErrorMsg(
+            data?.error || 'Sesi tidak dapat dipindahkan atau tautan sudah kedaluwarsa. Silakan login kembali.',
+          );
+          return;
+        }
+        const applied = completeServerAuthPayload(data, { suppressAppHandoffPrompt: true });
+        if (!applied.ok) {
+          setStatus('error');
+          setErrorMsg(applied.error || 'Gagal mengunci akun pada aplikasi ini.');
+          return;
+        }
+        const target = applied.defaultRoute || '/dashboard';
+        if (typeof window !== 'undefined') {
+          window.history.replaceState({}, '', target);
+        }
+        navigate(target);
+      })
+      .catch(() => {
+        if (!active) return;
+        setStatus('error');
+        setErrorMsg('Gagal menghubungi server untuk memindahkan sesi login Anda.');
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [completeServerAuthPayload, navigate]);
+
+  return (
+    <div
+      data-testid="app-handoff-receiver"
+      className="min-h-screen bg-[#FAFAF9] flex items-center justify-center p-6"
+    >
+      <div className="max-w-md w-full bg-white border border-stone-200 rounded-2xl p-8 text-center space-y-4">
+        {status === 'loading' ? (
+          <>
+            <Loader2 className="w-8 h-8 text-emerald-600 animate-spin mx-auto" />
+            <h1 className="text-lg font-bold text-stone-900">Mengunci Akun Anda di Aplikasi...</h1>
+            <p className="text-xs text-stone-500">
+              Memindahkan sesi login dari browser web secara aman tanpa perlu login ulang.
+            </p>
+          </>
+        ) : (
+          <>
+            <ShieldAlert className="w-8 h-8 text-rose-600 mx-auto" />
+            <h1 className="text-lg font-bold text-stone-900">Pemindahan Sesi Gagal</h1>
+            <p className="text-xs text-stone-600 leading-relaxed">{errorMsg}</p>
+            <button
+              type="button"
+              onClick={() => navigate('/login')}
+              className="px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg"
+            >
+              Ke Halaman Login
             </button>
           </>
         )}
@@ -228,6 +321,8 @@ function AppRouter() {
       return <LegalDocumentPage mode="PRIVACY" />;
     case '/demo':
       return isAndroidMode ? <MobileDemoFlowScreen /> : <DemoHubPage />;
+    case '/app-handoff':
+      return <AppHandoffReceiverView />;
     case '/login':
     case '/master/login':
       if (session.role !== 'GUEST') {
@@ -323,6 +418,8 @@ function AppRouter() {
     case '/settings/billing':
     case '/settings/plans':
       return <SubscriptionPlansPage />;
+    case '/lifetime-maintenance':
+      return <LifetimeMaintenancePage />;
     case '/staff':
       return <StaffManagementPage />;
     case '/activity-log':
@@ -363,6 +460,8 @@ export default function App() {
           <AppRouter />
         </Suspense>
         <IdleTimeoutGuard />
+        <SessionRevokedGuard />
+        <PostLoginAppHandoffModal />
         <OfflineIndicator />
       </AppProvider>
     </ErrorBoundary>

@@ -49,7 +49,7 @@ export function TrialLifecycleBanner({ onOpenTutorial }: TrialLifecycleBannerPro
   const [selectedPlan, setSelectedPlan] = useState<SubscriptionPlanCode>(
     activeWorkspace.tenant.subscriptionPlan ?? 'BASIC'
   );
-  const [billingCycle, setBillingCycle] = useState<BillingCycle>('LIFETIME');
+  const [billingCycle, setBillingCycle] = useState<BillingCycle>('MONTHLY');
   const [selectedAddOns, setSelectedAddOns] = useState<AddOnModuleCode[]>(
     activeWorkspace.tenant.activeAddOns ?? []
   );
@@ -83,11 +83,7 @@ export function TrialLifecycleBanner({ onOpenTutorial }: TrialLifecycleBannerPro
   const buildAdminWhatsappHref = (): string | null => {
     if (!adminWaDigits) return null;
     const cycleLabel =
-      billingCycle === 'LIFETIME'
-        ? 'Lifetime (1x Bayar Selamanya)'
-        : billingCycle === 'ANNUAL'
-        ? 'Tahunan (Gratis 2 Bulan)'
-        : 'Bulanan';
+      billingCycle === 'ANNUAL' ? 'Tahunan (Gratis 2 Bulan)' : 'Bulanan';
     const addonLabels =
       pricing.billableAddOns.length > 0
         ? pricing.billableAddOns
@@ -103,11 +99,7 @@ export function TrialLifecycleBanner({ onOpenTutorial }: TrialLifecycleBannerPro
       `Pilihan Paket: Paket ${selectedPlan}`,
       `Siklus Bayar: ${cycleLabel}`,
       `Add-On Tambahan: ${addonLabels}`,
-      `Estimasi Total Tagihan: ${formatRupiah(pricing.grandTotal)}${
-        billingCycle === 'LIFETIME' && pricing.recurringOnlyAddOns.length > 0
-          ? ` (termasuk 1 bulan awal add-on server ${formatRupiah(pricing.recurringAddOnsMonthly)}/bln)`
-          : ''
-      }`,
+      `Estimasi Total Tagihan: ${formatRupiah(pricing.grandTotal)}`,
       '',
       'Mohon dibantu aktivasi akun usaha saya. Terima kasih.',
     ].join('\n');
@@ -181,7 +173,7 @@ export function TrialLifecycleBanner({ onOpenTutorial }: TrialLifecycleBannerPro
             ? 'Masa Trial 7 Hari Anda Telah Selesai'
             : 'Lanjutkan Akun Trial ke Paket Berlangganan'
         }
-        subtitle={`Seluruh data ${activeWorkspace.tenant.name} tetap aman. Pilih Bulanan, Tahunan (Gratis 2 Bulan), atau Lifetime 1x bayar.`}
+        subtitle={`Seluruh data ${activeWorkspace.tenant.name} tetap aman. Pilih paket Bulanan atau Tahunan (Gratis 2 Bulan) untuk melanjutkan.`}
         testId="trial-upgrade-gate-modal"
         maxWidthClass="max-w-3xl"
       >
@@ -205,7 +197,6 @@ export function TrialLifecycleBanner({ onOpenTutorial }: TrialLifecycleBannerPro
               {([
                 { id: 'MONTHLY', label: 'Bulanan' },
                 { id: 'ANNUAL', label: 'Tahunan · Gratis 2 Bln' },
-                { id: 'LIFETIME', label: 'Lifetime · 1x Bayar' },
               ] as const).map((item) => (
                 <button
                   key={item.id}
@@ -229,11 +220,7 @@ export function TrialLifecycleBanner({ onOpenTutorial }: TrialLifecycleBannerPro
             {HYBRID_PLANS.map((plan) => {
               const active = selectedPlan === plan.code;
               const priceShown =
-                billingCycle === 'LIFETIME'
-                  ? plan.lifetimePrice
-                  : billingCycle === 'ANNUAL'
-                  ? plan.annualPrice
-                  : plan.monthlyPrice;
+                billingCycle === 'ANNUAL' ? plan.annualPrice : plan.monthlyPrice;
               return (
                 <button
                   key={plan.code}
@@ -251,19 +238,10 @@ export function TrialLifecycleBanner({ onOpenTutorial }: TrialLifecycleBannerPro
                       <span className="text-xs font-bold text-stone-900">{plan.name}</span>
                       {active && <Check className="w-3.5 h-3.5 text-emerald-700" strokeWidth={2} />}
                     </div>
-                    {plan.recommendedLifetime && billingCycle === 'LIFETIME' && (
-                      <span className="inline-block mt-1 px-1.5 py-0.5 text-[10px] font-semibold bg-emerald-100 text-emerald-800 rounded">
-                        Rekomendasi Lifetime
-                      </span>
-                    )}
                     <p className="font-mono text-sm font-bold tabular-nums text-emerald-800 mt-1.5">
                       {formatRupiah(priceShown)}
                       <span className="font-sans text-[10px] font-normal text-stone-500">
-                        {billingCycle === 'LIFETIME'
-                          ? ' 1x'
-                          : billingCycle === 'ANNUAL'
-                          ? '/thn'
-                          : '/bln'}
+                        {billingCycle === 'ANNUAL' ? '/thn' : '/bln'}
                       </span>
                     </p>
                   </div>
@@ -286,9 +264,7 @@ export function TrialLifecycleBanner({ onOpenTutorial }: TrialLifecycleBannerPro
                 const checked = included || selectedAddOns.includes(addon.code);
                 const isRecurringOnly = !addon.supportsLifetime;
                 const unitPrice =
-                  billingCycle === 'LIFETIME' && addon.supportsLifetime && addon.lifetimePrice
-                    ? addon.lifetimePrice
-                    : billingCycle === 'ANNUAL'
+                  billingCycle === 'ANNUAL'
                     ? addon.annualPrice
                     : addon.code === 'ADDON_WA_FONNTE'
                     ? resolveWaFonnteMonthlyPrice(activeWorkspace.tenant.settings?.waFonnteQuotaTier)
@@ -315,22 +291,13 @@ export function TrialLifecycleBanner({ onOpenTutorial }: TrialLifecycleBannerPro
                       />
                       <div className="min-w-0">
                         <p className="font-semibold text-stone-900 truncate">{addon.shortLabel}</p>
-                        {billingCycle === 'LIFETIME' && isRecurringOnly && (
-                          <p className="text-[10px] text-amber-800 font-medium">
-                            Wajib bulanan/tahunan (server/kuota aktif)
-                          </p>
-                        )}
                       </div>
                     </div>
                     <span className="font-mono text-[11px] font-semibold text-emerald-800 whitespace-nowrap">
                       {included
                         ? 'Termasuk'
                         : `${formatRupiah(unitPrice)}${
-                            billingCycle === 'LIFETIME' && addon.supportsLifetime
-                              ? ' 1x'
-                              : billingCycle === 'ANNUAL' && !isRecurringOnly
-                              ? '/thn'
-                              : '/bln'
+                            billingCycle === 'ANNUAL' && !isRecurringOnly ? '/thn' : '/bln'
                           }`}
                     </span>
                   </label>
@@ -349,11 +316,6 @@ export function TrialLifecycleBanner({ onOpenTutorial }: TrialLifecycleBannerPro
                 {formatRupiah(pricing.grandTotal)}
               </span>
             </div>
-            {billingCycle === 'LIFETIME' && pricing.recurringOnlyAddOns.length > 0 && (
-              <p className="text-[11px] text-stone-600">
-                Biaya 1x bayar Lifetime ({formatRupiah(pricing.lifetimeBaseSubtotal)}) + bulan pertama add-on server ({formatRupiah(pricing.recurringAddOnsMonthly)}/bln).
-              </p>
-            )}
           </div>
 
           {!waHref && (

@@ -43,6 +43,7 @@ import { WaTemplatesPanel } from '../components/master/WaTemplatesPanel';
 import { PaymentAssistancePanel } from '../components/master/PaymentAssistancePanel';
 import { PlatformModulesPanel } from '../components/master/PlatformModulesPanel';
 import { SystemActivityLogsPanel } from '../components/master/SystemActivityLogsPanel';
+import { LifetimeMaintenanceAdminPanel } from '../components/master/LifetimeMaintenanceAdminPanel';
 import { DataTable, type DataTableColumn } from '../components/ui/DataTable';
 import { getAuthenticatedHomeRoute, useApp } from '../context/AppContext';
 import { FEATURE_MODULES } from '../data/seedData';
@@ -114,6 +115,7 @@ export function MasterConsolePage() {
   const [masterTab, setMasterTab] = useState<
     | 'CUSTOMERS'
     | 'ACCOUNTS'
+    | 'LIFETIME_MAINTENANCE'
     | 'PLATFORM_MODULES'
     | 'MASTER_CATALOG'
     | 'LANDING_PAGES'
@@ -351,6 +353,11 @@ export function MasterConsolePage() {
       subtitle:
         'Atur modul mana saja (QRIS Dinamis/DOKU, WhatsApp Otomatis, dan modul tambahan lain) yang aktif atau dibekukan di seluruh aplikasi.',
     },
+    LIFETIME_MAINTENANCE: {
+      title: 'Lifetime Eksklusif & Layanan Maintenance',
+      subtitle:
+        'Aktifkan lisensi Lifetime khusus pembelian langsung via Master Admin, kelola paket Maintenance (Rp20rb/bln, Rp100rb/semester, Rp175rb/thn), dan buat menu kustom unik per akun.',
+    },
     DEMO_CONTROL: {
       title: 'Kontrol Demo & Persetujuan Jadwal',
       subtitle:
@@ -487,6 +494,25 @@ export function MasterConsolePage() {
             <span className="flex items-center gap-2.5 min-w-0">
               <UserCheck className="w-4 h-4 shrink-0 text-emerald-700" strokeWidth={1.75} />
               <span className="truncate">Akun Login &amp; Simulasi</span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="master-tab-lifetime"
+            onClick={() => {
+              setMasterTab('LIFETIME_MAINTENANCE');
+              setMobileMenuOpen(false);
+            }}
+            className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors ${
+              masterTab === 'LIFETIME_MAINTENANCE'
+                ? 'bg-emerald-50 text-emerald-900 border border-emerald-200/80'
+                : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900 border border-transparent'
+            }`}
+          >
+            <span className="flex items-center gap-2.5 min-w-0">
+              <Wrench className="w-4 h-4 shrink-0 text-emerald-700" strokeWidth={1.75} />
+              <span className="truncate">Lifetime &amp; Maintenance</span>
             </span>
           </button>
 
@@ -875,6 +901,11 @@ export function MasterConsolePage() {
               onOpenEnvSecrets={() => setMasterTab('ENV_SECRETS')}
               onImpersonateCustomer={(custId) => impersonateCustomer(custId)}
               onStartSimulationFlow={() => navigate('/onboarding?mode=simulation')}
+              onAccountsMutated={refreshMasterBootstrap}
+            />
+          ) : masterTab === 'LIFETIME_MAINTENANCE' ? (
+            <LifetimeMaintenanceAdminPanel
+              authToken={session.token}
               onAccountsMutated={refreshMasterBootstrap}
             />
           ) : masterTab === 'MASTER_CATALOG' ? (

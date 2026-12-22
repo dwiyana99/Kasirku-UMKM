@@ -209,7 +209,7 @@ export function PackageComparisonModal({
         {/* Footer */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-stone-200 bg-stone-50 px-5 py-3.5 sm:px-6">
           <p className="text-xs text-stone-600">
-            Harga belum termasuk PPN. Paket tahunan gratis 2 bulan &amp; tersedia pilihan sekali bayar (Lifetime).
+            Harga belum termasuk PPN. Pilih langganan bulanan fleksibel atau tahunan (gratis 2 bulan).
           </p>
           <div className="flex items-center gap-2.5">
             {onSelectDemo && (

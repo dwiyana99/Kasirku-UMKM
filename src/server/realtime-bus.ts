@@ -16,7 +16,7 @@ import type { AccountScope } from '../types/domain.ts';
 import type { SignedSessionPayload } from '../lib/db/tenant-db.ts';
 import { isPlaceholderEnvValue } from '../lib/configSync.ts';
 
-export type RealtimeChannelScope = 'display' | 'order' | 'tenant';
+export type RealtimeChannelScope = 'display' | 'order' | 'tenant' | 'user';
 
 export interface RealtimeBusEvent {
   id: string;
@@ -27,7 +27,7 @@ export interface RealtimeBusEvent {
   emittedAt: string;
 }
 
-const CHANNEL_REGEX = /^(display|order|tenant):([a-zA-Z0-9_-]{1,120})$/;
+const CHANNEL_REGEX = /^(display|order|tenant|user):([a-zA-Z0-9_-]{1,120})$/;
 const MAX_CHANNEL_BUFFER = 50;
 const HEARTBEAT_INTERVAL_MS = 15_000;
 const VERCEL_SSE_MAX_LIFETIME_MS = 50_000;

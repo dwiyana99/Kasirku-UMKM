@@ -1204,17 +1204,6 @@ export function OnboardingPage() {
                     >
                       Tahunan (Gratis 2 Bln)
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setBillingCycle('LIFETIME')}
-                      className={`px-3 py-1 text-xs font-semibold rounded-md transition-colors ${
-                        billingCycle === 'LIFETIME'
-                          ? 'bg-stone-900 text-white shadow-xs'
-                          : 'text-slate-600'
-                      }`}
-                    >
-                      Lifetime (1x Bayar)
-                    </button>
                   </div>
                 </div>
 
@@ -1279,9 +1268,7 @@ export function OnboardingPage() {
                           {slidePlans.map((plan) => {
                             const active = planCode === plan.code;
                             const priceShown =
-                              billingCycle === 'LIFETIME'
-                                ? plan.lifetimePrice
-                                : billingCycle === 'ANNUAL'
+                              billingCycle === 'ANNUAL'
                                 ? plan.annualMonthlyEquivalent
                                 : plan.monthlyPrice;
                             return (
@@ -1325,9 +1312,7 @@ export function OnboardingPage() {
                                     <span className="text-lg font-bold font-mono tabular-nums text-slate-900">
                                       {formatRupiah(priceShown)}
                                     </span>
-                                    <span className="text-xs text-slate-500">
-                                      {billingCycle === 'LIFETIME' ? ' 1x bayar' : '/bln'}
-                                    </span>
+                                    <span className="text-xs text-slate-500">/bln</span>
                                   </div>
                                   <p className="text-xs text-slate-600 leading-snug">{plan.tagline}</p>
                                 </div>
@@ -1392,17 +1377,13 @@ export function OnboardingPage() {
                     const included = pricing.includedAddOns.includes(addon.code);
                     const checked = included || sanitizedSelectedAddOns.includes(addon.code);
                     const effectivePrice =
-                      billingCycle === 'LIFETIME' && addon.supportsLifetime && addon.lifetimePrice
-                        ? addon.lifetimePrice
-                        : billingCycle === 'ANNUAL'
+                      billingCycle === 'ANNUAL'
                         ? addon.annualPrice
                         : addon.code === 'ADDON_WA_FONNTE'
                         ? resolveWaFonnteMonthlyPrice(waFonnteQuotaTier)
                         : addon.monthlyPrice;
                     const priceSuffix =
-                      billingCycle === 'LIFETIME' && addon.supportsLifetime
-                        ? ' (1x)'
-                        : billingCycle === 'ANNUAL' && addon.supportsLifetime
+                      billingCycle === 'ANNUAL' && addon.supportsLifetime
                         ? '/thn'
                         : '/bln';
                     return (
@@ -1439,11 +1420,6 @@ export function OnboardingPage() {
                             <p className="text-[11px] mt-1 leading-snug text-slate-600">
                               {addon.description}
                             </p>
-                            {billingCycle === 'LIFETIME' && !addon.supportsLifetime && addon.lifetimeNote && (
-                              <p className="text-[10px] font-medium mt-1 text-amber-800">
-                                {addon.lifetimeNote}
-                              </p>
-                            )}
                           </div>
                         </label>
 
@@ -1576,55 +1552,29 @@ export function OnboardingPage() {
               )}
 
               <div className="space-y-2 text-xs">
-                {billingCycle === 'LIFETIME' ? (
-                  <>
-                    <div className="flex justify-between text-slate-600">
-                      <span>Paket &amp; Modul Lifetime (1x Bayar)</span>
-                      <span className="font-mono tabular-nums text-slate-900">
-                        {formatRupiah(pricing.lifetimeBaseSubtotal)}
-                      </span>
-                    </div>
-                    {pricing.recurringOnlyAddOns.length > 0 && (
-                      <div className="flex justify-between text-amber-800 font-medium">
-                        <span>Add-On Server Bulanan (Bln 1)</span>
-                        <span className="font-mono tabular-nums">
-                          +{formatRupiah(pricing.recurringAddOnsMonthly)}/bln
-                        </span>
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <>
-                    <div className="flex justify-between text-slate-600">
-                      <span>Paket Inti ({planCode})</span>
-                      <span className="font-mono tabular-nums text-slate-900">
-                        {formatRupiah(pricing.basePlanMonthly)}/bln
-                      </span>
-                    </div>
-                    <div className="flex justify-between text-slate-600">
-                      <span>Add-On Berbayar ({pricing.billableAddOns.length} modul)</span>
-                      <span className="font-mono tabular-nums text-slate-900">
-                        {formatRupiah(pricing.paidAddOnsMonthly)}/bln
-                      </span>
-                    </div>
-                    {billingCycle === 'ANNUAL' && (
-                      <div className="flex justify-between text-emerald-700 font-medium">
-                        <span>Gratis 2 Bulan (Hemat Tahunan)</span>
-                        <span className="font-mono tabular-nums">
-                          -{formatRupiah(pricing.annualDiscountAmount)}
-                        </span>
-                      </div>
-                    )}
-                  </>
+                <div className="flex justify-between text-slate-600">
+                  <span>Paket Inti ({planCode})</span>
+                  <span className="font-mono tabular-nums text-slate-900">
+                    {formatRupiah(pricing.basePlanMonthly)}/bln
+                  </span>
+                </div>
+                <div className="flex justify-between text-slate-600">
+                  <span>Add-On Berbayar ({pricing.billableAddOns.length} modul)</span>
+                  <span className="font-mono tabular-nums text-slate-900">
+                    {formatRupiah(pricing.paidAddOnsMonthly)}/bln
+                  </span>
+                </div>
+                {billingCycle === 'ANNUAL' && (
+                  <div className="flex justify-between text-emerald-700 font-medium">
+                    <span>Gratis 2 Bulan (Hemat Tahunan)</span>
+                    <span className="font-mono tabular-nums">
+                      -{formatRupiah(pricing.annualDiscountAmount)}
+                    </span>
+                  </div>
                 )}
                 <div className="flex justify-between text-slate-600 pt-1 border-t border-slate-100">
                   <span>
-                    Subtotal{' '}
-                    {billingCycle === 'LIFETIME'
-                      ? '(Lifetime 1x)'
-                      : billingCycle === 'ANNUAL'
-                      ? '(12 Bulan)'
-                      : '(1 Bulan)'}
+                    Subtotal {billingCycle === 'ANNUAL' ? '(12 Bulan)' : '(1 Bulan)'}
                   </span>
                   <span className="font-mono tabular-nums text-slate-900">
                     {formatRupiah(pricing.billingSubtotal)}

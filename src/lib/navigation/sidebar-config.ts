@@ -14,6 +14,7 @@
 import type {
   AddOnModuleCode,
   AppSession,
+  BillingCycle,
   BusinessVertical,
   SubscriptionPlanCode,
 } from '../../types/domain.ts';
@@ -48,7 +49,8 @@ export type SidebarIconKey =
   | 'operations'
   | 'returns'
   | 'contracts'
-  | 'globe';
+  | 'globe'
+  | 'wrench';
 
 export interface SidebarSubItem {
   path: string;
@@ -72,6 +74,7 @@ export interface SidebarNavGroup {
 export interface BuildSidebarInput {
   vertical: BusinessVertical;
   plan: SubscriptionPlanCode;
+  billingCycle?: BillingCycle;
   hasAddOn: (code: AddOnModuleCode) => boolean;
   session: Pick<AppSession, 'role' | 'staffPermissions'>;
   notifBadgeCount: number;
@@ -250,7 +253,7 @@ export function getVerticalOperationsSubMenus(vertical: BusinessVertical): {
 }
 
 export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup[] {
-  const { vertical, plan, hasAddOn, session, notifBadgeCount } = input;
+  const { vertical, plan, billingCycle, hasAddOn, session, notifBadgeCount } = input;
   const verticalCaps = getVerticalCapabilities(vertical);
   const verticalMeta = getVerticalMeta(vertical);
   const crmCopy = getCrmVerticalCopy(vertical);
@@ -656,6 +659,9 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
       : []),
     { path: '/settings/landing-page', label: 'Halaman Profil Usaha', iconKey: 'globe' },
     { path: '/billing', label: 'Paket & Fitur', iconKey: 'billing' },
+    ...(billingCycle === 'LIFETIME'
+      ? [{ path: '/lifetime-maintenance', label: 'Layanan Maintenance', iconKey: 'wrench' as const }]
+      : []),
     ...(plan !== 'LITE' || isMaster
       ? [{ path: '/activity-log', label: 'Catatan Aktivitas', iconKey: 'activity' as const }]
       : []),

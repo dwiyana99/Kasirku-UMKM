@@ -166,7 +166,7 @@ function buildAdvantages(qrisFrozen: boolean) {
       number: '05',
       title: 'Harga jelas & fitur tambahan fleksibel',
       detail:
-        'Mulai Rp39.000/bulan atau Bayar Sekali Seumur Hidup. Kirim nota PDF ke WhatsApp pembeli gratis di semua paket.',
+        'Mulai Rp39.000/bulan atau lebih hemat dengan paket Tahunan (Gratis 2 bulan). Kirim nota PDF ke WhatsApp pembeli gratis di semua paket.',
       span: 'lg:col-span-1',
     },
   ];
@@ -689,7 +689,7 @@ export function LandingPage() {
                   Pilihan Paket &amp; Harga
                 </h2>
                 <p className="text-sm text-stone-600 max-w-2xl">
-                  Mulai dari Rp39.000/bulan, Tahunan Gratis 2 Bulan, atau Lifetime 1x bayar. Setiap paket sudah disusun agar selalu lebih hemat dibanding membeli fitur tambahannya secara terpisah.
+                  Mulai dari Rp39.000/bulan atau pilih Tahunan Gratis 2 Bulan. Setiap paket sudah disusun agar selalu lebih hemat dibanding membeli fitur tambahannya secara terpisah.
                 </p>
               </div>
 
@@ -723,18 +723,6 @@ export function LandingPage() {
                 >
                   Tahunan · Gratis 2 Bln
                 </button>
-                <button
-                  type="button"
-                  data-testid="billing-toggle-lifetime"
-                  onClick={() => setBillingCycle('LIFETIME')}
-                  className={`px-3.5 py-2 text-xs font-semibold rounded-md whitespace-nowrap transition-colors ${
-                    billingCycle === 'LIFETIME'
-                      ? 'bg-emerald-700 text-white shadow-sm'
-                      : 'text-stone-600 hover:text-stone-900'
-                  }`}
-                >
-                  Seumur Hidup · 1x Bayar
-                </button>
               </div>
             </div>
 
@@ -749,9 +737,7 @@ export function LandingPage() {
                   {visiblePlans.map((plan, idx) => {
                     const selected = idx === activePlanIndex;
                     const priceValue =
-                      billingCycle === 'LIFETIME'
-                        ? plan.lifetimePrice
-                        : billingCycle === 'ANNUAL'
+                      billingCycle === 'ANNUAL'
                         ? plan.annualMonthlyEquivalent
                         : plan.monthlyPrice;
                     return (
@@ -799,9 +785,7 @@ export function LandingPage() {
                   {visiblePlans.map((plan) => {
                     const meta = PLAN_SPOTLIGHT_META[plan.code];
                     const shownPrice =
-                      billingCycle === 'LIFETIME'
-                        ? plan.lifetimePrice
-                        : billingCycle === 'ANNUAL'
+                      billingCycle === 'ANNUAL'
                         ? plan.annualMonthlyEquivalent
                         : plan.monthlyPrice;
                     return (
@@ -834,15 +818,13 @@ export function LandingPage() {
                                 {formatRupiah(shownPrice)}
                               </span>
                               <span className="text-sm text-stone-500">
-                                {billingCycle === 'LIFETIME' ? '1x bayar' : '/bulan'}
+                                /bulan
                               </span>
                             </div>
                             <p className="text-xs text-stone-500 mt-1 font-mono tabular-nums">
-                              {billingCycle === 'LIFETIME'
-                                ? `Aktif selamanya · Hemat dibanding tahunan ${formatRupiah(plan.annualPrice)}/thn`
-                                : billingCycle === 'ANNUAL'
-                                ? `Gratis 2 bulan (${formatRupiah(plan.annualPrice)}/thn) · Lifetime ${formatRupiah(plan.lifetimePrice)}`
-                                : `Tahunan ${formatRupiah(plan.annualMonthlyEquivalent)}/bln · Lifetime ${formatRupiah(plan.lifetimePrice)}`}
+                              {billingCycle === 'ANNUAL'
+                                ? `Hemat 2 bulan · Ditagih ${formatRupiah(plan.annualPrice)}/tahun`
+                                : `Lebih hemat tahunan: ${formatRupiah(plan.annualMonthlyEquivalent)}/bln (Gratis 2 bulan)`}
                             </p>
                           </div>
 
@@ -940,9 +922,7 @@ export function LandingPage() {
                         </th>
                         {visiblePlans.map((plan) => {
                           const priceVal =
-                            billingCycle === 'LIFETIME'
-                              ? plan.lifetimePrice
-                              : billingCycle === 'ANNUAL'
+                            billingCycle === 'ANNUAL'
                               ? plan.annualMonthlyEquivalent
                               : plan.monthlyPrice;
                           const isPopular = plan.code === 'PRO';
@@ -957,8 +937,7 @@ export function LandingPage() {
                                 {plan.name.replace('Paket ', '')}
                               </div>
                               <div className="mt-0.5 font-mono text-xs font-bold tabular-nums text-emerald-700">
-                                {formatRupiah(priceVal)}
-                                {billingCycle === 'LIFETIME' ? ' 1x' : '/bln'}
+                                {formatRupiah(priceVal)}/bln
                               </div>
                             </th>
                           );

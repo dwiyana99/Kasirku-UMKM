@@ -32,6 +32,7 @@ import {
   FileSignature,
   Globe,
   Menu,
+  Wrench,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { AccountModal } from './AccountModal';
@@ -99,6 +100,7 @@ const SIDEBAR_ICON_MAP: Record<
   returns: RotateCcw,
   contracts: FileSignature,
   globe: Globe,
+  wrench: Wrench,
 };
 
 const MOBILE_BOTTOM_ICON_MAP: Record<
@@ -247,17 +249,21 @@ export function AppShell({
     return stockCount + dueCount;
   }, [activeWorkspace]);
 
+  const activeBillingCycle =
+    activeCustomer?.billingCycle ?? activeWorkspace.tenant.billingCycle;
+
   // Clean, vertical-adaptive & plan-aware sidebar navigation built via pure helper
   const navGroups = useMemo(
     () =>
       buildSidebarNavGroups({
         vertical,
         plan: currentPlan,
+        billingCycle: activeBillingCycle,
         hasAddOn,
         session,
         notifBadgeCount,
       }),
-    [vertical, currentPlan, hasAddOn, session, notifBadgeCount]
+    [vertical, currentPlan, activeBillingCycle, hasAddOn, session, notifBadgeCount]
   );
 
   const mobileBottomItems = useMemo(

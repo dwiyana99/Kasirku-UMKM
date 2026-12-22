@@ -241,6 +241,7 @@ export function canAccessRouteWithStaffPermissions(
     case '/settings/billing':
     case '/settings/plans':
     case '/billing':
+    case '/lifetime-maintenance':
     case '/master':
     case '/master-admin':
       return false;

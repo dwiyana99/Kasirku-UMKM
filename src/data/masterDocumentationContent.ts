@@ -62,7 +62,7 @@ Dukung 22 jenis usaha UMKM Indonesia secara native dalam registry terpadu (ACTIV
   * Pemotongan PPh Jasa / Freelance (Pasal 21 / 56).
 
 [FASE 4 — PAKET HYBRID SAAS, ADD-ON, PEMBAYARAN DOKU QRIS & WHATSAPP FONNTE]
-- Model harga Hybrid 4 Paket (LITE, BASIC, PRO, EXPERT) dengan 3 siklus (MONTHLY, ANNUAL diskon 15%, LIFETIME) serta 13 Add-On modular.
+- Model harga Hybrid 4 Paket (LITE, BASIC, PRO, EXPERT) dengan 2 siklus publik (MONTHLY & ANNUAL gratis 2 bulan) serta 13 Add-On modular. Lisensi LIFETIME khusus diberikan langsung oleh Master Admin disertai menu Layanan Maintenance eksklusif.
 - Integrasi DOKU QRIS Dinamis (Sandbox & Production) untuk pembayaran langganan SaaS akun Master (server-side payment gate) sekaligus QRIS Dinamis di kasir tiap tenant (kredensial terenkripsi AES-256-GCM per tenant).
 - Integrasi WhatsApp Fonnte untuk struk digital, tagihan kost/membership/invoice, dan relay numpang device Master dengan kuota harian per tenant.
 
@@ -92,7 +92,13 @@ Dukung 22 jenis usaha UMKM Indonesia secara native dalam registry terpadu (ACTIV
 - Log Aktivitas Menyeluruh & Backup Retensi 7 Hari: mencatat aktivitas pengguna, aksi Master Admin, percobaan login berhasil/gagal, dan error sistem; backup otomatis ke database dengan pembersihan otomatis log >7 hari; fitur saring per akun/peran/kategori/status, unduh CSV/JSON, dan arsip ke Neon Object Storage.
 - Validasi & Pengalaman Pengguna: pesan error form modal tampil langsung di dalam modal (sticky atas), penghitung batas panjang karakter (sisa huruf & min/maks) aktif di seluruh modul, dan penyederhanaan bahasa non-teknis di Landing Page, Demo, Onboarding, dan Akun Asli.
 - Pemisahan Menu & Sub-Menu Fungsional 20+ UMKM Khusus (kecuali Warung Sembako & Toko Retail yang dipertahankan utuh) + Aturan Seragam Usaha Sewa & Booking: Uang Jaminan/Deposit bersifat opsional, Denda Keterlambatan bersifat opsional atas keputusan pengelola, serta formulir Catat Bayar seragam dengan Buat Tagihan dan dibedakan warna tombol + status (Merah=Telat, Kuning=Jatuh Tempo/H-3, Hijau=Lebih Awal/Normal).
-- Menu Cek Status Env & SSE Live di Konsol Master Admin: mengecek pembacaan 22 variabel Vercel & melakukan ping nyata Upstash Redis (PONG) + uji live EventSource SSE tanpa membangunkan database Neon (disertai opsi ping SQL Neon terpisah dan panduan pengecekan mandiri 3 langkah).`;
+- Menu Cek Status Env & SSE Live di Konsol Master Admin: mengecek pembacaan 22 variabel Vercel & melakukan ping nyata Upstash Redis (PONG) + uji live EventSource SSE tanpa membangunkan database Neon (disertai opsi ping SQL Neon terpisah dan panduan pengecekan mandiri 3 langkah).
+
+[FASE 9 — HANDOFF WEB->APK/PWA TERKUNCI, SINGLE-DEVICE SESSION GUARD, VALIDASI DEMO & LIFETIME MAINTENANCE EKSKLUSIF]
+- Pilihan Pasca-Login Web vs Aplikasi (APK Prioritas 1, PWA Prioritas 2): Login di browser Web tetap di Web hingga selesai autentikasi, lalu menampilkan dialog pilihan "Tetap di Browser Web" atau "Pindah ke Aplikasi (Utamakan APK, lalu PWA)" dengan membawa token serah-terima 1x pakai (/app-handoff?token=...) agar akun langsung terkunci di APK/PWA tanpa perlu login ulang.
+- Penyederhanaan Metode Login & Perlindungan Bentrok Perangkat (Single Active Device): Menghapus metode Kode 1x Pakai (OTP) & QR Perangkat (tersisa Username/Email+Sandi, Google, dan Sidik Jari/Passkey). Saat akun yang sama login di perangkat kedua, sistem menampilkan pilihan "Tetap Aktif di Perangkat Sebelumnya" atau "Pindah ke Perangkat Ini" yang secara otomatis menonaktifkan sesi perangkat lama secara real-time melalui SSE tanpa membangunkan database.
+- Validasi Ketat Akun Demo 7 Hari: Validasi keunikan email, username, dan nomor WhatsApp (10–15 digit, blokir akun demo kedaluwarsa agar tidak bisa daftar ulang gratis terus-menerus), penguncian otomatis client & server (HTTP 402 DEMO_EXPIRED) saat masa pakai 7 hari habis, dan pengalihan langsung ke pembelian paket.
+- Lisensi Lifetime Khusus Master Admin & Menu Layanan Maintenance: Opsi Lifetime dihapus dari seluruh halaman publik (Landing, Onboarding, Paket & Fitur, Trial Banner) serta diblokir dari checkout publik; hanya Master Admin yang dapat mengaktifkan status Lifetime melalui tab "Lifetime & Maintenance". Akun Lifetime otomatis mendapatkan menu eksklusif "Layanan Maintenance" di sidebar dengan pilihan paket Rp20.000/bulan, Rp100.000/semester (6 bulan), dan Rp175.000/tahun (12 bulan) mencakup konsultasi, backup bulanan, pembaruan berkala, cek kesehatan data, serta pembuatan & penggunaan menu kustom unik yang terisolasi khusus per akun Lifetime.`;
 
 export const API_KEY_DOCS: ApiKeyDocEntry[] = [
   {

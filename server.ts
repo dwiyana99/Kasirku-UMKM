@@ -89,6 +89,16 @@ import { mountPasskeyRoutes } from './src/server/passkey-routes.ts';
 import { mountRealtimeRoutes, publishRealtimeEvent } from './src/server/realtime-bus.ts';
 import { mountSystemLogsRoutes } from './src/server/system-logs-routes.ts';
 import { mountAuthExtraRoutes } from './src/server/auth-extra-routes.ts';
+import { mountSessionHandoffRoutes } from './src/server/session-handoff-routes.ts';
+import { mountLifetimeMaintenanceRoutes } from './src/server/lifetime-maintenance-routes.ts';
+import {
+  buildAccountSessionKey,
+  buildUserRealtimeChannel,
+  formatFriendlyDeviceLabel,
+  generateSessionId,
+  getSingleSessionGuardStore,
+} from './src/lib/auth/session-guard.ts';
+import { isPubliclyPurchasableBillingCycle } from './src/lib/saas/lifetime-maintenance.ts';
 import {
   getSystemActivityLogStore,
   recordSystemActivityLog,
@@ -417,7 +427,94 @@ function extractSessionFromRequest(req: express.Request): SignedSessionPayload |
   const authHeader = String(req.headers.authorization || '');
   if (!authHeader.startsWith('Bearer ')) return null;
   const token = authHeader.slice(7).trim();
-  return verifySessionToken(token);
+  const payload = verifySessionToken(token);
+  if (!payload) return null;
+  if (payload.sessionId) {
+    const accountKey = buildAccountSessionKey(payload.role, payload.email);
+    const guardCheck = getSingleSessionGuardStore().verifyAndTouchSession(accountKey, payload.sessionId);
+    if (!guardCheck.ok) {
+      return null;
+    }
+  }
+  return payload;
+}
+
+function finalizeSingleDeviceLogin(
+  req: express.Request,
+  res: express.Response,
+  params: {
+    sessionPayload: Omit<SignedSessionPayload, 'sessionId'>;
+    authResponsePayload: Record<string, unknown>;
+    clearBetterAuthCookies: (res: express.Response) => void;
+    clientIp?: string;
+  },
+): express.Response {
+  const guard = getSingleSessionGuardStore();
+  const accountKey = buildAccountSessionKey(params.sessionPayload.role, params.sessionPayload.email);
+  const deviceLabel = formatFriendlyDeviceLabel(String(req.headers['user-agent'] || ''));
+  const ipAddress = params.clientIp || req.ip || '';
+  const forceTakeover = Boolean(req.body?.forceTakeover);
+
+  // Inspect if caller already holds a valid Bearer sessionId (e.g. same-browser refresh)
+  let currentRequestSessionId: string | null = null;
+  const authHeader = String(req.headers.authorization || '');
+  if (authHeader.startsWith('Bearer ')) {
+    const existingPayload = verifySessionToken(authHeader.slice(7).trim());
+    if (existingPayload?.sessionId) {
+      currentRequestSessionId = existingPayload.sessionId;
+    }
+  }
+
+  if (!forceTakeover) {
+    const conflict = guard.checkOrCreateConflict({
+      accountKey,
+      currentRequestSessionId,
+      incomingDeviceLabel: deviceLabel,
+      incomingIpAddress: ipAddress,
+      sessionPayload: params.sessionPayload,
+      authResponsePayload: params.authResponsePayload,
+    });
+    if (conflict.hasConflict && conflict.conflictToken && conflict.activeDevice) {
+      return res.status(409).json({
+        code: 'SESSION_CONFLICT',
+        error: `Akun ini sedang aktif di perangkat lain (${conflict.activeDevice.deviceLabel}). Pilih untuk tetap di perangkat lama atau pindahkan sesi ke perangkat ini.`,
+        conflictToken: conflict.conflictToken,
+        activeDevice: conflict.activeDevice,
+        incomingDeviceLabel: deviceLabel,
+      });
+    }
+  }
+
+  const sessionId = generateSessionId();
+  const { replacedSessionId } = guard.activateSession({
+    accountKey,
+    sessionId,
+    deviceLabel,
+    ipAddress,
+  });
+
+  const realtimeUserChannel = buildUserRealtimeChannel(accountKey);
+  if (replacedSessionId) {
+    publishRealtimeEvent(realtimeUserChannel, 'SESSION_REVOKED', {
+      revokedSessionId: replacedSessionId,
+      replacedByDevice: deviceLabel,
+      revokedAt: new Date().toISOString(),
+      message: `Akun Anda baru saja masuk di ${deviceLabel}. Sesi di perangkat ini otomatis dinonaktifkan.`,
+    });
+  }
+
+  const token = signSessionToken({
+    ...params.sessionPayload,
+    sessionId,
+  });
+
+  params.clearBetterAuthCookies(res);
+  return res.status(200).json({
+    ...params.authResponsePayload,
+    token,
+    sessionId,
+    realtimeUserChannel,
+  });
 }
 
 // In-memory idempotency & real-time KDS/QRIS sync store (backed by Firestore on authenticated clients)
@@ -1948,14 +2045,6 @@ export async function createExpressApp(
           ...masterAcc,
           lastLoginAt: new Date().toISOString(),
         });
-        const token = signSessionToken({
-          role: 'MASTER_ADMIN',
-          accountScope: 'REAL',
-          ownerAccountId: masterAcc.id,
-          email: resolvedMasterEmail,
-          allowedTenantIds: [],
-          issuedAt: Date.now(),
-        });
         recordSystemActivityLog({
           actorEmail: resolvedMasterEmail,
           actorName: masterAcc.fullName,
@@ -1967,22 +2056,32 @@ export async function createExpressApp(
           ipAddress: clientIp || req.ip || '',
           userAgent: String(req.headers['user-agent'] || '').slice(0, 220),
         });
-        clearBetterAuthCookies(res);
-        return res.status(200).json({
-          authenticated: true,
-          role: 'MASTER_ADMIN',
-          accountScope: 'REAL',
-          email: resolvedMasterEmail,
-          username: masterAcc.username,
-          fullName: masterAcc.fullName,
-          phone: masterAcc.phone,
-          idleTimeoutMinutes: normalizeIdleTimeoutMinutes(
-            masterAcc.idleTimeoutMinutes,
-            DEFAULT_MASTER_IDLE_TIMEOUT_MINUTES,
-          ),
-          token,
-          customers: tenantDb.listCustomers().map(sanitizeCustomerForApi),
-          workspaces: tenantDb.listAllWorkspaces(),
+        return finalizeSingleDeviceLogin(req, res, {
+          clientIp,
+          clearBetterAuthCookies,
+          sessionPayload: {
+            role: 'MASTER_ADMIN',
+            accountScope: 'REAL',
+            ownerAccountId: masterAcc.id,
+            email: resolvedMasterEmail,
+            allowedTenantIds: [],
+            issuedAt: Date.now(),
+          },
+          authResponsePayload: {
+            authenticated: true,
+            role: 'MASTER_ADMIN',
+            accountScope: 'REAL',
+            email: resolvedMasterEmail,
+            username: masterAcc.username,
+            fullName: masterAcc.fullName,
+            phone: masterAcc.phone,
+            idleTimeoutMinutes: normalizeIdleTimeoutMinutes(
+              masterAcc.idleTimeoutMinutes,
+              DEFAULT_MASTER_IDLE_TIMEOUT_MINUTES,
+            ),
+            customers: tenantDb.listCustomers().map(sanitizeCustomerForApi),
+            workspaces: tenantDb.listAllWorkspaces(),
+          },
         });
       }
     } else if (identifierNorm.includes('@')) {
@@ -2064,14 +2163,6 @@ export async function createExpressApp(
         }
         const scope = resolveAccountScope(customer);
         const workspaces = tenantDb.listWorkspacesForOwner(scope, customer.id);
-        const token = signSessionToken({
-          role: 'CUSTOMER',
-          accountScope: scope,
-          ownerAccountId: customer.id,
-          email: customer.email,
-          allowedTenantIds: customer.tenantIds,
-          issuedAt: Date.now(),
-        });
         recordSystemActivityLog({
           actorEmail: customer.email,
           actorName: customer.fullName,
@@ -2085,18 +2176,28 @@ export async function createExpressApp(
           userAgent: String(req.headers['user-agent'] || '').slice(0, 220),
         });
 
-        clearBetterAuthCookies(res);
-        return res.status(200).json({
-          authenticated: true,
-          role: 'CUSTOMER',
-          accountScope: scope,
-          idleTimeoutMinutes: normalizeIdleTimeoutMinutes(
-            customer.idleTimeoutMinutes,
-            DEFAULT_USER_IDLE_TIMEOUT_MINUTES,
-          ),
-          token,
-          customer: sanitizeCustomerForApi(customer),
-          workspaces,
+        return finalizeSingleDeviceLogin(req, res, {
+          clientIp,
+          clearBetterAuthCookies,
+          sessionPayload: {
+            role: 'CUSTOMER',
+            accountScope: scope,
+            ownerAccountId: customer.id,
+            email: customer.email,
+            allowedTenantIds: customer.tenantIds,
+            issuedAt: Date.now(),
+          },
+          authResponsePayload: {
+            authenticated: true,
+            role: 'CUSTOMER',
+            accountScope: scope,
+            idleTimeoutMinutes: normalizeIdleTimeoutMinutes(
+              customer.idleTimeoutMinutes,
+              DEFAULT_USER_IDLE_TIMEOUT_MINUTES,
+            ),
+            customer: sanitizeCustomerForApi(customer),
+            workspaces,
+          },
         });
       }
     }
@@ -2123,16 +2224,6 @@ export async function createExpressApp(
           staffHit.ownerAccount?.email,
         ).catch(() => {});
       }
-      const token = signSessionToken({
-        role: 'STAFF',
-        accountScope: staffHit.scope,
-        ownerAccountId: staffHit.ownerAccountId,
-        email: staffHit.staff.email,
-        allowedTenantIds: [staffHit.workspace.tenant.id],
-        staffId: staffHit.staff.id,
-        staffTenantId: staffHit.workspace.tenant.id,
-        issuedAt: Date.now(),
-      });
       recordSystemActivityLog({
         actorEmail: staffHit.staff.email,
         actorName: staffHit.staff.fullName,
@@ -2146,19 +2237,31 @@ export async function createExpressApp(
         userAgent: String(req.headers['user-agent'] || '').slice(0, 220),
       });
 
-      clearBetterAuthCookies(res);
-      return res.status(200).json({
-        authenticated: true,
-        role: 'STAFF',
-        accountScope: staffHit.scope,
-        idleTimeoutMinutes: normalizeIdleTimeoutMinutes(
-          staffHit.staff.idleTimeoutMinutes,
-          DEFAULT_STAFF_IDLE_TIMEOUT_MINUTES,
-        ),
-        token,
-        staff: sanitizeStaffAccountForApi(staffHit.staff),
-        ownerAccount: staffHit.ownerAccount ? sanitizeCustomerForApi(staffHit.ownerAccount) : null,
-        workspaces: [sanitizeWorkspaceStaffForApi(staffHit.workspace)],
+      return finalizeSingleDeviceLogin(req, res, {
+        clientIp,
+        clearBetterAuthCookies,
+        sessionPayload: {
+          role: 'STAFF',
+          accountScope: staffHit.scope,
+          ownerAccountId: staffHit.ownerAccountId,
+          email: staffHit.staff.email,
+          allowedTenantIds: [staffHit.workspace.tenant.id],
+          staffId: staffHit.staff.id,
+          staffTenantId: staffHit.workspace.tenant.id,
+          issuedAt: Date.now(),
+        },
+        authResponsePayload: {
+          authenticated: true,
+          role: 'STAFF',
+          accountScope: staffHit.scope,
+          idleTimeoutMinutes: normalizeIdleTimeoutMinutes(
+            staffHit.staff.idleTimeoutMinutes,
+            DEFAULT_STAFF_IDLE_TIMEOUT_MINUTES,
+          ),
+          staff: sanitizeStaffAccountForApi(staffHit.staff),
+          ownerAccount: staffHit.ownerAccount ? sanitizeCustomerForApi(staffHit.ownerAccount) : null,
+          workspaces: [sanitizeWorkspaceStaffForApi(staffHit.workspace)],
+        },
       });
     }
 
@@ -2632,9 +2735,15 @@ export async function createExpressApp(
       authoritativePlan,
       authoritativeAddOns
     );
-    const authoritativeBillingCycle = verifiedInvoice
+    const rawRequestedCycle = verifiedInvoice
       ? verifiedInvoice.billingCycle
       : body.customer.billingCycle;
+    // Public self-service registration can NEVER self-assign LIFETIME (exclusive to Master Admin)
+    const authoritativeBillingCycle: 'MONTHLY' | 'ANNUAL' = isPubliclyPurchasableBillingCycle(
+      String(rawRequestedCycle || 'MONTHLY'),
+    )
+      ? (rawRequestedCycle as 'MONTHLY' | 'ANNUAL')
+      : 'MONTHLY';
     const authoritativeWaTier: WaFonnteQuotaTier =
       verifiedInvoice?.waFonnteQuotaTier ??
       body.workspace.tenant.settings?.waFonnteQuotaTier ??
@@ -2958,6 +3067,16 @@ export async function createExpressApp(
 
     const ownerCust = tenantDb.findCustomerById(targetOwnerId);
     const ownerEmail = ownerCust?.email || session.email;
+
+    // Server-side hard lock when a Demo account's 7-day trial has expired
+    if (session.role !== 'MASTER_ADMIN' && ownerCust && isDemoTrialExpired(ownerCust)) {
+      return res.status(402).json({
+        error: 'Masa pakai akun demo Anda sudah habis. Silakan pilih dan beli paket langganan untuk melanjutkan.',
+        code: 'DEMO_EXPIRED',
+        trialExpired: true,
+        expiresAt: ownerCust.demoExpiresAt,
+      });
+    }
 
     // Hash any newly added/edited plaintext staff passwords before persisting to disk & Neon
     const hashedWorkspace = await hashStaffAccountsInWorkspace(
@@ -4630,6 +4749,13 @@ export async function createExpressApp(
       const now = new Date();
       const expiresAt = computeNewTrialExpiryIso(durationDays, now.getTime());
 
+      const normalizedWaDigits = parsed.data.whatsappNumber.replace(/\D/g, '').replace(/^0/, '62');
+      if (normalizedWaDigits.length < 10 || normalizedWaDigits.length > 15) {
+        return res.status(400).json({
+          error: 'Nomor WhatsApp harus valid (10–15 angka, contoh: 081234567890).',
+        });
+      }
+
       // Check Master Admin collision
       if (tenantDb.findMasterAccountByUsernameOrEmail(emailClean)) {
         return res.status(409).json({
@@ -4644,6 +4770,30 @@ export async function createExpressApp(
           error: 'Email ini sudah terdaftar sebagai akun usaha aktif. Silakan masuk melalui halaman Login.',
           code: 'ACCOUNT_EXISTS_REAL',
         });
+      }
+
+      // Prevent unlimited demo spawning using the same WhatsApp number with a different email
+      if (!existing) {
+        const samePhoneDemo = tenantDb.listCustomers().find((c) => {
+          if (!c.demoExpiresAt && c.email.toLowerCase().endsWith('@kasirakun.id')) return false;
+          const digits = String(c.phone || '').replace(/\D/g, '').replace(/^0/, '62');
+          return digits && digits === normalizedWaDigits && (c.accountScope === 'DEMO' || c.isDemoAccount);
+        });
+        if (samePhoneDemo) {
+          if (isDemoTrialExpired(samePhoneDemo)) {
+            return res.status(403).json({
+              error:
+                'Nomor WhatsApp ini sudah pernah memakai masa uji coba 7 hari dan masa pakainya telah habis. Silakan beli paket langganan untuk melanjutkan.',
+              trialExpired: true,
+              code: 'DEMO_PHONE_EXPIRED',
+              expiresAt: samePhoneDemo.demoExpiresAt,
+            });
+          }
+          return res.status(409).json({
+            error: `Nomor WhatsApp ini sudah terdaftar pada akun demo aktif (${samePhoneDemo.email}). Silakan masuk menggunakan akun tersebut.`,
+            code: 'DEMO_PHONE_EXISTS',
+          });
+        }
       }
 
       if (existing && (existing.accountScope === 'DEMO' || existing.isDemoAccount)) {
@@ -6813,12 +6963,41 @@ export async function createExpressApp(
     extractSessionFromRequest,
   });
 
-  // Mount Extra Frictionless Non-Colliding Login Methods (1-Time OTP & Cross-Device QR Login Pairing)
+  // Mount Extra Frictionless Non-Colliding Login Methods (legacy endpoints retained for backwards compatibility)
   mountAuthExtraRoutes(app, {
     tenantDb,
     extractSessionFromRequest,
     signSessionToken,
     clearBetterAuthCookies,
+  });
+
+  // Mount Single-Device Session Takeover & Seamless Web-to-APK/PWA Session Handoff
+  mountSessionHandoffRoutes(app, {
+    tenantDb,
+    extractSessionFromRequest,
+    sanitizeCustomerForApi,
+    sanitizeStaffAccountForApi,
+    sanitizeWorkspaceStaffForApi,
+    clearBetterAuthCookies,
+  });
+
+  // Mount Lifetime-Exclusive Maintenance Plans (20rb/100rb/175rb) & Per-Account Unique Custom Menus
+  mountLifetimeMaintenanceRoutes(app, {
+    DATA_ROOT,
+    extractSessionFromRequest,
+    loadJsonFile,
+    saveJsonFile,
+    findCustomerById: (id) => tenantDb.findCustomerById(id),
+    findCustomerByEmail: (email) => tenantDb.findCustomerByEmail(email),
+    listCustomers: () => tenantDb.listCustomers(),
+    upsertCustomer: (cust) => tenantDb.upsertCustomer(cust),
+    getWorkspaceByTenantId: (tid) => tenantDb.findWorkspaceByTenantId(tid)?.workspace ?? null,
+    upsertWorkspace: (ws) => {
+      const rec = tenantDb.findWorkspaceByTenantId(ws.tenant.id);
+      if (rec) {
+        tenantDb.saveWorkspace(rec.scope, rec.ownerAccountId, ws);
+      }
+    },
   });
 
   // Automatic 6-hour log backup & 7-day retention purge scheduler (non-blocking)

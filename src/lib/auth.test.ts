@@ -489,6 +489,20 @@ describe('Vercel Serverless Runtime Compatibility', () => {
       const blockedBody = (await blockedLaunch.json()) as { requiresRegistration?: boolean };
       assert.equal(blockedBody.requiresRegistration, true);
 
+      // Weak password without special symbol must be rejected (400)
+      const weakRegResp = await fetch(`${baseUrl}/api/auth/demo-register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fullName: 'Budi Uji Coba',
+          email: 'budi-apk-weak@example.com',
+          whatsappNumber: '081234567891',
+          password: 'TrialPassword123',
+          source: 'mobile_apk',
+        }),
+      });
+      assert.equal(weakRegResp.status, 400);
+
       // Registering a mobile APK 7-day trial returns a signed trialAuthToken and 7-day duration
       const regResp = await fetch(`${baseUrl}/api/auth/demo-register`, {
         method: 'POST',
@@ -497,7 +511,7 @@ describe('Vercel Serverless Runtime Compatibility', () => {
           fullName: 'Budi Uji Coba',
           email: 'budi-apk-trial@example.com',
           whatsappNumber: '081234567890',
-          password: 'TrialPassword123',
+          password: 'TrialPassword123!',
           source: 'mobile_apk',
         }),
       });

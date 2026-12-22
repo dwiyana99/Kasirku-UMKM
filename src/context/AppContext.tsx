@@ -72,6 +72,7 @@ import {
   DEFAULT_SYSTEM_DEMO_CONFIG,
   INITIAL_DEMO_APPOINTMENTS,
 } from '../data/seedData';
+import { validateStrongPassword } from '../lib/auth/password-policy';
 import {
   buildJournalEntry,
   createExpenseJournalEntry,
@@ -3197,8 +3198,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           if (patch.currentPassword !== target.passwordDemo) {
             return { ok: false, error: 'Kata sandi saat ini tidak sesuai.' };
           }
-          if (patch.newPassword.trim().length < 6) {
-            return { ok: false, error: 'Kata sandi baru minimal 6 karakter.' };
+          const pwCheck = validateStrongPassword(patch.newPassword.trim());
+          if (!pwCheck.valid) {
+            return { ok: false, error: pwCheck.error || 'Kata sandi baru belum memenuhi syarat keamanan.' };
           }
         }
 
@@ -5317,8 +5319,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (!cleanEmail || !cleanEmail.includes('@')) {
         return { ok: false, error: 'Email pegawai tidak valid.' };
       }
-      if (input.password.trim().length < 6) {
-        return { ok: false, error: 'Kata sandi pegawai minimal 6 karakter.' };
+      const pwCheck = validateStrongPassword(input.password.trim());
+      if (!pwCheck.valid) {
+        return { ok: false, error: pwCheck.error || 'Kata sandi pegawai belum memenuhi syarat keamanan.' };
       }
       if (input.permissions.length === 0) {
         return { ok: false, error: 'Pilih minimal 1 hak akses fitur untuk pegawai.' };

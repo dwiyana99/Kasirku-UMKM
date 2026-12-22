@@ -1171,6 +1171,8 @@ export interface SubscriptionInvoice {
   createdAt: string;
 }
 
+export type AccountOrigin = 'SYSTEM_BUILT_IN' | 'USER_REGISTERED' | 'ADMIN_CREATED';
+
 export interface ManagedCustomerAccount {
   id: string;
   fullName: string;
@@ -1193,6 +1195,7 @@ export interface ManagedCustomerAccount {
   tenantIds: string[];
   primaryTenantId: string;
   accountScope?: AccountScope;
+  accountOrigin?: AccountOrigin;
   isDemoAccount?: boolean;
   demoVertical?: BusinessVertical;
   demoExpiresAt?: string | null;
@@ -1219,6 +1222,7 @@ export interface MasterAdminAccountSummary {
   allowPasswordLogin: boolean;
   allowPasskeyLogin?: boolean;
   isPrimaryOwner: boolean;
+  accountOrigin?: AccountOrigin;
   hasPassword: boolean;
   notes: string;
   /** Auto-logout timeout in minutes when idle (defaults to 30 minutes for Master Admin) */

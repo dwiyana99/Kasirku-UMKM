@@ -65,6 +65,11 @@ import {
   type VerticalCategoryGroup,
 } from '../lib/verticals/vertical-registry';
 import {
+  validatePasswordConfirmation,
+  validateStrongPassword,
+} from '../lib/auth/password-policy';
+import { StrongPasswordFields } from '../components/auth/StrongPasswordFields';
+import {
   buildDefaultTenantRegionalTax,
   describeNationalAndRegionalTaxSummary,
   getVerticalPbjtCategory,
@@ -287,6 +292,7 @@ export function OnboardingPage() {
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [passwordDemo, setPasswordDemo] = useState('');
+  const [confirmPasswordDemo, setConfirmPasswordDemo] = useState('');
   const [phone, setPhone] = useState('');
   const [businessName, setBusinessName] = useState('');
   const [taxEntity, setTaxEntity] = useState<TaxEntityType>('WP_OP');
@@ -703,6 +709,7 @@ export function OnboardingPage() {
     setFullName('Andi Wijaya');
     setEmail(`andi.wijaya${suffix}@usaha.id`);
     setPasswordDemo('Usaha2026!');
+    setConfirmPasswordDemo('Usaha2026!');
     setPhone('0812-8899-4411');
     setBusinessName(meta.demoBusinessName);
     setTaxEntity('WP_OP');
@@ -726,13 +733,17 @@ export function OnboardingPage() {
       setStep3Error('Nama lengkap, email, dan nama usaha wajib diisi.');
       return;
     }
-    if (!isUsingOAuthIdentity && !passwordDemo.trim()) {
-      setStep3Error('Kata sandi login wajib diisi (minimal 6 karakter).');
-      return;
-    }
-    if (passwordDemo.trim() && passwordDemo.trim().length < 6) {
-      setStep3Error('Kata sandi minimal 6 karakter.');
-      return;
+    if (!isUsingOAuthIdentity || passwordDemo.trim().length > 0) {
+      const pwCheck = validateStrongPassword(passwordDemo);
+      if (!pwCheck.valid) {
+        setStep3Error(pwCheck.error || 'Kata sandi belum memenuhi syarat keamanan.');
+        return;
+      }
+      const confirmCheck = validatePasswordConfirmation(passwordDemo, confirmPasswordDemo);
+      if (!confirmCheck.matched) {
+        setStep3Error(confirmCheck.error || 'Konfirmasi kata sandi tidak cocok.');
+        return;
+      }
     }
     setReceiptFooter(`Terima kasih telah berkunjung ke ${businessName.trim()}!`);
     setStep(4);
@@ -1948,30 +1959,34 @@ export function OnboardingPage() {
                     </p>
                   )}
                 </div>
-                <div>
-                  <label htmlFor="onb-password" className="block text-xs font-medium text-slate-700 mb-1">
-                    {oauthPendingUser || isOAuthSource
-                      ? 'Kata Sandi Cadangan (Opsional)'
-                      : 'Kata Sandi Login *'}
-                  </label>
-                  <input
-                    id="onb-password"
-                    type="password"
-                    required={!oauthPendingUser && !isOAuthSource}
-                    minLength={6}
-                    maxLength={64}
-                    value={passwordDemo}
-                    onChange={(e) => setPasswordDemo(e.target.value)}
-                    placeholder={
+                <div className="sm:col-span-2">
+                  <StrongPasswordFields
+                    idPrefix="onb-pw"
+                    password={passwordDemo}
+                    confirmPassword={confirmPasswordDemo}
+                    onPasswordChange={setPasswordDemo}
+                    onConfirmPasswordChange={setConfirmPasswordDemo}
+                    passwordLabel={
+                      oauthPendingUser || isOAuthSource
+                        ? 'Kata Sandi Cadangan (Opsional)'
+                        : 'Kata Sandi Login *'
+                    }
+                    confirmLabel={
+                      oauthPendingUser || isOAuthSource
+                        ? 'Ulangi Kata Sandi Cadangan'
+                        : 'Ulangi Kata Sandi Login *'
+                    }
+                    passwordPlaceholder={
                       oauthPendingUser || isOAuthSource
                         ? 'Opsional (sudah masuk dengan Google)'
-                        : 'Minimal 6 karakter'
+                        : 'Min. 8 karakter, huruf besar, angka & simbol'
                     }
-                    className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg"
+                    confirmPlaceholder="Ketik ulang kata sandi untuk mencocokkan"
+                    required={!oauthPendingUser && !isOAuthSource}
+                    optionalWhenEmpty={Boolean(oauthPendingUser || isOAuthSource)}
+                    passwordTestId="onb-password-input"
+                    confirmTestId="onb-confirm-password-input"
                   />
-                  {!oauthPendingUser && !isOAuthSource && (
-                    <FieldCharCounter value={passwordDemo} min={6} max={64} />
-                  )}
                 </div>
                 <div className="sm:col-span-2">
                   <label htmlFor="onb-username" className="block text-xs font-medium text-stone-700 mb-1">

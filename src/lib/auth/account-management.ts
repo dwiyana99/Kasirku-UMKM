@@ -13,6 +13,7 @@ import {
 } from '../saas/hybrid-pricing.ts';
 import { provisionOnboardedCustomer } from '../saas/onboarding-service.ts';
 import type {
+  AccountOrigin,
   AccountScope,
   AddOnModuleCode,
   BillingCycle,
@@ -44,6 +45,7 @@ export interface MasterAdminAccountRecord {
   allowPasswordLogin: boolean;
   allowPasskeyLogin?: boolean;
   isPrimaryOwner: boolean;
+  accountOrigin?: AccountOrigin;
   idleTimeoutMinutes?: number;
   notes: string;
   lastLoginAt: string | null;
@@ -131,6 +133,7 @@ export function sanitizeMasterAdminAccount(
     allowPasswordLogin: rec.allowPasswordLogin,
     allowPasskeyLogin: rec.allowPasskeyLogin ?? true,
     isPrimaryOwner: rec.isPrimaryOwner,
+    accountOrigin: rec.accountOrigin,
     hasPassword: Boolean(rec.passwordHash && rec.passwordHash.trim().length > 0),
     idleTimeoutMinutes: normalizeIdleTimeoutMinutes(
       rec.idleTimeoutMinutes,
@@ -192,6 +195,7 @@ export async function buildInitialMasterAdminAccounts(params?: {
       allowPasswordLogin: true,
       allowPasskeyLogin: true,
       isPrimaryOwner: true,
+      accountOrigin: 'SYSTEM_BUILT_IN',
       idleTimeoutMinutes: DEFAULT_MASTER_IDLE_TIMEOUT_MINUTES,
       notes: 'Akun utama pengelola platform KasirAkun UMKM',
       lastLoginAt: null,
@@ -213,6 +217,7 @@ export async function buildInitialMasterAdminAccounts(params?: {
       allowPasswordLogin: true,
       allowPasskeyLogin: true,
       isPrimaryOwner: true,
+      accountOrigin: 'SYSTEM_BUILT_IN',
       idleTimeoutMinutes: DEFAULT_MASTER_IDLE_TIMEOUT_MINUTES,
       notes: 'Akun Google Pemilik Utama terhubung dengan konsol Master Admin',
       lastLoginAt: null,
@@ -542,6 +547,7 @@ export function buildMasterProvisionedAccountAndWorkspace(
       tenantIds: [tenantId],
       primaryTenantId: tenantId,
       accountScope: 'DEMO',
+      accountOrigin: 'ADMIN_CREATED',
       isDemoAccount: true,
       demoVertical: input.vertical,
       demoExpiresAt: expiresAt,
@@ -647,6 +653,7 @@ export function buildMasterProvisionedAccountAndWorkspace(
       tenantIds: [tenantId],
       primaryTenantId: tenantId,
       accountScope: 'SIMULATION',
+      accountOrigin: 'ADMIN_CREATED',
       isDemoAccount: false,
       demoVertical: input.vertical,
       demoExpiresAt: null,
@@ -710,6 +717,7 @@ export function buildMasterProvisionedAccountAndWorkspace(
 
   const customer: ManagedCustomerAccount = {
     ...provisioned.customer,
+    accountOrigin: 'ADMIN_CREATED',
     username: normalizedUsername,
     passwordDemo: '••••••••',
     passwordHash: input.passwordHash,

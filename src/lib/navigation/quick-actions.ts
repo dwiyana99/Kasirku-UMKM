@@ -66,7 +66,7 @@ function resolvePrimarySalesTarget(vertical: BusinessVertical): {
     return {
       label: 'Siklus Ternak & Panen',
       shortLabel: 'Ternak',
-      description: 'Catat pakan, bibit, dan hasil panen per batch.',
+      description: 'Catat pakan, bibit, dan hasil panen per siklus.',
       path: '/agro',
       iconKey: 'agro',
     };
@@ -82,18 +82,18 @@ function resolvePrimarySalesTarget(vertical: BusinessVertical): {
   }
   if (vertical === 'HOMESTAY_VILLA') {
     return {
-      label: meta.dedicatedMenuLabel || 'Kalender Unit & Booking',
+      label: meta.dedicatedMenuLabel || 'Kalender Unit & Reservasi',
       shortLabel: 'Kamar',
-      description: 'Kelola check-in/out tamu, ketersediaan villa, dan status bersih-bersih.',
+      description: 'Kelola masuk/keluar tamu, ketersediaan villa, dan status kebersihan.',
       path: '/operations',
       iconKey: 'kost',
     };
   }
   if (vertical === 'SEWA_GARASI') {
     return {
-      label: meta.dedicatedMenuLabel || 'Peta Slot Garasi',
+      label: meta.dedicatedMenuLabel || 'Peta Petak Garasi',
       shortLabel: 'Garasi',
-      description: 'Pantau slot parkir terisi/kosong, jatuh tempo bulanan, dan plat mobil.',
+      description: 'Pantau petak parkir terisi/kosong, jatuh tempo bulanan, dan plat mobil.',
       path: '/operations',
       iconKey: 'operations',
     };
@@ -102,14 +102,14 @@ function resolvePrimarySalesTarget(vertical: BusinessVertical): {
     return {
       label: meta.dedicatedMenuLabel || 'Tagihan SPP & Absensi',
       shortLabel: 'SPP & Kelas',
-      description: 'Kelola iuran SPP/member bulanan, absensi kelas, dan honor pengajar.',
+      description: 'Kelola iuran SPP/keanggotaan bulanan, absensi kelas, dan honor pengajar.',
       path: '/operations',
       iconKey: 'operations',
     };
   }
   if (vertical === 'FREELANCE') {
     return {
-      label: 'Buat Tagihan / Kasir',
+      label: 'Buat Tagihan Proyek',
       shortLabel: 'Tagihan',
       description: 'Terbitkan nota proyek klien dan catat pembayaran.',
       path: '/pos',
@@ -120,7 +120,7 @@ function resolvePrimarySalesTarget(vertical: BusinessVertical): {
     return {
       label: 'Buka Kasir POS',
       shortLabel: 'Kasir',
-      description: 'Catat pesanan pelanggan, dine-in, atau bawa pulang.',
+      description: 'Catat pesanan pelanggan, makan di tempat, atau bawa pulang.',
       path: '/pos',
       iconKey: 'pos',
     };
@@ -415,10 +415,10 @@ export function buildAdaptiveQuickStartSteps(input: {
       {
         id: 'step-1',
         stepNumber: 1,
-        title: 'Buat Batch Ternak / Tanam Pertama',
+        title: 'Buat Siklus Ternak / Tanam Pertama',
         description:
           batchCount > 0
-            ? `${batchCount} batch siklus sudah tercatat`
+            ? `${batchCount} siklus usaha sudah tercatat`
             : 'Catat populasi bibit dan modal awal per siklus.',
         done: batchCount > 0,
         path: '/agro',
@@ -504,11 +504,11 @@ export function buildAdaptiveQuickStartSteps(input: {
       {
         id: 'step-2',
         stepNumber: 2,
-        title: 'Catat Booking Tamu Pertama',
+        title: 'Catat Reservasi Tamu Pertama',
         description:
           bookingCount > 0
-            ? `${bookingCount} jadwal booking sudah tercatat`
-            : 'Catat reservasi, DP masuk, dan tanggal check-in/out tamu.',
+            ? `${bookingCount} jadwal reservasi sudah tercatat`
+            : 'Catat reservasi, DP masuk, dan tanggal masuk/keluar tamu.',
         done: bookingCount > 0,
         path: '/operations',
       },
@@ -517,7 +517,7 @@ export function buildAdaptiveQuickStartSteps(input: {
         stepNumber: 3,
         title: 'Isi Nomor WhatsApp Pemilik',
         description: waReady
-          ? 'Nomor WA siap untuk kirim konfirmasi booking ke tamu.'
+          ? 'Nomor WA siap untuk kirim konfirmasi reservasi ke tamu.'
           : 'Aktifkan tombol kirim detail reservasi langsung ke WhatsApp tamu.',
         done: waReady,
         path: '/settings/custom-fields?tab=payments_wa',
@@ -573,11 +573,11 @@ export function buildAdaptiveQuickStartSteps(input: {
       {
         id: 'step-1',
         stepNumber: 1,
-        title: 'Atur Program Kelas / Paket Member',
+        title: 'Atur Program Kelas & Keanggotaan',
         description:
           programCount > 0
             ? `${programCount} program / paket sudah terdaftar`
-            : 'Tambahkan daftar kelas bimbingan, kursus, atau paket gym.',
+            : 'Tambahkan daftar kelas bimbingan, kursus, atau paket keanggotaan.',
         done: programCount > 0,
         path: '/catalog/products',
       },

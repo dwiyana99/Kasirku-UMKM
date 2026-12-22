@@ -17,7 +17,12 @@ import {
 import { AppShell } from '../components/AppShell';
 import { DataTable, type DataTableColumn } from '../components/ui/DataTable';
 import { ModalShell } from '../components/ui/ModalShell';
+import { StrongPasswordFields } from '../components/auth/StrongPasswordFields';
 import { useApp } from '../context/AppContext';
+import {
+  validatePasswordConfirmation,
+  validateStrongPassword,
+} from '../lib/auth/password-policy';
 import {
   formatIdleTimeoutLabel,
   IDLE_TIMEOUT_PRESETS,
@@ -115,6 +120,7 @@ export function StaffManagementPage() {
   const [email, setEmail] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('Staff2026!');
+  const [confirmPassword, setConfirmPassword] = useState('Staff2026!');
   const [phone, setPhone] = useState('');
   const [roleTitle, setRoleTitle] = useState('Kasir');
   const [selectedPerms, setSelectedPerms] = useState<StaffPermission[]>(['POS_CASHIER']);
@@ -148,6 +154,7 @@ export function StaffManagementPage() {
     setEmail('');
     setUsername('');
     setPassword('Staff2026!');
+    setConfirmPassword('Staff2026!');
     setPhone('');
     setRoleTitle('Kasir');
     setSelectedPerms(['POS_CASHIER']);
@@ -161,7 +168,9 @@ export function StaffManagementPage() {
     setFullName(staff.fullName);
     setEmail(staff.email);
     setUsername(staff.username ?? '');
-    setPassword(staff.password && staff.password !== '••••••••' ? staff.password : '');
+    const initialPw = staff.password && staff.password !== '••••••••' ? staff.password : '';
+    setPassword(initialPw);
+    setConfirmPassword(initialPw);
     setPhone(staff.phone ?? '');
     setRoleTitle(staff.roleTitle);
     setSelectedPerms([...staff.permissions]);
@@ -196,9 +205,17 @@ export function StaffManagementPage() {
       idleTimeoutMinutes <= 0 ? 0 : Math.min(1440, Math.max(5, Math.round(idleTimeoutMinutes)));
 
     if (editingStaff) {
-      if (password.trim() && password.trim().length < 6) {
-        setFormError('Kata sandi baru minimal 6 karakter (atau kosongkan jika tidak ingin mengubah sandi).');
-        return;
+      if (password.trim()) {
+        const pwCheck = validateStrongPassword(password.trim());
+        if (!pwCheck.valid) {
+          setFormError(pwCheck.error || 'Kata sandi baru belum memenuhi syarat keamanan.');
+          return;
+        }
+        const confirmCheck = validatePasswordConfirmation(password.trim(), confirmPassword.trim());
+        if (!confirmCheck.matched) {
+          setFormError(confirmCheck.error || 'Konfirmasi kata sandi tidak cocok.');
+          return;
+        }
       }
       updateStaffAccount(editingStaff.id, {
         fullName: fullName.trim(),
@@ -212,11 +229,21 @@ export function StaffManagementPage() {
       flashNotice(`Hak akses & batas waktu sesi pegawai "${fullName.trim()}" langsung tersinkron ke server.`);
       setModalOpen(false);
     } else {
+      const pwCheck = validateStrongPassword(password.trim());
+      if (!pwCheck.valid) {
+        setFormError(pwCheck.error || 'Kata sandi pegawai belum memenuhi syarat keamanan.');
+        return;
+      }
+      const confirmCheck = validatePasswordConfirmation(password.trim(), confirmPassword.trim());
+      if (!confirmCheck.matched) {
+        setFormError(confirmCheck.error || 'Konfirmasi kata sandi pegawai tidak cocok.');
+        return;
+      }
       const res = addStaffAccount({
         fullName,
         email,
         username: username.trim() || undefined,
-        password,
+        password: password.trim(),
         phone,
         roleTitle,
         permissions: selectedPerms,
@@ -734,25 +761,34 @@ export function StaffManagementPage() {
               />
             </div>
 
-            <div>
-              <label htmlFor="staff-password" className="block text-xs font-semibold text-slate-700 mb-1">
-                Kata Sandi Login *
-              </label>
-              <div className="relative">
-                <KeyRound className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                <input
-                  id="staff-password"
-                  type="text"
-                  required
-                  minLength={6}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full pl-8 pr-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600"
-                />
-              </div>
+            <div className="sm:col-span-2">
+              <StrongPasswordFields
+                idPrefix="staff-pw"
+                password={password}
+                confirmPassword={confirmPassword}
+                onPasswordChange={setPassword}
+                onConfirmPasswordChange={setConfirmPassword}
+                passwordLabel={
+                  editingStaff ? 'Kata Sandi Baru (Opsional)' : 'Kata Sandi Login Pegawai *'
+                }
+                confirmLabel={
+                  editingStaff ? 'Ulangi Kata Sandi Baru' : 'Ulangi Kata Sandi Pegawai *'
+                }
+                passwordPlaceholder={
+                  editingStaff
+                    ? 'Kosongkan jika tidak ingin mengganti kata sandi'
+                    : 'Min. 8 karakter, huruf besar, angka & simbol'
+                }
+                confirmPlaceholder="Ketik ulang kata sandi untuk mencocokkan"
+                required={!editingStaff}
+                optionalWhenEmpty={Boolean(editingStaff)}
+                compact
+                passwordTestId="staff-password-input"
+                confirmTestId="staff-confirm-password-input"
+              />
             </div>
 
-            <div>
+            <div className="sm:col-span-2">
               <label htmlFor="staff-phone" className="block text-xs font-semibold text-slate-700 mb-1">
                 No. WhatsApp (Opsional)
               </label>

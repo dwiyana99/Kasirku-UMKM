@@ -19,6 +19,18 @@ import {
   Users,
 } from 'lucide-react';
 import { ModalShell } from '../ui/ModalShell';
+import { StrongPasswordFields } from '../auth/StrongPasswordFields';
+import {
+  ACCOUNT_ORIGIN_META,
+  classifyCustomerAccountOrigin,
+  classifyMasterAccountOrigin,
+  getOriginGroupHeading,
+  type AccountOriginFilter,
+} from '../../lib/auth/account-classification';
+import {
+  validatePasswordConfirmation,
+  validateStrongPassword,
+} from '../../lib/auth/password-policy';
 import {
   bulkDeleteMasterPasskeys,
   fetchMasterPasskeys,
@@ -32,6 +44,7 @@ import {
 } from '../../lib/auth/session-timeout';
 import { ACTIVE_VERTICAL_DEFINITIONS } from '../../lib/verticals/vertical-registry';
 import type {
+  AccountOrigin,
   BillingCycle,
   BusinessVertical,
   CustomerAccountStatus,
@@ -80,6 +93,7 @@ type AccountTypeKey = 'MASTER' | 'REAL' | 'SIMULATION' | 'DEMO';
 interface UnifiedAccountItem {
   id: string;
   accountType: AccountTypeKey;
+  accountOrigin: AccountOrigin;
   fullName: string;
   username?: string;
   email: string;
@@ -140,6 +154,7 @@ function formatIndoDateShort(iso?: string | null): string {
 export function AccountManagementPanel({
   authToken,
   currentMasterEmail,
+  initialSearchQuery,
   onOpenEnvSecrets,
   onImpersonateCustomer,
   onStartSimulationFlow,
@@ -147,6 +162,7 @@ export function AccountManagementPanel({
 }: {
   authToken?: string;
   currentMasterEmail: string;
+  initialSearchQuery?: string;
   onOpenEnvSecrets: () => void;
   onImpersonateCustomer: (customerId: string) => void;
   onStartSimulationFlow?: () => void;
@@ -165,8 +181,19 @@ export function AccountManagementPanel({
   const [infraStatus, setInfraStatus] = useState<AuthInfraStatus | null>(null);
   const [resettingSimId, setResettingSimId] = useState<string | null>(null);
 
-  const [scopeFilter, setScopeFilter] = useState<AccountScopeFilter>('REAL');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [scopeFilter, setScopeFilter] = useState<AccountScopeFilter>(
+    initialSearchQuery ? 'ALL' : 'REAL',
+  );
+  const [originFilter, setOriginFilter] = useState<AccountOriginFilter>('ALL');
+  const [searchQuery, setSearchQuery] = useState(initialSearchQuery || '');
+
+  useEffect(() => {
+    if (initialSearchQuery && initialSearchQuery.trim()) {
+      setScopeFilter('ALL');
+      setOriginFilter('ALL');
+      setSearchQuery(initialSearchQuery.trim());
+    }
+  }, [initialSearchQuery]);
 
   // Multi-select Bulk Account Delete
   const [selectedAccountKeys, setSelectedAccountKeys] = useState<string[]>([]);
@@ -197,6 +224,7 @@ export function AccountManagementPanel({
   const [newEmail, setNewEmail] = useState('');
   const [newPhone, setNewPhone] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [newConfirmPassword, setNewConfirmPassword] = useState('');
   const [newAllowGoogle, setNewAllowGoogle] = useState(true);
   const [newAllowPassword, setNewAllowPassword] = useState(true);
   const [newAllowPasskey, setNewAllowPasskey] = useState(true);
@@ -221,6 +249,7 @@ export function AccountManagementPanel({
   const [editAllowPasskey, setEditAllowPasskey] = useState(true);
   const [editIdleTimeout, setEditIdleTimeout] = useState<number>(0);
   const [editNewPassword, setEditNewPassword] = useState('');
+  const [editConfirmPassword, setEditConfirmPassword] = useState('');
   const [editPlan, setEditPlan] = useState<SubscriptionPlanCode>('PRO');
   const [editExtendDemoDays, setEditExtendDemoDays] = useState('');
   const [editNotes, setEditNotes] = useState('');
@@ -297,6 +326,7 @@ export function AccountManagementPanel({
     const masters: UnifiedAccountItem[] = masterAccounts.map((m) => ({
       id: m.id,
       accountType: 'MASTER',
+      accountOrigin: classifyMasterAccountOrigin(m),
       fullName: m.fullName,
       username: m.username,
       email: m.email,
@@ -316,6 +346,7 @@ export function AccountManagementPanel({
     const reals: UnifiedAccountItem[] = realAccounts.map((c) => ({
       id: c.id,
       accountType: 'REAL',
+      accountOrigin: classifyCustomerAccountOrigin(c),
       fullName: c.fullName,
       username: c.username,
       email: c.email,
@@ -339,6 +370,7 @@ export function AccountManagementPanel({
     const sims: UnifiedAccountItem[] = simulationAccounts.map((c) => ({
       id: c.id,
       accountType: 'SIMULATION',
+      accountOrigin: classifyCustomerAccountOrigin(c),
       fullName: c.fullName,
       username: c.username,
       email: c.email,
@@ -362,6 +394,7 @@ export function AccountManagementPanel({
     const demos: UnifiedAccountItem[] = demoAccounts.map((c) => ({
       id: c.id,
       accountType: 'DEMO',
+      accountOrigin: classifyCustomerAccountOrigin(c),
       fullName: c.fullName,
       username: c.username,
       email: c.email,
@@ -387,20 +420,91 @@ export function AccountManagementPanel({
     return [...masters, ...reals, ...sims, ...demos];
   }, [demoAccounts, masterAccounts, realAccounts, simulationAccounts]);
 
+  const scopeMatchedRows = useMemo(() => {
+    return unifiedRows.filter((row) =>
+      scopeFilter === 'ALL' ? true : row.accountType === scopeFilter,
+    );
+  }, [scopeFilter, unifiedRows]);
+
+  const originCountsForScope = useMemo(() => {
+    let userRegistered = 0;
+    let adminCreated = 0;
+    let systemBuiltIn = 0;
+    for (const row of scopeMatchedRows) {
+      if (row.accountOrigin === 'USER_REGISTERED') userRegistered += 1;
+      else if (row.accountOrigin === 'ADMIN_CREATED') adminCreated += 1;
+      else systemBuiltIn += 1;
+    }
+    return {
+      total: scopeMatchedRows.length,
+      USER_REGISTERED: userRegistered,
+      ADMIN_CREATED: adminCreated,
+      SYSTEM_BUILT_IN: systemBuiltIn,
+    };
+  }, [scopeMatchedRows]);
+
   const filteredRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return unifiedRows.filter((row) => {
-      if (scopeFilter !== 'ALL' && row.accountType !== scopeFilter) return false;
+    return scopeMatchedRows.filter((row) => {
+      if (originFilter !== 'ALL' && row.accountOrigin !== originFilter) return false;
       if (!q) return true;
       return (
         row.fullName.toLowerCase().includes(q) ||
         row.email.toLowerCase().includes(q) ||
         (row.username || '').toLowerCase().includes(q) ||
         (row.businessName || '').toLowerCase().includes(q) ||
-        (row.phone || '').toLowerCase().includes(q)
+        (row.phone || '').toLowerCase().includes(q) ||
+        ACCOUNT_ORIGIN_META[row.accountOrigin].fullLabel.toLowerCase().includes(q)
       );
     });
-  }, [scopeFilter, searchQuery, unifiedRows]);
+  }, [originFilter, scopeMatchedRows, searchQuery]);
+
+  const groupedVisibleSections = useMemo(() => {
+    const scopeOrder: AccountTypeKey[] = ['REAL', 'SIMULATION', 'DEMO', 'MASTER'];
+    const originOrder: AccountOrigin[] = ['USER_REGISTERED', 'ADMIN_CREATED', 'SYSTEM_BUILT_IN'];
+    const sections: Array<{
+      key: string;
+      scope: AccountTypeKey;
+      origin: AccountOrigin;
+      title: string;
+      subtitle: string;
+      rows: UnifiedAccountItem[];
+    }> = [];
+
+    const activeScopes =
+      scopeFilter === 'ALL' ? scopeOrder : [scopeFilter as AccountTypeKey];
+
+    for (const sc of activeScopes) {
+      const originsForScope: AccountOrigin[] =
+        sc === 'MASTER'
+          ? ['SYSTEM_BUILT_IN', 'ADMIN_CREATED', 'USER_REGISTERED']
+          : originOrder;
+      for (const orig of originsForScope) {
+        const rows = filteredRows.filter(
+          (r) => r.accountType === sc && r.accountOrigin === orig,
+        );
+        if (rows.length === 0) continue;
+        const heading = getOriginGroupHeading(sc, orig);
+        sections.push({
+          key: `${sc}:${orig}`,
+          scope: sc,
+          origin: orig,
+          title: heading.title,
+          subtitle: heading.subtitle,
+          rows,
+        });
+      }
+    }
+    return sections;
+  }, [filteredRows, scopeFilter]);
+
+  const userRegisteredDemoCount = useMemo(
+    () =>
+      unifiedRows.filter(
+        (r) => r.accountType === 'DEMO' && r.accountOrigin === 'USER_REGISTERED',
+      ).length,
+    [unifiedRows],
+  );
 
   const getRowKey = (row: UnifiedAccountItem) => `${row.accountType}:${row.id}`;
   const isRowDeletable = useCallback(
@@ -480,6 +584,7 @@ export function AccountManagementPanel({
     setNewEmail('');
     setNewPhone('');
     setNewPassword('');
+    setNewConfirmPassword('');
     setNewAllowGoogle(true);
     setNewAllowPassword(true);
     setNewAllowPasskey(true);
@@ -506,9 +611,17 @@ export function AccountManagementPanel({
       setCreateError('Nama lengkap dan email wajib diisi.');
       return;
     }
-    if (newAllowPassword && newPassword.length < 6) {
-      setCreateError('Kata sandi minimal 6 karakter saat Login Email/Username & Sandi diaktifkan.');
-      return;
+    if (newAllowPassword || newPassword.length > 0) {
+      const pwCheck = validateStrongPassword(newPassword);
+      if (!pwCheck.valid) {
+        setCreateError(pwCheck.error || 'Kata sandi belum memenuhi syarat keamanan.');
+        return;
+      }
+      const matchCheck = validatePasswordConfirmation(newPassword, newConfirmPassword);
+      if (!matchCheck.matched) {
+        setCreateError(matchCheck.error || 'Konfirmasi kata sandi tidak cocok.');
+        return;
+      }
     }
     if (!newAllowPassword && !newAllowGoogle) {
       setCreateError('Aktifkan minimal satu metode login utama (Email/Username & Sandi atau Google OAuth).');
@@ -566,6 +679,7 @@ export function AccountManagementPanel({
     setEditAllowPasskey(item.allowPasskeyLogin);
     setEditIdleTimeout(item.idleTimeoutMinutes);
     setEditNewPassword('');
+    setEditConfirmPassword('');
     setEditPlan(item.subscriptionPlan || 'PRO');
     setEditExtendDemoDays('');
     setEditNotes(item.notes || '');
@@ -578,9 +692,20 @@ export function AccountManagementPanel({
     setEditError('');
     setFeedback('');
 
-    if (editNewPassword.trim() && editNewPassword.trim().length < 6) {
-      setEditError('Kata sandi baru minimal 6 karakter.');
-      return;
+    if (editNewPassword.trim()) {
+      const pwCheck = validateStrongPassword(editNewPassword.trim());
+      if (!pwCheck.valid) {
+        setEditError(pwCheck.error || 'Kata sandi baru belum memenuhi syarat keamanan.');
+        return;
+      }
+      const matchCheck = validatePasswordConfirmation(
+        editNewPassword.trim(),
+        editConfirmPassword.trim(),
+      );
+      if (!matchCheck.matched) {
+        setEditError(matchCheck.error || 'Konfirmasi kata sandi baru tidak cocok.');
+        return;
+      }
     }
     if (!editAllowGoogle && !editAllowPassword) {
       setEditError('Aktifkan minimal satu metode login (Google OAuth atau Email/Username & Sandi).');
@@ -739,6 +864,18 @@ export function AccountManagementPanel({
     } else {
       setSelectedAccountKeys((prev) => Array.from(new Set([...prev, ...visibleKeys])));
     }
+  };
+
+  const handleSelectUserDemoAccounts = () => {
+    const demoKeys = unifiedRows
+      .filter(
+        (r) =>
+          r.accountType === 'DEMO' &&
+          r.accountOrigin === 'USER_REGISTERED' &&
+          isRowDeletable(r),
+      )
+      .map(getRowKey);
+    setSelectedAccountKeys(demoKeys);
   };
 
   const handleSelectAllDemoAccounts = () => {
@@ -975,7 +1112,10 @@ export function AccountManagementPanel({
                 role="tab"
                 aria-selected={scopeFilter === tabItem.id}
                 data-testid={`accounts-filter-${tabItem.id.toLowerCase()}`}
-                onClick={() => setScopeFilter(tabItem.id)}
+                onClick={() => {
+                  setScopeFilter(tabItem.id);
+                  setOriginFilter('ALL');
+                }}
                 className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
                   scopeFilter === tabItem.id
                     ? 'bg-stone-900 text-white border-stone-900'
@@ -1033,6 +1173,55 @@ export function AccountManagementPanel({
           </div>
         </div>
 
+        {/* Account Origin Sub-Filter (Separates User Self-Registered vs Admin Created vs Built-In System Test Accounts) */}
+        <div
+          data-testid="accounts-origin-filter-bar"
+          className="px-4 sm:px-5 py-2.5 bg-white border-b border-stone-200 flex flex-wrap items-center justify-between gap-2 text-xs"
+        >
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-semibold text-stone-500 mr-1">
+              Sumber Pembuatan:
+            </span>
+            {(
+              [
+                {
+                  id: 'ALL' as const,
+                  label: `Semua Sumber (${originCountsForScope.total})`,
+                },
+                {
+                  id: 'USER_REGISTERED' as const,
+                  label: `Daftar Mandiri User (${originCountsForScope.USER_REGISTERED})`,
+                },
+                {
+                  id: 'ADMIN_CREATED' as const,
+                  label: `Dibuat Master Admin (${originCountsForScope.ADMIN_CREATED})`,
+                },
+                {
+                  id: 'SYSTEM_BUILT_IN' as const,
+                  label: `Bawaan Sistem / Uji Master (${originCountsForScope.SYSTEM_BUILT_IN})`,
+                },
+              ]
+            ).map((origTab) => (
+              <button
+                key={origTab.id}
+                type="button"
+                data-testid={`origin-filter-${origTab.id.toLowerCase()}`}
+                onClick={() => setOriginFilter(origTab.id)}
+                className={`px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors ${
+                  originFilter === origTab.id
+                    ? 'bg-emerald-50 text-emerald-900 border-emerald-300 font-semibold'
+                    : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'
+                }`}
+              >
+                {origTab.label}
+              </button>
+            ))}
+          </div>
+          <span className="text-[11px] text-stone-500">
+            Akun uji bawaan sistem dipisahkan dari akun pendaftar user agar aman saat bersih-bersih data.
+          </span>
+        </div>
+
         {/* Multi-Select Bulk Account Delete Bar */}
         <div
           data-testid="accounts-bulk-bar"
@@ -1044,6 +1233,16 @@ export function AccountManagementPanel({
                 ? `${selectedAccountKeys.length} akun terpilih`
                 : 'Centang akun untuk hapus massal'}
             </span>
+            {userRegisteredDemoCount > 0 && (
+              <button
+                type="button"
+                data-testid="select-user-demo-accounts-btn"
+                onClick={handleSelectUserDemoAccounts}
+                className="px-2.5 py-1 text-[11px] font-semibold text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+              >
+                Pilih Demo Pendaftaran User ({userRegisteredDemoCount})
+              </button>
+            )}
             {demoAccounts.length > 0 && (
               <button
                 type="button"
@@ -1085,7 +1284,7 @@ export function AccountManagementPanel({
         ) : filteredRows.length === 0 ? (
           <div className="p-10 text-center text-xs text-stone-500 space-y-2">
             <Users className="w-6 h-6 text-stone-300 mx-auto" />
-            <p>Belum ada akun login yang cocok dengan pencarian Anda.</p>
+            <p>Belum ada akun login yang cocok dengan filter dan pencarian Anda.</p>
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -1107,111 +1306,140 @@ export function AccountManagementPanel({
                     />
                   </th>
                   <th className="py-3 px-4">Pemilik / Email Login</th>
-                  <th className="py-3 px-4">Tipe &amp; Ruang Kerja</th>
+                  <th className="py-3 px-4">Tipe, Sumber &amp; Usaha</th>
                   <th className="py-3 px-4">Metode Login</th>
                   <th className="py-3 px-4">Status</th>
                   <th className="py-3 px-4 text-right">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-stone-200">
-                {filteredRows.map((row) => {
-                  const st = STATUS_LABELS[row.status] || {
-                    label: row.status,
-                    className: 'bg-stone-100 text-stone-700 border-stone-200',
-                  };
-                  const isCurrentActor =
-                    row.accountType === 'MASTER' &&
-                    row.email.toLowerCase() === currentMasterEmail.toLowerCase();
-                  const rowDeletable = isRowDeletable(row);
-                  const rowSelected = selectedAccountKeys.includes(getRowKey(row));
-
-                  return (
+                {groupedVisibleSections.map((section) => (
+                  <React.Fragment key={section.key}>
                     <tr
-                      key={`${row.accountType}-${row.id}`}
-                      data-testid={`account-row-${row.email}`}
-                      className={`hover:bg-stone-50/70 transition-colors ${
-                        rowSelected ? 'bg-rose-50/40' : ''
-                      }`}
+                      data-testid={`account-group-header-${section.scope.toLowerCase()}-${section.origin.toLowerCase()}`}
+                      className="bg-stone-100/80 border-y border-stone-200"
                     >
-                      <td className="py-3.5 pl-4 pr-2 align-top">
-                        <input
-                          type="checkbox"
-                          aria-label={`Pilih akun ${row.email}`}
-                          data-testid={`account-select-${row.email}`}
-                          disabled={!rowDeletable}
-                          checked={rowSelected}
-                          onChange={() => toggleSelectAccount(row)}
-                          className="mt-0.5 rounded border-stone-300 text-emerald-600 focus:ring-emerald-600 disabled:opacity-30"
-                        />
-                      </td>
-                      <td className="py-3.5 px-4 align-top">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-semibold text-stone-900">{row.fullName}</span>
-                          {row.isPrimaryOwner && (
-                            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-stone-900 text-white">
-                              Pemilik Utama
+                      <td colSpan={6} className="py-2.5 px-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <span className="text-xs font-bold text-stone-900">
+                              {section.title}
                             </span>
-                          )}
-                          {isCurrentActor && (
-                            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
-                              Sesi Aktif
+                            <span className="ml-2 font-mono text-[11px] tabular-nums text-stone-600">
+                              ({section.rows.length} akun)
                             </span>
-                          )}
-                        </div>
-                        <p className="font-mono text-[11px] text-stone-600 mt-0.5">{row.email}</p>
-                        {row.username && (
-                          <p className="font-mono text-[11px] text-emerald-700 mt-0.5">
-                            Username: @{row.username}
-                          </p>
-                        )}
-                        {row.phone && (
-                          <p className="font-mono tabular-nums text-[11px] text-stone-400 mt-0.5">
-                            WA/HP: {row.phone}
-                          </p>
-                        )}
-                      </td>
-
-                      <td className="py-3.5 px-4 align-top">
-                        <div className="flex items-center gap-1.5">
-                          <span
-                            className={`text-[10px] font-bold px-2 py-0.5 rounded border ${
-                              row.accountType === 'MASTER'
-                                ? 'bg-stone-900 text-white border-stone-900'
-                                : row.accountType === 'SIMULATION'
-                                ? 'bg-stone-100 text-stone-900 border-stone-300'
-                                : row.accountType === 'DEMO'
-                                ? 'bg-amber-50 text-amber-900 border-amber-300'
-                                : 'bg-emerald-50 text-emerald-900 border-emerald-200'
-                            }`}
-                          >
-                            {row.accountType === 'MASTER'
-                              ? 'MASTER ADMIN'
-                              : row.accountType === 'SIMULATION'
-                              ? 'AKUN SIMULASI'
-                              : row.accountType === 'DEMO'
-                              ? 'AKUN DEMO'
-                              : 'AKUN REAL'}
-                          </span>
-                          {row.subscriptionPlan && row.accountType !== 'MASTER' && (
-                            <span className="text-[10px] font-mono font-semibold text-stone-600">
-                              {row.subscriptionPlan}
-                            </span>
-                          )}
-                        </div>
-                        {row.accountType === 'MASTER' ? (
-                          <p className="text-[11px] text-stone-500 mt-1">
-                            Konsol Master &amp; Manajemen Tenant
-                          </p>
-                        ) : (
-                          <div className="mt-1 space-y-0.5">
-                            <p className="font-medium text-stone-800">
-                              {row.businessName || 'Usaha UMKM'}
+                            <p className="text-[11px] text-stone-500 mt-0.5">
+                              {section.subtitle}
                             </p>
-                            {row.accountType === 'SIMULATION' && (
-                              <p className="text-[11px] text-stone-500">
-                                Ruang kerja terisolasi setara Real (Rp 0 MRR)
+                          </div>
+                          <span className="text-[11px] font-medium text-stone-600">
+                            {ACCOUNT_ORIGIN_META[section.origin].shortLabel}
+                          </span>
+                        </div>
+                      </td>
+                    </tr>
+                    {section.rows.map((row) => {
+                      const st = STATUS_LABELS[row.status] || {
+                        label: row.status,
+                        className: 'bg-stone-100 text-stone-700 border-stone-200',
+                      };
+                      const isCurrentActor =
+                        row.accountType === 'MASTER' &&
+                        row.email.toLowerCase() === currentMasterEmail.toLowerCase();
+                      const rowDeletable = isRowDeletable(row);
+                      const rowSelected = selectedAccountKeys.includes(getRowKey(row));
+                      const originMeta = ACCOUNT_ORIGIN_META[row.accountOrigin];
+
+                      return (
+                        <tr
+                          key={`${row.accountType}-${row.id}`}
+                          data-testid={`account-row-${row.email}`}
+                          className={`hover:bg-stone-50/70 transition-colors ${
+                            rowSelected ? 'bg-rose-50/40' : ''
+                          }`}
+                        >
+                          <td className="py-3.5 pl-4 pr-2 align-top">
+                            <input
+                              type="checkbox"
+                              aria-label={`Pilih akun ${row.email}`}
+                              data-testid={`account-select-${row.email}`}
+                              disabled={!rowDeletable}
+                              checked={rowSelected}
+                              onChange={() => toggleSelectAccount(row)}
+                              className="mt-0.5 rounded border-stone-300 text-emerald-600 focus:ring-emerald-600 disabled:opacity-30"
+                            />
+                          </td>
+                          <td className="py-3.5 px-4 align-top">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-semibold text-stone-900">{row.fullName}</span>
+                              {row.isPrimaryOwner && (
+                                <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-stone-900 text-white">
+                                  Pemilik Utama
+                                </span>
+                              )}
+                              {isCurrentActor && (
+                                <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                                  Sesi Aktif
+                                </span>
+                              )}
+                            </div>
+                            <p className="font-mono text-[11px] text-stone-600 mt-0.5">{row.email}</p>
+                            {row.username && (
+                              <p className="font-mono text-[11px] text-emerald-700 mt-0.5">
+                                Username: @{row.username}
                               </p>
                             )}
+                            {row.phone && (
+                              <p className="font-mono tabular-nums text-[11px] text-stone-400 mt-0.5">
+                                WA/HP: {row.phone}
+                              </p>
+                            )}
+                          </td>
+
+                          <td className="py-3.5 px-4 align-top">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span
+                                className={`text-[10px] font-bold px-2 py-0.5 rounded border ${
+                                  row.accountType === 'MASTER'
+                                    ? 'bg-stone-900 text-white border-stone-900'
+                                    : row.accountType === 'SIMULATION'
+                                    ? 'bg-stone-100 text-stone-900 border-stone-300'
+                                    : row.accountType === 'DEMO'
+                                    ? 'bg-amber-50 text-amber-900 border-amber-300'
+                                    : 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                                }`}
+                              >
+                                {row.accountType === 'MASTER'
+                                  ? 'MASTER ADMIN'
+                                  : row.accountType === 'SIMULATION'
+                                  ? 'AKUN SIMULASI'
+                                  : row.accountType === 'DEMO'
+                                  ? 'AKUN DEMO'
+                                  : 'AKUN REAL'}
+                              </span>
+                              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-stone-100 text-stone-700 border border-stone-200">
+                                {originMeta.shortLabel}
+                              </span>
+                              {row.subscriptionPlan && row.accountType !== 'MASTER' && (
+                                <span className="text-[10px] font-mono font-semibold text-stone-600">
+                                  {row.subscriptionPlan}
+                                </span>
+                              )}
+                            </div>
+                            {row.accountType === 'MASTER' ? (
+                              <p className="text-[11px] text-stone-500 mt-1">
+                                Konsol Master &amp; Manajemen Tenant
+                              </p>
+                            ) : (
+                              <div className="mt-1 space-y-0.5">
+                                <p className="font-medium text-stone-800">
+                                  {row.businessName || 'Usaha UMKM'}
+                                </p>
+                                {row.accountType === 'SIMULATION' && (
+                                  <p className="text-[11px] text-stone-500">
+                                    Ruang kerja terisolasi setara Real (Rp 0 MRR)
+                                  </p>
+                                )}
                             {row.accountType === 'DEMO' && row.demoExpiresAt && (
                               <p className="text-[11px] text-stone-500 tabular-nums">
                                 Berlaku s/d {formatIndoDateShort(row.demoExpiresAt)}
@@ -1329,6 +1557,8 @@ export function AccountManagementPanel({
                     </tr>
                   );
                 })}
+                  </React.Fragment>
+                ))}
               </tbody>
             </table>
           </div>
@@ -1721,21 +1951,21 @@ export function AccountManagementPanel({
             </div>
           </div>
 
-          <div>
-            <label htmlFor="new-acc-pass" className="block text-xs font-semibold text-stone-700 mb-1">
-              Kata Sandi {newAllowPassword ? '*' : '(Opsional)'}
-            </label>
-            <input
-              id="new-acc-pass"
-              type="password"
-              required={newAllowPassword}
-              minLength={6}
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              placeholder="Minimal 6 karakter"
-              className="w-full px-3 py-2 text-sm border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600"
-            />
-          </div>
+          <StrongPasswordFields
+            idPrefix="master-create-acc"
+            password={newPassword}
+            onPasswordChange={setNewPassword}
+            passwordLabel={newAllowPassword ? 'Kata Sandi' : 'Kata Sandi (Opsional)'}
+            passwordRequired={newAllowPassword}
+            showConfirm={true}
+            confirmPassword={newConfirmPassword}
+            onConfirmPasswordChange={setNewConfirmPassword}
+            confirmLabel="Ulangi Kata Sandi"
+            optionalWhenEmpty={!newAllowPassword}
+            sideBySide={true}
+            iconStyle="key"
+            compact={true}
+          />
 
           {newType !== 'MASTER' && (
             <div className="p-4 rounded-xl bg-stone-50 border border-stone-200 space-y-3">
@@ -2017,39 +2247,47 @@ export function AccountManagementPanel({
               />
             </div>
 
-            <div className="grid sm:grid-cols-2 gap-3">
-              <div>
-                <label htmlFor="edit-acc-status" className="block text-xs font-semibold text-stone-700 mb-1">
-                  Status Akses Login
-                </label>
-                <select
-                  id="edit-acc-status"
-                  value={editStatus}
-                  onChange={(e) => setEditStatus(e.target.value)}
-                  className="w-full px-3 py-2 text-xs bg-white border border-stone-200 rounded-lg"
-                >
-                  <option value="ACTIVE">Aktif</option>
-                  {editTarget.accountType !== 'MASTER' && <option value="TRIAL">Uji Coba (Trial)</option>}
-                  <option value="SUSPENDED">Ditangguhkan (Blokir Login)</option>
-                  {editTarget.accountType !== 'MASTER' && (
-                    <option value="DEACTIVATED">Nonaktif Permanen</option>
-                  )}
-                </select>
-              </div>
-              <div>
-                <label htmlFor="edit-acc-pw" className="block text-xs font-semibold text-stone-700 mb-1">
-                  Reset Kata Sandi Baru (Opsional)
-                </label>
-                <input
-                  id="edit-acc-pw"
-                  type="password"
-                  minLength={6}
-                  value={editNewPassword}
-                  onChange={(e) => setEditNewPassword(e.target.value)}
-                  placeholder="Kosongkan jika tidak diubah"
-                  className="w-full px-3 py-2 text-xs border border-stone-200 rounded-lg"
-                />
-              </div>
+            <div>
+              <label htmlFor="edit-acc-status" className="block text-xs font-semibold text-stone-700 mb-1">
+                Status Akses Login
+              </label>
+              <select
+                id="edit-acc-status"
+                value={editStatus}
+                onChange={(e) => setEditStatus(e.target.value)}
+                className="w-full px-3 py-2 text-xs bg-white border border-stone-200 rounded-lg"
+              >
+                <option value="ACTIVE">Aktif</option>
+                {editTarget.accountType !== 'MASTER' && <option value="TRIAL">Uji Coba (Trial)</option>}
+                <option value="SUSPENDED">Ditangguhkan (Blokir Login)</option>
+                {editTarget.accountType !== 'MASTER' && (
+                  <option value="DEACTIVATED">Nonaktif Permanen</option>
+                )}
+              </select>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-stone-50/70 border border-stone-200 space-y-2">
+              <StrongPasswordFields
+                idPrefix="master-edit-acc"
+                password={editNewPassword}
+                onPasswordChange={setEditNewPassword}
+                passwordLabel="Reset Kata Sandi Baru (Opsional)"
+                passwordPlaceholder="Kosongkan jika tidak ingin mengubah sandi"
+                passwordRequired={false}
+                passwordTestId="edit-account-new-password-input"
+                showConfirm={true}
+                confirmPassword={editConfirmPassword}
+                onConfirmPasswordChange={setEditConfirmPassword}
+                confirmLabel="Ulangi Kata Sandi Baru"
+                confirmPlaceholder="Ketik ulang sandi baru untuk dicocokkan"
+                confirmRequired={editNewPassword.trim().length > 0}
+                confirmTestId="edit-account-confirm-password-input"
+                optionalWhenEmpty={true}
+                sideBySide={true}
+                iconStyle="key"
+                compact={true}
+                helperText="Klik ikon mata pada kedua kolom untuk melihat & membandingkan sandi. Kosongkan jika tidak ingin mengganti sandi."
+              />
             </div>
 
             {editTarget.accountType !== 'MASTER' && (

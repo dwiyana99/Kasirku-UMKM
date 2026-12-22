@@ -41,6 +41,11 @@ import {
   type NativeBiometricStatus,
 } from '../../lib/platform/native-biometric';
 import { buildUpgradeFromTrialUrl } from '../../lib/platform/app-experience';
+import {
+  validatePasswordConfirmation,
+  validateStrongPassword,
+} from '../../lib/auth/password-policy';
+import { StrongPasswordFields } from '../auth/StrongPasswordFields';
 
 interface MobileAppLoginScreenProps {
   initialMode?: 'LOGIN' | 'REGISTER';
@@ -417,12 +422,14 @@ export function MobileAppLoginScreen({ initialMode = 'LOGIN' }: MobileAppLoginSc
       setError('Lengkapi nama lengkap, email, dan kata sandi.');
       return;
     }
-    if (regPassword.length < 8) {
-      setError('Kata sandi minimal 8 karakter.');
+    const pwCheck = validateStrongPassword(regPassword);
+    if (!pwCheck.valid) {
+      setError(pwCheck.error || 'Kata sandi belum memenuhi syarat keamanan.');
       return;
     }
-    if (regPassword !== regConfirmPassword) {
-      setError('Konfirmasi kata sandi tidak sama.');
+    const confirmCheck = validatePasswordConfirmation(regPassword, regConfirmPassword);
+    if (!confirmCheck.matched) {
+      setError(confirmCheck.error || 'Konfirmasi kata sandi tidak sama.');
       return;
     }
 
@@ -521,12 +528,18 @@ export function MobileAppLoginScreen({ initialMode = 'LOGIN' }: MobileAppLoginSc
   const handleResetPasswordConfirm = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!recCode.trim() || recNewPassword.length < 6) {
-      setError('Masukkan kode 6 digit dan kata sandi baru minimal 6 karakter.');
+    if (!recCode.trim()) {
+      setError('Masukkan kode pemulihan 6 digit.');
       return;
     }
-    if (recNewPassword !== recConfirmPassword) {
-      setError('Konfirmasi kata sandi baru tidak cocok.');
+    const pwCheck = validateStrongPassword(recNewPassword);
+    if (!pwCheck.valid) {
+      setError(pwCheck.error || 'Kata sandi belum memenuhi syarat keamanan.');
+      return;
+    }
+    const confirmCheck = validatePasswordConfirmation(recNewPassword, recConfirmPassword);
+    if (!confirmCheck.matched) {
+      setError(confirmCheck.error || 'Konfirmasi kata sandi baru tidak cocok.');
       return;
     }
     setIsSubmitting(true);
@@ -575,13 +588,18 @@ export function MobileAppLoginScreen({ initialMode = 'LOGIN' }: MobileAppLoginSc
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ phone: recIdentifier.trim(), businessName: '' }),
       });
-      const data = (await res.json()) as { matches?: typeof recFoundAccounts; error?: string };
+      const data = (await res.json()) as {
+        accounts?: typeof recFoundAccounts;
+        matches?: typeof recFoundAccounts;
+        error?: string;
+      };
       if (!res.ok) {
         setError(data.error || 'Pencarian akun gagal.');
         return;
       }
-      setRecFoundAccounts(data.matches ?? []);
-      if (!data.matches?.length) {
+      const foundList = data.accounts ?? data.matches ?? [];
+      setRecFoundAccounts(foundList);
+      if (foundList.length === 0) {
         setError('Tidak ditemukan akun dengan nomor tersebut.');
       }
     } catch {
@@ -744,6 +762,10 @@ export function MobileAppLoginScreen({ initialMode = 'LOGIN' }: MobileAppLoginSc
                         required
                       />
                     </div>
+                    <p className="mt-1.5 text-[11px] leading-relaxed text-[#57534E]">
+                      Kode OTP dikirim melalui WhatsApp terdaftar. Jika akun belum memiliki WhatsApp
+                      aktif (atau pemulihan email belum aktif), hubungi Master Admin.
+                    </p>
                   </div>
                   <button
                     type="submit"
@@ -773,21 +795,17 @@ export function MobileAppLoginScreen({ initialMode = 'LOGIN' }: MobileAppLoginSc
                     className="h-12 w-full rounded-xl border border-[#E7E5E4] px-3.5 text-sm font-mono tracking-widest focus:border-[#059669] focus:outline-none"
                     required
                   />
-                  <input
-                    type="password"
-                    value={recNewPassword}
-                    onChange={(e) => setRecNewPassword(e.target.value)}
-                    placeholder="Kata sandi baru (min. 6 karakter)"
-                    className="h-12 w-full rounded-xl border border-[#E7E5E4] px-3.5 text-sm focus:border-[#059669] focus:outline-none"
+                  <StrongPasswordFields
+                    idPrefix="mobile-reset-pw"
+                    password={recNewPassword}
+                    confirmPassword={recConfirmPassword}
+                    onPasswordChange={setRecNewPassword}
+                    onConfirmPasswordChange={setRecConfirmPassword}
+                    passwordLabel="Kata Sandi Baru *"
+                    confirmLabel="Ulangi Kata Sandi Baru *"
                     required
-                  />
-                  <input
-                    type="password"
-                    value={recConfirmPassword}
-                    onChange={(e) => setRecConfirmPassword(e.target.value)}
-                    placeholder="Ulangi kata sandi baru"
-                    className="h-12 w-full rounded-xl border border-[#E7E5E4] px-3.5 text-sm focus:border-[#059669] focus:outline-none"
-                    required
+                    compact
+                    disabled={busy}
                   />
                   <button
                     type="submit"
@@ -1059,40 +1077,18 @@ export function MobileAppLoginScreen({ initialMode = 'LOGIN' }: MobileAppLoginSc
                     />
                   </div>
                 </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#1C1917]">
-                    Kata Sandi
-                  </label>
-                  <div className="relative">
-                    <KeyRound
-                      className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400"
-                      strokeWidth={1.75}
-                    />
-                    <input
-                      type="password"
-                      value={regPassword}
-                      onChange={(e) => setRegPassword(e.target.value)}
-                      placeholder="Minimal 8 karakter"
-                      className="h-12 w-full rounded-xl border border-[#E7E5E4] pl-10 pr-3.5 text-sm focus:border-[#059669] focus:outline-none"
-                      disabled={busy}
-                      required
-                    />
-                  </div>
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#1C1917]">
-                    Ulangi Kata Sandi
-                  </label>
-                  <input
-                    type="password"
-                    value={regConfirmPassword}
-                    onChange={(e) => setRegConfirmPassword(e.target.value)}
-                    placeholder="Ketik ulang kata sandi"
-                    className="h-12 w-full rounded-xl border border-[#E7E5E4] px-3.5 text-sm focus:border-[#059669] focus:outline-none"
-                    disabled={busy}
-                    required
-                  />
-                </div>
+                <StrongPasswordFields
+                  idPrefix="mobile-reg-pw"
+                  password={regPassword}
+                  confirmPassword={regConfirmPassword}
+                  onPasswordChange={setRegPassword}
+                  onConfirmPasswordChange={setRegConfirmPassword}
+                  passwordLabel="Kata Sandi *"
+                  confirmLabel="Ulangi Kata Sandi *"
+                  required
+                  compact
+                  disabled={busy}
+                />
 
                 <HumanVerificationField
                   refreshSignal={captchaRefreshSignal}

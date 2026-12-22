@@ -3,6 +3,8 @@ import {
   AlertCircle,
   CheckCircle2,
   Clock,
+  Eye,
+  EyeOff,
   Fingerprint,
   KeyRound,
   Loader2,
@@ -39,6 +41,11 @@ import type { PublicPasskeySummary } from '../lib/auth/passkey-service';
 import { STAFF_PERMISSIONS_META } from '../lib/rbac/staff-rbac';
 import { ModalShell } from './ui/ModalShell';
 import { FieldCharCounter } from './ui/FormFieldMeta';
+import {
+  validatePasswordConfirmation,
+  validateStrongPassword,
+} from '../lib/auth/password-policy';
+import { StrongPasswordFields } from './auth/StrongPasswordFields';
 
 const PRESET_MINUTES_SET = new Set(IDLE_TIMEOUT_PRESETS.map((p) => p.minutes));
 
@@ -61,6 +68,7 @@ export function AccountModal({
   const [fullName, setFullName] = useState(session.fullName || '');
   const [phone, setPhone] = useState(activeCustomer?.phone || session.phone || '');
   const [currentPassword, setCurrentPassword] = useState('');
+  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [timeoutPreset, setTimeoutPreset] = useState<string>('0');
@@ -126,6 +134,7 @@ export function AccountModal({
       setFullName(session.fullName || '');
       setPhone(activeCustomer?.phone || session.phone || '');
       setCurrentPassword('');
+      setShowCurrentPassword(false);
       setNewPassword('');
       setConfirmPassword('');
       setFeedback('');
@@ -260,9 +269,17 @@ export function AccountModal({
       return;
     }
 
-    if (newPassword.trim() && newPassword.trim() !== confirmPassword.trim()) {
-      setError('Konfirmasi kata sandi baru tidak cocok.');
-      return;
+    if (newPassword.trim()) {
+      const pwCheck = validateStrongPassword(newPassword);
+      if (!pwCheck.valid) {
+        setError(pwCheck.error || 'Kata sandi baru belum memenuhi syarat keamanan.');
+        return;
+      }
+      const confirmCheck = validatePasswordConfirmation(newPassword, confirmPassword);
+      if (!confirmCheck.matched) {
+        setError(confirmCheck.error || 'Konfirmasi kata sandi baru tidak cocok.');
+        return;
+      }
     }
 
     const desiredMinutes =
@@ -749,43 +766,48 @@ export function AccountModal({
               <label htmlFor="acc-cur-pw" className="block text-xs text-stone-600 mb-1">
                 Kata Sandi Saat Ini
               </label>
-              <input
-                id="acc-cur-pw"
-                type="password"
-                value={currentPassword}
-                onChange={(e) => setCurrentPassword(e.target.value)}
-                placeholder="Kosongkan jika tidak ingin mengubah sandi"
-                className="w-full px-3 py-2 text-sm border border-stone-200 rounded-lg"
-              />
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label htmlFor="acc-new-pw" className="block text-xs text-stone-600 mb-1">
-                  Kata Sandi Baru
-                </label>
+              <div className="relative">
                 <input
-                  id="acc-new-pw"
-                  type="password"
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="Minimal 6 karakter"
-                  className="w-full px-3 py-2 text-sm border border-stone-200 rounded-lg"
+                  id="acc-cur-pw"
+                  type={showCurrentPassword ? 'text' : 'password'}
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  placeholder="Kosongkan jika tidak ingin mengubah sandi"
+                  className="w-full pl-3 pr-10 py-2 text-sm border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600"
                 />
-              </div>
-              <div>
-                <label htmlFor="acc-confirm-pw" className="block text-xs text-stone-600 mb-1">
-                  Konfirmasi Sandi Baru
-                </label>
-                <input
-                  id="acc-confirm-pw"
-                  type="password"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="Ulangi sandi baru"
-                  className="w-full px-3 py-2 text-sm border border-stone-200 rounded-lg"
-                />
+                <button
+                  type="button"
+                  aria-label={
+                    showCurrentPassword
+                      ? 'Sembunyikan kata sandi saat ini'
+                      : 'Lihat kata sandi saat ini'
+                  }
+                  onClick={() => setShowCurrentPassword((v) => !v)}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-stone-400 hover:text-stone-700 rounded-md"
+                >
+                  {showCurrentPassword ? (
+                    <EyeOff className="w-4 h-4" strokeWidth={1.75} />
+                  ) : (
+                    <Eye className="w-4 h-4" strokeWidth={1.75} />
+                  )}
+                </button>
               </div>
             </div>
+            <StrongPasswordFields
+              idPrefix="acc-change-pw"
+              password={newPassword}
+              confirmPassword={confirmPassword}
+              onPasswordChange={setNewPassword}
+              onConfirmPasswordChange={setConfirmPassword}
+              passwordLabel="Kata Sandi Baru"
+              confirmLabel="Ulangi Kata Sandi Baru"
+              passwordPlaceholder="Kosongkan jika tidak diubah"
+              confirmPlaceholder="Ketik ulang kata sandi baru"
+              optionalWhenEmpty
+              compact
+              passwordTestId="acc-new-password-input"
+              confirmTestId="acc-confirm-password-input"
+            />
           </div>
         )}
 

@@ -138,6 +138,7 @@ export function MasterConsolePage() {
   const [saveFeedback, setSaveFeedback] = useState('');
   const [confirmDeactivateId, setConfirmDeactivateId] = useState<string | null>(null);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [accountSearchPrefill, setAccountSearchPrefill] = useState('');
 
   // Editable per-user form state
   const [editFullName, setEditFullName] = useState('');
@@ -334,9 +335,9 @@ export function MasterConsolePage() {
         'Pantau seluruh pengguna berbayar, atur paket aktif, status akun, batas cabang, dan parameter operasional.',
     },
     ACCOUNTS: {
-      title: 'Manajemen Akun Login (Demo, Real & Master)',
+      title: 'Akun Login & Simulasi (Bawaan Sistem vs User)',
       subtitle:
-        'Kelola seluruh akun login Master Admin, Akun Usaha Asli, Akun Demo, akses Google OAuth, dan sinkronisasi Neon PostgreSQL.',
+        'Kelompokkan akun Demo, Simulasi, Real, dan Master berdasarkan asal pembuatan (bawaan sistem, daftar user, atau buatan admin), kelola sandi kuat, dan sinkronisasi database.',
     },
     MASTER_CATALOG: {
       title: 'Katalog Produk Pusat (Skala 50.000 Produk)',
@@ -482,6 +483,7 @@ export function MasterConsolePage() {
             type="button"
             data-testid="master-tab-accounts"
             onClick={() => {
+              setAccountSearchPrefill('');
               setMasterTab('ACCOUNTS');
               setMobileMenuOpen(false);
             }}
@@ -898,6 +900,7 @@ export function MasterConsolePage() {
             <AccountManagementPanel
               authToken={session.token}
               currentMasterEmail={session.email}
+              initialSearchQuery={accountSearchPrefill}
               onOpenEnvSecrets={() => setMasterTab('ENV_SECRETS')}
               onImpersonateCustomer={(custId) => impersonateCustomer(custId)}
               onStartSimulationFlow={() => navigate('/onboarding?mode=simulation')}
@@ -1151,6 +1154,18 @@ export function MasterConsolePage() {
                       ? `Sandi Demo: ${selectedCustomer.passwordDemo}`
                       : 'Sandi Terenkripsi (scrypt)'}
                   </p>
+                  <button
+                    type="button"
+                    data-testid="customer-inspector-reset-password-btn"
+                    onClick={() => {
+                      setAccountSearchPrefill(selectedCustomer.email);
+                      setMasterTab('ACCOUNTS');
+                    }}
+                    className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors"
+                  >
+                    <UserCheck className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    <span>Ubah Sandi &amp; Akses Login</span>
+                  </button>
                 </div>
                 <button
                   type="button"

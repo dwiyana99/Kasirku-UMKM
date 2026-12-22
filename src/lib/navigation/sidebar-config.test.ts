@@ -260,3 +260,94 @@ test('Every UMKM vertical (all 22 active + legacy) only exposes valid non-empty 
     }
   }
 });
+
+test('Audit across all 22 UMKM verticals x 4 plans: zero duplicate paths, zero duplicate labels in any group, and grouped tax dropdown on EXPERT', () => {
+  const verticals: BusinessVertical[] = [
+    'WARUNG_SEMBAKO',
+    'TOKO_RETAIL',
+    'TOKO_FASHION',
+    'TOKO_BANGUNAN',
+    'MANUFAKTUR_KECIL',
+    'BARBERSHOP',
+    'SALON_KECANTIKAN',
+    'SPA_WELLNESS',
+    'KEDAI_MAKAN',
+    'RESTORAN',
+    'BAKERY_CATERING',
+    'LAUNDRY',
+    'CUCI_KENDARAAN',
+    'RENTAL_KENDARAAN',
+    'SEWA_LAPANGAN',
+    'PET_SHOP',
+    'BIMBEL_KURSUS_GYM',
+    'HOMESTAY_VILLA',
+    'SEWA_GARASI',
+    'FREELANCE',
+    'KOST_KONTRAKAN',
+    'PETERNAKAN_PERTANIAN',
+  ];
+  const plans: SubscriptionPlanCode[] = ['LITE', 'BASIC', 'PRO', 'EXPERT'];
+
+  for (const vertical of verticals) {
+    for (const plan of plans) {
+      const groups = buildSidebarNavGroups({
+        vertical,
+        plan,
+        hasAddOn: makeHasAddOn(plan),
+        session: OWNER_SESSION,
+        notifBadgeCount: 0,
+      });
+
+      const seenPaths = new Set<string>();
+      for (const group of groups) {
+        const seenLabelsInGroup = new Set<string>();
+        for (const item of group.items) {
+          assert.ok(
+            !seenPaths.has(item.path),
+            `Duplicate sidebar path "${item.path}" in ${vertical} (${plan})`,
+          );
+          seenPaths.add(item.path);
+
+          const normLabel = item.label.trim().toLowerCase();
+          assert.ok(
+            !seenLabelsInGroup.has(normLabel),
+            `Duplicate sidebar label "${item.label}" in group ${group.id} for ${vertical} (${plan})`,
+          );
+          seenLabelsInGroup.add(normLabel);
+
+          if (item.children) {
+            for (const sub of item.children) {
+              assert.ok(
+                !seenPaths.has(sub.path),
+                `Duplicate sidebar sub-path "${sub.path}" in ${vertical} (${plan})`,
+              );
+              seenPaths.add(sub.path);
+
+              const normSubLabel = sub.label.trim().toLowerCase();
+              assert.ok(
+                !seenLabelsInGroup.has(normSubLabel),
+                `Duplicate label "${sub.label}" inside group ${group.id} for ${vertical} (${plan})`,
+              );
+              seenLabelsInGroup.add(normSubLabel);
+            }
+          }
+        }
+      }
+
+      // EXPERT plan groups both tax pages cleanly inside dd-pajak dropdown (no two separate top-level tax menus)
+      const keuangan = groups.find((g) => g.id === 'KEUANGAN');
+      assert.ok(keuangan);
+      if (plan === 'EXPERT') {
+        const taxDropdown = keuangan.items.find((i) => i.path === 'dd-pajak');
+        assert.ok(taxDropdown, `EXPERT must group tax menus in dd-pajak for ${vertical}`);
+        assert.equal(taxDropdown.children?.length, 2);
+      } else {
+        assert.ok(
+          keuangan.items.some((i) => i.path === '/kepatuhan-pajak'),
+          `${plan} must show direct PPh Final 0,5% link for ${vertical}`,
+        );
+      }
+    }
+  }
+});
+

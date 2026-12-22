@@ -105,7 +105,7 @@ export function getVerticalOperationsSubMenus(vertical: BusinessVertical): {
           { path: '/operations/fleet', label: 'Daftar Armada' },
           { path: '/operations/active', label: 'Sewa Aktif' },
           { path: '/operations/returns', label: 'Pengembalian & Denda' },
-          { path: '/operations/history', label: 'Riwayat Sewa' },
+          { path: '/operations/history', label: 'Arsip Sewa Selesai' },
         ],
       };
     case 'HOMESTAY_VILLA':
@@ -114,7 +114,7 @@ export function getVerticalOperationsSubMenus(vertical: BusinessVertical): {
         iconKey: 'kost',
         children: [
           { path: '/operations/units', label: 'Daftar Unit & Villa' },
-          { path: '/operations/bookings', label: 'Jadwal & Booking' },
+          { path: '/operations/bookings', label: 'Jadwal & Reservasi' },
           { path: '/operations/billing', label: 'Tagihan & Pelunasan' },
         ],
       };
@@ -140,10 +140,10 @@ export function getVerticalOperationsSubMenus(vertical: BusinessVertical): {
       };
     case 'BIMBEL_KURSUS_GYM':
       return {
-        parentLabel: 'Akademi & Member',
+        parentLabel: 'Kelas & Keanggotaan',
         iconKey: 'operations',
         children: [
-          { path: '/operations/billing', label: 'Tagihan SPP / Iuran' },
+          { path: '/operations/billing', label: 'Tagihan SPP & Iuran' },
           { path: '/operations/attendance', label: 'Absensi Kehadiran' },
           { path: '/operations/honor', label: 'Honor Pengajar' },
         ],
@@ -155,7 +155,7 @@ export function getVerticalOperationsSubMenus(vertical: BusinessVertical): {
         children: [
           { path: '/operations/active', label: 'Cucian Diproses' },
           { path: '/operations/ready', label: 'Siap Diambil' },
-          { path: '/operations/history', label: 'Riwayat Selesai' },
+          { path: '/operations/history', label: 'Arsip Cucian Selesai' },
         ],
       };
     case 'CUCI_KENDARAAN':
@@ -165,7 +165,7 @@ export function getVerticalOperationsSubMenus(vertical: BusinessVertical): {
         children: [
           { path: '/operations/queue', label: 'Antrean Kendaraan' },
           { path: '/operations/commission', label: 'Komisi Petugas' },
-          { path: '/operations/history', label: 'Riwayat Selesai' },
+          { path: '/operations/history', label: 'Arsip Antrean Cuci' },
         ],
       };
     case 'BARBERSHOP':
@@ -176,7 +176,7 @@ export function getVerticalOperationsSubMenus(vertical: BusinessVertical): {
         children: [
           { path: '/operations/queue', label: 'Antrean Kursi' },
           { path: '/operations/commission', label: 'Komisi Kapster' },
-          { path: '/operations/history', label: 'Riwayat Layanan' },
+          { path: '/operations/history', label: 'Arsip Layanan Selesai' },
         ],
       };
     case 'SALON_KECANTIKAN':
@@ -184,9 +184,9 @@ export function getVerticalOperationsSubMenus(vertical: BusinessVertical): {
         parentLabel: 'Layanan Salon',
         iconKey: 'operations',
         children: [
-          { path: '/operations/queue', label: 'Jadwal Treatment' },
-          { path: '/operations/commission', label: 'Komisi Stylist' },
-          { path: '/operations/history', label: 'Riwayat Treatment' },
+          { path: '/operations/queue', label: 'Jadwal Perawatan' },
+          { path: '/operations/commission', label: 'Komisi Penata' },
+          { path: '/operations/history', label: 'Arsip Perawatan Selesai' },
         ],
       };
     case 'SPA_WELLNESS':
@@ -196,7 +196,7 @@ export function getVerticalOperationsSubMenus(vertical: BusinessVertical): {
         children: [
           { path: '/operations/queue', label: 'Jadwal Sesi SPA' },
           { path: '/operations/commission', label: 'Komisi Terapis' },
-          { path: '/operations/history', label: 'Riwayat Sesi' },
+          { path: '/operations/history', label: 'Arsip Sesi SPA' },
         ],
       };
     case 'BAKERY_CATERING':
@@ -206,7 +206,7 @@ export function getVerticalOperationsSubMenus(vertical: BusinessVertical): {
         children: [
           { path: '/operations/orders', label: 'Jadwal Pesanan' },
           { path: '/operations/production', label: 'Proses Dapur' },
-          { path: '/operations/history', label: 'Riwayat Selesai' },
+          { path: '/operations/history', label: 'Arsip Pre-Order' },
         ],
       };
     case 'PET_SHOP':
@@ -216,7 +216,7 @@ export function getVerticalOperationsSubMenus(vertical: BusinessVertical): {
         children: [
           { path: '/operations/grooming', label: 'Antrean Grooming' },
           { path: '/operations/boarding', label: 'Penitipan Hewan' },
-          { path: '/operations/history', label: 'Riwayat Layanan' },
+          { path: '/operations/history', label: 'Arsip Layanan Hewan' },
         ],
       };
     case 'TOKO_BANGUNAN':
@@ -225,7 +225,7 @@ export function getVerticalOperationsSubMenus(vertical: BusinessVertical): {
         iconKey: 'operations',
         children: [
           { path: '/operations/deliveries', label: 'Surat Jalan Aktif' },
-          { path: '/operations/history', label: 'Riwayat Pengiriman' },
+          { path: '/operations/history', label: 'Arsip Surat Jalan' },
         ],
       };
     case 'MANUFAKTUR_KECIL':
@@ -234,7 +234,7 @@ export function getVerticalOperationsSubMenus(vertical: BusinessVertical): {
         iconKey: 'operations',
         children: [
           { path: '/operations/work-orders', label: 'Perintah Kerja Aktif' },
-          { path: '/operations/history', label: 'Selesai Produksi' },
+          { path: '/operations/history', label: 'Arsip Produksi' },
         ],
       };
     case 'PETERNAKAN_PERTANIAN':
@@ -288,12 +288,12 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
     vertical === 'TOKO_BANGUNAN'
       ? 'Promo & Harga Grosir'
       : vertical === 'TOKO_FASHION'
-      ? 'Promo & Diskon Artikel'
+      ? 'Promo & Diskon Produk'
       : vertical === 'BARBERSHOP' ||
         vertical === 'SALON_KECANTIKAN' ||
         vertical === 'SPA_WELLNESS' ||
         vertical === 'BARBERSHOP_SALON'
-      ? 'Promo & Member Perawatan'
+      ? 'Promo & Paket Langganan'
       : 'Promo & Diskon';
 
   const customerItem: SidebarNavItem =
@@ -439,15 +439,15 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
     if (verticalMeta.supportsPos) {
       transaksiItems.push({
         path: 'dd-kasir-riwayat',
-        label: 'Kasir & Riwayat',
+        label: 'Kasir & Nota',
         iconKey: 'pos',
         children: [
           { path: '/pos', label: verticalMeta.primarySalesLabel ?? 'Kasir Utama' },
-          { path: '/transactions', label: 'Riwayat Transaksi' },
+          { path: '/transactions', label: 'Riwayat Nota & Bayar' },
         ],
       });
     } else {
-      transaksiItems.push({ path: '/transactions', label: 'Riwayat Transaksi', iconKey: 'history' });
+      transaksiItems.push({ path: '/transactions', label: 'Riwayat Pembayaran', iconKey: 'history' });
     }
     transaksiItems.push(customerItem);
   }
@@ -483,7 +483,7 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
     stokGudangTitle = vertical === 'BIMBEL_KURSUS_GYM' ? 'Program & Kelas' : 'Katalog Jasa';
     stokGudangItems.push({
       path: 'dd-katalog',
-      label: vertical === 'BIMBEL_KURSUS_GYM' ? 'Program & Membership' : 'Paket & Layanan Jasa',
+      label: vertical === 'BIMBEL_KURSUS_GYM' ? 'Program & Keanggotaan' : 'Paket & Layanan Jasa',
       iconKey: 'catalog',
       children: [
         {
@@ -492,7 +492,7 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
         },
         {
           path: '/catalog/taxonomy',
-          label: vertical === 'BIMBEL_KURSUS_GYM' ? 'Kategori Kelas' : 'Kategori Jasa',
+          label: vertical === 'BIMBEL_KURSUS_GYM' ? 'Kategori Program' : 'Kategori Jasa',
         },
       ],
     });
@@ -520,7 +520,7 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
                 },
                 {
                   path: '/catalog/recipes',
-                  label: isManufaktur ? 'Formula Bahan & Modal' : 'Resep & Modal Barang',
+                  label: isManufaktur ? 'Formula Bahan & Modal' : 'Resep & Modal Menu',
                 },
               ]
             : []),
@@ -533,7 +533,7 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
               vertical === 'BARBERSHOP'
                 ? 'Jasa Cukur & Pomade'
                 : vertical === 'SALON_KECANTIKAN'
-                ? 'Treatment Salon & Produk'
+                ? 'Layanan & Produk Salon'
                 : vertical === 'SPA_WELLNESS'
                 ? 'Paket SPA & Aromaterapi'
                 : vertical === 'LAUNDRY'
@@ -541,7 +541,7 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
                 : vertical === 'CUCI_KENDARAAN'
                 ? 'Paket Cuci & Produk'
                 : vertical === 'TOKO_FASHION'
-                ? 'Artikel Fashion & Ukuran'
+                ? 'Produk Fashion & Ukuran'
                 : vertical === 'TOKO_BANGUNAN'
                 ? 'Material & Harga Grosir'
                 : vertical === 'PET_SHOP'
@@ -564,9 +564,9 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
       : vertical === 'BARBERSHOP'
       ? 'Jasa & Pomade'
       : vertical === 'SALON_KECANTIKAN'
-      ? 'Treatment & Produk'
+      ? 'Layanan & Produk'
       : vertical === 'SPA_WELLNESS'
-      ? 'Paket SPA & Oil'
+      ? 'Paket SPA & Produk'
       : vertical === 'LAUNDRY'
       ? 'Tarif & Deterjen'
       : vertical === 'CUCI_KENDARAAN'
@@ -634,7 +634,19 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
     );
   }
 
-  // 4. KEUANGAN — Active financial & tax tools only (no locked add-on noise)
+  // 4. KEUANGAN — Active financial & tax tools only (no locked add-on noise or overlapping tax items)
+  const taxNavItem: SidebarNavItem = hasTaxCoretax
+    ? {
+        path: 'dd-pajak',
+        label: 'Pajak & Kepatuhan',
+        iconKey: 'tax',
+        children: [
+          { path: '/kepatuhan-pajak', label: 'Rekap PPh Final 0,5%' },
+          { path: '/tax', label: 'Coretax, PPN & Pajak Daerah' },
+        ],
+      }
+    : { path: '/kepatuhan-pajak', label: 'Pajak PPh Final 0,5%', iconKey: 'tax' };
+
   const keuanganItems: SidebarNavItem[] = [
     { path: '/expenses', label: 'Biaya Operasional', iconKey: 'expenses' },
     {
@@ -642,10 +654,7 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
       label: hasAccountingPro ? 'Akuntansi & Laporan' : 'Laporan Laba & Kas',
       iconKey: 'accounting',
     },
-    { path: '/kepatuhan-pajak', label: 'Kepatuhan Pajak', iconKey: 'tax' },
-    ...(hasTaxCoretax
-      ? [{ path: '/tax', label: 'Pajak DJP & Daerah', iconKey: 'tax' as const }]
-      : []),
+    taxNavItem,
   ];
 
   // 5. PENGATURAN — Account, payments, team & plan management (Pengaturan Usaha always first for fast access)
@@ -663,7 +672,7 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
       ? [{ path: '/lifetime-maintenance', label: 'Layanan Maintenance', iconKey: 'wrench' as const }]
       : []),
     ...(plan !== 'LITE' || isMaster
-      ? [{ path: '/activity-log', label: 'Catatan Aktivitas', iconKey: 'activity' as const }]
+      ? [{ path: '/activity-log', label: 'Log Audit Usaha', iconKey: 'activity' as const }]
       : []),
   ];
 

@@ -33,6 +33,11 @@ import {
 } from '../../lib/platform/mobile-fetch-bridge';
 import { buildUpgradeFromTrialUrl } from '../../lib/platform/app-experience';
 import type { AvailabilityEvaluation } from '../../lib/auth/demo-trial-service';
+import {
+  validatePasswordConfirmation,
+  validateStrongPassword,
+} from '../../lib/auth/password-policy';
+import { StrongPasswordFields } from './StrongPasswordFields';
 
 export interface RegisteredDemoTrialInfo {
   id: string;
@@ -97,7 +102,7 @@ export function DemoAccountRegisterCard({
   const [email, setEmail] = useState('');
   const [whatsapp, setWhatsapp] = useState('');
   const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
+  const [confirmPassword, setConfirmPassword] = useState('');
 
   const [authConfig, setAuthConfig] = useState<AuthConfigStatusResponse>({
     googleAuthConfigured: false,
@@ -444,8 +449,14 @@ export function DemoAccountRegisterCard({
       setError('Masukkan nomor WhatsApp aktif yang valid (10–15 digit angka).');
       return;
     }
-    if (password.length < 6) {
-      setError('Kata sandi minimal 6 karakter.');
+    const pwCheck = validateStrongPassword(password);
+    if (!pwCheck.valid) {
+      setError(pwCheck.error || 'Kata sandi belum memenuhi syarat keamanan.');
+      return;
+    }
+    const confirmCheck = validatePasswordConfirmation(password, confirmPassword);
+    if (!confirmCheck.matched) {
+      setError(confirmCheck.error || 'Konfirmasi kata sandi tidak cocok.');
       return;
     }
 
@@ -817,45 +828,28 @@ export function DemoAccountRegisterCard({
           </div>
         </div>
 
-        <div>
-          <label
-            htmlFor={`${formId}-password`}
-            className="mb-1 block text-xs font-semibold text-[#1C1917]"
-          >
-            Kata Sandi Akun Demo *
-          </label>
-          <div className="relative">
-            <Lock
-              className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400"
-              strokeWidth={1.75}
-            />
-            <input
-              id={`${formId}-password`}
-              type={showPassword ? 'text' : 'password'}
-              required
-              minLength={6}
-              data-testid={
-                source === 'mobile_apk' ? 'mobile-demo-reg-password' : 'demo-reg-password'
-              }
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Minimal 6 karakter"
-              className="h-11 w-full rounded-xl border border-[#E7E5E4] bg-white pl-9 pr-10 text-sm text-[#1C1917] focus:border-[#059669] focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
-            />
-            <button
-              type="button"
-              aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
-              onClick={() => setShowPassword((prev) => !prev)}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-stone-400 hover:text-stone-700"
-            >
-              {showPassword ? (
-                <EyeOff className="h-4 w-4" strokeWidth={1.75} />
-              ) : (
-                <Eye className="h-4 w-4" strokeWidth={1.75} />
-              )}
-            </button>
-          </div>
-        </div>
+        <StrongPasswordFields
+          idPrefix={`${formId}-pw`}
+          password={password}
+          confirmPassword={confirmPassword}
+          onPasswordChange={setPassword}
+          onConfirmPasswordChange={setConfirmPassword}
+          passwordLabel="Kata Sandi Akun Demo *"
+          confirmLabel="Ulangi Kata Sandi *"
+          passwordPlaceholder="Min. 8 karakter, huruf besar, angka & simbol"
+          confirmPlaceholder="Ketik ulang kata sandi untuk mencocokkan"
+          required
+          disabled={submitting || googleLoading}
+          compact={isCompact}
+          passwordTestId={
+            source === 'mobile_apk' ? 'mobile-demo-reg-password' : 'demo-reg-password'
+          }
+          confirmTestId={
+            source === 'mobile_apk'
+              ? 'mobile-demo-reg-confirm-password'
+              : 'demo-reg-confirm-password'
+          }
+        />
 
         {!hideSubmitButton && (
           <button

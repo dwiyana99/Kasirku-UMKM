@@ -47,6 +47,11 @@ import {
   type NativeBiometricStatus,
 } from '../lib/platform/native-biometric';
 import { buildUpgradeFromTrialUrl } from '../lib/platform/app-experience';
+import {
+  validatePasswordConfirmation,
+  validateStrongPassword,
+} from '../lib/auth/password-policy';
+import { StrongPasswordFields } from '../components/auth/StrongPasswordFields';
 
 interface LoginPageProps {
   /** Retained as optional prop for route backwards compatibility; login is now unified across all roles */
@@ -701,12 +706,14 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
       setError('Lengkapi nama lengkap, email, dan kata sandi.');
       return;
     }
-    if (regPassword.length < 8) {
-      setError('Kata sandi minimal 8 karakter.');
+    const pwCheck = validateStrongPassword(regPassword);
+    if (!pwCheck.valid) {
+      setError(pwCheck.error || 'Kata sandi belum memenuhi syarat keamanan.');
       return;
     }
-    if (regPassword !== regConfirmPassword) {
-      setError('Konfirmasi kata sandi tidak sama.');
+    const confirmCheck = validatePasswordConfirmation(regPassword, regConfirmPassword);
+    if (!confirmCheck.matched) {
+      setError(confirmCheck.error || 'Konfirmasi kata sandi tidak sama.');
       return;
     }
 
@@ -783,12 +790,18 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
   const handleResetPasswordConfirm = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!recCode.trim() || recNewPassword.length < 6) {
-      setError('Masukkan kode 6 digit dan kata sandi baru minimal 6 karakter.');
+    if (!recCode.trim()) {
+      setError('Masukkan kode pemulihan 6 digit.');
       return;
     }
-    if (recNewPassword !== recConfirmPassword) {
-      setError('Konfirmasi kata sandi baru tidak cocok.');
+    const pwCheck = validateStrongPassword(recNewPassword);
+    if (!pwCheck.valid) {
+      setError(pwCheck.error || 'Kata sandi baru belum memenuhi syarat keamanan.');
+      return;
+    }
+    const confirmCheck = validatePasswordConfirmation(recNewPassword, recConfirmPassword);
+    if (!confirmCheck.matched) {
+      setError(confirmCheck.error || 'Konfirmasi kata sandi baru tidak cocok.');
       return;
     }
     setIsSubmitting(true);
@@ -841,6 +854,7 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
         }),
       });
       const data = (await res.json()) as {
+        accounts?: typeof recFoundAccounts;
         matches?: typeof recFoundAccounts;
         error?: string;
       };
@@ -848,8 +862,9 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
         setError(data.error || 'Pencarian akun gagal.');
         return;
       }
-      setRecFoundAccounts(data.matches ?? []);
-      if (!data.matches || data.matches.length === 0) {
+      const foundList = data.accounts ?? data.matches ?? [];
+      setRecFoundAccounts(foundList);
+      if (foundList.length === 0) {
         setError('Tidak ditemukan akun yang cocok dengan nomor tersebut.');
       }
     } catch {
@@ -1057,6 +1072,11 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
                         required
                       />
                     </div>
+                    <p className="mt-1.5 text-[11px] leading-relaxed text-stone-500">
+                      Kode OTP dikirim melalui WhatsApp terdaftar. Jika akun belum memiliki nomor
+                      WhatsApp aktif (atau pemulihan email belum aktif), hubungi Master Admin untuk
+                      reset sandi manual.
+                    </p>
                   </div>
                   <button
                     type="submit"
@@ -1095,32 +1115,19 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
                       required
                     />
                   </div>
-                  <div>
-                    <label className="block text-xs font-medium text-stone-700 mb-1">
-                      Kata Sandi Baru
-                    </label>
-                    <input
-                      type="password"
-                      value={recNewPassword}
-                      onChange={(e) => setRecNewPassword(e.target.value)}
-                      placeholder="Minimal 6 karakter"
-                      className="w-full px-3 py-2.5 text-sm border border-stone-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
-                      required
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-stone-700 mb-1">
-                      Ulangi Kata Sandi Baru
-                    </label>
-                    <input
-                      type="password"
-                      value={recConfirmPassword}
-                      onChange={(e) => setRecConfirmPassword(e.target.value)}
-                      placeholder="Ketik ulang kata sandi baru"
-                      className="w-full px-3 py-2.5 text-sm border border-stone-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
-                      required
-                    />
-                  </div>
+                  <StrongPasswordFields
+                    idPrefix="login-reset-pw"
+                    password={recNewPassword}
+                    confirmPassword={recConfirmPassword}
+                    onPasswordChange={setRecNewPassword}
+                    onConfirmPasswordChange={setRecConfirmPassword}
+                    passwordLabel="Kata Sandi Baru *"
+                    confirmLabel="Ulangi Kata Sandi Baru *"
+                    required
+                    disabled={busy}
+                    passwordTestId="reset-new-password-input"
+                    confirmTestId="reset-confirm-password-input"
+                  />
                   <button
                     type="submit"
                     disabled={busy}
@@ -1436,39 +1443,19 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
                     />
                   </div>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block text-xs font-medium text-stone-700 mb-1">
-                      Kata Sandi
-                    </label>
-                    <div className="relative">
-                      <KeyRound className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                      <input
-                        type="password"
-                        value={regPassword}
-                        onChange={(e) => setRegPassword(e.target.value)}
-                        placeholder="Min. 8 karakter"
-                        className="w-full pl-9 pr-3 py-2.5 text-sm border border-stone-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
-                        disabled={busy}
-                        required
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-stone-700 mb-1">
-                      Konfirmasi Sandi
-                    </label>
-                    <input
-                      type="password"
-                      value={regConfirmPassword}
-                      onChange={(e) => setRegConfirmPassword(e.target.value)}
-                      placeholder="Ulangi sandi"
-                      className="w-full px-3 py-2.5 text-sm border border-stone-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
-                      disabled={busy}
-                      required
-                    />
-                  </div>
-                </div>
+                <StrongPasswordFields
+                  idPrefix="login-reg-pw"
+                  password={regPassword}
+                  confirmPassword={regConfirmPassword}
+                  onPasswordChange={setRegPassword}
+                  onConfirmPasswordChange={setRegConfirmPassword}
+                  passwordLabel="Kata Sandi *"
+                  confirmLabel="Ulangi Kata Sandi *"
+                  required
+                  disabled={busy}
+                  passwordTestId="login-reg-password-input"
+                  confirmTestId="login-reg-confirm-password-input"
+                />
 
                 <HumanVerificationField
                   refreshSignal={captchaRefreshSignal}

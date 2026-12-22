@@ -52,6 +52,7 @@ import {
   isDemoTrialExpired,
   validateDemoUsername,
 } from './src/lib/auth/demo-trial-service.ts';
+import { validateStrongPassword } from './src/lib/auth/password-policy.ts';
 import {
   createAutoPaymentChallenge,
   verifyAutoPaymentCallback,
@@ -2523,8 +2524,11 @@ export async function createExpressApp(
 
     const { code, ttlMinutes } = issuedRes.issued;
     const fonnteToken = (process.env.FONNTE_TOKEN || '').trim();
+    const hasValidPhone = Boolean(
+      targetAccount.phone && targetAccount.phone.replace(/\D/g, '').length >= 9,
+    );
     let waSent = false;
-    if (fonnteToken && targetAccount.phone && targetAccount.phone.replace(/\D/g, '').length >= 9) {
+    if (fonnteToken && hasValidPhone) {
       try {
         const cleanDigits = targetAccount.phone.replace(/\D/g, '');
         const waTarget = cleanDigits.startsWith('0')
@@ -2557,6 +2561,10 @@ export async function createExpressApp(
       ...(!waSent && isSandboxOrLocal ? { previewCode: code } : {}),
       message: waSent
         ? `Kode pemulihan 6 digit telah dikirim ke WhatsApp terdaftar untuk ${maskEmailForRecovery(targetAccount.email)} (berlaku ${ttlMinutes} menit).`
+        : !hasValidPhone
+        ? isSandboxOrLocal
+          ? `Akun ${maskEmailForRecovery(targetAccount.email)} belum memiliki nomor WhatsApp terdaftar dan modul Email OTP belum diaktifkan. Gunakan kode pratinjau lokal di bawah (berlaku ${ttlMinutes} menit) atau hubungi Master Admin.`
+          : `Akun ${maskEmailForRecovery(targetAccount.email)} belum memiliki nomor WhatsApp terdaftar dan modul Email OTP belum aktif. Silakan hubungi Master Admin untuk reset kata sandi.`
         : isSandboxOrLocal
         ? `Kode pemulihan 6 digit siap digunakan (berlaku ${ttlMinutes} menit). Hubungkan FONNTE_TOKEN di Master Admin agar kode terkirim otomatis via WhatsApp.`
         : `Permintaan reset kata sandi tercatat untuk ${maskEmailForRecovery(targetAccount.email)}. Aktifkan WhatsApp Fonnte atau hubungi Master Admin untuk verifikasi reset.`,
@@ -2572,6 +2580,10 @@ export async function createExpressApp(
       });
     }
     const { identifier, role, code, newPassword } = parsed.data;
+    const pwCheck = validateStrongPassword(newPassword);
+    if (!pwCheck.valid) {
+      return res.status(400).json({ error: pwCheck.error || 'Kata sandi belum memenuhi syarat keamanan.' });
+    }
     const norm = identifier.trim().toLowerCase().replace(/^@/, '');
 
     const matchedMaster =
@@ -2722,7 +2734,17 @@ export async function createExpressApp(
       resolvedUsername = `${resolvedUsername.slice(0, 24)}_${Date.now().toString(36).slice(-4)}`;
     }
 
-    const rawPass = body.customer.passwordDemo?.trim() || `Ka-${Date.now().toString(36)}`;
+    const rawUserPass = body.customer.passwordDemo?.trim() || '';
+    if (rawUserPass && rawUserPass !== '••••••••') {
+      const pwCheck = validateStrongPassword(rawUserPass);
+      if (!pwCheck.valid) {
+        return res.status(400).json({ error: pwCheck.error || 'Kata sandi belum memenuhi syarat keamanan.' });
+      }
+    }
+    const rawPass =
+      rawUserPass && rawUserPass !== '••••••••'
+        ? rawUserPass
+        : `Ka!${Date.now().toString(36)}A9`;
     const passwordHash = await hashAccountPassword(rawPass);
 
     const authoritativePlan = verifiedInvoice
@@ -2770,6 +2792,9 @@ export async function createExpressApp(
       allowGoogleLogin: true,
       allowPasswordLogin: true,
       accountScope: targetScope,
+      accountOrigin:
+        body.customer.accountOrigin ??
+        (targetScope === 'SIMULATION' ? 'ADMIN_CREATED' : 'USER_REGISTERED'),
       isDemoAccount: false,
       subscriptionPlan: authoritativePlan,
       activeAddOns: authoritativeAddOns,
@@ -4863,6 +4888,14 @@ export async function createExpressApp(
         );
       }
 
+      const pwCheck = validateStrongPassword(parsed.data.password.trim());
+      if (!pwCheck.valid) {
+        return res.status(400).json({
+          error: pwCheck.error || 'Kata sandi belum memenuhi syarat keamanan.',
+          code: 'WEAK_PASSWORD',
+        });
+      }
+
       const passwordHash = await hashAccountPassword(parsed.data.password.trim());
       const trialId = `cust-demo-reg-${Date.now().toString(36)}`;
       const registrant: ManagedCustomerAccount = {
@@ -4886,6 +4919,7 @@ export async function createExpressApp(
         tenantIds: [],
         primaryTenantId: '',
         accountScope: 'DEMO',
+        accountOrigin: 'USER_REGISTERED',
         isDemoAccount: true,
         demoExpiresAt: expiresAt,
         demoAuthMethod: 'PASSWORD',
@@ -5061,6 +5095,7 @@ export async function createExpressApp(
         tenantIds: [],
         primaryTenantId: '',
         accountScope: 'DEMO',
+        accountOrigin: 'USER_REGISTERED',
         isDemoAccount: true,
         demoExpiresAt: expiresAt,
         demoAuthMethod: 'GOOGLE',

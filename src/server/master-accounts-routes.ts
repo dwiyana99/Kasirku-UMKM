@@ -23,6 +23,11 @@ import {
   type MasterAdminAccountRecord,
 } from '../lib/auth/account-management.ts';
 import {
+  classifyCustomerAccountOrigin,
+  classifyMasterAccountOrigin,
+} from '../lib/auth/account-classification.ts';
+import { validateStrongPassword } from '../lib/auth/password-policy.ts';
+import {
   DEFAULT_MASTER_IDLE_TIMEOUT_MINUTES,
   DEFAULT_USER_IDLE_TIMEOUT_MINUTES,
   normalizeIdleTimeoutMinutes,
@@ -74,7 +79,7 @@ const createMasterAccountSchema = z.object({
   fullName: z.string().trim().min(2, 'Nama lengkap minimal 2 karakter.').max(150),
   username: z.string().trim().max(36).optional(),
   email: z.string().trim().email('Format email tidak valid.').max(255),
-  password: z.string().min(6, 'Kata sandi minimal 6 karakter.').max(120).optional(),
+  password: z.string().min(8, 'Kata sandi minimal 8 karakter.').max(128).optional(),
   phone: z.string().trim().max(30).optional().default(''),
   allowGoogleLogin: z.boolean().optional().default(true),
   allowPasswordLogin: z.boolean().optional().default(true),
@@ -86,7 +91,7 @@ const createMasterAccountSchema = z.object({
   businessName: z.string().trim().max(150).optional(),
   vertical: z.enum(ALL_VERTICALS_ENUM).optional().default('WARUNG_SEMBAKO'),
   planCode: z.enum(['LITE', 'BASIC', 'PRO', 'EXPERT']).optional().default('PRO'),
-  billingCycle: z.enum(['MONTHLY', 'ANNUAL']).optional().default('MONTHLY'),
+  billingCycle: z.enum(['MONTHLY', 'ANNUAL', 'LIFETIME']).optional().default('MONTHLY'),
   maxTenantsAllowed: z.number().int().min(1).max(100).optional().default(3),
   demoDurationDays: z.number().int().min(1).max(90).optional().default(7),
 });
@@ -101,9 +106,9 @@ const patchAccountSchema = z.object({
   allowPasskeyLogin: z.boolean().optional(),
   idleTimeoutMinutes: z.number().int().min(0).max(1440).optional(),
   notes: z.string().trim().max(400).optional(),
-  newPassword: z.string().min(6, 'Kata sandi baru minimal 6 karakter.').max(120).optional(),
+  newPassword: z.string().min(8, 'Kata sandi baru minimal 8 karakter.').max(128).optional(),
   planCode: z.enum(['LITE', 'BASIC', 'PRO', 'EXPERT']).optional(),
-  billingCycle: z.enum(['MONTHLY', 'ANNUAL']).optional(),
+  billingCycle: z.enum(['MONTHLY', 'ANNUAL', 'LIFETIME']).optional(),
   maxTenantsAllowed: z.number().int().min(1).max(100).optional(),
   extendDemoDays: z.number().int().min(1).max(365).optional(),
 });
@@ -142,6 +147,7 @@ export function mountMasterAccountsRoutes(
 
     const masterAccounts = tenantDb.listMasterAccounts().map((m) => ({
       ...sanitizeMasterAdminAccount(m),
+      accountOrigin: classifyMasterAccountOrigin(m),
       passkeyCount: passkeyCountByEmail.get(m.email.trim().toLowerCase()) ?? 0,
     }));
     const allCustomers = tenantDb.listCustomers();
@@ -155,6 +161,7 @@ export function mountMasterAccountsRoutes(
       const ws = workspaceByTenant.get(c.primaryTenantId);
       return {
         ...safe,
+        accountOrigin: classifyCustomerAccountOrigin(c),
         businessName: ws?.tenant.name || c.fullName,
         vertical: ws?.tenant.vertical || c.demoVertical || 'WARUNG_SEMBAKO',
         tenantSlug: ws?.tenant.slug || '',
@@ -253,12 +260,20 @@ export function mountMasterAccountsRoutes(
 
     if (input.allowPasswordLogin && !input.password) {
       return res.status(400).json({
-        error: 'Masukkan kata sandi minimal 6 karakter atau matikan opsi Login Email/Username & Sandi.',
+        error: 'Masukkan kata sandi atau matikan opsi Login Email/Username & Sandi.',
       });
+    }
+    if (input.password) {
+      const pwCheck = validateStrongPassword(input.password);
+      if (!pwCheck.valid) {
+        return res.status(400).json({
+          error: pwCheck.error || 'Kata sandi belum memenuhi syarat keamanan.',
+        });
+      }
     }
 
     const nowIso = new Date().toISOString();
-    const rawPassword = input.password || `Ka-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const rawPassword = input.password || `Ka!${Date.now().toString(36)}A9`;
     const passwordHash = await hashAccountPassword(rawPassword);
 
     if (input.accountType === 'MASTER') {
@@ -274,6 +289,7 @@ export function mountMasterAccountsRoutes(
         allowPasswordLogin: input.allowPasswordLogin && Boolean(input.password),
         allowPasskeyLogin: input.allowPasskeyLogin,
         isPrimaryOwner: false,
+        accountOrigin: 'ADMIN_CREATED',
         idleTimeoutMinutes: normalizeIdleTimeoutMinutes(
           input.idleTimeoutMinutes,
           DEFAULT_MASTER_IDLE_TIMEOUT_MINUTES,
@@ -405,6 +421,14 @@ export function mountMasterAccountsRoutes(
       });
     }
     const patch = parsed.data;
+    if (patch.newPassword) {
+      const pwCheck = validateStrongPassword(patch.newPassword);
+      if (!pwCheck.valid) {
+        return res.status(400).json({
+          error: pwCheck.error || 'Kata sandi baru belum memenuhi syarat keamanan.',
+        });
+      }
+    }
     const nowIso = new Date().toISOString();
 
     if (accountType === 'MASTER') {

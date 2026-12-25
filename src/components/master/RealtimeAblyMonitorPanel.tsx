@@ -34,6 +34,8 @@ interface AblyStatsData {
   serverPublishedTotal: number;
   checkedAt: string;
   source: 'ably_stats_api' | 'local_counter' | 'unconfigured';
+  ablyErrorCode?: number | null;
+  warningMessage?: string;
   errorMessage?: string;
 }
 
@@ -373,7 +375,7 @@ export const RealtimeAblyMonitorPanel: React.FC<RealtimeAblyMonitorPanelProps> =
       {feedback && (
         <div
           data-testid="master-ably-feedback"
-          className={`rounded-xl border px-4 py-3 text-xs flex items-start gap-2.5 ${
+          className={`rounded-xl border px-4 py-3 text-xs flex items-start gap-2.5 leading-relaxed ${
             feedback.type === 'success'
               ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
               : 'bg-rose-50 border-rose-200 text-rose-950'
@@ -385,6 +387,26 @@ export const RealtimeAblyMonitorPanel: React.FC<RealtimeAblyMonitorPanelProps> =
             <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" strokeWidth={1.75} />
           )}
           <span>{feedback.text}</span>
+        </div>
+      )}
+
+      {!feedback && ably?.errorMessage && ably.status !== 'CONNECTED' && ably.status !== 'NOT_CONFIGURED' && (
+        <div
+          data-testid="master-ably-error-banner"
+          className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-950 flex items-start gap-2.5 leading-relaxed"
+        >
+          <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" strokeWidth={1.75} />
+          <span>{ably.errorMessage}</span>
+        </div>
+      )}
+
+      {ably?.warningMessage && ably.status === 'CONNECTED' && (
+        <div
+          data-testid="master-ably-warning-banner"
+          className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950 flex items-start gap-2.5 leading-relaxed"
+        >
+          <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" strokeWidth={1.75} />
+          <span>{ably.warningMessage}</span>
         </div>
       )}
 

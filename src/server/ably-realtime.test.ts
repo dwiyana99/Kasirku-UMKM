@@ -10,7 +10,7 @@ import {
   toAblyChannelName,
 } from './ably-realtime.ts';
 
-test('parseAblyApiKey validates key format and masks secret safely', () => {
+test('parseAblyApiKey validates key format, strips quotes/whitespace/prefix, and masks secret safely', () => {
   const valid = parseAblyApiKey('xVLyHw.abc123:SuperSecretAblyKey9876');
   assert.ok(valid);
   assert.equal(valid.appId, 'xVLyHw');
@@ -19,10 +19,62 @@ test('parseAblyApiKey validates key format and masks secret safely', () => {
   assert.equal(valid.maskedKey, 'xVLyHw.abc123:••••••9876');
   assert.equal(valid.maskedKey.includes('SuperSecret'), false);
 
+  // Handles accidental quotes, prefix, or line breaks pasted in Vercel
+  const quoted = parseAblyApiKey('  "xVLyHw.abc123:SuperSecretAblyKey9876"\n');
+  assert.ok(quoted);
+  assert.equal(quoted.raw, 'xVLyHw.abc123:SuperSecretAblyKey9876');
+
+  const prefixed = parseAblyApiKey("ABLY_API_KEY='xVLyHw.abc123:SuperSecretAblyKey9876'");
+  assert.ok(prefixed);
+  assert.equal(prefixed.raw, 'xVLyHw.abc123:SuperSecretAblyKey9876');
+
   assert.equal(parseAblyApiKey(''), null);
   assert.equal(parseAblyApiKey('invalid-no-colon'), null);
   assert.equal(parseAblyApiKey('nodot:secret123456'), null);
   assert.equal(parseAblyApiKey('app.key:short'), null);
+});
+
+test('fetchAblyLiveStats treats 403/40160 (missing stats capability) as CONNECTED with warningMessage and reports exact 401 error code', async () => {
+  const { fetchAblyLiveStats, resetAblyStatsCache } = await import('./ably-realtime.ts');
+  resetAblyStatsCache();
+
+  // Case 1: 403 (code 40160) on /stats while channel probe returns 200 -> CONNECTED + warningMessage
+  const res403 = await fetchAblyLiveStats({
+    forceRefresh: true,
+    env: { ABLY_API_KEY: 'appRest1.key01:ValidSecretKey2026' },
+    fetchImpl: (async (url: string | URL | Request) => {
+      const u = String(url);
+      if (u.includes('/stats')) {
+        return new Response(
+          JSON.stringify({ error: { code: 40160, statusCode: 403, message: 'Action not permitted' } }),
+          { status: 403, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch,
+  });
+  assert.equal(res403.status, 'CONNECTED');
+  assert.equal(res403.ablyErrorCode, 40160);
+  assert.ok(res403.warningMessage?.includes('40160'));
+
+  // Case 2: 401 (code 40101) -> AUTH_ERROR with exact code and masked key
+  resetAblyStatsCache();
+  const res401 = await fetchAblyLiveStats({
+    forceRefresh: true,
+    env: { ABLY_API_KEY: 'appBad1.key01:InvalidSecretKey2026' },
+    fetchImpl: (async () =>
+      new Response(
+        JSON.stringify({ error: { code: 40101, statusCode: 401, message: 'Key not found' } }),
+        { status: 401, headers: { 'Content-Type': 'application/json' } },
+      )) as typeof fetch,
+  });
+  assert.equal(res401.status, 'AUTH_ERROR');
+  assert.equal(res401.ablyErrorCode, 40101);
+  assert.ok(res401.errorMessage?.includes('40101'));
+  assert.equal(res401.errorMessage?.includes('InvalidSecretKey2026'), false);
 });
 
 test('createAblyScopedJwt signs valid HS256 Ably JWT locked to read-only subscribe capability', () => {

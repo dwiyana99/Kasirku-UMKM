@@ -28,7 +28,11 @@ import { resetS3ClientCache } from '../lib/storage/s3-client.ts';
 import type { SignedSessionPayload } from '../lib/db/tenant-db.ts';
 import { evaluateEnvVerification } from '../lib/security/env-verification.ts';
 import { recordSystemActivityLog } from '../lib/security/system-activity-log.ts';
-import { fetchAblyLiveStats, isAblyRealtimeConfigured } from './ably-realtime.ts';
+import {
+  fetchAblyLiveStats,
+  isAblyRealtimeConfigured,
+  resetAblyStatsCache,
+} from './ably-realtime.ts';
 
 export type EnvSecretCategory =
   | 'AUTH_SSO'
@@ -765,6 +769,7 @@ export function mountMasterEnvSecretsRoutes(
       if (authOrStorageChanged) {
         resetBetterAuthCache();
         resetS3ClientCache();
+        resetAblyStatsCache();
       }
 
       lastNeonSyncAt = Date.now();
@@ -1052,6 +1057,7 @@ export function mountMasterEnvSecretsRoutes(
     writeVault(vault);
     resetBetterAuthCache();
     resetS3ClientCache();
+        resetAblyStatsCache();
     if (key === 'DATABASE_URL' || key === 'DIRECT_URL') {
       resetPrismaClientCache();
     }
@@ -1135,6 +1141,7 @@ export function mountMasterEnvSecretsRoutes(
     writeVault(vault);
     resetBetterAuthCache();
     resetS3ClientCache();
+        resetAblyStatsCache();
     resetPrismaClientCache();
 
     const syncInfo = await ensureSynced(session.email, true);
@@ -1177,6 +1184,7 @@ export function mountMasterEnvSecretsRoutes(
     }
     resetBetterAuthCache();
     resetS3ClientCache();
+        resetAblyStatsCache();
     if (targetKey === 'DATABASE_URL' || targetKey === 'DIRECT_URL') {
       resetPrismaClientCache();
     }
@@ -1205,6 +1213,7 @@ export function mountMasterEnvSecretsRoutes(
     const syncInfo = await ensureSynced(session.email, true);
     resetBetterAuthCache();
     resetS3ClientCache();
+        resetAblyStatsCache();
     resetPrismaClientCache();
     const items = buildSummaries();
     const activeCount = items.filter((i) => i.configured).length;

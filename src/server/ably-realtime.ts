@@ -95,6 +95,8 @@ export interface AblyQuotaStatsSnapshot {
   serverPublishedTotal: number;
   checkedAt: string;
   source: 'ably_stats_api' | 'local_counter' | 'unconfigured';
+  ablyErrorCode?: number | null;
+  warningMessage?: string;
   errorMessage?: string;
 }
 
@@ -114,13 +116,26 @@ function base64UrlEncode(input: string | Buffer): string {
 }
 
 export function parseAblyApiKey(rawKey?: string | null): ParsedAblyKey | null {
-  const trimmed = String(rawKey || '').trim();
-  if (!trimmed) return null;
-  const colonIdx = trimmed.indexOf(':');
-  if (colonIdx <= 0 || colonIdx === trimmed.length - 1) return null;
+  let cleaned = String(rawKey || '').trim();
+  if (!cleaned) return null;
+  // Strip accidental `ABLY_API_KEY=` prefix or surrounding quotes pasted into Vercel/Vault
+  cleaned = cleaned.replace(/^ABLY_API_KEY\s*=\s*/i, '').trim();
+  if (
+    (cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+    (cleaned.startsWith("'") && cleaned.endsWith("'")) ||
+    (cleaned.startsWith('`') && cleaned.endsWith('`'))
+  ) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+  // Remove accidental line breaks or spaces inside copied API keys
+  cleaned = cleaned.replace(/[\r\n\t\s]+/g, '');
+  if (!cleaned) return null;
 
-  const keyName = trimmed.slice(0, colonIdx).trim();
-  const keySecret = trimmed.slice(colonIdx + 1).trim();
+  const colonIdx = cleaned.indexOf(':');
+  if (colonIdx <= 0 || colonIdx === cleaned.length - 1) return null;
+
+  const keyName = cleaned.slice(0, colonIdx).trim();
+  const keySecret = cleaned.slice(colonIdx + 1).trim();
   const dotIdx = keyName.indexOf('.');
   if (dotIdx <= 0 || dotIdx === keyName.length - 1 || keySecret.length < 8) {
     return null;
@@ -131,9 +146,13 @@ export function parseAblyApiKey(rawKey?: string | null): ParsedAblyKey | null {
   if (!/^[a-zA-Z0-9_-]+$/.test(appId) || !/^[a-zA-Z0-9_-]+$/.test(keyId)) {
     return null;
   }
+  if (/["'`]/.test(keySecret)) {
+    return null;
+  }
 
+  const normalizedRaw = `${keyName}:${keySecret}`;
   return {
-    raw: trimmed,
+    raw: normalizedRaw,
     keyName,
     appId,
     keyId,
@@ -265,6 +284,7 @@ export async function publishAblyRestMessage(params: {
       headers: {
         Authorization: authHeader,
         'Content-Type': 'application/json',
+        'X-Ably-Version': '1.2',
       },
       body: JSON.stringify({
         name: params.eventName,
@@ -303,6 +323,7 @@ export async function fetchAblyChannelHistory<T = Record<string, unknown>>(param
         headers: {
           Authorization: authHeader,
           Accept: 'application/json',
+          'X-Ably-Version': '1.2',
         },
       },
     );
@@ -374,18 +395,44 @@ export function parseAblyStatsPayload(params: {
 
 let cachedStatsSnapshot: { expiresAtMs: number; data: AblyQuotaStatsSnapshot } | null = null;
 
+export function resetAblyStatsCache(): void {
+  cachedStatsSnapshot = null;
+}
+
+async function readAblyErrorDetail(res: Response): Promise<{ code: number | null; message: string | null }> {
+  try {
+    const body = (await res.json()) as {
+      error?: { code?: number; statusCode?: number; message?: string };
+      message?: string;
+    };
+    const code = typeof body?.error?.code === 'number' ? body.error.code : null;
+    const message =
+      typeof body?.error?.message === 'string'
+        ? body.error.message
+        : typeof body?.message === 'string'
+          ? body.message
+          : null;
+    return { code, message };
+  } catch {
+    return { code: null, message: null };
+  }
+}
+
 export async function fetchAblyLiveStats(params?: {
   forceRefresh?: boolean;
   env?: Record<string, string | undefined>;
+  fetchImpl?: typeof fetch;
 }): Promise<AblyQuotaStatsSnapshot> {
   const cfg = getAblyConfig(params?.env);
   const localCounts = getLocalAblyPublishCounts();
   const checkedAt = new Date().toISOString();
+  const doFetch = params?.fetchImpl ?? fetch;
 
   if (!cfg) {
+    const hasRawKey = Boolean((params?.env ?? process.env).ABLY_API_KEY?.trim());
     return {
       configured: false,
-      status: 'NOT_CONFIGURED',
+      status: hasRawKey ? 'AUTH_ERROR' : 'NOT_CONFIGURED',
       maskedKey: null,
       appId: null,
       latencyMs: null,
@@ -402,7 +449,9 @@ export async function fetchAblyLiveStats(params?: {
       serverPublishedTotal: localCounts.total,
       checkedAt,
       source: 'unconfigured',
-      errorMessage: 'ABLY_API_KEY belum dipasang di Environment Variables.',
+      errorMessage: hasRawKey
+        ? 'Format ABLY_API_KEY tidak valid. Harus berupa appId.keyId:secret (salin dari tab API Keys di aplikasi Ably Anda, bukan Control API Token).'
+        : 'ABLY_API_KEY belum dipasang di Environment Variables.',
     };
   }
 
@@ -416,19 +465,90 @@ export async function fetchAblyLiveStats(params?: {
   }
 
   const authHeader = `Basic ${Buffer.from(cfg.raw).toString('base64')}`;
+  const reqHeaders = {
+    Authorization: authHeader,
+    Accept: 'application/json',
+    'X-Ably-Version': '1.2',
+  };
   const startMs = Date.now();
   try {
     const [monthRes, minRes] = await Promise.all([
-      fetch(`${ABLY_REST_BASE}/stats?unit=month&limit=1`, {
-        headers: { Authorization: authHeader, Accept: 'application/json' },
-      }),
-      fetch(`${ABLY_REST_BASE}/stats?unit=minute&limit=1`, {
-        headers: { Authorization: authHeader, Accept: 'application/json' },
-      }),
+      doFetch(`${ABLY_REST_BASE}/stats?unit=month&limit=1`, { headers: reqHeaders }),
+      doFetch(`${ABLY_REST_BASE}/stats?unit=minute&limit=1`, { headers: reqHeaders }),
     ]);
     const latencyMs = Math.max(1, Date.now() - startMs);
 
-    if (monthRes.status === 401 || monthRes.status === 403) {
+    // HTTP 403 on /stats (e.g. Ably error 40160) means authentication SUCCEEDED,
+    // but this API key is restricted (doesn't have app-wide `stats` capability).
+    if (monthRes.status === 403) {
+      const detail = await readAblyErrorDetail(monthRes);
+      const probeRes = await doFetch(
+        `${ABLY_REST_BASE}/channels/${encodeURIComponent(toAblyChannelName('display:health-check'))}/messages?limit=1`,
+        { headers: reqHeaders },
+      ).catch(() => null);
+
+      // If even a channel call returns 401, the key itself is genuinely unauthorized
+      if (probeRes && probeRes.status === 401) {
+        const probeDetail = await readAblyErrorDetail(probeRes);
+        return {
+          configured: true,
+          status: 'AUTH_ERROR',
+          maskedKey: cfg.maskedKey,
+          appId: cfg.appId,
+          latencyMs,
+          monthlyMessagesUsed: localCounts.total,
+          monthlyMessagesLimit: ABLY_FREE_MONTHLY_MESSAGE_LIMIT,
+          monthlyMessagesRemaining: Math.max(0, ABLY_FREE_MONTHLY_MESSAGE_LIMIT - localCounts.total),
+          monthlyUsagePercent: Number(
+            Math.min(100, (localCounts.total / ABLY_FREE_MONTHLY_MESSAGE_LIMIT) * 100).toFixed(2),
+          ),
+          peakConnectionsMonth: 0,
+          activeConnectionsRecent: 0,
+          connectionsLimit: ABLY_FREE_CONCURRENT_CONNECTION_LIMIT,
+          serverPublishedToday: localCounts.today,
+          serverPublishedTotal: localCounts.total,
+          checkedAt,
+          source: 'local_counter',
+          ablyErrorCode: probeDetail.code,
+          errorMessage: `API Key Ably (${cfg.maskedKey}) ditolak oleh Ably (HTTP 401${probeDetail.code ? ` · kode ${probeDetail.code}` : ''}). Pastikan menyalin Root API Key lengkap (appId.keyId:secret) yang masih aktif dari Ably Dashboard -> App -> API Keys lalu klik Redeploy di Vercel.`,
+        };
+      }
+
+      const snapshot: AblyQuotaStatsSnapshot = {
+        configured: true,
+        status: 'CONNECTED',
+        maskedKey: cfg.maskedKey,
+        appId: cfg.appId,
+        latencyMs,
+        monthlyMessagesUsed: localCounts.total,
+        monthlyMessagesLimit: ABLY_FREE_MONTHLY_MESSAGE_LIMIT,
+        monthlyMessagesRemaining: Math.max(0, ABLY_FREE_MONTHLY_MESSAGE_LIMIT - localCounts.total),
+        monthlyUsagePercent: Number(
+          Math.min(100, (localCounts.total / ABLY_FREE_MONTHLY_MESSAGE_LIMIT) * 100).toFixed(2),
+        ),
+        peakConnectionsMonth: 0,
+        activeConnectionsRecent: 0,
+        connectionsLimit: ABLY_FREE_CONCURRENT_CONNECTION_LIMIT,
+        serverPublishedToday: localCounts.today,
+        serverPublishedTotal: localCounts.total,
+        checkedAt,
+        source: 'local_counter',
+        ablyErrorCode: detail.code,
+        warningMessage: `Koneksi Ably AKTIF, tetapi API Key ini belum memiliki izin "stats" cakupan "*" (HTTP 403${detail.code ? ` · kode ${detail.code}` : ''}). Realtime tetap jalan normal; untuk membaca sisa kuota bulanan langsung dari Ably, centang izin "Stats" (atau pakai Root API Key) di Ably Dashboard -> API Keys.`,
+      };
+      cachedStatsSnapshot = { expiresAtMs: nowMs + 25_000, data: snapshot };
+      return snapshot;
+    }
+
+    if (monthRes.status === 401) {
+      const detail = await readAblyErrorDetail(monthRes);
+      const codeInfo = detail.code ? ` · kode ${detail.code}` : '';
+      const rawHint =
+        detail.code === 40101 || detail.code === 40104
+          ? 'API Key tidak ditemukan atau sudah dicabut (revoked) di Ably.'
+          : detail.code === 40100
+            ? 'Secret pada API Key salah atau terpotong saat disalin.'
+            : detail.message || 'Kredensial API Key tidak dikenali oleh Ably.';
       return {
         configured: true,
         status: 'AUTH_ERROR',
@@ -448,12 +568,13 @@ export async function fetchAblyLiveStats(params?: {
         serverPublishedTotal: localCounts.total,
         checkedAt,
         source: 'local_counter',
-        errorMessage:
-          'API Key Ably ditolak (401/403). Pastikan API Key memiliki izin publish, subscribe, history, dan stats.',
+        ablyErrorCode: detail.code,
+        errorMessage: `API Key Ably (${cfg.maskedKey}) ditolak (HTTP 401${codeInfo}): ${rawHint} Pastikan menyalin "Root" API Key dari Ably Dashboard -> pilih App -> tab API Keys (format appId.keyId:secret, bukan Control API Token), simpan di Vercel Environment Variables, lalu Redeploy.`,
       };
     }
 
     if (!monthRes.ok) {
+      const detail = await readAblyErrorDetail(monthRes);
       return {
         configured: true,
         status: 'UNREACHABLE',
@@ -473,7 +594,8 @@ export async function fetchAblyLiveStats(params?: {
         serverPublishedTotal: localCounts.total,
         checkedAt,
         source: 'local_counter',
-        errorMessage: `Ably /stats merespons HTTP ${monthRes.status}.`,
+        ablyErrorCode: detail.code,
+        errorMessage: `Ably /stats merespons HTTP ${monthRes.status}${detail.message ? `: ${detail.message}` : '.'}`,
       };
     }
 

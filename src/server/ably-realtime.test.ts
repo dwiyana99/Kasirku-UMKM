@@ -77,6 +77,91 @@ test('fetchAblyLiveStats treats 403/40160 (missing stats capability) as CONNECTE
   assert.equal(res401.errorMessage?.includes('InvalidSecretKey2026'), false);
 });
 
+test('all server-side Ably REST calls include clientType=server to comply with Ably MAU pricing (prevents error 40169)', async () => {
+  const {
+    fetchAblyChannelHistory,
+    fetchAblyLiveStats,
+    publishAblyRestMessage,
+    resetAblyStatsCache,
+  } = await import('./ably-realtime.ts');
+
+  const capturedUrls: string[] = [];
+  const fakeEnv = { ABLY_API_KEY: 'appMau1.key01:FakeMauTestSecret2026' };
+
+  const recordingFetch = (async (url: string | URL | Request) => {
+    const urlStr = String(url);
+    capturedUrls.push(urlStr);
+    if (urlStr.includes('/stats')) {
+      return new Response(
+        JSON.stringify([{ all: { messages: { count: 42 } }, connections: { all: { peak: 3 } } }]),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    return new Response(
+      JSON.stringify([{ data: JSON.stringify({ id: 'evt-1', type: 'SALE_CREATED' }) }]),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  }) as typeof fetch;
+
+  const pubRes = await publishAblyRestMessage({
+    internalChannel: 'tenant:resto-mau',
+    eventName: 'SALE_CREATED',
+    payload: { id: 'evt-1' },
+    env: fakeEnv,
+    fetchImpl: recordingFetch,
+  });
+  assert.equal(pubRes.ok, true);
+
+  const history = await fetchAblyChannelHistory<{ id: string }>({
+    internalChannel: 'tenant:resto-mau',
+    limit: 10,
+    env: fakeEnv,
+    fetchImpl: recordingFetch,
+  });
+  assert.equal(history.length, 1);
+  assert.equal(history[0].id, 'evt-1');
+
+  resetAblyStatsCache();
+  const stats = await fetchAblyLiveStats({
+    forceRefresh: true,
+    env: fakeEnv,
+    fetchImpl: recordingFetch,
+  });
+  assert.equal(stats.status, 'CONNECTED');
+
+  // Also test the 403 health probe path
+  resetAblyStatsCache();
+  const stats403 = await fetchAblyLiveStats({
+    forceRefresh: true,
+    env: fakeEnv,
+    fetchImpl: (async (url: string | URL | Request) => {
+      const urlStr = String(url);
+      capturedUrls.push(urlStr);
+      if (urlStr.includes('/stats')) {
+        return new Response(
+          JSON.stringify({ error: { code: 40160, statusCode: 403, message: 'Forbidden' } }),
+          { status: 403, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch,
+  });
+  assert.equal(stats403.status, 'CONNECTED');
+
+  assert.ok(capturedUrls.length >= 7);
+  for (const rawUrl of capturedUrls) {
+    const parsed = new URL(rawUrl);
+    assert.equal(
+      parsed.searchParams.get('clientType'),
+      'server',
+      `Expected clientType=server on Ably REST request: ${rawUrl}`,
+    );
+  }
+});
+
 test('createAblyScopedJwt signs valid HS256 Ably JWT locked to read-only subscribe capability', () => {
   const apiKey = parseAblyApiKey('appDemo1.key01:VerySecretSigningKey2026')!;
   const channel = toAblyChannelName('tenant:resto-a');

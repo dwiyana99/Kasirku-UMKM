@@ -202,11 +202,12 @@ export function createAblyScopedJwt(params: {
     alg: 'HS256',
     kid: params.apiKey.keyName,
   };
+  const normalizedClientId = params.clientId.trim().replace(/^\*$/, '') || 'kasirakun-device';
   const payload = {
     iat,
     exp,
     'x-ably-capability': JSON.stringify(capabilityMap),
-    'x-ably-clientId': params.clientId.slice(0, 120),
+    'x-ably-clientId': normalizedClientId.slice(0, 120),
   };
 
   const encodedHeader = base64UrlEncode(JSON.stringify(header));
@@ -270,27 +271,34 @@ export async function publishAblyRestMessage(params: {
   eventName: string;
   payload: Record<string, unknown>;
   env?: Record<string, string | undefined>;
+  fetchImpl?: typeof fetch;
 }): Promise<{ ok: boolean; status?: number; error?: string }> {
   const cfg = getAblyConfig(params.env);
-  if (!cfg || typeof fetch !== 'function') {
+  const doFetch = params.fetchImpl ?? fetch;
+  if (!cfg || typeof doFetch !== 'function') {
     return { ok: false, error: 'ABLY_NOT_CONFIGURED' };
   }
   const ablyChannel = toAblyChannelName(params.internalChannel);
   const authHeader = `Basic ${Buffer.from(cfg.raw).toString('base64')}`;
 
   try {
-    const res = await fetch(`${ABLY_REST_BASE}/channels/${encodeURIComponent(ablyChannel)}/messages`, {
-      method: 'POST',
-      headers: {
-        Authorization: authHeader,
-        'Content-Type': 'application/json',
-        'X-Ably-Version': '1.2',
+    // Ably MAU-priced accounts require `clientType=server` on Basic Auth server REST calls
+    // (fixes Ably error 40169 and excludes server calls from MAU billing counts).
+    const res = await doFetch(
+      `${ABLY_REST_BASE}/channels/${encodeURIComponent(ablyChannel)}/messages?clientType=server`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: authHeader,
+          'Content-Type': 'application/json',
+          'X-Ably-Version': '1.2',
+        },
+        body: JSON.stringify({
+          name: params.eventName,
+          data: JSON.stringify(params.payload),
+        }),
       },
-      body: JSON.stringify({
-        name: params.eventName,
-        data: JSON.stringify(params.payload),
-      }),
-    });
+    );
     if (res.ok) {
       bumpLocalPublishCounter();
       return { ok: true, status: res.status };
@@ -308,16 +316,18 @@ export async function fetchAblyChannelHistory<T = Record<string, unknown>>(param
   internalChannel: string;
   limit?: number;
   env?: Record<string, string | undefined>;
+  fetchImpl?: typeof fetch;
 }): Promise<T[]> {
   const cfg = getAblyConfig(params.env);
-  if (!cfg || typeof fetch !== 'function') return [];
+  const doFetch = params.fetchImpl ?? fetch;
+  if (!cfg || typeof doFetch !== 'function') return [];
   const ablyChannel = toAblyChannelName(params.internalChannel);
   const authHeader = `Basic ${Buffer.from(cfg.raw).toString('base64')}`;
   const limit = Math.max(1, Math.min(100, params.limit ?? 100));
 
   try {
-    const res = await fetch(
-      `${ABLY_REST_BASE}/channels/${encodeURIComponent(ablyChannel)}/messages?limit=${limit}&direction=forwards`,
+    const res = await doFetch(
+      `${ABLY_REST_BASE}/channels/${encodeURIComponent(ablyChannel)}/messages?limit=${limit}&direction=forwards&clientType=server`,
       {
         method: 'GET',
         headers: {
@@ -473,8 +483,8 @@ export async function fetchAblyLiveStats(params?: {
   const startMs = Date.now();
   try {
     const [monthRes, minRes] = await Promise.all([
-      doFetch(`${ABLY_REST_BASE}/stats?unit=month&limit=1`, { headers: reqHeaders }),
-      doFetch(`${ABLY_REST_BASE}/stats?unit=minute&limit=1`, { headers: reqHeaders }),
+      doFetch(`${ABLY_REST_BASE}/stats?unit=month&limit=1&clientType=server`, { headers: reqHeaders }),
+      doFetch(`${ABLY_REST_BASE}/stats?unit=minute&limit=1&clientType=server`, { headers: reqHeaders }),
     ]);
     const latencyMs = Math.max(1, Date.now() - startMs);
 
@@ -483,7 +493,7 @@ export async function fetchAblyLiveStats(params?: {
     if (monthRes.status === 403) {
       const detail = await readAblyErrorDetail(monthRes);
       const probeRes = await doFetch(
-        `${ABLY_REST_BASE}/channels/${encodeURIComponent(toAblyChannelName('display:health-check'))}/messages?limit=1`,
+        `${ABLY_REST_BASE}/channels/${encodeURIComponent(toAblyChannelName('display:health-check'))}/messages?limit=1&clientType=server`,
         { headers: reqHeaders },
       ).catch(() => null);
 
@@ -544,11 +554,13 @@ export async function fetchAblyLiveStats(params?: {
       const detail = await readAblyErrorDetail(monthRes);
       const codeInfo = detail.code ? ` · kode ${detail.code}` : '';
       const rawHint =
-        detail.code === 40101 || detail.code === 40104
-          ? 'API Key tidak ditemukan atau sudah dicabut (revoked) di Ably.'
-          : detail.code === 40100
-            ? 'Secret pada API Key salah atau terpotong saat disalin.'
-            : detail.message || 'Kredensial API Key tidak dikenali oleh Ably.';
+        detail.code === 40169
+          ? 'Akun Ably memakai skema MAU pricing yang mewajibkan parameter clientType=server pada request server.'
+          : detail.code === 40101 || detail.code === 40104
+            ? 'API Key tidak ditemukan atau sudah dicabut (revoked) di Ably.'
+            : detail.code === 40100
+              ? 'Secret pada API Key salah atau terpotong saat disalin.'
+              : detail.message || 'Kredensial API Key tidak dikenali oleh Ably.';
       return {
         configured: true,
         status: 'AUTH_ERROR',

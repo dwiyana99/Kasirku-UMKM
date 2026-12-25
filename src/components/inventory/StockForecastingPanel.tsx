@@ -22,7 +22,8 @@ import {
   type StockForecastRecommendation,
 } from '../../lib/inventory/stock-forecasting';
 import { computeRestockPricingPreview } from '../../lib/inventory/restock-pricing-engine';
-import { processUploadedImageFile } from '../../lib/catalog/image-upload';
+import { uploadImageWithS3Fallback } from '../../lib/catalog/image-upload';
+import { normalizeWorkspaceSyncPolicy } from '../../lib/offline/daily-backup-scheduler';
 import { downloadPurchaseOrderPdf } from '../../lib/pdf/po-pdf-generator';
 import { formatRupiah } from '../../lib/pos/checkout-service';
 import { tenantHasAddOn } from '../../lib/saas/hybrid-pricing';
@@ -207,10 +208,17 @@ export function StockForecastingPanel({
     if (!file) return;
     setUploadingProof(true);
     try {
-      const dataUrl = await processUploadedImageFile(file);
-      setReceiveReceiptImg(dataUrl);
+      const syncPolicy = normalizeWorkspaceSyncPolicy(activeWorkspace.tenant.settings?.syncPolicy);
+      const uploaded = await uploadImageWithS3Fallback(file, {
+        tenantId: activeWorkspace.tenant.id,
+        folder: 'receipts',
+        authToken: session.token,
+        allowPdf: true,
+        deferUntilBackup: syncPolicy.mode === 'DAILY_SCHEDULED',
+      });
+      setReceiveReceiptImg(uploaded.url);
     } catch {
-      // ignore invalid image
+      // ignore invalid file
     } finally {
       setUploadingProof(false);
       e.target.value = '';
@@ -235,7 +243,7 @@ export function StockForecastingPanel({
     setReceiveReceiptImg('');
     setReceiveSellingPrices({});
     notify(
-      `PO ${poNo} diterima: ${res.itemCount} item masuk stok, HPP Moving Average & jurnal pembelian (${formatRupiah(res.totalPurchaseValue)}) tercatat otomatis${
+      `PO ${poNo} diterima: ${res.itemCount} item masuk stok, Harga Modal Rata-rata & jurnal pembelian (${formatRupiah(res.totalPurchaseValue)}) tercatat otomatis${
         res.updatedPriceCount > 0 ? `, serta ${res.updatedPriceCount} harga jual diperbarui` : ''
       }.`
     );
@@ -880,7 +888,7 @@ export function StockForecastingPanel({
         headerId="po-receive-modal-header"
         testId="po-receive-modal"
         title={receivePo ? `Terima Barang & Masuk Stok: ${receivePo.poNumber}` : 'Terima Barang PO'}
-        subtitle="Stok bertambah otomatis, HPP Moving Average dihitung ulang, harga jual bisa disesuaikan langsung, dan jurnal pembelian dibukukan."
+        subtitle="Stok bertambah otomatis, Harga Modal Rata-rata dihitung ulang, harga jual bisa disesuaikan langsung, dan jurnal pembelian dibukukan."
         maxWidthClass="max-w-2xl"
       >
         {receivePo && (
@@ -1040,45 +1048,10 @@ export function StockForecastingPanel({
               />
             </div>
 
-            <div className="border border-slate-200 rounded-lg p-3 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-slate-700">
-                  Foto Nota Bukti Pembelian (Opsional · Cross-Check &amp; Pajak)
-                </span>
-                <input
-                  ref={proofInputRef}
-                  type="file"
-                  accept="image/*"
-                  onChange={handleProofUpload}
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  disabled={uploadingProof}
-                  onClick={() => proofInputRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>{uploadingProof ? 'Memproses...' : 'Unggah Nota'}</span>
-                </button>
-              </div>
-              {receiveReceiptImg && (
-                <div className="relative inline-block">
-                  <img
-                    src={receiveReceiptImg}
-                    alt="Nota PO"
-                    className="h-24 rounded border border-slate-200 object-cover"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setReceiveReceiptImg('')}
-                    className="absolute -top-2 -right-2 p-1 bg-rose-600 text-white rounded-full"
-                    aria-label="Hapus foto nota"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </div>
-              )}
+            <div className="border border-stone-200 bg-stone-50 rounded-lg p-3">
+              <p className="text-[11px] text-stone-600 leading-relaxed">
+                Modul unggah berkas bukti pengiriman/nota sementara ditutup. Cukup catat No. Nota/Faktur di atas dan simpan berkas fisiknya secara manual.
+              </p>
             </div>
 
             <div>

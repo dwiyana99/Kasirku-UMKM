@@ -88,15 +88,13 @@ function roundUpToStep(amount: Decimal, step: 0 | 100 | 500 | 1000): Decimal {
 }
 
 /**
- * Plans above LITE (BASIC, PRO, EXPERT) OR Paket LITE with ADDON_PRICING_SIMULATOR
- * unlock the full Anti-Rugi Selling Price Simulator & Bulk Repricing tools.
+ * Simulasi Harga Jual & Cek Anti-Rugi kini termasuk di SEMUA paket (Basic & Pro).
  */
 export function canUsePricingSimulator(
-  planCode?: SubscriptionPlanCode | null,
-  activeAddOns?: AddOnModuleCode[] | null
+  _planCode?: SubscriptionPlanCode | null,
+  _activeAddOns?: AddOnModuleCode[] | null
 ): boolean {
-  if (planCode !== 'LITE') return true;
-  return Boolean(activeAddOns?.includes('ADDON_PRICING_SIMULATOR'));
+  return true;
 }
 
 export interface SimpleMarginPriceResult {

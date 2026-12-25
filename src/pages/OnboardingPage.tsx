@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
+  Apple,
   ArrowLeft,
   ArrowRight,
   BedDouble,
@@ -15,6 +16,7 @@ import {
   Droplets,
   ExternalLink,
   Factory,
+  Flame,
   GraduationCap,
   Hammer,
   Home,
@@ -30,6 +32,7 @@ import {
   ShieldCheck,
   Shirt,
   ShoppingBag,
+  Snowflake,
   Sparkles,
   Sprout,
   Store,
@@ -46,6 +49,7 @@ import {
   WA_FONNTE_QUOTA_TIERS,
   calculateHybridPricing,
   deriveLegacyModulesFromHybrid,
+  normalizeSubscriptionPlanCode,
   resolveWaFonnteMonthlyPrice,
 } from '../lib/saas/hybrid-pricing';
 import {
@@ -106,6 +110,12 @@ function getOnbVerticalIcon(id: BusinessVertical) {
       return Shirt;
     case 'TOKO_BANGUNAN':
       return Hammer;
+    case 'TOKO_BUAH_SAYUR':
+      return Apple;
+    case 'TOKO_DUPA_SEMBAHYANG':
+      return Flame;
+    case 'TOKO_FROZEN_FOOD':
+      return Snowflake;
     case 'KEDAI_MAKAN':
       return Coffee;
     case 'RESTORAN':
@@ -188,7 +198,9 @@ function parseInitialOnboardingQuery(): {
   }
   const params = new URLSearchParams(window.location.search);
   const rawPlan = (params.get('plan') || '').toUpperCase() as SubscriptionPlanCode;
-  const planCode: SubscriptionPlanCode = VALID_PLAN_CODES.includes(rawPlan) ? rawPlan : 'PRO';
+  const planCode: SubscriptionPlanCode = VALID_PLAN_CODES.includes(rawPlan)
+    ? normalizeSubscriptionPlanCode(rawPlan)
+    : 'PRO';
 
   const rawVertical = (params.get('vertical') || '').toUpperCase() as BusinessVertical;
   const validVerticals = new Set<string>(VERTICAL_OPTIONS.map((v) => v.id));
@@ -731,6 +743,15 @@ export function OnboardingPage() {
     const isUsingOAuthIdentity = Boolean(oauthPendingUser || isOAuthSource);
     if (!fullName.trim() || !email.trim() || !businessName.trim()) {
       setStep3Error('Nama lengkap, email, dan nama usaha wajib diisi.');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim())) {
+      setStep3Error('Format alamat email tidak valid. Contoh: pemilik@usahaku.id');
+      return;
+    }
+    const cleanPhoneDigits = phone.replace(/\D/g, '');
+    if (phone.trim() && (cleanPhoneDigits.length < 10 || cleanPhoneDigits.length > 15)) {
+      setStep3Error('Nomor WhatsApp harus berisi 10 sampai 15 digit angka (contoh: 081234567890).');
       return;
     }
     if (!isUsingOAuthIdentity || passwordDemo.trim().length > 0) {
@@ -1546,18 +1567,10 @@ export function OnboardingPage() {
                   <p className="leading-snug">{pricing.smartUpsellRecommendation}</p>
                   <button
                     type="button"
-                    onClick={() =>
-                      handleSelectPlanCard(
-                        planCode === 'LITE' ? 'BASIC' : planCode === 'BASIC' ? 'PRO' : 'EXPERT'
-                      )
-                    }
+                    onClick={() => handleSelectPlanCard('PRO')}
                     className="font-semibold underline text-amber-900"
                   >
-                    {planCode === 'LITE'
-                      ? 'Pindah ke Paket BASIC (Rp79.000/bln) →'
-                      : planCode === 'BASIC'
-                      ? 'Pindah ke Paket PRO (Rp149.000/bln) →'
-                      : 'Pindah ke Paket EXPERT (Rp229.000/bln) →'}
+                    Pindah ke Paket Pro (Rp99.000/bln) →
                   </button>
                 </div>
               )}

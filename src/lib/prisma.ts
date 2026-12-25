@@ -136,6 +136,21 @@ export function resetPrismaClientCache(): void {
 }
 
 /**
+ * Returns true ONLY if Neon PostgreSQL was already woken within `warmWindowMs`
+ * (default 60s) and has an active cached Prisma client.
+ * Never opens a socket or wakes suspended Neon compute.
+ */
+export function isNeonWarm(warmWindowMs: number = NEON_WARM_WINDOW_MS): boolean {
+  if (!isDatabaseConfigured()) return false;
+  const lastAwake = globalForPrisma.__kasirAkunNeonAwakeAt ?? 0;
+  return (
+    lastAwake > 0 &&
+    Date.now() - lastAwake < warmWindowMs &&
+    Boolean(globalForPrisma.__kasirAkunPrisma)
+  );
+}
+
+/**
  * Wakes an auto-suspended Neon compute node with retry & stale-socket recovery
  * ONLY when explicitly called by interactive auth/DB routes. Uses a 60s warm
  * cache window so consecutive queries incur zero extra DB hits and Neon can
@@ -149,8 +164,7 @@ export async function ensureNeonAwake(options?: {
     return false;
   }
   const warmWindowMs = options?.warmWindowMs ?? NEON_WARM_WINDOW_MS;
-  const lastAwake = globalForPrisma.__kasirAkunNeonAwakeAt ?? 0;
-  if (lastAwake > 0 && Date.now() - lastAwake < warmWindowMs && globalForPrisma.__kasirAkunPrisma) {
+  if (isNeonWarm(warmWindowMs)) {
     return true;
   }
 

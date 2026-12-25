@@ -10,6 +10,7 @@ import {
   describeActiveCamera,
   evaluateCameraScanCooldown,
   isCameraPermissionError,
+  isWeightDecimalUnit,
   matchProductByBarcode,
   processHidKeystroke,
   resolveInitialCameraIndex,
@@ -124,16 +125,52 @@ test('processHidKeystroke detects USB/Bluetooth hardware scanner bursts vs human
   assert.equal(humanEnter.detectedCode, null);
 });
 
-test('verticalSupportsBarcodeScanner enables shared barcode flow across retail & product verticals', () => {
+test('verticalSupportsBarcodeScanner enables shared barcode flow across retail, frozen food, and scale-label buah/sayur verticals', () => {
   assert.equal(verticalSupportsBarcodeScanner('WARUNG_SEMBAKO'), true);
   assert.equal(verticalSupportsBarcodeScanner('TOKO_RETAIL'), true);
   assert.equal(verticalSupportsBarcodeScanner('TOKO_FASHION'), true);
   assert.equal(verticalSupportsBarcodeScanner('TOKO_BANGUNAN'), true);
   assert.equal(verticalSupportsBarcodeScanner('PET_SHOP'), true);
   assert.equal(verticalSupportsBarcodeScanner('KEDAI_MAKAN'), true);
+  assert.equal(verticalSupportsBarcodeScanner('TOKO_BUAH_SAYUR'), true);
+  assert.equal(verticalSupportsBarcodeScanner('TOKO_FROZEN_FOOD'), true);
+  assert.equal(verticalSupportsBarcodeScanner('TOKO_DUPA_SEMBAHYANG'), false);
   assert.equal(verticalSupportsBarcodeScanner('KOST_KONTRAKAN'), false);
   assert.equal(verticalSupportsBarcodeScanner('FREELANCE'), false);
   assert.equal(verticalSupportsBarcodeScanner('RENTAL_KENDARAAN'), false);
+});
+
+test('isWeightDecimalUnit, resolveManualCartQty & upsertCartItemNewestFirst support fractional weights (0.25 / 0.5 / 1.5 kg)', () => {
+  assert.equal(isWeightDecimalUnit('kg'), true);
+  assert.equal(isWeightDecimalUnit('ons'), true);
+  assert.equal(isWeightDecimalUnit('liter'), true);
+  assert.equal(isWeightDecimalUnit('pcs'), false);
+  assert.equal(isWeightDecimalUnit('bungkus'), false);
+
+  const halfKg = resolveManualCartQty({
+    rawInput: '0,5',
+    currentQty: 1,
+    tracksStock: true,
+    maxAvailableQty: 20,
+    allowDecimal: true,
+  });
+  assert.deepEqual(halfKg, { action: 'SET', qty: 0.5, clampedToStock: false });
+
+  const clampedDecimal = resolveManualCartQty({
+    rawInput: '5.75',
+    currentQty: 1,
+    tracksStock: true,
+    maxAvailableQty: 2.5,
+    allowDecimal: true,
+  });
+  assert.deepEqual(clampedDecimal, { action: 'SET', qty: 2.5, clampedToStock: true });
+
+  const mangga: Product = { ...sampleProducts[0], id: 'p-mangga', name: 'Mangga Harum Manis', unit: 'kg', barcodeQr: '' };
+  let cart: Array<{ product: Product; qty: number; notes: string }> = [];
+  cart = upsertCartItemNewestFirst(cart, mangga, 0.25);
+  cart = upsertCartItemNewestFirst(cart, mangga, 0.5);
+  assert.equal(cart.length, 1);
+  assert.equal(cart[0].qty, 0.75);
 });
 
 test('buildQuickCashSuggestions & calculateCashChange compute accurate Rupiah denominations and kembalian', () => {

@@ -2,17 +2,28 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Decimal from 'decimal.js';
 import { QRCodeSVG } from 'qrcode.react';
 import {
+  Bluetooth,
   CheckCircle2,
   ImagePlus,
+  MessageCircle,
   Printer,
   QrCode,
   RotateCcw,
   Save,
   Trash2,
+  Unplug,
   Upload,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { formatRupiah } from '../lib/pos/checkout-service';
+import {
+  buildBluetoothTestPrintCommands,
+  connectBluetoothThermalPrinter,
+  disconnectBluetoothThermalPrinter,
+  getBluetoothPrinterStatus,
+  printBytesViaBluetooth,
+} from '../lib/pos/bluetooth-escpos';
+import { formatPaymentMethodIndonesian } from '../lib/messaging/whatsapp-policy';
 import {
   getDefaultReceiptDesign,
   getDividerBorderClass,
@@ -26,7 +37,7 @@ interface ReceiptDesignerProps {
 
 const MAX_IMAGE_BYTES = 1.5 * 1024 * 1024;
 
-function readFileAsBase64(file: File): Promise<string> {
+function readFileAsBase64(file: File, maxDimension = 320): Promise<string> {
   return new Promise((resolve, reject) => {
     if (!file.type.startsWith('image/')) {
       reject(new Error('File harus berupa gambar (PNG, JPG, WebP).'));
@@ -37,7 +48,36 @@ function readFileAsBase64(file: File): Promise<string> {
       return;
     }
     const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onload = () => {
+      const rawDataUrl = String(reader.result || '');
+      if (typeof document === 'undefined' || typeof Image === 'undefined') {
+        resolve(rawDataUrl);
+        return;
+      }
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const scale = Math.min(1, maxDimension / Math.max(img.width || 1, img.height || 1));
+          const w = Math.max(1, Math.round(img.width * scale));
+          const h = Math.max(1, Math.round(img.height * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            resolve(rawDataUrl);
+            return;
+          }
+          ctx.drawImage(img, 0, 0, w, h);
+          const compressed = canvas.toDataURL('image/webp', 0.82);
+          resolve(compressed.length < rawDataUrl.length ? compressed : rawDataUrl);
+        } catch {
+          resolve(rawDataUrl);
+        }
+      };
+      img.onerror = () => resolve(rawDataUrl);
+      img.src = rawDataUrl;
+    };
     reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
     reader.readAsDataURL(file);
   });
@@ -55,8 +95,14 @@ export function ReceiptDesigner({ onSaved }: ReceiptDesignerProps) {
   );
   const [logoUrl, setLogoUrl] = useState<string>(tenant.logoUrl || '');
   const [receiptFooter, setReceiptFooter] = useState<string>(tenant.receiptFooter || '');
+  const [businessWaNumber, setBusinessWaNumber] = useState<string>(
+    tenant.settings.businessWhatsappNumber || ''
+  );
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [btStatus, setBtStatus] = useState(() => getBluetoothPrinterStatus());
+  const [btBusy, setBtBusy] = useState(false);
+  const [btMessage, setBtMessage] = useState<string | null>(null);
 
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const bannerInputRef = useRef<HTMLInputElement | null>(null);
@@ -66,8 +112,15 @@ export function ReceiptDesigner({ onSaved }: ReceiptDesignerProps) {
     setPaperWidth(tenant.settings.thermalPaperWidth || '80mm');
     setLogoUrl(tenant.logoUrl || '');
     setReceiptFooter(tenant.receiptFooter || '');
+    setBusinessWaNumber(tenant.settings.businessWhatsappNumber || '');
     setUploadError(null);
-  }, [tenant.id, tenant.logoUrl, tenant.receiptFooter, tenant.settings.thermalPaperWidth]);
+  }, [
+    tenant.id,
+    tenant.logoUrl,
+    tenant.receiptFooter,
+    tenant.settings.thermalPaperWidth,
+    tenant.settings.businessWhatsappNumber,
+  ]);
 
   const previewOrder: Order = useMemo(() => {
     const latestPaid = activeWorkspace.orders.find((o) => o.paymentStatus === 'PAID');
@@ -177,13 +230,57 @@ export function ReceiptDesigner({ onSaved }: ReceiptDesignerProps) {
       settings: {
         thermalPaperWidth: paperWidth,
         receiptDesign: design,
+        businessWhatsappNumber: businessWaNumber.trim() || undefined,
       },
     });
     updateReceiptDesign(design);
-    const msg = `Desain struk thermal (${paperWidth}) untuk ${tenant.name} berhasil disimpan ke database.`;
+    const msg = `Desain struk thermal (${paperWidth}) untuk ${tenant.name} berhasil disimpan.`;
     setSavedNotice(msg);
     onSaved?.(msg);
     window.setTimeout(() => setSavedNotice(null), 4000);
+  };
+
+  const handleConnectBluetooth = async () => {
+    if (btBusy) return;
+    setBtBusy(true);
+    setBtMessage('Mencari printer thermal Bluetooth...');
+    try {
+      const res = await connectBluetoothThermalPrinter();
+      setBtStatus(getBluetoothPrinterStatus());
+      setBtMessage(res.message);
+    } finally {
+      setBtBusy(false);
+    }
+  };
+
+  const handleTestBluetoothPrint = async () => {
+    if (btBusy) return;
+    setBtBusy(true);
+    setBtMessage('Mengirim struk percobaan ke printer Bluetooth...');
+    try {
+      const testBytes = buildBluetoothTestPrintCommands(
+        {
+          ...tenant,
+          receiptFooter: receiptFooter.trim() || tenant.receiptFooter,
+          settings: {
+            ...tenant.settings,
+            businessWhatsappNumber: businessWaNumber.trim() || tenant.settings.businessWhatsappNumber,
+          },
+        },
+        paperWidth
+      );
+      const res = await printBytesViaBluetooth(testBytes);
+      setBtStatus(getBluetoothPrinterStatus());
+      setBtMessage(res.message);
+    } finally {
+      setBtBusy(false);
+    }
+  };
+
+  const handleDisconnectBluetooth = () => {
+    disconnectBluetoothThermalPrinter();
+    setBtStatus(getBluetoothPrinterStatus());
+    setBtMessage('Koneksi printer Bluetooth diputuskan.');
   };
 
   const toggleField = (key: keyof ReceiptDesignConfig) => {
@@ -436,18 +533,149 @@ export function ReceiptDesigner({ onSaved }: ReceiptDesignerProps) {
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
+              <label className="block text-xs font-medium text-stone-700 dark:text-stone-300 mb-1">
                 Pesan Footer Struk
               </label>
               <input
                 type="text"
+                data-testid="receipt-footer-input"
                 value={receiptFooter}
                 onChange={(e) => setReceiptFooter(e.target.value)}
                 placeholder="Terima kasih telah berbelanja!"
-                className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+                className="w-full px-3 py-2 text-xs border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#141312] text-stone-900 dark:text-stone-100 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
               />
             </div>
           </div>
+
+          {/* WhatsApp Footer Section */}
+          <div className="border border-stone-200 dark:border-stone-700 rounded-lg p-3.5 bg-stone-50/60 dark:bg-[#141312] space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <MessageCircle className="w-4 h-4 text-emerald-600" strokeWidth={1.75} />
+                <span className="text-xs font-semibold text-stone-900 dark:text-stone-100">
+                  Catatan &amp; Nomor WhatsApp Toko di Footer Struk
+                </span>
+              </div>
+              <label className="inline-flex items-center gap-1.5 text-xs text-stone-700 dark:text-stone-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  data-testid="receipt-show-wa-footer-checkbox"
+                  checked={design.showWhatsappFooter !== false}
+                  onChange={() =>
+                    setDesign((prev) => ({
+                      ...prev,
+                      showWhatsappFooter: prev.showWhatsappFooter === false ? true : false,
+                    }))
+                  }
+                  className="rounded border-stone-300 text-emerald-600 focus:ring-emerald-500"
+                />
+                <span>Tampilkan di struk</span>
+              </label>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-medium text-stone-600 dark:text-stone-400 mb-1">
+                  Nomor WhatsApp Toko
+                </label>
+                <input
+                  type="tel"
+                  data-testid="receipt-wa-number-input"
+                  value={businessWaNumber}
+                  onChange={(e) => setBusinessWaNumber(e.target.value)}
+                  placeholder="0812xxxxxxxx"
+                  className="w-full px-3 py-2 text-xs font-mono border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#1C1917] text-stone-900 dark:text-stone-100 rounded-lg focus:outline-none focus:border-emerald-600"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-stone-600 dark:text-stone-400 mb-1">
+                  Catatan Footer WA (Opsional)
+                </label>
+                <input
+                  type="text"
+                  data-testid="receipt-wa-note-input"
+                  value={design.whatsappFooterNote || ''}
+                  onChange={(e) =>
+                    setDesign((prev) => ({ ...prev, whatsappFooterNote: e.target.value }))
+                  }
+                  placeholder="Contoh: Pesan antar atau komplain hubungi WA kami"
+                  className="w-full px-3 py-2 text-xs border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#1C1917] text-stone-900 dark:text-stone-100 rounded-lg focus:outline-none focus:border-emerald-600"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Section 1B: Printer Thermal Bluetooth (Android & Web) */}
+        <div
+          data-testid="bluetooth-printer-settings-card"
+          className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-xl p-5 space-y-3.5"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-3 min-w-0 flex-1">
+              <div className="w-9 h-9 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 flex items-center justify-center shrink-0 mt-0.5">
+                <Bluetooth className="w-4 h-4 text-emerald-600 dark:text-emerald-400" strokeWidth={1.75} />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold text-stone-900 dark:text-stone-100">
+                  Printer Thermal Bluetooth ({paperWidth})
+                </h3>
+                <p className="text-xs text-stone-500 dark:text-stone-400 mt-0.5 leading-relaxed">
+                  Hubungkan printer Bluetooth 58mm/80mm (RPP02N, Eppos, Panda, Xprinter, Iware) untuk cetak langsung dari HP Android atau Chrome.
+                </p>
+              </div>
+            </div>
+            <span
+              className={`text-[11px] font-semibold px-2.5 py-1 rounded-md border whitespace-nowrap shrink-0 ${
+                btStatus.connected
+                  ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                  : 'bg-stone-50 dark:bg-stone-900 text-stone-600 dark:text-stone-400 border-stone-200 dark:border-stone-700'
+              }`}
+            >
+              {btStatus.connected ? `Terhubung: ${btStatus.deviceName}` : 'Belum terhubung'}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={btBusy}
+              data-testid="settings-bt-connect-btn"
+              onClick={() => void handleConnectBluetooth()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-stone-900 dark:bg-emerald-600 hover:bg-stone-800 dark:hover:bg-emerald-700 rounded-lg transition-colors disabled:opacity-60"
+            >
+              <Bluetooth className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <span>{btStatus.connected ? 'Ganti Printer Bluetooth' : 'Hubungkan Printer Bluetooth'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={btBusy}
+              data-testid="settings-bt-test-btn"
+              onClick={() => void handleTestBluetoothPrint()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-stone-800 dark:text-stone-100 bg-white dark:bg-stone-800 hover:bg-stone-50 dark:hover:bg-stone-700 border border-stone-200 dark:border-stone-700 rounded-lg transition-colors disabled:opacity-60"
+            >
+              <Printer className="w-3.5 h-3.5 text-emerald-600" strokeWidth={1.75} />
+              <span>Tes Cetak ({paperWidth})</span>
+            </button>
+            {btStatus.connected && (
+              <button
+                type="button"
+                onClick={handleDisconnectBluetooth}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors"
+              >
+                <Unplug className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <span>Putuskan</span>
+              </button>
+            )}
+          </div>
+
+          {btMessage && (
+            <p
+              data-testid="settings-bt-status-msg"
+              className="text-xs text-stone-700 dark:text-stone-300 bg-stone-50 dark:bg-[#141312] border border-stone-200 dark:border-stone-800 rounded-lg px-3 py-2"
+            >
+              {btMessage}
+            </p>
+          )}
         </div>
 
         {/* Section 2: Selective Line Item Toggles (Tax, Service Charge, Info) */}
@@ -719,20 +947,38 @@ export function ReceiptDesigner({ onSaved }: ReceiptDesignerProps) {
                 <span>{formatRupiah(previewOrder.grandTotal)}</span>
               </div>
               {previewOrder.payment && (
-                <div className="flex justify-between text-[11px] text-slate-600">
-                  <span>Metode: {previewOrder.payment.paymentMethod}</span>
-                  <span>LUNAS</span>
-                </div>
+                <>
+                  <div className="flex justify-between text-[11px] text-stone-600">
+                    <span>
+                      Metode: {formatPaymentMethodIndonesian(previewOrder.payment.paymentMethod)}
+                    </span>
+                    <span>LUNAS</span>
+                  </div>
+                  {previewOrder.payment.paymentMethod === 'SPLIT_CASH_QRIS' &&
+                    previewOrder.payment.cashPortion &&
+                    previewOrder.payment.nonCashPortion && (
+                      <div className="pt-0.5 space-y-0.5 text-[10px] text-stone-600">
+                        <div className="flex justify-between">
+                          <span>- Tunai</span>
+                          <span>{formatRupiah(previewOrder.payment.cashPortion)}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>- QRIS Instan</span>
+                          <span>{formatRupiah(previewOrder.payment.nonCashPortion)}</span>
+                        </div>
+                      </div>
+                    )}
+                </>
               )}
             </div>
 
             {/* Digital Feedback QR */}
             {design.showFeedbackQr && design.feedbackQrUrl.trim() && (
               <div className={`py-3 flex flex-col items-center gap-1.5 ${dividerClass}`}>
-                <p className="text-[10px] font-medium text-slate-700 text-center">
+                <p className="text-[10px] font-medium text-stone-700 text-center">
                   {design.feedbackQrLabel || 'Scan untuk beri ulasan'}
                 </p>
-                <div className="p-1.5 bg-white border border-slate-200 rounded">
+                <div className="p-1.5 bg-white border border-stone-200 rounded">
                   <QRCodeSVG value={design.feedbackQrUrl.trim()} size={88} level="M" />
                 </div>
               </div>
@@ -740,12 +986,24 @@ export function ReceiptDesigner({ onSaved }: ReceiptDesignerProps) {
 
             {/* Footer */}
             {design.showFooter && receiptFooter.trim() && (
-              <p className="pt-3 text-center text-[11px] text-slate-600 leading-relaxed">
+              <p className="pt-3 text-center text-[11px] text-stone-600 leading-relaxed">
                 {receiptFooter}
               </p>
             )}
+            {design.showWhatsappFooter !== false &&
+              (design.whatsappFooterNote?.trim() || businessWaNumber.trim()) && (
+                <div
+                  data-testid="receipt-designer-wa-footer-preview"
+                  className="pt-1.5 text-center text-[10px] text-stone-600 space-y-0.5"
+                >
+                  {design.whatsappFooterNote?.trim() && <p>{design.whatsappFooterNote.trim()}</p>}
+                  {businessWaNumber.trim() && (
+                    <p className="font-semibold">WA Toko: {businessWaNumber.trim()}</p>
+                  )}
+                </div>
+              )}
             {design.showPoweredBy && (
-              <p className="pt-2 text-center text-[10px] text-slate-400">
+              <p className="pt-2 text-center text-[10px] text-stone-400">
                 KasirAkun UMKM
               </p>
             )}

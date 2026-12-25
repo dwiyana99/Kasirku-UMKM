@@ -40,6 +40,8 @@ const BARCODE_CAPABLE_VERTICALS = new Set<BusinessVertical>([
   'TOKO_RETAIL',
   'TOKO_FASHION',
   'TOKO_BANGUNAN',
+  'TOKO_BUAH_SAYUR',
+  'TOKO_FROZEN_FOOD',
   'PET_SHOP',
   'KEDAI_MAKAN',
   'BAKERY_CATERING',
@@ -58,6 +60,15 @@ const BARCODE_CAPABLE_VERTICALS = new Set<BusinessVertical>([
  */
 export function verticalSupportsBarcodeScanner(vertical: BusinessVertical): boolean {
   return BARCODE_CAPABLE_VERTICALS.has(vertical);
+}
+
+/**
+ * Returns true if the unit represents a weighed/measured quantity that commonly
+ * accepts fractional decimal amounts at POS (e.g., 0.25 kg, 0.5 kg, 1.5 kg).
+ */
+export function isWeightDecimalUnit(unit?: string | null): boolean {
+  const clean = (unit || '').trim().toLowerCase();
+  return clean === 'kg' || clean === 'kilogram' || clean === 'ons' || clean === 'liter' || clean === 'l' || clean === 'meter' || clean === 'm';
 }
 
 /**
@@ -437,8 +448,38 @@ export function resolveManualCartQty(params: {
   currentQty: number;
   tracksStock: boolean;
   maxAvailableQty: number;
+  allowDecimal?: boolean;
 }): ManualCartQtyResolution {
-  const { rawInput, currentQty, tracksStock, maxAvailableQty } = params;
+  const { rawInput, currentQty, tracksStock, maxAvailableQty, allowDecimal = false } = params;
+
+  if (allowDecimal) {
+    const normalized = rawInput.replace(',', '.').replace(/[^0-9.]/g, '');
+    const parts = normalized.split('.');
+    const cleanDecStr = parts.length > 1 ? `${parts[0]}.${parts.slice(1).join('')}` : parts[0];
+    if (!cleanDecStr || cleanDecStr === '.') {
+      return {
+        action: 'REVERT',
+        qty: Math.max(0.05, Number(currentQty || 1)),
+        clampedToStock: false,
+      };
+    }
+    const parsedDec = Number(new Decimal(cleanDecStr).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toString());
+    if (!Number.isFinite(parsedDec) || parsedDec <= 0) {
+      return { action: 'REMOVE', qty: 0, clampedToStock: false };
+    }
+    const safeCap = Math.min(99999, parsedDec);
+    if (tracksStock) {
+      const allowedMax = Math.max(0, Number(new Decimal(maxAvailableQty || 0).toDecimalPlaces(2, Decimal.ROUND_DOWN).toString()));
+      if (allowedMax <= 0) {
+        return { action: 'REMOVE', qty: 0, clampedToStock: true };
+      }
+      if (safeCap > allowedMax) {
+        return { action: 'SET', qty: allowedMax, clampedToStock: true };
+      }
+    }
+    return { action: 'SET', qty: safeCap, clampedToStock: false };
+  }
+
   const digits = rawInput.replace(/[^\d]/g, '');
 
   if (!digits) {
@@ -487,16 +528,20 @@ export function resolveManualCartQty(params: {
 /**
  * Adds or increments a product in the POS cart and ALWAYS places the most recently
  * added/scanned item at index 0 (top of the cart) so cashiers immediately see what
- * just entered without scrolling.
+ * just entered without scrolling. Supports fractional quantities (e.g., 0.25 kg, 0.5 kg).
  */
 export function upsertCartItemNewestFirst<
   TProduct extends { id: string },
   TItem extends { product: TProduct; qty: number; notes: string }
 >(cart: TItem[], product: TProduct, qtyToAdd: number): TItem[] {
-  const safeQty = Math.max(1, Math.floor(qtyToAdd || 1));
+  const rawQty = Number.isFinite(qtyToAdd) && qtyToAdd > 0 ? qtyToAdd : 1;
+  const safeQty = Number(new Decimal(rawQty).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toString());
   const existing = cart.find((item) => item.product.id === product.id);
   if (existing) {
-    const updated: TItem = { ...existing, qty: existing.qty + safeQty };
+    const nextQty = Number(
+      new Decimal(existing.qty).plus(safeQty).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toString()
+    );
+    const updated: TItem = { ...existing, qty: nextQty };
     const others = cart.filter((item) => item.product.id !== product.id);
     return [updated, ...others];
   }

@@ -1,13 +1,29 @@
 import React, { useMemo, useState } from 'react';
 import Decimal from 'decimal.js';
-import { Download, CheckCircle2, AlertTriangle, Calculator, Eye, FileText, Landmark } from 'lucide-react';
+import {
+  Download,
+  CheckCircle2,
+  AlertTriangle,
+  Calculator,
+  Eye,
+  FileSpreadsheet,
+  FileText,
+  Landmark,
+  MessageCircle,
+} from 'lucide-react';
 import { AppShell } from '../components/AppShell';
 import { ModuleGate } from '../components/ModuleGate';
 import { TaxProjectionDashboard } from '../components/tax/TaxProjectionDashboard';
 import { DataTable, type DataTableColumn } from '../components/ui/DataTable';
 import { ReceiptPreviewModal } from '../components/ui/ModalShell';
+import { WaDocShareModal } from '../components/whatsapp/WaDocShareModal';
 import { useApp } from '../context/AppContext';
 import { generateThreeTierFinancialReport } from '../lib/accounting/journal-engine';
+import { downloadExcelWorkbook } from '../lib/export/excel-spreadsheet';
+import {
+  buildStructuredReportPdfDoc,
+  slugifyPdfFilenamePart,
+} from '../lib/pdf/pdf-share-service';
 import {
   calculateOrderTax,
   calculatePPhCompliance,
@@ -16,6 +32,11 @@ import {
 import { resolveEffectiveRegionalTax } from '../lib/tax/regional-tax-indonesia';
 import { computeMonthlyTaxSimulation } from '../lib/analytics/dashboard-analytics';
 import { formatRupiah } from '../lib/pos/checkout-service';
+import { buildFinancialReportPublicDocPayload } from '../lib/whatsapp/doc-payload-builders';
+import {
+  formatFinancialReportWaMessage,
+  type PublicShareDocumentPayload,
+} from '../lib/whatsapp/shareable-wa-doc';
 import type { InventoryMovement } from '../types/domain';
 
 export function TaxPage() {
@@ -46,6 +67,7 @@ export function TaxPage() {
     receiptNumber?: string;
     supplierName?: string;
   } | null>(null);
+  const [waTaxPayload, setWaTaxPayload] = useState<PublicShareDocumentPayload | null>(null);
 
   const productMap = useMemo(
     () => new Map(activeWorkspace.products.map((p) => [p.id, p])),
@@ -205,65 +227,182 @@ export function TaxPage() {
     return row ? row.endingBalance : '0.0000';
   };
 
-  const handleExportCoretaxCsv = () => {
-    const rows = [
-      ['NPWP_16', 'NITKU_22', 'NAMA_USAHA', 'ENTITAS_PAJAK', 'REJIM_PAJAK', 'OMZET_KUMULATIF_YTD', 'OMZET_BULAN_INI', 'ESTIMASI_PPH'],
-      [
-        tenant.npwp16,
-        tenant.nitku22,
-        `"${tenant.name}"`,
-        tenant.taxEntity,
-        pph.regime,
-        new Decimal(pph.cumulativeYtdTurnover).toFixed(0),
-        new Decimal(report.tier1.grossSales).toFixed(0),
-        new Decimal(pph.estimatedTaxPayable).toFixed(0),
+  const handleExportCoretaxPdf = () => {
+    const periodLabel = new Date().toLocaleDateString('id-ID', {
+      month: 'long',
+      year: 'numeric',
+    });
+    const pdfDoc = buildStructuredReportPdfDoc({
+      tenantName: tenant.name,
+      reportTitle: 'Rekap Pajak Pro & Coretax DJP 2026',
+      periodLabel,
+      kpis: [
+        { label: 'Omzet Bulan Ini', value: formatRupiah(report.tier1.grossSales) },
+        { label: 'Omzet Kumulatif YTD', value: formatRupiah(pph.cumulativeYtdTurnover) },
+        { label: 'Estimasi PPh Terutang', value: formatRupiah(pph.estimatedTaxPayable) },
       ],
-    ];
-    const csv = rows.map((r) => r.join(',')).join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `coretax-umkm-${tenant.slug}-2026-11.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
+      sections: [
+        {
+          title: 'Identitas & Kewajiban Pajak DJP 2026',
+          rows: [
+            { label: 'NPWP 16 Digit', value: tenant.npwp16 || '-' },
+            { label: 'NITKU 22 Digit', value: tenant.nitku22 || '-' },
+            { label: 'Entitas & Rezim Pajak', value: `${tenant.taxEntity} · ${pph.regime}` },
+            { label: 'Omzet Bulan Ini', value: formatRupiah(report.tier1.grossSales) },
+            { label: 'Omzet Kumulatif YTD', value: formatRupiah(pph.cumulativeYtdTurnover) },
+            { label: 'Estimasi PPh Terutang', value: formatRupiah(pph.estimatedTaxPayable), bold: true },
+            { label: 'Saldo Utang PPN (2102)', value: formatRupiah(getLedgerBalance('2102')) },
+            { label: 'Saldo Utang PB1/PBJT (2103)', value: formatRupiah(getLedgerBalance('2103')) },
+            {
+              label: 'Tarif PBJT Daerah',
+              value: regionalTaxResolved.applies ? regionalTaxResolved.ratePercentLabel : '0%',
+            },
+          ],
+        },
+      ],
+      footerNote: `Disiapkan oleh KasirAkun UMKM · ${tenant.name}`,
+    });
+    pdfDoc.save(
+      `rekap-pajak-coretax-${slugifyPdfFilenamePart(tenant.slug)}-${new Date().toISOString().slice(0, 10)}.pdf`
+    );
+  };
+
+  const handleExportCoretaxExcel = () => {
+    const filename = `Rekap-Pajak-Coretax-${tenant.slug}-${new Date().toISOString().slice(0, 10)}.xls`;
+    downloadExcelWorkbook(filename, [
+      {
+        name: 'Rekap Pajak Bulanan',
+        headers: ['Parameter', 'Nilai'],
+        rows: [
+          ['Nama Usaha', tenant.name],
+          ['NPWP 16 Digit', tenant.npwp16 || '-'],
+          ['NITKU 22 Digit', tenant.nitku22 || '-'],
+          ['Entitas Pajak', tenant.taxEntity],
+          ['Rezim Pajak', pph.regime],
+          ['Omzet Kumulatif YTD (Rp)', Number(new Decimal(pph.cumulativeYtdTurnover).toFixed(0))],
+          ['Omzet Bulan Ini (Rp)', Number(new Decimal(report.tier1.grossSales).toFixed(0))],
+          ['Estimasi PPh Terutang (Rp)', Number(new Decimal(pph.estimatedTaxPayable).toFixed(0))],
+          ['Saldo Utang PPN 2102 (Rp)', Number(new Decimal(getLedgerBalance('2102')).toFixed(0))],
+          ['Saldo Utang PB1 2103 (Rp)', Number(new Decimal(getLedgerBalance('2103')).toFixed(0))],
+          ['Tarif PBJT Daerah', regionalTaxResolved.applies ? regionalTaxResolved.ratePercentLabel : '0%'],
+        ],
+      },
+      {
+        name: 'Arsip Nota Pembelian',
+        headers: ['Tanggal', 'Barang', 'Supplier', 'No. Nota', 'Nilai Pembelian (Rp)', 'Status Lampiran'],
+        rows: purchaseProofRows.map((mov) => {
+          const prod = productMap.get(mov.productId);
+          const total = new Decimal(mov.qtyChange || '0').times(new Decimal(mov.unitCost || '0'));
+          return [
+            mov.createdAt.slice(0, 10),
+            prod?.name ?? mov.productId,
+            mov.supplierName || 'Supplier Umum',
+            mov.receiptNumber || '-',
+            Number(total.toFixed(0)),
+            mov.receiptImageUrl ? 'Ada Foto Nota' : 'Belum Ada Foto',
+          ];
+        }),
+      },
+    ]);
+  };
+
+  const handleOpenTaxWaLink = () => {
+    const periodLabel = new Date().toLocaleDateString('id-ID', {
+      month: 'long',
+      year: 'numeric',
+    });
+    setWaTaxPayload(
+      buildFinancialReportPublicDocPayload({
+        tenant,
+        documentNumber: `PAJAK-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}`,
+        title: 'Rekap Pajak UMKM & Coretax DJP',
+        subtitle: `Periode ${periodLabel} · ${tenant.taxEntity}`,
+        statusLabel: pph.regime,
+        kpis: [
+          { label: 'Omzet Bulan Ini', value: formatRupiah(report.tier1.grossSales) },
+          { label: 'Omzet Kumulatif YTD', value: formatRupiah(pph.cumulativeYtdTurnover) },
+          {
+            label: 'Estimasi PPh Terutang',
+            value: formatRupiah(pph.estimatedTaxPayable),
+            tone: 'warning',
+          },
+          { label: 'PBJT Daerah', value: regionalTaxResolved.applies ? regionalTaxResolved.ratePercentLabel : '0%' },
+        ],
+        sections: [
+          {
+            title: 'Identitas & Kewajiban Pajak DJP 2026',
+            headers: ['Komponen', 'Nilai'],
+            rows: [
+              { cols: ['NPWP 16 Digit', tenant.npwp16 || '-'] },
+              { cols: ['NITKU 22 Digit', tenant.nitku22 || '-'] },
+              { cols: ['Omzet Bulan Ini', formatRupiah(report.tier1.grossSales)] },
+              { cols: ['Omzet Kumulatif YTD', formatRupiah(pph.cumulativeYtdTurnover)] },
+              { cols: ['Estimasi PPh Bulan Ini', formatRupiah(pph.estimatedTaxPayable)], bold: true },
+              { cols: ['Saldo Utang PPN (2102)', formatRupiah(getLedgerBalance('2102'))] },
+              { cols: ['Saldo Utang PB1/PBJT (2103)', formatRupiah(getLedgerBalance('2103'))] },
+            ],
+          },
+        ],
+      })
+    );
   };
 
   return (
     <AppShell
-      title="Pajak DJP & Kesiapan Coretax"
-      subtitle="Kepatuhan PP No. 20 Tahun 2026, PMK 131/2024 (PPN 12% × 11/12), PB1 10%, dan pelaporan NIK/NITKU"
+      title="Pajak Pro (PPN, PB1 & Coretax)"
+      subtitle="Hitung otomatis PPN 11% efektif, Pajak Daerah (PB1/PBJT), PPh UMKM 0,5%, dan ekspor data siap lapor Coretax DJP."
       primaryAction={
-        <button
-          type="button"
-          onClick={handleExportCoretaxCsv}
-          className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap"
-        >
-          <Download className="w-4 h-4" />
-          <span>Ekspor Lampiran Coretax CSV</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-testid="tax-download-excel-btn"
+            onClick={handleExportCoretaxExcel}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-stone-700 bg-white hover:bg-stone-50 border border-stone-200 rounded-lg transition-colors"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700 shrink-0" strokeWidth={1.75} />
+            <span>Excel Coretax</span>
+          </button>
+          <button
+            type="button"
+            data-testid="tax-wa-link-btn"
+            onClick={handleOpenTaxWaLink}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors"
+          >
+            <MessageCircle className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+            <span>Kirim Link WA</span>
+          </button>
+          <button
+            type="button"
+            data-testid="tax-download-pdf-btn"
+            onClick={handleExportCoretaxPdf}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors"
+          >
+            <Download className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+            <span>PDF Coretax</span>
+          </button>
+        </div>
       }
     >
-      <ModuleGate requiredModule="TAX_CORETAX" featureTitle="Kepatuhan Pajak DJP & Coretax">
+      <ModuleGate requiredModule="TAX_CORETAX" featureTitle="Perhitungan Pajak Pro (PPN, PB1 & Coretax)">
       <div className="space-y-6">
         {/* Shortcut Banner to Dedicated PPh Final 0.5% Monthly Compliance & DJP Recapitulation */}
         <section className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="space-y-0.5">
+          <div className="space-y-0.5 min-w-0">
             <h2 className="text-sm font-bold text-stone-900">
-              Modul Kepatuhan Pajak Bulanan (PPh Final 0,5% &amp; Rekap Siap Kirim DJP)
+              Pajak UMKM Sederhana (PPh Final 0,5% &amp; Rekap Bulanan DJP)
             </h2>
             <p className="text-xs text-stone-600 max-w-[65ch]">
-              Lihat tabel omzet bulanan Jan–Des, pelacak batas bebas Rp500jt WP OP, dan unduh
-              Laporan Rekapitulasi Pajak Bulanan format PDF/CSV dengan kode billing KAP 411128 / KJS 420.
+              Lihat tabel omzet bulanan Jan hingga Des, pelacak bebas pajak Rp500 juta untuk perorangan,
+              serta unduh laporan PDF/Excel siap setor (kode billing 411128 / 420).
             </p>
           </div>
           <button
             type="button"
             onClick={() => navigate('/kepatuhan-pajak')}
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors shrink-0"
           >
-            <FileText className="w-3.5 h-3.5" strokeWidth={1.75} />
-            <span>Buka Kepatuhan Pajak</span>
+            <FileText className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+            <span>Buka Rekap PPh 0,5%</span>
           </button>
         </section>
 
@@ -330,12 +469,12 @@ export function TaxPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <label
                   htmlFor="sim-monthly-sales"
-                  className="text-xs font-medium text-stone-600 whitespace-nowrap"
+                  className="text-xs font-medium text-stone-600"
                 >
-                  Proyeksi Omzet (Rp):
+                  Uji Omzet / Bln (Rp):
                 </label>
                 <input
                   id="sim-monthly-sales"
@@ -345,7 +484,7 @@ export function TaxPage() {
                   value={simMonthlySalesOverride}
                   onChange={(e) => setSimMonthlySalesOverride(e.target.value.replace(/[^0-9]/g, ''))}
                   placeholder={`Live: ${new Decimal(report.tier1.grossSales).toFixed(0)}`}
-                  className="w-40 px-2.5 py-1.5 text-xs font-mono tabular-nums bg-stone-50 border border-stone-200 rounded-lg focus:bg-white focus:border-emerald-600"
+                  className="w-36 sm:w-40 px-2.5 py-1.5 text-xs font-mono tabular-nums bg-stone-50 border border-stone-200 rounded-lg focus:bg-white focus:border-emerald-600"
                 />
                 {simMonthlySalesOverride && (
                   <button
@@ -353,7 +492,7 @@ export function TaxPage() {
                     onClick={() => setSimMonthlySalesOverride('')}
                     className="text-[11px] font-semibold text-stone-500 hover:text-stone-900 underline"
                   >
-                    Pakai Data Live
+                    Pakai Data Asli
                   </button>
                 )}
               </div>
@@ -754,6 +893,31 @@ export function TaxPage() {
       <ReceiptPreviewModal
         receipt={previewReceipt}
         onClose={() => setPreviewReceipt(null)}
+      />
+
+      <WaDocShareModal
+        open={Boolean(waTaxPayload)}
+        onClose={() => setWaTaxPayload(null)}
+        title="Kirim Rekap Pajak Bulanan via WhatsApp"
+        recipientLabel="Nomor WhatsApp Pemilik / Konsultan Pajak"
+        defaultPhoneWa={tenant.settings?.businessWhatsappNumber || ''}
+        payload={waTaxPayload}
+        buildMessage={(shareUrl) =>
+          formatFinancialReportWaMessage({
+            tenantName: tenant.name,
+            reportTitle: 'Rekap Pajak UMKM & Coretax',
+            periodLabel: new Date().toLocaleDateString('id-ID', {
+              month: 'long',
+              year: 'numeric',
+            }),
+            highlights: [
+              `Omzet Bulan Ini: ${formatRupiah(report.tier1.grossSales)}`,
+              `Omzet Kumulatif YTD: ${formatRupiah(pph.cumulativeYtdTurnover)}`,
+              `Estimasi PPh Terutang: ${formatRupiah(pph.estimatedTaxPayable)}`,
+            ],
+            shareUrl,
+          })
+        }
       />
       </ModuleGate>
     </AppShell>

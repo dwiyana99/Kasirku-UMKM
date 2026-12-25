@@ -9,9 +9,11 @@ import {
   ChevronsLeft,
   ChevronsRight,
   Download,
+  FileSpreadsheet,
   Search,
   X,
 } from 'lucide-react';
+import { downloadExcelWorkbook } from '../../lib/export/excel-spreadsheet';
 
 export interface DataTableColumn<T> {
   key: string;
@@ -151,28 +153,27 @@ export function DataTable<T>({
     setCurrentPage(1);
   };
 
-  const handleExportCsv = () => {
+  const handleExportExcel = () => {
     if (!exportFilename || sortedData.length === 0) return;
     const exportCols = columns.filter((c) => c.csvValue || c.sortValue);
     if (exportCols.length === 0) return;
-    const headerRow = exportCols
-      .map((c) => escapeCsvCell(c.csvHeader ?? (typeof c.header === 'string' ? c.header : c.key)))
-      .join(',');
-    const bodyRows = sortedData.map((row) =>
-      exportCols
-        .map((c) => escapeCsvCell(c.csvValue ? c.csvValue(row) : c.sortValue?.(row) ?? ''))
-        .join(',')
+    const headers = exportCols.map(
+      (c) => c.csvHeader ?? (typeof c.header === 'string' ? c.header : c.key)
     );
-    const csvContent = `\uFEFF${[headerRow, ...bodyRows].join('\n')}`;
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = exportFilename.endsWith('.csv') ? exportFilename : `${exportFilename}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    const rows = sortedData.map((row) =>
+      exportCols.map((c) => {
+        const val = c.csvValue ? c.csvValue(row) : c.sortValue?.(row) ?? '';
+        return typeof val === 'number' && Number.isFinite(val) ? val : String(val ?? '');
+      })
+    );
+    const baseName = exportFilename.replace(/\.(csv|xls|xlsx)$/i, '');
+    downloadExcelWorkbook(`${baseName}.xls`, [
+      {
+        name: 'Data Laporan',
+        headers,
+        rows,
+      },
+    ]);
   };
 
   const hasToolbar = searchable || Boolean(filterControls) || Boolean(exportFilename);
@@ -222,12 +223,12 @@ export function DataTable<T>({
               <button
                 type="button"
                 disabled={sortedData.length === 0}
-                onClick={handleExportCsv}
-                data-testid={testId ? `${testId}-export-csv` : 'datatable-export-csv'}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-40 rounded-lg transition-colors whitespace-nowrap"
+                onClick={handleExportExcel}
+                data-testid={testId ? `${testId}-export-excel` : 'datatable-export-excel'}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-stone-700 bg-white border border-stone-200 hover:bg-stone-50 disabled:opacity-40 rounded-lg transition-colors whitespace-nowrap"
               >
-                <Download className="w-3.5 h-3.5" />
-                <span>Ekspor CSV</span>
+                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" strokeWidth={1.75} />
+                <span>Ekspor Excel</span>
               </button>
             )}
           </div>

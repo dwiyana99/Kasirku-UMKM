@@ -132,4 +132,17 @@ test('GitHub Actions Android APK/AAB workflow never references secrets.* inside 
   assert.ok(content.includes('assembleDebug bundleRelease'), 'Workflow must build both debug APK and release AAB');
   assert.ok(content.includes('app-debug.apk'), 'Workflow must upload debug APK artifact');
   assert.ok(content.includes('app-release.aab'), 'Workflow must upload release AAB artifact');
+  assert.ok(content.includes('android.permission.BLUETOOTH_CONNECT'), 'Workflow must declare Android 12+ BLUETOOTH_CONNECT permission');
+  assert.ok(
+    content.includes('android.permission.BLUETOOTH_SCAN') && content.includes('neverForLocation'),
+    'Workflow must declare BLUETOOTH_SCAN with neverForLocation for Play Store compliance',
+  );
+  assert.ok(
+    content.includes('android.permission.BLUETOOTH\\"') && content.includes('maxSdkVersion=\\"30\\"'),
+    'Workflow must declare legacy Android <= 11 Bluetooth permission capped at maxSdkVersion 30',
+  );
+  assert.ok(
+    content.includes('android.hardware.bluetooth\\"') && content.includes('android.hardware.bluetooth_le') && content.includes('required=\\"false\\"'),
+    'Workflow must mark Bluetooth hardware features as optional (required=false) for Play Store compatibility',
+  );
 });

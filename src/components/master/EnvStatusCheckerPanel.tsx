@@ -23,6 +23,7 @@ import type {
 
 interface BrowserSseProbeResult {
   status: 'IDLE' | 'TESTING' | 'CONNECTED' | 'FAILED';
+  ablyEnabled: boolean | null;
   upstashEnabled: boolean | null;
   latencyMs: number | null;
   message: string;
@@ -84,9 +85,10 @@ export function EnvStatusCheckerPanel({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [sseProbe, setSseProbe] = useState<BrowserSseProbeResult>({
     status: 'IDLE',
+    ablyEnabled: null,
     upstashEnabled: null,
     latencyMs: null,
-    message: 'Menunggu uji koneksi langsung jalur SSE...',
+    message: 'Menunggu uji koneksi langsung jalur Realtime...',
     checkedAt: null,
   });
 
@@ -94,6 +96,7 @@ export function EnvStatusCheckerPanel({
     if (typeof window === 'undefined' || typeof EventSource === 'undefined') {
       setSseProbe({
         status: 'FAILED',
+        ablyEnabled: null,
         upstashEnabled: null,
         latencyMs: null,
         message: 'Browser ini tidak mendukung EventSource (SSE).',
@@ -104,9 +107,10 @@ export function EnvStatusCheckerPanel({
 
     setSseProbe({
       status: 'TESTING',
+      ablyEnabled: null,
       upstashEnabled: null,
       latencyMs: null,
-      message: 'Menguji koneksi langsung ke jalur SSE (/api/realtime/events)...',
+      message: 'Menguji koneksi langsung ke jalur Realtime (/api/realtime/events)...',
       checkedAt: null,
     });
 
@@ -120,6 +124,7 @@ export function EnvStatusCheckerPanel({
       es.close();
       setSseProbe({
         status: 'FAILED',
+        ablyEnabled: null,
         upstashEnabled: null,
         latencyMs: Date.now() - startedAt,
         message: 'Waktu habis saat menunggu respon SSE (5 detik). Periksa jaringan atau deployment Vercel.',
@@ -132,21 +137,30 @@ export function EnvStatusCheckerPanel({
       settled = true;
       window.clearTimeout(timeoutId);
       const latencyMs = Date.now() - startedAt;
+      let ablyEnabled = false;
       let upstashEnabled = false;
       try {
-        const parsed = JSON.parse(String(event.data || '{}')) as { upstashEnabled?: boolean };
+        const parsed = JSON.parse(String(event.data || '{}')) as {
+          ablyEnabled?: boolean;
+          upstashEnabled?: boolean;
+        };
+        ablyEnabled = Boolean(parsed.ablyEnabled);
         upstashEnabled = Boolean(parsed.upstashEnabled);
       } catch {
+        ablyEnabled = false;
         upstashEnabled = false;
       }
       es.close();
       setSseProbe({
         status: 'CONNECTED',
+        ablyEnabled,
         upstashEnabled,
         latencyMs,
-        message: upstashEnabled
-          ? `Jalur SSE tersambung (${latencyMs} ms) dengan Upstash Redis AKTIF (real-time lintas perangkat, 0 query Neon DB).`
-          : `Jalur SSE tersambung (${latencyMs} ms) dalam mode memori lokal (Upstash Redis belum terbaca di server ini).`,
+        message: ablyEnabled
+          ? `Jalur Realtime tersambung (${latencyMs} ms) dengan Ably Free Push AKTIF (0 query Neon DB, gate otomatis ≥2 perangkat).`
+          : upstashEnabled
+            ? `Jalur SSE tersambung (${latencyMs} ms) dengan cadangan Upstash Redis AKTIF (0 query Neon DB).`
+            : `Jalur SSE tersambung (${latencyMs} ms) dalam mode memori server langsung (ABLY_API_KEY belum terbaca di server ini).`,
         checkedAt: new Date().toISOString(),
       });
     });
@@ -158,9 +172,10 @@ export function EnvStatusCheckerPanel({
       es.close();
       setSseProbe({
         status: 'FAILED',
+        ablyEnabled: null,
         upstashEnabled: null,
         latencyMs: Date.now() - startedAt,
-        message: 'Gagal menyambung ke jalur SSE (/api/realtime/events). Cek log server Vercel Anda.',
+        message: 'Gagal menyambung ke jalur Realtime (/api/realtime/events). Cek log server Vercel Anda.',
         checkedAt: new Date().toISOString(),
       });
     };
@@ -223,7 +238,11 @@ export function EnvStatusCheckerPanel({
   };
 
   const sseGroup = report?.groups.find((g) => g.id === 'SSE_UPSTASH');
-  const sseLiveOk = Boolean(sseProbe.status === 'CONNECTED' && sseProbe.upstashEnabled && sseGroup?.liveTest?.ok);
+  const sseLiveOk = Boolean(
+    sseProbe.status === 'CONNECTED' &&
+      (sseProbe.ablyEnabled || sseProbe.upstashEnabled) &&
+      sseGroup?.liveTest?.ok,
+  );
 
   return (
     <div data-testid="env-status-checker-panel" className="space-y-6">
@@ -233,13 +252,13 @@ export function EnvStatusCheckerPanel({
           <div className="space-y-1 max-w-[68ch]">
             <div className="flex items-center gap-2 text-emerald-700 text-xs font-semibold">
               <Radio className="w-4 h-4" strokeWidth={1.75} />
-              <span>Cek Status Variabel Vercel &amp; Koneksi Real-Time SSE</span>
+              <span>Cek Status Variabel Vercel &amp; Koneksi Real-Time Ably</span>
             </div>
             <h2 className="text-base sm:text-lg font-bold text-stone-900 tracking-[-0.02em]">
-              Pastikan Semua Pengaturan Server &amp; SSE Sudah Aktif Setelah Deploy
+              Pastikan Semua Pengaturan Server &amp; Ably Push Sudah Aktif Setelah Deploy
             </h2>
             <p className="text-xs text-stone-600 leading-relaxed">
-              Pengecekan standar langsung menguji pembacaan 22 variabel di server dan ping Upstash Redis{' '}
+              Pengecekan standar langsung menguji pembacaan variabel server dan koneksi Ably Free Push{' '}
               <strong>tanpa membangunkan database Neon</strong>. Gunakan tombol ping database hanya jika ingin
               mengetes sambungan SQL Neon secara langsung.
             </p>
@@ -320,7 +339,7 @@ export function EnvStatusCheckerPanel({
           <div className="p-4 space-y-1">
             <p className="text-[11px] font-medium text-stone-500 flex items-center gap-1.5">
               <Radio className="w-3.5 h-3.5 text-stone-500" strokeWidth={1.75} />
-              <span>SSE &amp; Upstash (0-Query Neon)</span>
+              <span>Ably Push &amp; SSE (0-Query Neon)</span>
             </p>
             <p
               data-testid="env-check-sse-status"
@@ -333,15 +352,17 @@ export function EnvStatusCheckerPanel({
               }`}
             >
               {sseLiveOk
-                ? 'Aktif Penuh (Multi-Perangkat)'
+                ? sseProbe.ablyEnabled
+                  ? 'Aktif Penuh (Ably Push)'
+                  : 'Aktif (Cadangan Upstash)'
                 : sseProbe.status === 'CONNECTED'
-                  ? 'SSE Jalan · Upstash Kosong'
+                  ? 'SSE Server · Ably Belum Diisi'
                   : sseProbe.status === 'TESTING'
                     ? 'Sedang Menguji...'
                     : 'Perlu Dicek'}
             </p>
             <p className="text-[11px] font-mono tabular-nums text-stone-500">
-              {sseProbe.latencyMs !== null ? `Sambung SSE: ${sseProbe.latencyMs} ms` : 'Menguji jalur SSE...'}
+              {sseProbe.latencyMs !== null ? `Sambung Live: ${sseProbe.latencyMs} ms` : 'Menguji jalur live...'}
             </p>
           </div>
 

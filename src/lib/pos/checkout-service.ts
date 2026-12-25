@@ -15,12 +15,15 @@ import type {
   Product,
   ProductRecipe,
   RegionalTaxRule,
+  SalesChannelType,
   Tenant,
 } from '../../types/domain.ts';
 import { calculateOrderTax } from '../tax/indonesia-tax-engine.ts';
 import { createSaleJournalEntries } from '../accounting/journal-engine.ts';
 import { getEffectiveReceiptDesign, getEscPosDividerChar } from './receipt-design.ts';
 import { calculateChannelMdr } from './payment-verifier.ts';
+import { applyStockDeltaToSplit } from '../inventory/warehouse-fmi-engine.ts';
+import { deductProductVariantStock } from '../catalog/variant-matrix-engine.ts';
 
 Decimal.set({ precision: 28, rounding: Decimal.ROUND_HALF_UP });
 
@@ -34,6 +37,9 @@ export interface CartLineInput {
   packMultiplier?: number;
   /** Display unit label when selling in secondary/pack unit (e.g., 'dus', 'karung', 'pak') */
   displayUnit?: string;
+  /** Selected variant ID & label when selling a Product with variantMatrix */
+  variantId?: string;
+  variantName?: string;
 }
 
 export interface CheckoutInput {
@@ -63,6 +69,89 @@ export interface CheckoutInput {
   cashierEmail?: string;
   /** Optional inventory account code credited by COGS (default 1105; 1110 for Agro harvest sales) */
   cogsInventoryAccountCode?: '1105' | '1110';
+  /** Required when paymentMethod === 'SPLIT_CASH_QRIS': exact Tunai + QRIS Instan breakdown */
+  splitPayment?: {
+    cashAmount: string;
+    qrisAmount?: string;
+  };
+  /** Optional payment verification note (e.g. EDC approval code / Bank transfer ref) */
+  paymentNote?: string;
+  /** Optional sales channel for omnichannel / marketplace tracking */
+  salesChannel?: SalesChannelType;
+  /** Optional marketplace / platform commission deducted (NUMERIC 19,4) */
+  channelCommissionFee?: string;
+}
+
+export interface SplitCashQrisCalculation {
+  isValid: boolean;
+  reason?: string;
+  grandTotal: string;
+  cashAmount: string;
+  qrisAmount: string;
+}
+
+/**
+ * Pure Decimal.js split calculator for Tunai + QRIS Instan dalam 1 struk.
+ */
+export function calculateSplitCashQris(
+  grandTotalInput: string | number | Decimal,
+  cashAmountInput: string | number | Decimal
+): SplitCashQrisCalculation {
+  const grandTotal =
+    grandTotalInput instanceof Decimal
+      ? grandTotalInput.toDecimalPlaces(0, Decimal.ROUND_HALF_UP)
+      : new Decimal(String(grandTotalInput || '0').replace(/[^\d.-]/g, '') || '0').toDecimalPlaces(
+          0,
+          Decimal.ROUND_HALF_UP
+        );
+
+  const cleanedCash = String(cashAmountInput ?? '').replace(/[^\d.-]/g, '').trim();
+  let cashDec = new Decimal(0);
+  if (cleanedCash && cleanedCash !== '-' && cleanedCash !== '.') {
+    try {
+      cashDec = new Decimal(cleanedCash).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+    } catch {
+      cashDec = new Decimal(0);
+    }
+  }
+
+  if (grandTotal.lte(0)) {
+    return {
+      isValid: false,
+      reason: 'Total belanja harus lebih dari Rp0.',
+      grandTotal: '0.0000',
+      cashAmount: '0.0000',
+      qrisAmount: '0.0000',
+    };
+  }
+
+  if (cashDec.lte(0)) {
+    return {
+      isValid: false,
+      reason: 'Masukkan nominal tunai lebih dari Rp0.',
+      grandTotal: grandTotal.toFixed(4),
+      cashAmount: '0.0000',
+      qrisAmount: grandTotal.toFixed(4),
+    };
+  }
+
+  if (cashDec.gte(grandTotal)) {
+    return {
+      isValid: false,
+      reason: 'Nominal tunai sudah mencukupi total belanja. Gunakan Bayar Tunai saja.',
+      grandTotal: grandTotal.toFixed(4),
+      cashAmount: cashDec.toFixed(4),
+      qrisAmount: '0.0000',
+    };
+  }
+
+  const qrisDec = grandTotal.minus(cashDec);
+  return {
+    isValid: true,
+    grandTotal: grandTotal.toFixed(4),
+    cashAmount: cashDec.toFixed(4),
+    qrisAmount: qrisDec.toFixed(4),
+  };
 }
 
 export interface CheckoutResult {
@@ -152,6 +241,15 @@ export function processOrderCheckout(input: CheckoutInput): CheckoutResult {
 
     let unitCogs = new Decimal(prod.costPriceAvg || '0').times(multiplierDec);
 
+    const matchedVariant =
+      cartLine.variantId && prod.variantMatrix?.length
+        ? prod.variantMatrix.find((v) => v.id === cartLine.variantId)
+        : undefined;
+
+    if (matchedVariant?.costPriceAvg && new Decimal(matchedVariant.costPriceAvg).gt(0)) {
+      unitCogs = new Decimal(matchedVariant.costPriceAvg).times(multiplierDec);
+    }
+
     // Perpetual COGS & Stock Deduction (always deducted in base inventory unit)
     if (prod.itemType === 'MENU_ITEM') {
       const menuRecipes = input.recipes.filter((r) => r.menuProductId === prod.id);
@@ -162,8 +260,13 @@ export function processOrderCheckout(input: CheckoutInput): CheckoutResult {
           const ing = productMap.get(rec.ingredientProductId);
           if (ing) {
             const qtyUsed = new Decimal(rec.quantityRequired).times(baseQtyDec);
-            const nextStock = Decimal.max(new Decimal(0), new Decimal(ing.stockQty).minus(qtyUsed));
-            ing.stockQty = nextStock.toFixed(4);
+            const nextSplit = applyStockDeltaToSplit({
+              product: ing,
+              delta: qtyUsed.negated().toFixed(4),
+            });
+            ing.stockQty = nextSplit.stockQty;
+            ing.warehouseQty = nextSplit.warehouseQty;
+            ing.shelfQty = nextSplit.shelfQty;
             newMovements.push({
               id: `mov-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
               tenantId: input.tenant.id,
@@ -178,16 +281,30 @@ export function processOrderCheckout(input: CheckoutInput): CheckoutResult {
         }
       }
     } else if (prod.itemType === 'RETAIL_GOODS') {
-      const nextStock = Decimal.max(new Decimal(0), new Decimal(prod.stockQty).minus(baseQtyDec));
-      prod.stockQty = nextStock.toFixed(4);
+      if (matchedVariant && prod.variantMatrix?.length) {
+        const varResult = deductProductVariantStock(prod, matchedVariant.id, baseQtyDec.toFixed(4));
+        prod.variantMatrix = varResult.updatedVariants;
+        prod.stockQty = varResult.updatedParentStock;
+        prod.shelfQty = varResult.updatedParentStock;
+        prod.warehouseQty = '0.0000';
+      } else {
+        const nextSplit = applyStockDeltaToSplit({
+          product: prod,
+          delta: baseQtyDec.negated().toFixed(4),
+        });
+        prod.stockQty = nextSplit.stockQty;
+        prod.warehouseQty = nextSplit.warehouseQty;
+        prod.shelfQty = nextSplit.shelfQty;
+      }
       newMovements.push({
         id: `mov-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         tenantId: input.tenant.id,
         productId: prod.id,
         movementType: 'OUT_SALE',
         qtyChange: baseQtyDec.negated().toFixed(4),
-        unitCost: prod.costPriceAvg,
+        unitCost: unitCogs.div(multiplierDec).toFixed(4),
         referenceId: orderId,
+        ...(matchedVariant ? { variantId: matchedVariant.id, variantName: matchedVariant.name } : {}),
         createdAt: nowIso,
       });
     } else {
@@ -197,6 +314,8 @@ export function processOrderCheckout(input: CheckoutInput): CheckoutResult {
 
     totalCogs = totalCogs.plus(unitCogs.times(qtyDec));
 
+    const variantLabel = cartLine.variantName || matchedVariant?.name;
+    const variantSuffix = variantLabel ? ` (${variantLabel})` : '';
     const packSuffix =
       multiplierDec.gt(1) && cartLine.displayUnit
         ? ` (${cartLine.displayUnit} isi ${multiplierDec.toFixed(0)} ${prod.unit})`
@@ -206,10 +325,13 @@ export function processOrderCheckout(input: CheckoutInput): CheckoutResult {
       id: `oi-${orderId}-${orderItems.length + 1}`,
       orderId,
       productId: prod.id,
-      itemNameSnapshot: `${prod.name}${packSuffix}`,
+      itemNameSnapshot: `${prod.name}${variantSuffix}${packSuffix}`,
       qty: qtyDec.toFixed(4),
       unitPrice: unitPrice.toFixed(4),
       unitCogs: unitCogs.toFixed(4),
+      ...(matchedVariant || cartLine.variantId
+        ? { variantId: cartLine.variantId ?? matchedVariant?.id, variantName: variantLabel }
+        : {}),
       notes: cartLine.notes,
     });
 
@@ -256,6 +378,27 @@ export function processOrderCheckout(input: CheckoutInput): CheckoutResult {
       ? subtotal.minus(discountDec).times(stylistCommissionRate).toDecimalPlaces(0, Decimal.ROUND_HALF_UP)
       : new Decimal(0);
 
+  let splitCashPortion: string | undefined;
+  let splitNonCashPortion: string | undefined;
+
+  if (input.paymentMethod === 'SPLIT_CASH_QRIS') {
+    const splitCalc = calculateSplitCashQris(grandTotal, input.splitPayment?.cashAmount ?? '0');
+    if (!splitCalc.isValid) {
+      throw new Error(splitCalc.reason || 'Nominal pembayaran campur tidak valid.');
+    }
+    if (input.splitPayment?.qrisAmount) {
+      const providedQris = new Decimal(input.splitPayment.qrisAmount).toDecimalPlaces(
+        0,
+        Decimal.ROUND_HALF_UP
+      );
+      if (!providedQris.eq(new Decimal(splitCalc.qrisAmount))) {
+        throw new Error('Jumlah Tunai + QRIS Instan harus sama persis dengan Total Bayar.');
+      }
+    }
+    splitCashPortion = splitCalc.cashAmount;
+    splitNonCashPortion = splitCalc.qrisAmount;
+  }
+
   const payment: Payment | null = markPaid
     ? {
         id: `pay-${orderId}`,
@@ -263,19 +406,31 @@ export function processOrderCheckout(input: CheckoutInput): CheckoutResult {
         orderId,
         paymentMethod: input.paymentMethod,
         amountPaid: grandTotal.toFixed(4),
+        ...(splitCashPortion ? { cashPortion: splitCashPortion } : {}),
+        ...(splitNonCashPortion ? { nonCashPortion: splitNonCashPortion } : {}),
         mdrFee: mdrFee.toFixed(4),
         gatewayRefId:
           input.gatewayRefId ??
           (input.paymentMethod !== 'CASH' ? `${input.paymentMethod}-${Date.now()}` : null),
+        ...(input.paymentNote?.trim() ? { paymentNote: input.paymentNote.trim() } : {}),
         paidAt: nowIso,
       }
     : null;
+
+  const channelCommissionDec = new Decimal(input.channelCommissionFee || '0');
+  const safeChannelCommission = channelCommissionDec.gt(0)
+    ? Decimal.min(grandTotal, channelCommissionDec).toFixed(4)
+    : undefined;
 
   const order: Order = {
     id: orderId,
     tenantId: input.tenant.id,
     orderNumber,
     orderSource: input.orderSource,
+    salesChannel:
+      input.salesChannel ??
+      (input.orderSource === 'QR_SELF_ORDER' ? 'QR_SELF_ORDER' : 'POS_STORE'),
+    ...(safeChannelCommission ? { channelCommissionFee: safeChannelCommission } : {}),
     tableId: input.tableId ?? null,
     tableNumber: input.tableNumber,
     customerName: input.customerName.trim() || 'Pelanggan Umum',
@@ -397,7 +552,29 @@ export function buildEscPosReceiptCommands(order: Order, tenant: Tenant): Uint8A
   lines.push(sep);
   lines.push(padRow('TOTAL BAYAR', formatRupiah(order.grandTotal)));
   if (order.payment) {
-    lines.push(padRow(`Bayar (${order.payment.paymentMethod})`, formatRupiah(order.payment.amountPaid)));
+    const methodLabel =
+      order.payment.paymentMethod === 'CASH'
+        ? 'Tunai'
+        : order.payment.paymentMethod === 'QRIS_STATIC'
+        ? 'QRIS Instan'
+        : order.payment.paymentMethod === 'SPLIT_CASH_QRIS'
+        ? 'Campur'
+        : order.payment.paymentMethod === 'QRIS_DYNAMIC'
+        ? 'QRIS Dinamis'
+        : order.payment.paymentMethod === 'EDC_CARD'
+        ? 'Kartu EDC'
+        : order.payment.paymentMethod === 'BANK_TRANSFER'
+        ? 'Transfer Bank'
+        : order.payment.paymentMethod;
+    lines.push(padRow(`Bayar (${methodLabel})`, formatRupiah(order.payment.amountPaid)));
+    if (
+      order.payment.paymentMethod === 'SPLIT_CASH_QRIS' &&
+      order.payment.cashPortion &&
+      order.payment.nonCashPortion
+    ) {
+      lines.push(padRow('  - Tunai', formatRupiah(order.payment.cashPortion)));
+      lines.push(padRow('  - QRIS Instan', formatRupiah(order.payment.nonCashPortion)));
+    }
   }
   lines.push(sep);
   if (design.showFeedbackQr && design.feedbackQrUrl.trim()) {
@@ -407,6 +584,16 @@ export function buildEscPosReceiptCommands(order: Order, tenant: Tenant): Uint8A
   }
   if (design.showFooter && tenant.receiptFooter) {
     lines.push(`${tenant.receiptFooter}\n`);
+  }
+  const waNum = (tenant.settings?.businessWhatsappNumber || '').trim();
+  const waCustomNote = (design.whatsappFooterNote || '').trim();
+  if (design.showWhatsappFooter !== false && (waNum || waCustomNote)) {
+    if (waCustomNote) {
+      lines.push(`${waCustomNote}\n`);
+    }
+    if (waNum) {
+      lines.push(`WA Toko: ${waNum}\n`);
+    }
   }
   if (design.showPoweredBy) {
     lines.push(`KasirAkun UMKM\n`);

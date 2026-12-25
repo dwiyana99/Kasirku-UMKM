@@ -180,28 +180,71 @@ export function createSaleJournalEntries(params: {
   const entryDate = order.createdAt.slice(0, 10);
   const grandTotal = new Decimal(order.grandTotal);
   const mdrFee = new Decimal(payment.mdrFee || '0');
-  const netReceived = grandTotal.minus(mdrFee);
+  const channelCommission = new Decimal(order.channelCommissionFee || '0');
+  const totalFeeDeducted = mdrFee.plus(channelCommission);
+  const netReceived = Decimal.max(new Decimal(0), grandTotal.minus(totalFeeDeducted));
   const subtotal = new Decimal(order.subtotal);
   const discount = new Decimal(order.discountAmount || '0');
   const serviceCharge = new Decimal(order.serviceCharge || '0');
   const taxAmount = new Decimal(order.taxAmount || '0');
   const totalCogs = new Decimal(order.totalCogs || '0');
 
-  const debitAccountCode =
-    payment.paymentMethod === 'CASH'
-      ? '1101'
-      : payment.paymentMethod === 'BANK_TRANSFER' || payment.paymentMethod === 'VIRTUAL_ACCOUNT'
-      ? '1102'
-      : '1103';
+  const revLines: DraftJournalLine[] = [];
 
-  const revLines: DraftJournalLine[] = [
-    {
-      accountCode: debitAccountCode,
-      debit: netReceived.toFixed(4),
-      credit: '0.0000',
-      memo: `Penerimaan bersih ${payment.paymentMethod} #${order.orderNumber}`,
-    },
-  ];
+  if (payment.paymentMethod === 'SPLIT_CASH_QRIS') {
+    const cashPart = new Decimal(payment.cashPortion || '0');
+    const nonCashGross = payment.nonCashPortion
+      ? new Decimal(payment.nonCashPortion)
+      : Decimal.max(new Decimal(0), grandTotal.minus(cashPart));
+    const nonCashNet = Decimal.max(new Decimal(0), nonCashGross.minus(totalFeeDeducted));
+
+    if (cashPart.gt(0)) {
+      revLines.push({
+        accountCode: '1101',
+        debit: cashPart.toFixed(4),
+        credit: '0.0000',
+        memo: `Penerimaan Tunai (Bayar Campur) #${order.orderNumber}`,
+      });
+    }
+    if (nonCashNet.gt(0)) {
+      revLines.push({
+        accountCode: '1102',
+        debit: nonCashNet.toFixed(4),
+        credit: '0.0000',
+        memo: `Penerimaan QRIS Instan (Bayar Campur) #${order.orderNumber}`,
+      });
+    }
+  } else {
+    const debitAccountCode =
+      payment.paymentMethod === 'CASH'
+        ? '1101'
+        : payment.paymentMethod === 'QRIS_STATIC' ||
+          payment.paymentMethod === 'EDC_CARD' ||
+          payment.paymentMethod === 'BANK_TRANSFER' ||
+          payment.paymentMethod === 'VIRTUAL_ACCOUNT'
+        ? '1102'
+        : '1103';
+
+    const methodMemoLabel =
+      payment.paymentMethod === 'QRIS_STATIC'
+        ? 'QRIS Instan (Statis)'
+        : payment.paymentMethod === 'EDC_CARD'
+        ? 'Kartu Debit/Kredit (EDC)'
+        : payment.paymentMethod === 'BANK_TRANSFER'
+        ? 'Transfer Bank'
+        : payment.paymentMethod === 'CASH'
+        ? 'Tunai'
+        : payment.paymentMethod;
+
+    if (netReceived.gt(0)) {
+      revLines.push({
+        accountCode: debitAccountCode,
+        debit: netReceived.toFixed(4),
+        credit: '0.0000',
+        memo: `Penerimaan bersih ${methodMemoLabel} #${order.orderNumber}`,
+      });
+    }
+  }
 
   if (mdrFee.gt(0)) {
     revLines.push({
@@ -209,6 +252,15 @@ export function createSaleJournalEntries(params: {
       debit: mdrFee.toFixed(4),
       credit: '0.0000',
       memo: `Biaya MDR ${payment.paymentMethod} #${order.orderNumber}`,
+    });
+  }
+
+  if (channelCommission.gt(0)) {
+    revLines.push({
+      accountCode: '6104',
+      debit: channelCommission.toFixed(4),
+      credit: '0.0000',
+      memo: `Biaya Komisi Channel ${order.salesChannel || 'Online'} #${order.orderNumber}`,
     });
   }
 
@@ -921,7 +973,11 @@ export function computeCashReconciliationBreakdown(
       } else {
         otherCashIn = otherCashIn.plus(entryCashNet);
       }
-    } else if (je.sourceModule === 'PURCHASE' || je.sourceModule === 'AGRO') {
+    } else if (
+      je.sourceModule === 'PURCHASE' ||
+      je.sourceModule === 'INVENTORY' ||
+      je.sourceModule === 'AGRO'
+    ) {
       if (entryCashNet.lt(0)) {
         purchaseAndDebtCashOut = purchaseAndDebtCashOut.plus(entryCashNet.abs());
       } else {

@@ -42,6 +42,7 @@ import {
   formatIdleTimeoutLabel,
   IDLE_TIMEOUT_PRESETS,
 } from '../../lib/auth/session-timeout';
+import { normalizeSubscriptionPlanCode } from '../../lib/saas/hybrid-pricing';
 import { ACTIVE_VERTICAL_DEFINITIONS } from '../../lib/verticals/vertical-registry';
 import type {
   AccountOrigin,
@@ -680,7 +681,7 @@ export function AccountManagementPanel({
     setEditIdleTimeout(item.idleTimeoutMinutes);
     setEditNewPassword('');
     setEditConfirmPassword('');
-    setEditPlan(item.subscriptionPlan || 'PRO');
+    setEditPlan(normalizeSubscriptionPlanCode(item.subscriptionPlan || 'PRO'));
     setEditExtendDemoDays('');
     setEditNotes(item.notes || '');
     setEditError('');
@@ -1985,7 +1986,7 @@ export function AccountManagementPanel({
                 </div>
                 <div>
                   <label htmlFor="new-acc-vertical" className="block text-xs font-semibold text-stone-700 mb-1">
-                    Jenis Usaha (22 Bidang UMKM)
+                    Jenis Usaha ({ACTIVE_VERTICAL_DEFINITIONS.length} Bidang UMKM)
                   </label>
                   <select
                     id="new-acc-vertical"
@@ -2013,10 +2014,8 @@ export function AccountManagementPanel({
                     onChange={(e) => setNewPlan(e.target.value as SubscriptionPlanCode)}
                     className="w-full px-3 py-2 text-xs bg-white border border-stone-200 rounded-lg"
                   >
-                    <option value="LITE">LITE (Kasir &amp; Stok Dasar)</option>
-                    <option value="BASIC">BASIC (Pembukuan &amp; Pajak UMKM)</option>
-                    <option value="PRO">PRO (Multi-Cabang &amp; Inventori Lanjut)</option>
-                    <option value="EXPERT">EXPERT (Audit Lengkap &amp; Coretax)</option>
+                    <option value="BASIC">Paket Basic (Rp49rb/bln · 2 Pegawai termasuk Pemilik)</option>
+                    <option value="PRO">Paket Pro (Rp99rb/bln · Pergudangan, Opname, Pajak &amp; Pembukuan Pro)</option>
                   </select>
                 </div>
                 {newType === 'DEMO' ? (
@@ -2302,10 +2301,8 @@ export function AccountManagementPanel({
                     onChange={(e) => setEditPlan(e.target.value as SubscriptionPlanCode)}
                     className="w-full px-3 py-2 text-xs bg-white border border-stone-200 rounded-lg"
                   >
-                    <option value="LITE">LITE</option>
-                    <option value="BASIC">BASIC</option>
-                    <option value="PRO">PRO</option>
-                    <option value="EXPERT">EXPERT</option>
+                    <option value="BASIC">Paket Basic (Rp49rb/bln)</option>
+                    <option value="PRO">Paket Pro (Rp99rb/bln)</option>
                   </select>
                 </div>
                 {editTarget.accountType === 'DEMO' && (

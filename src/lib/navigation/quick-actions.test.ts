@@ -44,7 +44,7 @@ describe('Vertical-Adaptive & Plan-Aware Quick Actions Engine', () => {
       session: ownerSession,
     });
     assert.equal(restoPro[1].shortLabel, 'Menu');
-    assert.equal(restoPro[2].label, 'Laporan Keuangan');
+    assert.equal(restoPro[2].label, 'Pembukuan & Laporan');
 
     const kost = buildDashboardQuickActions({
       vertical: 'KOST_KONTRAKAN',
@@ -105,9 +105,9 @@ describe('Vertical-Adaptive & Plan-Aware Quick Actions Engine', () => {
     assert.equal(kostSteps[2].done, true);
   });
 
-  it('audits all 22 active UMKM verticals across LITE/BASIC/PRO/EXPERT for route & onboarding relevance', () => {
+  it('audits all 25 active UMKM verticals across LITE/BASIC/PRO/EXPERT for route & onboarding relevance', () => {
     const plans: SubscriptionPlanCode[] = ['LITE', 'BASIC', 'PRO', 'EXPERT'];
-    assert.equal(ACTIVE_VERTICAL_DEFINITIONS.length, 22);
+    assert.equal(ACTIVE_VERTICAL_DEFINITIONS.length, 25);
 
     for (const meta of ACTIVE_VERTICAL_DEFINITIONS) {
       for (const plan of plans) {

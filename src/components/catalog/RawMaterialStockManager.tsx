@@ -14,7 +14,8 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { processUploadedImageFile } from '../../lib/catalog/image-upload';
+import { uploadImageWithS3Fallback } from '../../lib/catalog/image-upload';
+import { normalizeWorkspaceSyncPolicy } from '../../lib/offline/daily-backup-scheduler';
 import { isValidProductImageSource } from '../../lib/catalog/recipe-bom-utils';
 import { formatRupiah } from '../../lib/pos/checkout-service';
 import {
@@ -41,6 +42,7 @@ export function RawMaterialStockManager({
 }: RawMaterialStockManagerProps) {
   const {
     activeWorkspace,
+    session,
     navigate,
     addProduct,
     updateProduct,
@@ -220,10 +222,17 @@ export function RawMaterialStockManager({
     if (!file) return;
     setUploadingReceipt(true);
     try {
-      const dataUrl = await processUploadedImageFile(file);
-      setRestockReceiptImage(dataUrl);
+      const syncPolicy = normalizeWorkspaceSyncPolicy(activeWorkspace.tenant.settings?.syncPolicy);
+      const uploaded = await uploadImageWithS3Fallback(file, {
+        tenantId: activeWorkspace.tenant.id,
+        folder: 'receipts',
+        authToken: session.token,
+        allowPdf: true,
+        deferUntilBackup: syncPolicy.mode === 'DAILY_SCHEDULED',
+      });
+      setRestockReceiptImage(uploaded.url);
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Gagal memproses foto nota pembelian.');
+      onError(err instanceof Error ? err.message : 'Gagal memproses bukti nota pembelian.');
     } finally {
       setUploadingReceipt(false);
       if (receiptFileRef.current) receiptFileRef.current.value = '';
@@ -834,9 +843,9 @@ export function RawMaterialStockManager({
                 ? 'Daftar Stok Barang & Kulakan Cepat'
                 : 'Stok Bahan Mentah Gudang Dapur'}
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-xs text-stone-500 mt-0.5">
               Klik <strong>{isRetailMode ? 'Kulakan Tunai' : 'Belanja Bahan'}</strong> setiap
-              belanja baru untuk upload bukti nota, update HPP Moving Average &amp; posting Jurnal
+              belanja baru untuk mencatat No. Nota, update HPP Moving Average &amp; posting Jurnal
               Pembelian otomatis.
             </p>
           </div>
@@ -877,12 +886,12 @@ export function RawMaterialStockManager({
             <h2 className="text-sm font-bold text-slate-900">
               Riwayat Kulakan &amp; Bukti Nota (Cross-Check Pajak)
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Seluruh transaksi kulakan / restok beserta lampiran foto nota supplier untuk audit &amp;
-              bukti pelaporan pajak.
+            <p className="text-xs text-stone-500 mt-0.5">
+              Seluruh catatan transaksi kulakan / restok beserta nomor nota supplier untuk audit &amp;
+              pelaporan pajak (berkas fisik disimpan manual).
             </p>
           </div>
-          <span className="text-xs font-mono text-slate-500">
+          <span className="text-xs font-mono text-stone-500">
             {purchaseHistory.length} transaksi pembelian
           </span>
         </div>
@@ -905,9 +914,9 @@ export function RawMaterialStockManager({
           exportFilename="riwayat-kulakan-pembelian"
           testId="purchase-history-datatable"
           emptyState={
-            <p className="text-sm text-slate-500">
+            <p className="text-sm text-stone-500">
               Belum ada riwayat pembelian / kulakan. Klik tombol <strong>Kulakan Tunai</strong>{' '}
-              pada barang di atas untuk mencatat pembelian beserta foto bukti nota.
+              pada barang di atas untuk mencatat pembelian stok.
             </p>
           }
         />
@@ -1049,63 +1058,13 @@ export function RawMaterialStockManager({
               </div>
             </div>
 
-            {/* Purchase Receipt Photo Upload (Cross-Check & Tax Compliance) */}
-            <div className="p-3.5 bg-amber-50/60 border border-amber-200 rounded-xl space-y-2.5">
-              <div className="flex items-center gap-1.5">
-                <FileText className="w-4 h-4 text-amber-700" />
-                <span className="text-xs font-bold text-amber-950">
-                  Upload Bukti Pembelian / Foto Nota (Opsional — Cross-Check &amp; Pajak)
-                </span>
-              </div>
-              <div className="flex items-center gap-3">
-                <div className="w-16 h-16 rounded-lg border border-amber-200 bg-white overflow-hidden flex items-center justify-center shrink-0">
-                  {isValidProductImageSource(restockReceiptImage) ? (
-                    <img
-                      src={restockReceiptImage}
-                      alt="Pratinjau nota pembelian"
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <FileText className="w-5 h-5 text-amber-300" />
-                  )}
-                </div>
-                <div className="flex-1 space-y-1.5 min-w-0">
-                  <input
-                    ref={receiptFileRef}
-                    id="restock-receipt-file"
-                    data-testid="restock-receipt-file-input"
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => void handleUploadRestockReceipt(e)}
-                    className="sr-only"
-                  />
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={uploadingReceipt}
-                      onClick={() => receiptFileRef.current?.click()}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-950 bg-white hover:bg-amber-100 border border-amber-300 rounded-lg"
-                    >
-                      <Upload className="w-3.5 h-3.5" />
-                      <span>{uploadingReceipt ? 'Memproses...' : 'Unggah Foto Nota'}</span>
-                    </button>
-                    {restockReceiptImage && (
-                      <button
-                        type="button"
-                        onClick={() => setRestockReceiptImage('')}
-                        className="inline-flex items-center gap-1 px-2 py-1 text-xs text-rose-600 hover:bg-rose-50 rounded-lg"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                        <span>Hapus</span>
-                      </button>
-                    )}
-                  </div>
-                  <p className="text-[11px] text-amber-900/75">
-                    {restockReceiptImage
-                      ? 'Nota terlampir dan siap disimpan untuk cross-check & pelaporan pajak ✓'
-                      : 'Foto nota akan tersimpan di Riwayat Pembelian & menu Pajak DJP.'}
-                  </p>
-                </div>
+            {/* Purchase Receipt Proof Upload Temporarily Closed */}
+            <div className="p-3.5 bg-stone-50 border border-stone-200 rounded-xl">
+              <div className="flex items-start gap-2">
+                <FileText className="w-4 h-4 text-stone-500 shrink-0 mt-0.5" strokeWidth={1.75} />
+                <p className="text-[11px] text-stone-600 leading-relaxed">
+                  Modul unggah berkas bukti pengiriman/nota sementara ditutup. Cukup catat No. Nota supplier di atas dan simpan berkas fisiknya secara manual.
+                </p>
               </div>
             </div>
 

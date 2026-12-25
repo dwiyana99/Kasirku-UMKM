@@ -14,6 +14,7 @@ import { AppShell } from '../components/AppShell';
 import { useApp } from '../context/AppContext';
 import {
   calculateHybridPricing,
+  normalizeSubscriptionPlanCode,
   resolveWaFonnteMonthlyPrice,
 } from '../lib/saas/hybrid-pricing';
 import {
@@ -56,8 +57,8 @@ export function SubscriptionPlansPage() {
     activeWorkspace.tenant.accountScope === 'SIMULATION' ||
     !activeWorkspace.tenant.accountScope;
 
-  const [selectedPlan, setSelectedPlan] = useState<SubscriptionPlanCode>(
-    activeWorkspace.tenant.subscriptionPlan ?? 'BASIC'
+  const [selectedPlan, setSelectedPlan] = useState<SubscriptionPlanCode>(() =>
+    normalizeSubscriptionPlanCode(activeWorkspace.tenant.subscriptionPlan)
   );
   const [selectedAddOns, setSelectedAddOns] = useState<AddOnModuleCode[]>(() =>
     sanitizeSelectedAddOns(activeWorkspace.tenant.activeAddOns ?? [], frozenAddOnCodes)
@@ -323,7 +324,7 @@ export function SubscriptionPlansPage() {
   return (
     <AppShell
       title="Paket Langganan & Fitur Tambahan"
-      subtitle="Mulai Rp39.000/bln dengan harga transparan · Pilih siklus Bulanan atau Tahunan (Gratis 2 Bln)"
+      subtitle="Pilih Paket Basic (Rp49.000/bln) atau Pro (Rp99.000/bln) · Bayar tahunan lebih hemat (gratis 2 bulan)"
     >
       <div className="space-y-6">
         {isLifetimeAccount && (
@@ -372,20 +373,20 @@ export function SubscriptionPlansPage() {
         {/* Billing Cycle Segmented Control */}
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h2 className="text-base font-bold text-slate-900">1. Pilih Paket Dasar</h2>
-            <p className="text-xs text-slate-500">
-              Bayar tahunan gratis 2 bulan (LITE Rp32.500/bln, BASIC Rp65.833/bln).
+            <h2 className="text-base font-bold text-stone-900">1. Pilih Paket Utama (Basic atau Pro)</h2>
+            <p className="text-xs text-stone-500">
+              Bayar tahunan lebih hemat 2 bulan (Basic Rp490.000/thn, Pro Rp990.000/thn). Cetak struk, simulasi harga, promo, dan pajak UMKM sudah termasuk di semua paket.
             </p>
           </div>
-          <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
+          <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-stone-100 rounded-lg border border-stone-200">
             <button
               type="button"
               data-testid="billing-cycle-MONTHLY"
               onClick={() => setBillingCycle('MONTHLY')}
               className={`px-3.5 py-2 text-xs font-semibold rounded-md transition-colors ${
                 billingCycle === 'MONTHLY'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-white text-stone-900 shadow-xs'
+                  : 'text-stone-600 hover:text-stone-900'
               }`}
             >
               Bulanan
@@ -396,17 +397,17 @@ export function SubscriptionPlansPage() {
               onClick={() => setBillingCycle('ANNUAL')}
               className={`px-3.5 py-2 text-xs font-semibold rounded-md transition-colors ${
                 billingCycle === 'ANNUAL'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-white text-stone-900 shadow-xs'
+                  : 'text-stone-600 hover:text-stone-900'
               }`}
             >
-              Tahunan (Gratis 2 Bln)
+              Tahunan (Lebih Murah · Gratis 2 Bln)
             </button>
           </div>
         </div>
 
-        {/* 4 Core Plan Cards (LITE / BASIC / PRO / EXPERT) */}
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
+        {/* 2 Core Plan Cards (BASIC & PRO) */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           {visiblePlans.map((plan) => {
             const isSelected = selectedPlan === plan.code;
             const displayPrice =
@@ -707,12 +708,10 @@ export function SubscriptionPlansPage() {
                 </p>
                 <button
                   type="button"
-                  onClick={() => setSelectedPlan(selectedPlan === 'LITE' ? 'BASIC' : 'PRO')}
+                  onClick={() => setSelectedPlan('PRO')}
                   className="px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg"
                 >
-                  {selectedPlan === 'LITE'
-                    ? 'Beralih ke Paket BASIC sekarang'
-                    : 'Beralih ke Paket PRO sekarang'}
+                  Beralih ke Paket Pro sekarang
                 </button>
               </div>
             )}

@@ -191,6 +191,10 @@ export function formatPaymentMethodIndonesian(method: string): string {
   switch (method) {
     case 'CASH':
       return 'Tunai';
+    case 'QRIS_STATIC':
+      return 'QRIS Instan';
+    case 'SPLIT_CASH_QRIS':
+      return 'Campur (Tunai + QRIS Instan)';
     case 'QRIS_DYNAMIC':
       return 'QRIS';
     case 'EWALLET_GOPAY':
@@ -205,8 +209,9 @@ export function formatPaymentMethodIndonesian(method: string): string {
       return 'Virtual Account';
     case 'BANK_TRANSFER':
       return 'Transfer Bank';
+    case 'EDC_CARD':
     case 'CARD':
-      return 'Kartu Debit/Kredit';
+      return 'Kartu Debit/Kredit (EDC)';
     default:
       return method;
   }
@@ -217,6 +222,15 @@ export function buildCustomerReceiptWaMessage(params: {
   order: Order;
 }): string {
   const { tenant, order } = params;
+  const splitDetailLines =
+    order.payment?.paymentMethod === 'SPLIT_CASH_QRIS' &&
+    order.payment.cashPortion &&
+    order.payment.nonCashPortion
+      ? [
+          `  - Tunai: ${formatRupiah(order.payment.cashPortion)}`,
+          `  - QRIS Instan: ${formatRupiah(order.payment.nonCashPortion)}`,
+        ]
+      : [];
   return [
     `*${tenant.name.toUpperCase()}*`,
     tenant.address ? tenant.address : null,
@@ -232,6 +246,7 @@ export function buildCustomerReceiptWaMessage(params: {
     order.payment
       ? `Metode: ${formatPaymentMethodIndonesian(order.payment.paymentMethod)} (Lunas)`
       : null,
+    ...splitDetailLines,
     tenant.receiptFooter || 'Terima kasih atas kunjungan Anda.',
   ]
     .filter(Boolean)

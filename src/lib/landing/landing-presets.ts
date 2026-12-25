@@ -619,6 +619,66 @@ export const VERTICAL_LANDING_PROFILES: Record<BusinessVertical, VerticalLanding
     waItemMessage: (name, item, price) =>
       `Halo ${name}, apakah *${item}*${price ? ` (${price})` : ''} masih tersedia untuk disewa?`,
   },
+  TOKO_BUAH_SAYUR: {
+    vertical: 'TOKO_BUAH_SAYUR',
+    verticalLabel: 'Toko Buah & Sayuran Segar',
+    recommendedTheme: 'WARM_EMERALD',
+    catalogMode: 'RETAIL_WHOLESALE',
+    catalogSectionTitle: 'Buah Segar, Sayuran & Parcel Hari Ini',
+    catalogSectionSubtitle: 'Dipetik dan dipilih segar setiap pagi. Cek harga per kg/ikat dan promo harian langsung via WhatsApp.',
+    primaryCtaLabel: 'Pesan Buah & Sayur via WA',
+    itemActionLabel: 'Pesan via WA',
+    highlightsTitle: 'Keunggulan Belanja di Toko Kami',
+    defaultSubtitle: 'Buah lokal, buah impor, sayuran hijau, bumbu dapur, hingga parcel buah segar siap kirim hari yang sama.',
+    defaultHighlights: [
+      'Buah dan sayuran disortir segar setiap pagi langsung dari petani dan pasar induk',
+      'Bisa pesan eceran timbangan 0,5 kg hingga parcel buah hadiah custom',
+      'Promo harga spesial di hari tertentu langsung update dari kasir toko',
+    ],
+    waPrimaryGreeting: (name) => `Halo ${name}, saya ingin menanyakan stok buah segar dan sayuran hari ini.`,
+    waItemMessage: (name, item, price) =>
+      `Halo ${name}, apakah *${item}*${price ? ` (${price})` : ''} tersedia segar hari ini? Saya ingin memesan.`,
+  },
+  TOKO_DUPA_SEMBAHYANG: {
+    vertical: 'TOKO_DUPA_SEMBAHYANG',
+    verticalLabel: 'Toko Dupa & Alat Persembahyangan',
+    recommendedTheme: 'WARM_EMERALD',
+    catalogMode: 'RETAIL_WHOLESALE',
+    catalogSectionTitle: 'Katalog Dupa, Canang & Sarana Persembahyangan',
+    catalogSectionSubtitle: 'Temukan dupa wangi pilihan, wadah altar, kain wastra, dan paket lengkap hari raya dengan harga jelas.',
+    primaryCtaLabel: 'Tanya Stok & Paket Hari Raya via WA',
+    itemActionLabel: 'Pesan via WA',
+    highlightsTitle: 'Komitmen Kualitas Sarana Sembahyang',
+    defaultSubtitle: 'Menyediakan dupa aromaterapi alami, bunga & canang segar, bokor, keben, sokasi, serta paket lengkap upacara.',
+    defaultHighlights: [
+      'Dupa wangi pilihan dengan abu tidak panas dan aroma tahan lama',
+      'Tersedia pembelian eceran bungkus maupun grosir bal untuk persiapan hari raya',
+      'Bisa pesan paket lengkap sarana upacara lebih awal lewat WhatsApp',
+    ],
+    waPrimaryGreeting: (name) => `Halo ${name}, saya ingin menanyakan ketersediaan dupa dan perlengkapan sembahyang.`,
+    waItemMessage: (name, item, price) =>
+      `Halo ${name}, apakah *${item}*${price ? ` (${price})` : ''} masih ready? Saya ingin pesan.`,
+  },
+  TOKO_FROZEN_FOOD: {
+    vertical: 'TOKO_FROZEN_FOOD',
+    verticalLabel: 'Toko Frozen Food & Olahan Beku',
+    recommendedTheme: 'WARM_EMERALD',
+    catalogMode: 'RETAIL_WHOLESALE',
+    catalogSectionTitle: 'Katalog Frozen Food, Daging Slice, Dimsum & Saos',
+    catalogSectionSubtitle: 'Tersedia produk pabrikan lengkap, dimsum homemade, daging slice repack, dan saos bumbu dengan harga eceran maupun agen reseller.',
+    primaryCtaLabel: 'Pesan Frozen Food via WhatsApp',
+    itemActionLabel: 'Pesan via WA',
+    highlightsTitle: 'Keunggulan Belanja di Toko Frozen Kami',
+    defaultSubtitle: 'Menyediakan nugget, sosis, kentang beku, saos & mayones, daging slice, serta dimsum homemade higienis dengan rantai dingin terjaga.',
+    defaultHighlights: [
+      'Penyimpanan freezer suhu stabil menjaga kesegaran produk beku hingga tiba di rumah',
+      'Lengkap dari merek pabrikan ternama hingga dimsum homemade dan daging repack pilihan',
+      'Harga grosir khusus untuk reseller, kafe, angkringan, dan katering',
+    ],
+    waPrimaryGreeting: (name) => `Halo ${name}, saya ingin menanyakan stok frozen food dan daftar harga hari ini.`,
+    waItemMessage: (name, item, price) =>
+      `Halo ${name}, apakah *${item}*${price ? ` (${price})` : ''} tersedia di freezer hari ini? Saya ingin memesan.`,
+  },
 };
 
 export function getVerticalLandingProfile(vertical: BusinessVertical): VerticalLandingProfile {

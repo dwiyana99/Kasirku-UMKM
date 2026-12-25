@@ -677,50 +677,14 @@ export function RentalKendaraanModule({ section = 'fleet' }: { section?: string 
                 />
               </div>
 
-              {/* KYC Upload Section */}
+              {/* Handover / KYC Proof Upload Temporarily Closed */}
               <div className="sm:col-span-2 rounded-lg border border-stone-200 bg-stone-50 p-3.5">
-                <div className="mb-2 flex items-center gap-1.5 text-xs font-bold text-stone-800">
-                  <Upload className="h-3.5 w-3.5 text-emerald-700" strokeWidth={1.75} />
-                  Upload Bukti Syarat Peminjaman (KTP, SIM, Foto Serah Terima)
-                </div>
-                <div className="grid gap-2.5 sm:grid-cols-3">
-                  <label className="cursor-pointer rounded-lg border border-dashed border-stone-300 bg-white p-2.5 text-center text-xs hover:border-emerald-500">
-                    <span className="block font-semibold text-stone-800">Foto e-KTP</span>
-                    <span className="mt-0.5 block truncate text-[11px] text-stone-500">
-                      {ktpFileName || 'Pilih file gambar/PDF'}
-                    </span>
-                    <input
-                      type="file"
-                      accept="image/*,.pdf"
-                      className="hidden"
-                      onChange={(e) => handleFilePick(e, setKtpFileName)}
-                    />
-                  </label>
-                  <label className="cursor-pointer rounded-lg border border-dashed border-stone-300 bg-white p-2.5 text-center text-xs hover:border-emerald-500">
-                    <span className="block font-semibold text-stone-800">Foto SIM A/C</span>
-                    <span className="mt-0.5 block truncate text-[11px] text-stone-500">
-                      {simFileName || 'Pilih file gambar/PDF'}
-                    </span>
-                    <input
-                      type="file"
-                      accept="image/*,.pdf"
-                      className="hidden"
-                      onChange={(e) => handleFilePick(e, setSimFileName)}
-                    />
-                  </label>
-                  <label className="cursor-pointer rounded-lg border border-dashed border-stone-300 bg-white p-2.5 text-center text-xs hover:border-emerald-500">
-                    <span className="block font-semibold text-stone-800">Foto Serah Terima</span>
-                    <span className="mt-0.5 block truncate text-[11px] text-stone-500">
-                      {handoverFileName || 'Pilih foto body/BBM'}
-                    </span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={(e) => handleFilePick(e, setHandoverFileName)}
-                    />
-                  </label>
-                </div>
+                <p className="text-xs font-semibold text-stone-800">
+                  Arsip Berkas Serah Terima &amp; Identitas (Manual)
+                </p>
+                <p className="mt-1 text-[11px] text-stone-600 leading-relaxed">
+                  Modul unggah berkas bukti serah terima, KTP, dan SIM sementara ditutup. Simpan salinan identitas dan foto serah terima kendaraan secara manual di perangkat Anda.
+                </p>
               </div>
             </div>
 

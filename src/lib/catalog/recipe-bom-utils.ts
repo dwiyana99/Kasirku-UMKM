@@ -152,6 +152,60 @@ export function getVerticalCapabilities(vertical: BusinessVertical): VerticalCap
         stockTabLabel: 'Restock & Stok Gudang',
         categoryTabLabel: 'Kategori Material',
       };
+    case 'TOKO_BUAH_SAYUR':
+      return {
+        vertical,
+        catalogNavLabel: 'Buah, Sayur & Stok',
+        catalogTitle: 'Katalog Buah & Sayuran Segar',
+        catalogSubtitle:
+          'Atur buah lokal, buah impor, sayuran ikat, bumbu dapur, dan parcel tanpa kewajiban barcode. Dukung satuan kg, ons, ikat, dan paket.',
+        supportsRawMaterialsAndBom: false,
+        supportsQrTablesAndKitchen: false,
+        supportsStockProcurement: true,
+        supportsKostManagement: false,
+        supportsAgroManagement: false,
+        defaultSellableItemType: 'RETAIL_GOODS',
+        allowedSellableItemTypes: ['RETAIL_GOODS'],
+        sellableTabLabel: 'Daftar Buah & Sayur',
+        stockTabLabel: 'Belanja Pasar & Stok',
+        categoryTabLabel: 'Kategori & Satuan Timbang',
+      };
+    case 'TOKO_DUPA_SEMBAHYANG':
+      return {
+        vertical,
+        catalogNavLabel: 'Dupa, Canang & Alat Altar',
+        catalogTitle: 'Katalog Dupa & Alat Persembahyangan',
+        catalogSubtitle:
+          'Atur dupa aromaterapi, bunga & canang, bokor, keben, sokasi, kain wastra, dan paket hari raya tanpa kewajiban barcode.',
+        supportsRawMaterialsAndBom: false,
+        supportsQrTablesAndKitchen: false,
+        supportsStockProcurement: true,
+        supportsKostManagement: false,
+        supportsAgroManagement: false,
+        defaultSellableItemType: 'RETAIL_GOODS',
+        allowedSellableItemTypes: ['RETAIL_GOODS'],
+        sellableTabLabel: 'Daftar Dupa & Alat',
+        stockTabLabel: 'Belanja Pengrajin & Stok',
+        categoryTabLabel: 'Kategori & Satuan',
+      };
+    case 'TOKO_FROZEN_FOOD':
+      return {
+        vertical,
+        catalogNavLabel: 'Produk Frozen Food & Saos',
+        catalogTitle: 'Katalog Frozen Food, Daging & Saos',
+        catalogSubtitle:
+          'Kelola produk pabrikan ber-barcode (nugget, sosis, saos, mayones) sekaligus produk repack/curah tanpa barcode (dimsum homemade, daging slice, bakso timbang).',
+        supportsRawMaterialsAndBom: false,
+        supportsQrTablesAndKitchen: false,
+        supportsStockProcurement: true,
+        supportsKostManagement: false,
+        supportsAgroManagement: false,
+        defaultSellableItemType: 'RETAIL_GOODS',
+        allowedSellableItemTypes: ['RETAIL_GOODS'],
+        sellableTabLabel: 'Daftar Produk Beku & Saos',
+        stockTabLabel: 'Stok Freezer & Kulakan',
+        categoryTabLabel: 'Kategori & Satuan',
+      };
     case 'MANUFAKTUR_KECIL':
       return {
         vertical,

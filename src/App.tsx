@@ -33,6 +33,8 @@ const DigitalContractsPage = lazy(() => import('./pages/DigitalContractsPage').t
 const TablesQrPage = lazy(() => import('./pages/TablesQrPage').then((m) => ({ default: m.TablesQrPage })));
 const ExpensesPage = lazy(() => import('./pages/ExpensesPage').then((m) => ({ default: m.ExpensesPage })));
 const StaffManagementPage = lazy(() => import('./pages/StaffManagementPage').then((m) => ({ default: m.StaffManagementPage })));
+const StaffAttendancePage = lazy(() => import('./pages/StaffAttendancePage').then((m) => ({ default: m.StaffAttendancePage })));
+const StaffPayrollPage = lazy(() => import('./pages/StaffPayrollPage').then((m) => ({ default: m.StaffPayrollPage })));
 const KostManagementPage = lazy(() => import('./pages/KostManagementPage').then((m) => ({ default: m.KostManagementPage })));
 const AgroManagementPage = lazy(() => import('./pages/AgroManagementPage').then((m) => ({ default: m.AgroManagementPage })));
 const MultiBranchInventoryPage = lazy(() => import('./pages/MultiBranchInventoryPage').then((m) => ({ default: m.MultiBranchInventoryPage })));
@@ -47,6 +49,7 @@ const ActivityLogPage = lazy(() => import('./pages/ActivityLogPage').then((m) =>
 const NotificationsPage = lazy(() => import('./pages/NotificationsPage').then((m) => ({ default: m.NotificationsPage })));
 const VerticalOperationsPage = lazy(() => import('./pages/VerticalOperationsPage').then((m) => ({ default: m.VerticalOperationsPage })));
 const PublicTenantLandingPage = lazy(() => import('./pages/PublicTenantLandingPage').then((m) => ({ default: m.PublicTenantLandingPage })));
+const PublicDocumentViewerPage = lazy(() => import('./pages/PublicDocumentViewerPage').then((m) => ({ default: m.PublicDocumentViewerPage })));
 const TenantLandingEditorPage = lazy(() => import('./pages/TenantLandingEditorPage').then((m) => ({ default: m.TenantLandingEditorPage })));
 const LegalDocumentPage = lazy(() => import('./pages/LegalDocumentPage').then((m) => ({ default: m.LegalDocumentPage })));
 const MobileAppLoginScreen = lazy(() =>
@@ -272,6 +275,12 @@ function AppRouter() {
     return <PublicTenantLandingPage slug={decodeURIComponent(tokoMatch[1])} />;
   }
 
+  // Dynamic Public Read-Only Document Portal for Zero-API WhatsApp Links: /dokumen/:token
+  const publicDocMatch = route.match(/^\/dokumen\/([^/]+)\/?$/);
+  if (publicDocMatch) {
+    return <PublicDocumentViewerPage token={decodeURIComponent(publicDocMatch[1])} />;
+  }
+
   // Dynamic Magic Demo Access Route: /demo-access/:token
   const demoAccessMatch = route.match(/^\/demo-access\/([^/]+)\/?$/);
   if (demoAccessMatch) {
@@ -422,6 +431,10 @@ function AppRouter() {
       return <LifetimeMaintenancePage />;
     case '/staff':
       return <StaffManagementPage />;
+    case '/hr/attendance':
+      return <StaffAttendancePage />;
+    case '/hr/payroll':
+      return <StaffPayrollPage />;
     case '/activity-log':
       return <ActivityLogPage />;
     case '/settings/landing-page':

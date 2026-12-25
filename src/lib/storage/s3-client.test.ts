@@ -139,4 +139,30 @@ describe('Universal S3 Storage Adapter — validation & key partitioning', () =>
     assert.equal(res.storage, 'unconfigured');
     assert.equal(res.url, null);
   });
+
+  it('validates PDF magic bytes, rejects spoofed PDFs, and builds isolated per-tenant PDF keys', () => {
+    const fakePdf = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF', 'utf8');
+    const okPdf = validateUploadFile({
+      buffer: fakePdf,
+      contentType: 'application/pdf',
+    });
+    assert.equal(okPdf.valid, true);
+    assert.equal(okPdf.normalizedMime, 'application/pdf');
+    assert.equal(okPdf.extension, 'pdf');
+
+    const spoofedPdf = validateUploadFile({
+      buffer: Buffer.from('<html><script>alert(1)</script></html>', 'utf8'),
+      contentType: 'application/pdf',
+    });
+    assert.equal(spoofedPdf.valid, false);
+
+    const pdfKey = buildTenantObjectKey({
+      tenantId: 'tenant-resto-nusantara',
+      folder: 'proofs',
+      extension: 'pdf',
+      nowMs: 1735000000000,
+      randomHex: 'f9e8d7',
+    });
+    assert.equal(pdfKey, 'tenant-resto-nusantara/proofs/1735000000000-f9e8d7.pdf');
+  });
 });

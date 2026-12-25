@@ -45,7 +45,11 @@ import {
   syncAllPasskeysToPostgres,
 } from '../lib/auth/passkey-postgres-sync.ts';
 import type { PartitionedTenantDatabase, SignedSessionPayload } from '../lib/db/tenant-db.ts';
-import { calculateHybridPricing, deriveLegacyModulesFromHybrid } from '../lib/saas/hybrid-pricing.ts';
+import {
+  calculateHybridPricing,
+  deriveLegacyModulesFromHybrid,
+  normalizeSubscriptionPlanCode,
+} from '../lib/saas/hybrid-pricing.ts';
 import type { BusinessVertical, ManagedCustomerAccount, TenantWorkspaceData } from '../types/domain.ts';
 
 const ALL_VERTICALS_ENUM = [
@@ -53,6 +57,9 @@ const ALL_VERTICALS_ENUM = [
   'TOKO_RETAIL',
   'TOKO_FASHION',
   'TOKO_BANGUNAN',
+  'TOKO_BUAH_SAYUR',
+  'TOKO_DUPA_SEMBAHYANG',
+  'TOKO_FROZEN_FOOD',
   'MANUFAKTUR_KECIL',
   'BARBERSHOP',
   'SALON_KECANTIKAN',
@@ -532,7 +539,7 @@ export function mountMasterAccountsRoutes(
 
       const isDemo = existing.isDemoAccount || existing.accountScope === 'DEMO';
       const isSim = existing.accountScope === 'SIMULATION';
-      const nextPlan = patch.planCode ?? existing.subscriptionPlan ?? 'BASIC';
+      const nextPlan = normalizeSubscriptionPlanCode(patch.planCode ?? existing.subscriptionPlan ?? 'BASIC');
       const nextCycle = patch.billingCycle ?? existing.billingCycle;
       const addOns = existing.activeAddOns ?? [];
       const nextModules = patch.planCode

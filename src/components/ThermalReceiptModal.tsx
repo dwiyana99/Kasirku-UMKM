@@ -4,7 +4,11 @@ import { QRCodeSVG } from 'qrcode.react';
 import { Printer, Bluetooth, Check, MessageCircle, FileDown, Share2 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import type { Order, Tenant } from '../types/domain';
-import { buildEscPosReceiptCommands, formatRupiah } from '../lib/pos/checkout-service';
+import { formatRupiah } from '../lib/pos/checkout-service';
+import {
+  getBluetoothPrinterStatus,
+  printOrderViaBluetooth,
+} from '../lib/pos/bluetooth-escpos';
 import {
   getDividerBorderClass,
   getEffectiveReceiptDesign,
@@ -46,6 +50,10 @@ export function ThermalReceiptModal({
     tenant.settings.thermalPaperWidth || '80mm'
   );
   const [btStatus, setBtStatus] = useState<string | null>(null);
+  const [btBusy, setBtBusy] = useState(false);
+  const [btDeviceName, setBtDeviceName] = useState<string | null>(
+    () => getBluetoothPrinterStatus().deviceName
+  );
   const [customerWaPhone, setCustomerWaPhone] = useState<string>(order.customerPhoneWa ?? '');
   const [pdfBusy, setPdfBusy] = useState(false);
   const [fonnteOpen, setFonnteOpen] = useState(false);
@@ -94,64 +102,18 @@ export function ThermalReceiptModal({
   };
 
   const handleBluetoothEscPos = async () => {
-    const commands = buildEscPosReceiptCommands(order, {
-      ...tenant,
-      settings: { ...tenant.settings, thermalPaperWidth: paperWidth },
-    });
-
-    const nav = navigator as Navigator & {
-      bluetooth?: {
-        requestDevice: (opts: unknown) => Promise<{
-          gatt?: {
-            connect: () => Promise<{
-              getPrimaryServices: () => Promise<
-                Array<{
-                  getCharacteristics: () => Promise<
-                    Array<{
-                      properties: { write?: boolean; writeWithoutResponse?: boolean };
-                      writeValue: (val: BufferSource) => Promise<void>;
-                    }>
-                  >;
-                }>
-              >;
-            }>;
-          };
-        }>;
-      };
-    };
-
-    if (!nav.bluetooth) {
-      setBtStatus(
-        `Perintah ESC/POS (${commands.byteLength} bytes, ${paperWidth}) siap. Browser ini tidak mendukung Web Bluetooth—gunakan tombol Cetak Struk untuk printer sistem.`
-      );
-      return;
-    }
-
+    if (btBusy) return;
+    setBtBusy(true);
+    setBtStatus('Menghubungkan & mengirim struk ke printer thermal Bluetooth...');
     try {
-      setBtStatus('Mencari printer thermal Bluetooth...');
-      const device = await nav.bluetooth.requestDevice({
-        acceptAllDevices: true,
-        optionalServices: ['000018f0-0000-1000-8000-00805f9b34fb'],
-      });
-      const server = await device.gatt?.connect();
-      const services = await server?.getPrimaryServices();
-      if (services && services.length > 0) {
-        const chars = await services[0].getCharacteristics();
-        const writable = chars.find(
-          (c) => c.properties.write || c.properties.writeWithoutResponse
-        );
-        if (writable) {
-          await writable.writeValue(commands.slice().buffer);
-          setBtStatus('Struk berhasil dikirim ke printer Bluetooth ESC/POS.');
-          onPrinted?.();
-          return;
-        }
+      const res = await printOrderViaBluetooth(order, tenant, paperWidth);
+      setBtDeviceName(getBluetoothPrinterStatus().deviceName);
+      setBtStatus(res.message);
+      if (res.ok) {
+        onPrinted?.();
       }
-      setBtStatus('Printer terhubung, namun karakteristik tulis ESC/POS tidak ditemukan.');
-    } catch {
-      setBtStatus(
-        `Koneksi Bluetooth dibatalkan. Buffer ESC/POS (${commands.byteLength} bytes) tetap siap dicetak via printer USB/OS.`
-      );
+    } finally {
+      setBtBusy(false);
     }
   };
 
@@ -206,14 +168,23 @@ export function ThermalReceiptModal({
             <>
               <button
                 type="button"
+                disabled={btBusy}
+                data-testid="receipt-bluetooth-print-btn"
                 onClick={() => void handleBluetoothEscPos()}
-                className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-stone-700 bg-white border border-stone-200 hover:bg-stone-50 rounded-lg transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-stone-800 dark:text-stone-100 bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-700 hover:bg-stone-50 dark:hover:bg-stone-700 rounded-lg transition-colors whitespace-nowrap disabled:opacity-60"
               >
-                <Bluetooth className="w-3.5 h-3.5" strokeWidth={1.75} />
-                <span>Bluetooth</span>
+                <Bluetooth className="w-3.5 h-3.5 text-emerald-600" strokeWidth={1.75} />
+                <span>
+                  {btBusy
+                    ? 'Mengirim...'
+                    : btDeviceName
+                    ? `Cetak BT (${btDeviceName})`
+                    : 'Cetak Bluetooth'}
+                </span>
               </button>
               <button
                 type="button"
+                data-testid="receipt-browser-print-btn"
                 onClick={handleBrowserPrint}
                 className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors whitespace-nowrap"
               >
@@ -409,37 +380,78 @@ export function ThermalReceiptModal({
               <span>{formatRupiah(order.grandTotal)}</span>
             </div>
             {order.payment && (
-              <div className="flex justify-between text-[11px] text-stone-600">
-                <span>Metode: {formatPaymentMethodIndonesian(order.payment.paymentMethod)}</span>
-                <span>Lunas</span>
-              </div>
+              <>
+                <div className="flex justify-between items-baseline gap-2 text-[11px] text-stone-600">
+                  <span>
+                    Metode:{' '}
+                    {order.payment.paymentMethod === 'SPLIT_CASH_QRIS'
+                      ? 'Bayar Campur'
+                      : formatPaymentMethodIndonesian(order.payment.paymentMethod)}
+                  </span>
+                  <span className="shrink-0">Lunas</span>
+                </div>
+                {order.payment.paymentMethod === 'SPLIT_CASH_QRIS' &&
+                  order.payment.cashPortion &&
+                  order.payment.nonCashPortion && (
+                    <div
+                      data-testid="receipt-split-breakdown"
+                      className="pt-1 space-y-0.5 text-[11px] text-stone-700"
+                    >
+                      <div className="flex justify-between">
+                        <span>- Tunai</span>
+                        <span>{formatRupiah(order.payment.cashPortion)}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>- QRIS Instan</span>
+                        <span>{formatRupiah(order.payment.nonCashPortion)}</span>
+                      </div>
+                    </div>
+                  )}
+              </>
             )}
           </div>
 
           {design.showFeedbackQr && design.feedbackQrUrl.trim() && (
             <div className={`py-3 flex flex-col items-center gap-1.5 ${dividerClass}`}>
-              <p className="text-[10px] font-medium text-slate-700 text-center">
+              <p className="text-[10px] font-medium text-stone-700 text-center">
                 {design.feedbackQrLabel || 'Scan untuk beri ulasan'}
               </p>
-              <div className="p-1.5 bg-white border border-slate-200 rounded">
+              <div className="p-1.5 bg-white border border-stone-200 rounded">
                 <QRCodeSVG value={design.feedbackQrUrl.trim()} size={88} level="M" />
               </div>
             </div>
           )}
 
           {design.showFooter && tenant.receiptFooter && (
-            <p className="pt-3 text-center text-[11px] text-slate-600 leading-relaxed">
+            <p className="pt-3 text-center text-[11px] text-stone-600 leading-relaxed">
               {tenant.receiptFooter}
             </p>
           )}
+          {design.showWhatsappFooter !== false &&
+            (design.whatsappFooterNote?.trim() || tenant.settings?.businessWhatsappNumber?.trim()) && (
+              <div
+                data-testid="receipt-wa-footer"
+                className="pt-1.5 text-center text-[10px] text-stone-600 space-y-0.5"
+              >
+                {design.whatsappFooterNote?.trim() && <p>{design.whatsappFooterNote.trim()}</p>}
+                {tenant.settings?.businessWhatsappNumber?.trim() && (
+                  <p className="font-semibold">
+                    WA Toko: {tenant.settings.businessWhatsappNumber.trim()}
+                  </p>
+                )}
+              </div>
+            )}
           {design.showPoweredBy && (
-            <p className="pt-2 text-center text-[10px] text-slate-400">KasirAkun UMKM</p>
+            <p className="pt-2 text-center text-[10px] text-stone-400">KasirAkun UMKM</p>
           )}
         </div>
 
         {btStatus && (
-          <div className="w-full bg-white border border-slate-200 rounded-lg p-3 text-xs text-slate-700 flex items-start gap-2">
-            <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+          <div
+            data-testid="receipt-bt-status"
+            className="w-full bg-white dark:bg-[#141312] border border-stone-200 dark:border-stone-800 rounded-lg p-3 text-xs text-stone-700 dark:text-stone-300 flex items-start gap-2"
+          >
+            <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" strokeWidth={1.75} />
             <span>{btStatus}</span>
           </div>
         )}

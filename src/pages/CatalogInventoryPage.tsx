@@ -17,8 +17,11 @@ import { RecipeBomManager } from '../components/catalog/RecipeBomManager';
 import { RawMaterialStockManager } from '../components/catalog/RawMaterialStockManager';
 import { SellingPriceSimulator } from '../components/catalog/SellingPriceSimulator';
 import { TaxonomyManager } from '../components/catalog/TaxonomyManager';
+import { StockCardModal } from '../components/catalog/StockCardModal';
+import { ExcelImportModal } from '../components/catalog/ExcelImportModal';
 import { ShoppingNotePanel } from '../components/inventory/ShoppingNotePanel';
 import { ModalShell } from '../components/ui/ModalShell';
+import type { ParsedExcelCatalogRow } from '../lib/catalog/excel-catalog-engine';
 import { useApp } from '../context/AppContext';
 import { canUsePricingSimulator } from '../lib/catalog/pricing-simulator';
 import { getVerticalCapabilities } from '../lib/catalog/recipe-bom-utils';
@@ -28,9 +31,9 @@ import {
 } from '../lib/analytics/owner-insights-engine';
 import { downloadShelfLabelsPdf } from '../lib/pdf/shelf-label-pdf';
 import { formatRupiah } from '../lib/pos/checkout-service';
+import { downloadExcelWorkbook } from '../lib/export/excel-spreadsheet';
 import {
   buildCatalogCsvTemplate,
-  exportCatalogToCsv,
   parseCatalogCsv,
 } from '../lib/catalog/csv-catalog';
 import { hasStaffPermission } from '../lib/rbac/staff-rbac';
@@ -76,8 +79,10 @@ export function CatalogInventoryPage({
   const [pricingSimOpen, setPricingSimOpen] = useState(false);
   const [simHpp, setSimHpp] = useState('20000');
   const [simSellingPrice, setSimSellingPrice] = useState('28000');
+  const [stockCardProduct, setStockCardProduct] = useState<Product | null>(null);
+  const [excelImportOpen, setExcelImportOpen] = useState(false);
 
-  // Bulk Repricing Modal State (Unlocked when hasPricingSim is true)
+  // Bulk Repricing Modal State (Available for all catalog managers)
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
   const [bulkCategoryId, setBulkCategoryId] = useState<string>('ALL');
   const [bulkMode, setBulkMode] = useState<BulkRepriceMode>('MARKUP_FROM_HPP');
@@ -182,11 +187,37 @@ export function CatalogInventoryPage({
     flashNotice('Template CSV berhasil diunduh. Isi di Excel/Google Sheets lalu unggah lewat Import CSV.');
   };
 
-  const handleExportCatalogCsv = () => {
-    const csv = exportCatalogToCsv(activeWorkspace.products, activeWorkspace.categories);
+  const handleExportCatalogExcel = () => {
     const safeSlug = activeWorkspace.tenant.slug || 'katalog';
-    triggerDownloadCsvFile(csv, `katalog-${safeSlug}.csv`);
-    flashNotice(`Daftar ${activeWorkspace.products.length} item berhasil diekspor ke file CSV.`);
+    const catMap = new Map(activeWorkspace.categories.map((c) => [c.id, c.name]));
+    downloadExcelWorkbook(`katalog-${safeSlug}.xls`, [
+      {
+        name: 'Daftar Katalog',
+        headers: [
+          'SKU',
+          'Barcode / PLU',
+          'Nama Barang',
+          'Kategori',
+          'Satuan',
+          'Harga Modal (Rp)',
+          'Harga Jual (Rp)',
+          'Stok',
+          'Stok Minimum',
+        ],
+        rows: activeWorkspace.products.map((p) => [
+          p.sku,
+          p.barcodeQr || p.pluCode || '-',
+          p.name,
+          (p.categoryId && catMap.get(p.categoryId)) || 'Umum',
+          p.unit,
+          Number(p.costPriceAvg || '0'),
+          Number(p.sellingPrice || '0'),
+          Number(p.stockQty || '0'),
+          Number(p.minStockAlert || '0'),
+        ]),
+      },
+    ]);
+    flashNotice(`Daftar ${activeWorkspace.products.length} item berhasil diekspor ke file Excel.`);
   };
 
   const handleImportCatalogCsv = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -261,6 +292,56 @@ export function CatalogInventoryPage({
     }
   };
 
+  const handleConfirmExcelImport = (rows: ParsedExcelCatalogRow[], filename: string) => {
+    const defaultItemType: Product['itemType'] =
+      activeWorkspace.tenant.vertical === 'FREELANCE'
+        ? 'SERVICE_FREELANCE'
+        : verticalCaps.supportsRawMaterialsAndBom
+        ? 'MENU_ITEM'
+        : 'RETAIL_GOODS';
+
+    const categoryMap = new Map<string, string>();
+    for (const cat of activeWorkspace.categories) {
+      categoryMap.set(cat.name.trim().toLowerCase(), cat.id);
+    }
+
+    let importedCount = 0;
+    for (const row of rows) {
+      let categoryId: string | null = activeWorkspace.categories[0]?.id ?? null;
+      if (row.categoryName) {
+        const key = row.categoryName.trim().toLowerCase();
+        const existingCatId = categoryMap.get(key);
+        if (existingCatId) {
+          categoryId = existingCatId;
+        } else {
+          const created = addCategory(row.categoryName.trim());
+          categoryMap.set(key, created.id);
+          categoryId = created.id;
+        }
+      }
+      addProduct({
+        categoryId,
+        sku: row.sku,
+        barcodeQr: row.barcodeQr,
+        name: row.name,
+        description: 'Diimpor dari file Excel katalog.',
+        itemType: defaultItemType,
+        unit: row.unit,
+        sellingPrice: row.sellingPrice,
+        costPriceAvg: row.costPriceAvg,
+        stockQty: row.stockQty,
+        minStockAlert: row.minStockAlert,
+        expiryDate: row.expiryDate || undefined,
+        isLuxuryGoods: false,
+        isTaxExempt: false,
+        isAvailable: true,
+        customAttributes: {},
+      });
+      importedCount += 1;
+    }
+    flashNotice(`${importedCount} barang berhasil diimpor dari "${filename}".`);
+  };
+
   const headerMeta = useMemo(() => {
     switch (activeSection) {
       case 'CATEGORIES':
@@ -300,40 +381,16 @@ export function CatalogInventoryPage({
       subtitle={headerMeta.subtitle}
       primaryAction={
         activeSection === 'PRODUCTS' && canManageCatalog ? (
-          <div className="flex flex-wrap items-center gap-2">
-            {supportsShelfLabels && (
-              <button
-                type="button"
-                onClick={handlePrintShelfLabels}
-                data-testid="print-shelf-labels-btn"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-stone-700 bg-white hover:bg-stone-100 border border-stone-200 rounded-lg transition-colors whitespace-nowrap"
-              >
-                <Barcode className="w-3.5 h-3.5 text-stone-600" strokeWidth={1.75} />
-                <span>Label Harga Rak PDF</span>
-              </button>
-            )}
-            {hasPricingSim && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setBulkModalOpen(true)}
-                  data-testid="bulk-reprice-btn"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-stone-700 bg-white hover:bg-stone-100 border border-stone-200 rounded-lg transition-colors whitespace-nowrap"
-                >
-                  <Percent className="w-3.5 h-3.5 text-emerald-700" strokeWidth={1.75} />
-                  <span>Ubah Harga Massal</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPricingSimOpen(true)}
-                  data-testid="navbar-pricing-sim-btn"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-stone-700 bg-white hover:bg-stone-100 border border-stone-200 rounded-lg transition-colors whitespace-nowrap"
-                >
-                  <Calculator className="w-3.5 h-3.5 text-emerald-700" strokeWidth={1.75} />
-                  <span>Simulasi Harga Jual</span>
-                </button>
-              </>
-            )}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setBulkModalOpen(true)}
+              data-testid="bulk-reprice-btn"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-stone-700 bg-white hover:bg-stone-100 border border-stone-200 rounded-lg transition-colors whitespace-nowrap"
+            >
+              <Percent className="w-3.5 h-3.5 text-emerald-700" strokeWidth={1.75} />
+              <span>Ubah Harga Massal</span>
+            </button>
             <button
               type="button"
               onClick={openAddNewItemModal}
@@ -380,12 +437,14 @@ export function CatalogInventoryPage({
             {canManageCatalog && (
               <div
                 data-testid="catalog-csv-toolbar"
-                className="bg-white border border-stone-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+                className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3"
               >
                 <div className="min-w-0">
-                  <p className="text-xs font-semibold text-stone-900">Import &amp; Export Excel (CSV)</p>
-                  <p className="text-[11px] text-stone-500">
-                    Unggah atau unduh daftar barang sekaligus dari file Excel.
+                  <p className="text-xs font-semibold text-stone-900 dark:text-stone-100">
+                    Alat Cepat Katalog &amp; Impor Excel (.xlsx)
+                  </p>
+                  <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                    Impor ratusan barang dari Excel, cetak label harga rak PDF, atau hitung simulasi margin jual.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -399,30 +458,52 @@ export function CatalogInventoryPage({
                   />
                   <button
                     type="button"
-                    data-testid="catalog-csv-template-btn"
-                    onClick={handleDownloadCsvTemplate}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-stone-700 bg-stone-50 hover:bg-stone-100 border border-stone-200 rounded-lg transition-colors whitespace-nowrap"
-                  >
-                    <FileSpreadsheet className="w-3.5 h-3.5 text-stone-600" strokeWidth={1.75} />
-                    <span>Template CSV</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="catalog-csv-export-btn"
-                    onClick={handleExportCatalogCsv}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-stone-700 bg-stone-50 hover:bg-stone-100 border border-stone-200 rounded-lg transition-colors whitespace-nowrap"
-                  >
-                    <Download className="w-3.5 h-3.5 text-stone-600" strokeWidth={1.75} />
-                    <span>Export CSV</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="catalog-csv-import-btn"
-                    onClick={() => csvInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors whitespace-nowrap"
+                    data-testid="cat-open-excel-import-btn"
+                    onClick={() => setExcelImportOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 border border-emerald-200 dark:border-emerald-800 rounded-lg whitespace-nowrap"
                   >
                     <Upload className="w-3.5 h-3.5 text-emerald-700" strokeWidth={1.75} />
-                    <span>Import CSV</span>
+                    <span>Impor Excel (.xlsx)</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="catalog-excel-export-btn"
+                    onClick={handleExportCatalogExcel}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-200 bg-stone-50 dark:bg-stone-800 hover:bg-stone-100 border border-stone-200 dark:border-stone-700 rounded-lg whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5 text-emerald-700" strokeWidth={1.75} />
+                    <span>Ekspor Excel</span>
+                  </button>
+                  {supportsShelfLabels && (
+                    <button
+                      type="button"
+                      onClick={handlePrintShelfLabels}
+                      data-testid="print-shelf-labels-btn"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-200 bg-white dark:bg-stone-900 hover:bg-stone-50 border border-stone-200 dark:border-stone-700 rounded-lg whitespace-nowrap"
+                    >
+                      <Barcode className="w-3.5 h-3.5 text-stone-600" strokeWidth={1.75} />
+                      <span>Label Rak PDF</span>
+                    </button>
+                  )}
+                  {hasPricingSim && (
+                    <button
+                      type="button"
+                      onClick={() => setPricingSimOpen(true)}
+                      data-testid="navbar-pricing-sim-btn"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-200 bg-white dark:bg-stone-900 hover:bg-stone-50 border border-stone-200 dark:border-stone-700 rounded-lg whitespace-nowrap"
+                    >
+                      <Calculator className="w-3.5 h-3.5 text-emerald-700" strokeWidth={1.75} />
+                      <span>Simulasi Harga</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    data-testid="catalog-csv-template-btn"
+                    onClick={handleDownloadCsvTemplate}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-stone-600 dark:text-stone-300 bg-white dark:bg-stone-900 hover:bg-stone-50 border border-stone-200 dark:border-stone-700 rounded-lg whitespace-nowrap"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5 text-stone-500" strokeWidth={1.75} />
+                    <span>CSV</span>
                   </button>
                 </div>
               </div>
@@ -430,6 +511,7 @@ export function CatalogInventoryPage({
             <ProductManager
               onOpenAddModal={openAddNewItemModal}
               onEditProduct={openEditItemModal}
+              onOpenStockCard={(prod) => setStockCardProduct(prod)}
               onNotify={flashNotice}
               canManageCatalog={canManageCatalog}
             />
@@ -535,8 +617,24 @@ export function CatalogInventoryPage({
         </ModalShell>
       )}
 
-      {/* Bulk Repricing Modal (Only when Pricing Simulator is unlocked) */}
-      {hasPricingSim && (
+      {/* Stock Card Ledger Modal (A1) */}
+      <StockCardModal
+        open={Boolean(stockCardProduct)}
+        onClose={() => setStockCardProduct(null)}
+        product={stockCardProduct}
+        movements={activeWorkspace.inventoryMovements}
+        tenantName={activeWorkspace.tenant.name}
+      />
+
+      {/* Native Excel (.xlsx) Import Modal (A5) */}
+      <ExcelImportModal
+        open={excelImportOpen}
+        onClose={() => setExcelImportOpen(false)}
+        onConfirmImport={handleConfirmExcelImport}
+      />
+
+      {/* Bulk Repricing Modal (Unlocked for all catalog managers - A5) */}
+      {canManageCatalog && (
         <ModalShell
           open={bulkModalOpen}
           onClose={() => setBulkModalOpen(false)}

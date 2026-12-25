@@ -454,7 +454,7 @@ export function TenantLandingEditorPage() {
             <div className="md:col-span-8 space-y-3">
               <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
                 <Globe className="w-4 h-4" strokeWidth={1.75} />
-                <span>Add-On Opsional · Tersedia untuk Paket LITE, BASIC, PRO &amp; EXPERT</span>
+                <span>Add-On Opsional · Tersedia untuk Paket Basic &amp; Pro</span>
               </div>
               <h2 className="text-2xl font-bold tracking-[-0.02em] text-stone-900">
                 Miliki Website Profil &amp; Katalog Online untuk {activeWorkspace.tenant.name}

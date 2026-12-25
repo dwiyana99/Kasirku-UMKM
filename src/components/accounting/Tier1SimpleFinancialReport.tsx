@@ -217,26 +217,26 @@ export function Tier1SimpleFinancialReport(_props: Tier1SimpleFinancialReportPro
       )}
 
       {/* Period Selector + Export Bar */}
-      <div className="bg-white border border-stone-200 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <Calendar className="w-4 h-4 text-emerald-700" strokeWidth={1.75} />
-            <h2 className="text-sm font-semibold text-stone-900">
-              {report.periodLabel}
-            </h2>
+      <div className="bg-white border border-stone-200 rounded-xl p-4 space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="space-y-1 min-w-0">
+            <div className="flex items-center gap-2">
+              <Calendar className="w-4 h-4 text-emerald-700 shrink-0" strokeWidth={1.75} />
+              <h2 className="text-sm font-semibold text-stone-900">
+                {report.periodLabel}
+              </h2>
+            </div>
+            <p className="text-xs text-stone-500">
+              Periode data: <span className="font-mono text-stone-700">{report.rangeLabel}</span> ·{' '}
+              {report.orderCount} transaksi lunas · {report.expenseCount} catatan biaya
+            </p>
           </div>
-          <p className="text-xs text-stone-500">
-            Periode data: <span className="font-mono text-stone-700">{report.rangeLabel}</span> ·{' '}
-            {report.orderCount} transaksi lunas · {report.expenseCount} catatan biaya
-          </p>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2">
           <div
             data-testid="tier1-period-tabs"
             role="tablist"
             aria-label="Pilih periode laporan keuangan"
-            className="w-full sm:w-auto grid grid-cols-5 sm:inline-flex border border-stone-200 rounded-lg overflow-hidden bg-stone-50"
+            className="flex flex-wrap gap-1 p-1 border border-stone-200 rounded-lg bg-stone-50 max-w-full"
           >
             {FINANCIAL_PERIOD_OPTIONS.map((opt) => (
               <button
@@ -246,7 +246,7 @@ export function Tier1SimpleFinancialReport(_props: Tier1SimpleFinancialReportPro
                 aria-selected={period === opt.code}
                 data-testid={`tier1-period-${opt.code.toLowerCase()}`}
                 onClick={() => setPeriod(opt.code)}
-                className={`px-1.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-medium text-center whitespace-nowrap ${
+                className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors ${
                   period === opt.code
                     ? 'bg-emerald-600 text-white'
                     : 'text-stone-600 hover:bg-stone-100'
@@ -256,16 +256,18 @@ export function Tier1SimpleFinancialReport(_props: Tier1SimpleFinancialReportPro
               </button>
             ))}
           </div>
+        </div>
 
+        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-stone-100">
           {canPrintReceipt && (
             <button
               type="button"
               onClick={() => setReceiptModalOpen(true)}
               data-testid="btn-print-tier1-receipt"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-stone-800 bg-white hover:bg-stone-50 border border-stone-200 rounded-lg whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-stone-800 bg-white hover:bg-stone-50 border border-stone-200 rounded-lg"
             >
-              <ReceiptText className="w-3.5 h-3.5 text-emerald-700" strokeWidth={1.75} />
-              <span>Cetak Struk Ringkasan</span>
+              <ReceiptText className="w-3.5 h-3.5 text-emerald-700 shrink-0" strokeWidth={1.75} />
+              <span>Cetak Struk</span>
             </button>
           )}
 
@@ -275,9 +277,9 @@ export function Tier1SimpleFinancialReport(_props: Tier1SimpleFinancialReportPro
               target="_blank"
               rel="noopener noreferrer"
               data-testid="btn-wa-tier1-report"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg"
             >
-              <MessageCircle className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <MessageCircle className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
               <span>Kirim ke WA</span>
             </a>
           )}
@@ -286,9 +288,9 @@ export function Tier1SimpleFinancialReport(_props: Tier1SimpleFinancialReportPro
             type="button"
             onClick={() => void handleSharePdfWa()}
             data-testid="btn-share-tier1-pdf-wa"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg"
           >
-            <Share2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+            <Share2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
             <span>Bagikan PDF ke WA</span>
           </button>
 
@@ -296,9 +298,9 @@ export function Tier1SimpleFinancialReport(_props: Tier1SimpleFinancialReportPro
             type="button"
             onClick={handleDownloadPdf}
             data-testid="btn-download-tier1-pdf"
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg"
           >
-            <FileDown className="w-3.5 h-3.5" strokeWidth={1.75} />
+            <FileDown className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
             <span>Unduh PDF</span>
           </button>
         </div>

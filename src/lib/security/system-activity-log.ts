@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { Prisma } from '@prisma/client';
-import { getPrismaClient } from '../prisma.ts';
+import { getPrismaClient, isNeonWarm } from '../prisma.ts';
 import { uploadArchiveToStorage } from '../storage/s3-client.ts';
 
 export const SYSTEM_LOG_RETENTION_DAYS = 7;
@@ -249,6 +249,7 @@ class SystemActivityLogStore {
   private backups: SystemLogBackupRecord[] = [];
   private lastAutoBackupAt: string | null = null;
   private loaded = false;
+  private hasUnsyncedDbLogs = false;
 
   private ensureLoaded(): void {
     if (this.loaded) return;
@@ -324,8 +325,13 @@ class SystemActivityLogStore {
     this.logs = [entry, ...pruned.kept].slice(0, MAX_IN_MEMORY_LOGS);
     this.persistLocal();
 
-    // Non-blocking background sync to PostgreSQL
-    void this.persistSingleToPostgres(entry);
+    // Neon Economy Mode: only mirror immediately if Neon compute is ALREADY warm (0 cold wakeups).
+    // Otherwise buffer locally and flush during the daily 00:00 WITA backup or manual Master backup.
+    if (isNeonWarm()) {
+      void this.persistSingleToPostgres(entry);
+    } else {
+      this.hasUnsyncedDbLogs = true;
+    }
     return entry;
   }
 
@@ -506,26 +512,35 @@ class SystemActivityLogStore {
     let totalPurged = prunedLocal.purgedCount;
     let storageType: 'DATABASE' | 'LOCAL_FALLBACK' = 'LOCAL_FALLBACK';
 
-    const ready = await ensureSystemLogPostgresTables();
-    if (ready) {
-      const prisma = getPrismaClient();
-      if (prisma) {
-        storageType = 'DATABASE';
-        try {
-          // 1. Delete entries older than 7 days from PostgreSQL
-          const deletedCount = await prisma.$executeRawUnsafe(
-            `DELETE FROM system_activity_logs WHERE created_at < NOW() - INTERVAL '7 days';`,
-          );
-          if (typeof deletedCount === 'number' && deletedCount > 0) {
-            totalPurged += deletedCount;
-          }
+    // Neon Economy Mode: skip cold-waking PostgreSQL on idle AUTO_BACKUP when no unsynced logs exist
+    const shouldTouchPostgres =
+      params.triggerType === 'MANUAL_DB_BACKUP' ||
+      this.hasUnsyncedDbLogs ||
+      isNeonWarm();
 
-          // 2. Ensure recent in-memory logs are synced to DB
-          for (const entry of this.logs.slice(0, 400)) {
-            await this.persistSingleToPostgres(entry);
+    if (shouldTouchPostgres) {
+      const ready = await ensureSystemLogPostgresTables();
+      if (ready) {
+        const prisma = getPrismaClient();
+        if (prisma) {
+          storageType = 'DATABASE';
+          try {
+            // 1. Delete entries older than 7 days from PostgreSQL
+            const deletedCount = await prisma.$executeRawUnsafe(
+              `DELETE FROM system_activity_logs WHERE created_at < NOW() - INTERVAL '7 days';`,
+            );
+            if (typeof deletedCount === 'number' && deletedCount > 0) {
+              totalPurged += deletedCount;
+            }
+
+            // 2. Ensure recent in-memory logs are synced to DB
+            for (const entry of this.logs.slice(0, 400)) {
+              await this.persistSingleToPostgres(entry);
+            }
+            this.hasUnsyncedDbLogs = false;
+          } catch {
+            storageType = 'LOCAL_FALLBACK';
           }
-        } catch {
-          storageType = 'LOCAL_FALLBACK';
         }
       }
     }

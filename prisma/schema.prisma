@@ -20,6 +20,9 @@ enum BusinessVertical {
   TOKO_RETAIL
   TOKO_FASHION
   TOKO_BANGUNAN
+  TOKO_BUAH_SAYUR
+  TOKO_DUPA_SEMBAHYANG
+  TOKO_FROZEN_FOOD
   MANUFAKTUR_KECIL
   BARBERSHOP
   SALON_KECANTIKAN
@@ -838,6 +841,7 @@ model Product {
   categoryId         String?             @map("category_id") @db.Uuid
   sku                String?             @db.VarChar(64)
   barcodeQr          String?             @map("barcode_qr") @db.VarChar(128)
+  pluCode            String?             @map("plu_code") @db.VarChar(16)
   name               String              @db.VarChar(180)
   description        String?
   imageUrl           String?             @map("image_url")
@@ -846,6 +850,8 @@ model Product {
   sellingPrice       Decimal             @default(0) @map("selling_price") @db.Decimal(19, 4)
   costPriceAvg       Decimal             @default(0) @map("cost_price_avg") @db.Decimal(19, 4)
   stockQty           Decimal             @default(0) @map("stock_qty") @db.Decimal(19, 4)
+  warehouseQty       Decimal             @default(0) @map("warehouse_qty") @db.Decimal(19, 4)
+  shelfQty           Decimal             @default(0) @map("shelf_qty") @db.Decimal(19, 4)
   minStockAlert      Decimal             @default(0) @map("min_stock_alert") @db.Decimal(19, 4)
   isLuxuryGoods      Boolean             @default(false) @map("is_luxury_goods")
   isTaxExempt        Boolean             @default(false) @map("is_tax_exempt")
@@ -1627,3 +1633,141 @@ model SystemLogBackupArchive {
   @@index([createdAt(sort: Desc)], map: "idx_sys_log_backups_created")
   @@map("system_log_backups")
 }
+
+// ============================================================================
+// EMPLOYEE ATTENDANCE (FACE / FINGERPRINT), COMPENSATION, BPJS & PAYROLL SLIPS
+// ============================================================================
+
+model StaffBiometric {
+  id                            String    @id @default(uuid()) @db.Uuid
+  tenantId                      String    @map("tenant_id") @db.Uuid
+  staffId                       String    @map("staff_id") @db.VarChar(120)
+  faceEnrolled                  Boolean   @default(false) @map("face_enrolled")
+  faceDescriptorJson            Json?     @map("face_descriptor_json") @db.JsonB
+  faceThumbnailUrl              String?   @map("face_thumbnail_url") @db.Text
+  faceEnrolledAt                DateTime? @map("face_enrolled_at") @db.Timestamptz()
+  fingerprintEnrolled           Boolean   @default(false) @map("fingerprint_enrolled")
+  fingerprintCredentialId       String?   @map("fingerprint_credential_id") @db.VarChar(255)
+  fingerprintDeviceLabel        String?   @map("fingerprint_device_label") @db.VarChar(150)
+  fingerprintEnrolledAt         DateTime? @map("fingerprint_enrolled_at") @db.Timestamptz()
+  autoCheckInOnFingerprintLogin Boolean   @default(true) @map("auto_checkin_on_fingerprint_login")
+  updatedAt                     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  @@unique([tenantId, staffId], map: "uq_staff_biometrics_tenant_staff")
+  @@index([tenantId], map: "idx_staff_biometrics_tenant")
+  @@map("staff_biometrics")
+}
+
+model StaffAttendance {
+  id                String    @id @default(uuid()) @db.Uuid
+  tenantId          String    @map("tenant_id") @db.Uuid
+  staffId           String    @map("staff_id") @db.VarChar(120)
+  staffName         String    @map("staff_name") @db.VarChar(150)
+  roleTitle         String    @default("Pegawai") @map("role_title") @db.VarChar(100)
+  workDate          String    @map("work_date") @db.VarChar(10)
+  checkInAt         DateTime? @map("check_in_at") @db.Timestamptz()
+  checkOutAt        DateTime? @map("check_out_at") @db.Timestamptz()
+  checkInMethod     String?   @map("check_in_method") @db.VarChar(30)
+  checkOutMethod    String?   @map("check_out_method") @db.VarChar(30)
+  faceMatchScorePct Int?      @map("face_match_score_pct")
+  checkInPhotoUrl   String?   @map("check_in_photo_url") @db.Text
+  checkOutPhotoUrl  String?   @map("check_out_photo_url") @db.Text
+  status            String    @default("HADIR") @db.VarChar(20)
+  lateMinutes       Int       @default(0) @map("late_minutes")
+  workMinutes       Int       @default(0) @map("work_minutes")
+  overtimeMinutes   Int       @default(0) @map("overtime_minutes")
+  overtimeApproved  Boolean   @default(true) @map("overtime_approved")
+  notes             String?   @db.Text
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt         DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  @@unique([tenantId, staffId, workDate], map: "uq_staff_attendance_tenant_staff_date")
+  @@index([tenantId, workDate], map: "idx_staff_attendance_tenant_date")
+  @@map("staff_attendances")
+}
+
+model StaffCompensation {
+  id                        String   @id @default(uuid()) @db.Uuid
+  tenantId                  String   @map("tenant_id") @db.Uuid
+  staffId                   String   @map("staff_id") @db.VarChar(120)
+  salaryBasis               String   @default("MONTHLY") @map("salary_basis") @db.VarChar(20)
+  baseSalary                Decimal  @default(0) @map("base_salary") @db.Decimal(19, 4)
+  mealAllowance             Decimal  @default(0) @map("meal_allowance") @db.Decimal(19, 4)
+  transportAllowance        Decimal  @default(0) @map("transport_allowance") @db.Decimal(19, 4)
+  positionAllowance         Decimal  @default(0) @map("position_allowance") @db.Decimal(19, 4)
+  overtimeHourlyRate        Decimal  @default(0) @map("overtime_hourly_rate") @db.Decimal(19, 4)
+  latePenaltyPerIncident    Decimal  @default(0) @map("late_penalty_per_incident") @db.Decimal(19, 4)
+  absentPenaltyPerDay       Decimal  @default(0) @map("absent_penalty_per_day") @db.Decimal(19, 4)
+  otherDeductionLabel       String?  @map("other_deduction_label") @db.VarChar(120)
+  otherDeductionDefault     Decimal  @default(0) @map("other_deduction_default") @db.Decimal(19, 4)
+  bpjsKesehatanStatus       String   @default("BELUM_TERDAFTAR") @map("bpjs_kesehatan_status") @db.VarChar(25)
+  bpjsKesehatanNumber       String?  @map("bpjs_kesehatan_number") @db.VarChar(40)
+  bpjsKesehatanEmployeePct  Decimal  @default(1) @map("bpjs_kesehatan_employee_pct") @db.Decimal(7, 4)
+  bpjsKesehatanEmployerPct  Decimal  @default(4) @map("bpjs_kesehatan_employer_pct") @db.Decimal(7, 4)
+  bpjsKetenagakerjaanStatus String   @default("BELUM_TERDAFTAR") @map("bpjs_ketenagakerjaan_status") @db.VarChar(25)
+  bpjsKetenagakerjaanNumber String?  @map("bpjs_ketenagakerjaan_number") @db.VarChar(40)
+  bpjsJhtEmployeePct        Decimal  @default(2) @map("bpjs_jht_employee_pct") @db.Decimal(7, 4)
+  bpjsJhtEmployerPct        Decimal  @default(3.7) @map("bpjs_jht_employer_pct") @db.Decimal(7, 4)
+  bpjsJpEnrolled            Boolean  @default(false) @map("bpjs_jp_enrolled")
+  bpjsJpEmployeePct         Decimal  @default(1) @map("bpjs_jp_employee_pct") @db.Decimal(7, 4)
+  bpjsJpEmployerPct         Decimal  @default(2) @map("bpjs_jp_employer_pct") @db.Decimal(7, 4)
+  bpjsJkkEmployerPct        Decimal  @default(0.24) @map("bpjs_jkk_employer_pct") @db.Decimal(7, 4)
+  bpjsJkmEmployerPct        Decimal  @default(0.30) @map("bpjs_jkm_employer_pct") @db.Decimal(7, 4)
+  pph21MonthlyAmount        Decimal  @default(0) @map("pph21_monthly_amount") @db.Decimal(19, 4)
+  bankAccountName           String?  @map("bank_account_name") @db.VarChar(120)
+  bankAccountNumber         String?  @map("bank_account_number") @db.VarChar(60)
+  updatedAt                 DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  @@unique([tenantId, staffId], map: "uq_staff_comp_tenant_staff")
+  @@index([tenantId], map: "idx_staff_comp_tenant")
+  @@map("staff_compensations")
+}
+
+model PayrollSlip {
+  id                          String    @id @default(uuid()) @db.Uuid
+  tenantId                    String    @map("tenant_id") @db.Uuid
+  slipNumber                  String    @map("slip_number") @db.VarChar(60)
+  periodMonth                 String    @map("period_month") @db.VarChar(7)
+  staffId                     String    @map("staff_id") @db.VarChar(120)
+  staffName                   String    @map("staff_name") @db.VarChar(150)
+  roleTitle                   String    @default("Pegawai") @map("role_title") @db.VarChar(100)
+  daysPresent                 Int       @default(0) @map("days_present")
+  daysLate                    Int       @default(0) @map("days_late")
+  daysAbsent                  Int       @default(0) @map("days_absent")
+  daysLeaveOrSick             Int       @default(0) @map("days_leave_or_sick")
+  totalOvertimeHours          Decimal   @default(0) @map("total_overtime_hours") @db.Decimal(10, 2)
+  baseSalary                  Decimal   @default(0) @map("base_salary") @db.Decimal(19, 4)
+  mealAllowance               Decimal   @default(0) @map("meal_allowance") @db.Decimal(19, 4)
+  transportAllowance          Decimal   @default(0) @map("transport_allowance") @db.Decimal(19, 4)
+  positionAllowance           Decimal   @default(0) @map("position_allowance") @db.Decimal(19, 4)
+  overtimePay                 Decimal   @default(0) @map("overtime_pay") @db.Decimal(19, 4)
+  bonusAmount                 Decimal   @default(0) @map("bonus_amount") @db.Decimal(19, 4)
+  grossEarnings               Decimal   @default(0) @map("gross_earnings") @db.Decimal(19, 4)
+  bpjsKesehatanStatus         String    @default("BELUM_TERDAFTAR") @map("bpjs_kesehatan_status") @db.VarChar(25)
+  bpjsKesehatanEmployee       Decimal   @default(0) @map("bpjs_kesehatan_employee") @db.Decimal(19, 4)
+  bpjsKesehatanEmployer       Decimal   @default(0) @map("bpjs_kesehatan_employer") @db.Decimal(19, 4)
+  bpjsKetenagakerjaanStatus   String    @default("BELUM_TERDAFTAR") @map("bpjs_ketenagakerjaan_status") @db.VarChar(25)
+  bpjsJhtEmployee             Decimal   @default(0) @map("bpjs_jht_employee") @db.Decimal(19, 4)
+  bpjsJpEmployee              Decimal   @default(0) @map("bpjs_jp_employee") @db.Decimal(19, 4)
+  bpjsKetenagakerjaanEmployer Decimal   @default(0) @map("bpjs_ketenagakerjaan_employer") @db.Decimal(19, 4)
+  lateDeduction               Decimal   @default(0) @map("late_deduction") @db.Decimal(19, 4)
+  absentDeduction             Decimal   @default(0) @map("absent_deduction") @db.Decimal(19, 4)
+  cashAdvanceDeduction        Decimal   @default(0) @map("cash_advance_deduction") @db.Decimal(19, 4)
+  otherDeductionLabel         String?   @map("other_deduction_label") @db.VarChar(120)
+  otherDeduction              Decimal   @default(0) @map("other_deduction") @db.Decimal(19, 4)
+  pph21Deduction              Decimal   @default(0) @map("pph21_deduction") @db.Decimal(19, 4)
+  totalDeductions             Decimal   @default(0) @map("total_deductions") @db.Decimal(19, 4)
+  netTakeHomePay              Decimal   @default(0) @map("net_take_home_pay") @db.Decimal(19, 4)
+  totalEmployerObligations    Decimal   @default(0) @map("total_employer_obligations") @db.Decimal(19, 4)
+  status                      String    @default("DRAFT") @db.VarChar(20)
+  paymentMethod               String?   @map("payment_method") @db.VarChar(25)
+  paidAt                      DateTime? @map("paid_at") @db.Timestamptz()
+  journalEntryId              String?   @map("journal_entry_id") @db.VarChar(120)
+  notes                       String?   @db.Text
+  createdAt                   DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+
+  @@unique([tenantId, staffId, periodMonth], map: "uq_payroll_slip_tenant_staff_period")
+  @@index([tenantId, periodMonth], map: "idx_payroll_slip_tenant_period")
+  @@map("payroll_slips")
+}
+

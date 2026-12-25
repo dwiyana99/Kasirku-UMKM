@@ -102,12 +102,12 @@ export function PackageComparisonModal({
             </p>
           </div>
 
-          {/* Comparison Table */}
+          {/* Comparison Table (Basic vs Pro) */}
           <div className="overflow-x-auto rounded-lg border border-stone-200">
-            <table className="w-full min-w-[760px] border-collapse text-left">
+            <table className="w-full min-w-[540px] border-collapse text-left">
               <thead>
                 <tr className="border-b border-stone-200 bg-stone-50">
-                  <th className="w-[34%] px-4 py-3.5 text-xs font-semibold text-stone-600">
+                  <th className="w-[52%] px-4 py-3.5 text-xs font-semibold text-stone-600">
                     Fitur &amp; Kemampuan
                   </th>
                   {visiblePlans.map((plan) => {
@@ -115,7 +115,7 @@ export function PackageComparisonModal({
                     return (
                       <th
                         key={plan.code}
-                        className={`w-[16.5%] px-3 py-3.5 text-center align-top ${
+                        className={`w-[24%] px-3 py-3.5 text-center align-top ${
                           isPopular ? 'bg-emerald-50/60' : ''
                         }`}
                       >
@@ -125,15 +125,11 @@ export function PackageComparisonModal({
                           <span className="font-sans text-[11px] font-normal text-stone-500">/bln</span>
                         </div>
                         <div className="mt-1 text-[11px] font-normal text-stone-500">
-                          {plan.code === 'LITE'
-                            ? 'Usaha Perorangan'
-                            : plan.code === 'BASIC'
+                          {plan.code === 'BASIC'
                             ? isQrisFrozen
-                              ? 'Toko & Tim Kecil'
-                              : 'QRIS & Tim Kecil'
-                            : plan.code === 'PRO'
-                            ? 'Paling Populer'
-                            : 'Laporan & Pajak Lengkap'}
+                              ? 'Maks. 2 Orang · Kasir & Promo'
+                              : 'Maks. 2 Orang · Kasir Lengkap'
+                            : 'Maks. 4 Orang · Gudang, Pajak & Pembukuan Pro'}
                         </div>
                       </th>
                     );
@@ -145,7 +141,7 @@ export function PackageComparisonModal({
                   <React.Fragment key={cat}>
                     <tr className="bg-stone-50/80">
                       <td
-                        colSpan={5}
+                        colSpan={visiblePlans.length + 1}
                         className="px-4 py-2 text-xs font-bold text-stone-700"
                       >
                         {cat}
@@ -159,12 +155,10 @@ export function PackageComparisonModal({
                             <div className="mt-0.5 text-xs text-stone-500">{row.hint}</div>
                           )}
                         </td>
-                        <td className="px-3 py-3 text-center">{renderCellValue(row.lite)}</td>
                         <td className="px-3 py-3 text-center">{renderCellValue(row.basic)}</td>
                         <td className="bg-emerald-50/25 px-3 py-3 text-center">
                           {renderCellValue(row.pro, true)}
                         </td>
-                        <td className="px-3 py-3 text-center">{renderCellValue(row.expert)}</td>
                       </tr>
                     ))}
                   </React.Fragment>

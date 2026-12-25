@@ -56,6 +56,8 @@ const ACTION_TYPE_LABELS: Record<ActivityActionType, string> = {
   AGRO_HARVEST: 'Panen & Batch Agro',
   SALES_RETURN: 'Retur Penjualan',
   CONTRACT_GENERATED: 'Kontrak Digital',
+  HR_ATTENDANCE: 'Absensi & Lembur Pegawai',
+  HR_PAYROLL: 'Gaji, BPJS & Kitir Gaji',
 };
 
 export function StaffManagementPage() {
@@ -64,6 +66,7 @@ export function StaffManagementPage() {
     addStaffAccount,
     updateStaffAccount,
     deleteStaffAccount,
+    navigate,
   } = useApp();
 
   const staffList = activeWorkspace.staffAccounts ?? [];
@@ -501,6 +504,35 @@ export function StaffManagementPage() {
             <p className="text-[11px] text-slate-500 mt-0.5">Kasir, Restok, Opname, Biaya &amp; Login</p>
           </div>
         </div>
+
+        {staffList.length > 0 && (
+          <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-semibold text-stone-900">
+                Modul Absensi, Lembur, Gaji &amp; BPJS Pegawai Aktif
+              </p>
+              <p className="text-xs text-stone-600 mt-0.5">
+                Karena Anda sudah menambahkan pegawai, menu <span className="font-semibold">Kelola Pegawai</span> otomatis muncul di sidebar untuk absensi wajah/sidik jari, penetapan gaji &amp; BPJS, serta cetak kitir gaji.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => navigate('/hr/attendance')}
+                className="px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap"
+              >
+                Buka Absensi &amp; Lembur
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/hr/payroll')}
+                className="px-3.5 py-2 text-xs font-semibold text-stone-800 bg-white hover:bg-stone-50 border border-stone-300 rounded-lg whitespace-nowrap"
+              >
+                Gaji, BPJS &amp; Kitir Gaji
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Sub-Tabs */}
         <div

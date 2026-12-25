@@ -1,26 +1,33 @@
 # Panduan APK Uji Coba & Rilis Google Play Store (`.aab`)
 
-KasirAkun UMKM menggunakan arsitektur **Local-First + Single Daily Backup Sync**:
-1. **Saat Login**: Aplikasi mengunduh data toko + bundle Master Katalog & Kategori ke perangkat (`IndexedDB`).
-2. **Operasional Harian**: Kasir POS, scan barcode, dan tambah barang bekerja 100% lokal tanpa membebani database Neon.
-3. **Jam Backup Harian**: Data transaksi & perubahan stok dikirim serentak ke server Vercel/Neon pada jam backup yang diatur di **Pengaturan -> Paket & Opsi Lanjutan**.
+KasirAkun UMKM menggunakan arsitektur **Local-First + Mode Hemat Database Neon (`DAILY_SCHEDULED`, 00:00 WITA) + Live Delta Internet (SSE & Upstash Redis)**:
+1. **Saat Login**: Aplikasi mengunduh snapshot data toko + bundle Master Katalog & Kategori ke perangkat (`IndexedDB` privat aplikasi Android) lalu langsung menyambung SSE + menarik catch-up harian 26 jam (0 query Neon).
+2. **Operasional Harian & Pantauan Lintas Perangkat**: Seluruh fitur POS Retail Modern (bayar campur Tunai + QRIS Instan, EDC, Transfer Bank, tahan nota, struk kustom + cetak Bluetooth Thermal, Kartu Stok, Matriks Varian, Impor Excel `.xlsx`, Ubah Harga Massal, Marketplace, Biaya Rutin 1-Klik, Kunci Periode Akuntansi) bekerja 100% lokal tanpa membebani database Neon, sementara transaksi, stok, biaya, dan jurnal otomatis tampil realtime di HP Owner, Kasir lain, maupun Kitchen (KDS) lintas jaringan lewat internet (terlihat pada indikator **`Hemat DB · Live`** di pojok atas Navbar).
+3. **Jam Backup Harian**: Seluruh transaksi, stok, dan pengaturan baru otomatis tersimpan di snapshot `Tenant.settings` JSONB lalu dikirim serentak ke server Vercel/Neon pada pukul **00:00 WITA** (atau susul otomatis keesokan hari jika perangkat mati, plus tombol **Backup DB** kapan saja).
+
+### Izin Android & Dukungan Printer Bluetooth Thermal (Android 12+)
+Pipeline `.github/workflows/android-playstore-aab.yml` secara otomatis menyuntikkan izin berikut ke `AndroidManifest.xml` setiap kali build APK/AAB dijalankan:
+- **Kamera (`CAMERA`)**: untuk scan barcode produk & pendaftaran wajah absensi pegawai.
+- **Biometrik (`USE_BIOMETRIC`)**: untuk login sidik jari/FaceID dan kunci layar ganti shift.
+- **Printer Bluetooth Thermal Android 12+ (`BLUETOOTH_CONNECT`, `BLUETOOTH_SCAN` dengan `usesPermissionFlags="neverForLocation"`)** serta dukungan kompatibilitas **Android 11 ke bawah (`BLUETOOTH` & `BLUETOOTH_ADMIN` dengan `maxSdkVersion="30"`)**.
+- **Fitur Hardware Opsional (`android.hardware.bluetooth` & `bluetooth_le` dengan `required="false"`)**: agar perangkat tablet/Chromebook tanpa modul Bluetooth tetap kompatibel di Google Play Store dan tidak membutuhkan izin Lokasi sensitif.
 
 ---
 
-## A. Cara Download APK Uji Coba (Tanpa Install Android Studio)
-File `.aab` adalah format khusus Play Store dan tidak bisa langsung diinstal di HP. Untuk mencoba di HP Android Anda:
+## A. Cara Build & Download APK Uji Coba Terbaru (Tanpa Install Android Studio)
+File `.aab` adalah format khusus Play Store dan tidak bisa langsung diinstal di HP. Setiap kali ada pembaruan kode aplikasi di repositori, build ulang workflow agar APK dan AAB memuat fitur terbaru:
 
 1. Pastikan kode terbaru sudah di-push ke **GitHub** Anda.
 2. Buka repositori GitHub Anda -> klik tab **Actions** di menu atas.
 3. Di sidebar kiri, klik **Build Android APK Uji Coba & Play Store AAB**.
 4. Klik tombol **Run workflow**:
    - **`api_base_url`**: isi URL produksi Vercel Anda (contoh: `https://kasirakun.vercel.app`, tanpa garis miring di belakang).
-   - **`version_name`**: biarkan `1.0.0`.
-   - **`version_code`**: biarkan `1`.
-5. Tunggu ~4–6 menit sampai ikon status berubah menjadi hijau.
+   - **`version_name`**: isi versi rilis (contoh: `1.0.0` untuk rilis awal, lalu naikkan ke `1.1.0` / `1.2.0` saat update).
+   - **`version_code`**: isi angka bulat yang **selalu naik** setiap kali rilis baru ke Play Store (contoh: `1`, lalu `2`, `3`, dst.).
+5. Tunggu ~4-6 menit sampai ikon status berubah menjadi hijau.
 6. Scroll ke bagian paling bawah halaman workflow run (**Artifacts**), lalu unduh:
-   - **`kasirakun-umkm-v1.0.0-ujicoba-apk`** -> ekstrak ZIP-nya untuk mendapatkan **`app-debug.apk`**.
-7. Kirim `app-debug.apk` ke HP Android Anda (via WhatsApp/Google Drive/USB), ketuk file APK -> izinkan **Install dari sumber tidak dikenal**, dan aplikasi siap diuji langsung!
+   - **`kasirakun-umkm-v...-ujicoba-apk`** -> ekstrak ZIP-nya untuk mendapatkan **`app-debug.apk`**.
+7. Kirim `app-debug.apk` ke HP Android Anda (via WhatsApp/Google Drive/USB), ketuk file APK -> izinkan **Install dari sumber tidak dikenal**, dan aplikasi siap diuji langsung bersama printer Bluetooth Thermal 58mm/80mm!
 
 ---
 
@@ -52,7 +59,7 @@ Setelah itu jalankan ulang workflow **Build Android APK Uji Coba & Play Store AA
    - Deskripsi singkat & lengkap dalam Bahasa Indonesia.
 3. **App Content (Wajib)**:
    - **Privacy Policy**: tautkan URL halaman kebijakan privasi di website Vercel Anda (misal `https://kasirakun.vercel.app/privacy` atau `/help`).
-   - **Data Safety**: deklarasikan bahwa aplikasi mengumpulkan Email/Nama untuk autentikasi akun, serta izin Kamera digunakan khusus untuk scan barcode produk.
+   - **Data Safety**: deklarasikan bahwa aplikasi mengumpulkan Email/Nama untuk autentikasi akun, izin Kamera khusus scan barcode/absensi wajah, serta izin Bluetooth (`neverForLocation`) khusus koneksi printer struk thermal tanpa mengakses lokasi GPS.
    - **App Access**: cantumkan 1 akun uji coba/demo (misal tombol demo atau kredensial reviewer) agar tim review Google bisa login & mengetes fitur POS.
    - **Content Rating**: isi kuesioner IARC (umumnya keluar rating `3+`).
 

@@ -44,6 +44,7 @@ import { PaymentAssistancePanel } from '../components/master/PaymentAssistancePa
 import { PlatformModulesPanel } from '../components/master/PlatformModulesPanel';
 import { SystemActivityLogsPanel } from '../components/master/SystemActivityLogsPanel';
 import { LifetimeMaintenanceAdminPanel } from '../components/master/LifetimeMaintenanceAdminPanel';
+import { RealtimeAblyMonitorPanel } from '../components/master/RealtimeAblyMonitorPanel';
 import { DataTable, type DataTableColumn } from '../components/ui/DataTable';
 import { getAuthenticatedHomeRoute, useApp } from '../context/AppContext';
 import { FEATURE_MODULES } from '../data/seedData';
@@ -125,6 +126,7 @@ export function MasterConsolePage() {
     | 'PAYMENT_ASSIST'
     | 'WA_FONNTE'
     | 'WA_TEMPLATES'
+    | 'ABLY_REALTIME'
     | 'ENV_SECRETS'
     | 'ENV_CHECK'
     | 'INFRA_MIGRATION'
@@ -362,7 +364,7 @@ export function MasterConsolePage() {
     DEMO_CONTROL: {
       title: 'Kontrol Demo & Persetujuan Jadwal',
       subtitle:
-        'Atur visibilitas demo untuk 22 bidang UMKM, kebijakan wajib daftar, durasi masa uji coba, dan permintaan jadwal.',
+        'Atur visibilitas demo untuk 25 bidang UMKM, kebijakan wajib daftar, durasi masa uji coba, dan permintaan jadwal.',
     },
     REGIONAL_TAX: {
       title: 'Pajak Daerah Indonesia (PBJT / UU HKPD)',
@@ -380,14 +382,19 @@ export function MasterConsolePage() {
         'Atur langsung DOKU (QRIS Dinamis) atau Transfer Manual per akun usaha tanpa perlu menunggu request. Kunci API & webhook terenkripsi dan 100% terisolasi.',
     },
     WA_FONNTE: {
-      title: 'WA Fonnte Master & Izin Numpang User',
+      title: 'WA Fonnte Master (Opsional · WA Gratis wa.me Aktif Default)',
       subtitle:
-        'Atur token perangkat WA Fonnte Master, izinkan tenant Add-On WA menumpang relay, serta pantau kuota harian per usaha.',
+        'Pengiriman WA gratis (wa.me + link dokumen 30 hari PDF/Excel) sudah aktif untuk semua pengguna. Panel ini khusus relay Fonnte bagi tenant yang mengaktifkan add-on WA otomatis.',
     },
     WA_TEMPLATES: {
       title: 'Template Pesan WhatsApp Custom',
       subtitle:
         'Kelola template pesan WA dinamis dengan variabel otomatis & live preview untuk seluruh tim support.',
+    },
+    ABLY_REALTIME: {
+      title: 'Monitor Ably Free & Perangkat Aktif',
+      subtitle:
+        'Pantau konektivitas Ably Push, sisa kuota 6 juta pesan/bulan & 200 koneksi simultan, perangkat online per UMKM, dan aturan aktivasi otomatis >= 2 perangkat.',
     },
     ENV_SECRETS: {
       title: 'API, Secret & Diagnostik Lingkungan',
@@ -395,9 +402,9 @@ export function MasterConsolePage() {
         'Kelola variabel API serta bandingkan kesiapan runtime Vercel, Brankas Neon, dan konfigurasi lokal secara transparan.',
     },
     ENV_CHECK: {
-      title: 'Cek Status Env & Koneksi SSE Live',
+      title: 'Cek Status Env & Koneksi Live',
       subtitle:
-        'Pastikan 22 variabel environment Vercel sudah aktif terbaca dan uji langsung jalur real-time SSE + Upstash tanpa membangunkan database Neon.',
+        'Pastikan variabel environment Vercel sudah aktif terbaca dan uji langsung jalur real-time Ably / SSE tanpa membangunkan database Neon.',
     },
     INFRA_MIGRATION: {
       title: 'Migrasi Database, Storage & Sinkronisasi',
@@ -407,12 +414,12 @@ export function MasterConsolePage() {
     SYSTEM_LOGS: {
       title: 'Log Aktivitas Sistem & Backup (Retensi 7 Hari)',
       subtitle:
-        'Pantau seluruh aktivitas pengguna, Master Admin, percobaan login, dan error sistem. Backup otomatis ke database, unduh salinan CSV/JSON, atau arsipkan ke Neon Object Storage.',
+        'Pantau seluruh aktivitas pengguna, Master Admin, percobaan login, dan error sistem. Backup otomatis 00:00 WITA tanpa membangunkan DB saat idle, unduh Excel/JSON, atau arsip ke Neon Storage.',
     },
     DOCS_GUIDE: {
       title: 'Dokumentasi Master & Panduan Setup',
       subtitle:
-        'Cetak biru prompt awal hingga akhir, katalog 22 API Keys, panduan setting otomatis, Google Apps Script backup, dan hasil audit 22 UMKM.',
+        'Cetak biru prompt awal hingga akhir, katalog 22 API Keys, panduan setting otomatis, Google Apps Script backup, dan hasil audit 25 UMKM.',
     },
   };
 
@@ -690,6 +697,22 @@ export function MasterConsolePage() {
           </p>
           <button
             type="button"
+            data-testid="master-tab-ably-realtime"
+            onClick={() => {
+              setMasterTab('ABLY_REALTIME');
+              setMobileMenuOpen(false);
+            }}
+            className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors ${
+              masterTab === 'ABLY_REALTIME'
+                ? 'bg-blue-50 text-blue-900 border border-blue-200/80'
+                : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900 border border-transparent'
+            }`}
+          >
+            <Radio className="w-4 h-4 shrink-0 text-blue-600" strokeWidth={1.75} />
+            <span className="truncate">Monitor Ably &amp; Perangkat</span>
+          </button>
+          <button
+            type="button"
             data-testid="master-tab-env-secrets"
             onClick={() => {
               setMasterTab('ENV_SECRETS');
@@ -929,6 +952,11 @@ export function MasterConsolePage() {
             <WaFonnteGatewayPanel authToken={session.token} />
           ) : masterTab === 'WA_TEMPLATES' ? (
             <WaTemplatesPanel authToken={session.token} />
+          ) : masterTab === 'ABLY_REALTIME' ? (
+            <RealtimeAblyMonitorPanel
+              authToken={session.token || ''}
+              onOpenEnvSecrets={() => setMasterTab('ENV_SECRETS')}
+            />
           ) : masterTab === 'ENV_SECRETS' ? (
             <EnvSecretsPanel />
           ) : masterTab === 'ENV_CHECK' ? (

@@ -48,3 +48,27 @@ test('evaluateEnvVerification accurately reports active Upstash SSE, Vercel doma
   assert.ok(!serialized.includes('super_secret_random_32_chars_long_key'));
   assert.ok(!serialized.includes('StrongMasterPassword2026!'));
 });
+
+test('evaluateEnvVerification marks Ably Free Push READY when ABLY_API_KEY is set without Upstash and never leaks raw key', () => {
+  const report = evaluateEnvVerification({
+    env: {
+      ABLY_API_KEY: 'appAbly9.key01:VerySecretAblyRootKey9988',
+      DATABASE_URL: 'postgresql://user:pass@ep-demo-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require',
+      DIRECT_URL: 'postgresql://user:pass@ep-demo.ap-southeast-1.aws.neon.tech/neondb?sslmode=require',
+      BETTER_AUTH_SECRET: 'super_secret_random_32_chars_long_key',
+      BETTER_AUTH_URL: 'https://kasirakun.vercel.app',
+      MASTER_ADMIN_EMAIL: 'master@kasirakun.id',
+      MASTER_ADMIN_PASSWORD: 'StrongMasterPassword2026!',
+    },
+    host: 'kasirakun.vercel.app',
+    origin: 'https://kasirakun.vercel.app',
+  });
+
+  const rtGroup = report.groups.find((g) => g.id === 'SSE_UPSTASH');
+  assert.ok(rtGroup);
+  assert.equal(rtGroup.status, 'READY');
+  assert.equal(rtGroup.statusLabel, 'Aktif (Ably Free Push)');
+  assert.equal(report.summary.sseUpstashConfigured, true);
+  assert.ok(!JSON.stringify(report).includes('VerySecretAblyRootKey9988'));
+});
+

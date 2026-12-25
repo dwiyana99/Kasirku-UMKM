@@ -360,7 +360,7 @@ export const SyncAndAndroidSettingsCard: React.FC<SyncAndAndroidSettingsCardProp
               onClick={() => setShowOfflineMatrix((prev) => !prev)}
               className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 underline"
             >
-              {showOfflineMatrix ? 'Tutup Peta 22 UMKM' : 'Lihat Peta Offline 22 UMKM'}
+              {showOfflineMatrix ? 'Tutup Peta 25 UMKM' : 'Lihat Peta Offline 25 UMKM'}
             </button>
           </div>
           <p className="text-xs text-stone-600 leading-relaxed">{verticalOfflineMeta.reason}</p>

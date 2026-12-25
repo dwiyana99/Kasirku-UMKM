@@ -16,6 +16,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { normalizeSubscriptionPlanCode } from '../../lib/saas/hybrid-pricing';
 import { ACTIVE_VERTICAL_DEFINITIONS } from '../../lib/verticals/vertical-registry';
 import type {
   BusinessVertical,
@@ -68,7 +69,7 @@ export function DemoControlPanel() {
     String(systemDemoConfig.defaultDemoDurationDays ?? systemDemoConfig.defaultDurationDays ?? 7)
   );
   const [allowedPlan, setAllowedPlan] = useState<SubscriptionPlanCode>(
-    systemDemoConfig.customEnabledPlan ?? systemDemoConfig.allowedDemoPlan ?? 'EXPERT'
+    normalizeSubscriptionPlanCode(systemDemoConfig.customEnabledPlan ?? systemDemoConfig.allowedDemoPlan ?? 'PRO')
   );
   const [visibility, setVisibility] = useState<Record<BusinessVertical, boolean>>(
     systemDemoConfig.demoVisibility
@@ -118,7 +119,9 @@ export function DemoControlPanel() {
     setDefaultDurationDays(
       String(systemDemoConfig.defaultDemoDurationDays ?? systemDemoConfig.defaultDurationDays ?? 7)
     );
-    setAllowedPlan(systemDemoConfig.customEnabledPlan ?? systemDemoConfig.allowedDemoPlan ?? 'EXPERT');
+    setAllowedPlan(
+      normalizeSubscriptionPlanCode(systemDemoConfig.customEnabledPlan ?? systemDemoConfig.allowedDemoPlan ?? 'PRO')
+    );
     setVisibility(systemDemoConfig.demoVisibility);
   }, [systemDemoConfig]);
 
@@ -324,7 +327,7 @@ export function DemoControlPanel() {
               </h2>
               <p className="text-xs text-[#57534E] mt-0.5">
                 Anda login sebagai Master Admin ({session.username ? `@${session.username}` : session.email}).
-                Buka langsung semua 22 vertikal demo atau kunjungi halaman /demo dengan bypass otomatis.
+                Buka langsung semua {VERTICAL_LIST.length} vertikal demo atau kunjungi halaman /demo dengan bypass otomatis.
               </p>
             </div>
           </div>
@@ -342,7 +345,7 @@ export function DemoControlPanel() {
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end pt-1">
           <div className="sm:col-span-5">
             <label className="block text-xs font-semibold text-[#1C1917] mb-1">
-              Pilih Vertikal UMKM (22 Pilihan)
+              Pilih Vertikal UMKM ({VERTICAL_LIST.length} Pilihan)
             </label>
             <select
               data-testid="master-quick-demo-vertical"
@@ -352,7 +355,7 @@ export function DemoControlPanel() {
             >
               {VERTICAL_LIST.map((v) => (
                 <option key={v.id} value={v.id}>
-                  {v.label} — {v.demoName}
+                  {v.label} - {v.demoName}
                 </option>
               ))}
             </select>
@@ -367,10 +370,8 @@ export function DemoControlPanel() {
               onChange={(e) => setQuickPlan(e.target.value as SubscriptionPlanCode)}
               className="w-full h-10 px-3 text-xs border border-[#E7E5E4] rounded-lg bg-white text-[#1C1917]"
             >
-              <option value="LITE">LITE</option>
-              <option value="BASIC">BASIC</option>
-              <option value="PRO">PRO</option>
-              <option value="EXPERT">EXPERT</option>
+              <option value="BASIC">Paket Basic (Rp49rb/bln)</option>
+              <option value="PRO">Paket Pro (Rp99rb/bln)</option>
             </select>
           </div>
           <div className="sm:col-span-4">
@@ -530,7 +531,7 @@ export function DemoControlPanel() {
               Kontrol Halaman Demo (/demo) &amp; Kebijakan Uji Coba
             </h2>
             <p className="text-xs text-[#57534E] mt-0.5">
-              Atur kebijakan pendaftaran demo, durasi trial 7 hari, dan visibilitas 22 jenis usaha di halaman /demo.
+              Atur kebijakan pendaftaran demo, durasi trial 7 hari, dan visibilitas 25 jenis usaha di halaman /demo.
             </p>
           </div>
           <button
@@ -605,10 +606,8 @@ export function DemoControlPanel() {
                   onChange={(e) => setAllowedPlan(e.target.value as SubscriptionPlanCode)}
                   className="w-full px-3 py-2 text-sm border border-[#E7E5E4] rounded-lg bg-white"
                 >
-                  <option value="LITE">LITE (Rp49rb · Sederhana + Biaya Operasional)</option>
-                  <option value="BASIC">BASIC (Rp95rb)</option>
-                  <option value="PRO">PRO (Rp175rb)</option>
-                  <option value="EXPERT">EXPERT (Rp279rb · Akuntansi &amp; Pajak Lengkap)</option>
+                  <option value="BASIC">Paket Basic (Rp49rb/bln · 2 Pegawai termasuk Pemilik)</option>
+                  <option value="PRO">Paket Pro (Rp99rb/bln · Pergudangan, Opname, Pajak &amp; Pembukuan Pro)</option>
                 </select>
               </div>
             </div>

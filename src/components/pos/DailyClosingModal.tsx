@@ -1,7 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  Calculator,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   CloudUpload,
   Copy,
@@ -69,6 +72,16 @@ export function DailyClosingModal({ open, onClose, onNotify }: DailyClosingModal
   const [copiedNotice, setCopiedNotice] = useState<string | null>(null);
   const [fonnteOpen, setFonnteOpen] = useState(false);
   const [backingUp, setBackingUp] = useState(false);
+  const [denomOpen, setDenomOpen] = useState(false);
+  const [denomCounts, setDenomCounts] = useState<Record<number, string>>({
+    100000: '',
+    50000: '',
+    20000: '',
+    10000: '',
+    5000: '',
+    2000: '',
+    1000: '',
+  });
   const [frozenAfterClose, setFrozenAfterClose] = useState<{
     recon: LiveShiftReconciliationResult;
     statusMsg: string;
@@ -83,6 +96,16 @@ export function DailyClosingModal({ open, onClose, onNotify }: DailyClosingModal
     setFrozenAfterClose(null);
     setCopiedNotice(null);
     setActualCash('');
+    setDenomOpen(false);
+    setDenomCounts({
+      100000: '',
+      50000: '',
+      20000: '',
+      10000: '',
+      5000: '',
+      2000: '',
+      1000: '',
+    });
     if (openShift) {
       setOpeningCash(
         new Decimal(openShift.openingCash || '0').toDecimalPlaces(0, Decimal.ROUND_HALF_UP).toString()
@@ -91,6 +114,20 @@ export function DailyClosingModal({ open, onClose, onNotify }: DailyClosingModal
       setOpeningCash('0');
     }
   }, [open, openShift]);
+
+  const handleDenomChange = (denom: number, rawQty: string) => {
+    const cleanQty = rawQty.replace(/\D/g, '');
+    const next = { ...denomCounts, [denom]: cleanQty };
+    setDenomCounts(next);
+    let total = new Decimal(0);
+    for (const [k, v] of Object.entries(next)) {
+      const qty = parseInt(v || '0', 10);
+      if (qty > 0) {
+        total = total.plus(new Decimal(k).times(qty));
+      }
+    }
+    setActualCash(total.toFixed(0));
+  };
 
   const waPolicy = useMemo(
     () =>
@@ -578,6 +615,68 @@ export function DailyClosingModal({ open, onClose, onNotify }: DailyClosingModal
             </div>
           </div>
 
+          {/* Collapsible Indonesian Rupiah Drawer Denomination Counter */}
+          {!frozenAfterClose && (
+            <div className="border border-stone-200 rounded-lg bg-stone-50/70 overflow-hidden">
+              <button
+                type="button"
+                data-testid="daily-closing-denom-toggle"
+                onClick={() => setDenomOpen((v) => !v)}
+                className="w-full px-3.5 py-2 text-xs font-medium text-stone-700 hover:bg-stone-100 flex items-center justify-between gap-2 transition-colors"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Calculator className="w-3.5 h-3.5 text-emerald-700" strokeWidth={1.75} />
+                  <span>Bantu Hitung Pecahan Uang Laci (Opsional)</span>
+                </span>
+                {denomOpen ? (
+                  <ChevronUp className="w-3.5 h-3.5 text-stone-500" strokeWidth={1.75} />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5 text-stone-500" strokeWidth={1.75} />
+                )}
+              </button>
+              {denomOpen && (
+                <div className="px-3.5 pb-3 pt-2 border-t border-stone-200 grid grid-cols-2 sm:grid-cols-4 gap-2 bg-white">
+                  {[100000, 50000, 20000, 10000, 5000, 2000, 1000].map((denom) => (
+                    <label key={denom} className="block space-y-1">
+                      <span className="block text-[11px] font-mono text-stone-600 tabular-nums">
+                        Rp{denom.toLocaleString('id-ID')}
+                      </span>
+                      <input
+                        type="number"
+                        min={0}
+                        inputMode="numeric"
+                        placeholder="0 lbr"
+                        value={denomCounts[denom] ?? ''}
+                        onChange={(e) => handleDenomChange(denom, e.target.value)}
+                        className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums border border-stone-200 rounded-md focus:outline-none focus:border-emerald-600"
+                      />
+                    </label>
+                  ))}
+                  <div className="flex items-end">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDenomCounts({
+                          100000: '',
+                          50000: '',
+                          20000: '',
+                          10000: '',
+                          5000: '',
+                          2000: '',
+                          1000: '',
+                        });
+                        setActualCash('');
+                      }}
+                      className="w-full py-1.5 text-[11px] font-semibold text-stone-600 hover:text-stone-900 border border-stone-200 hover:bg-stone-50 rounded-md"
+                    >
+                      Reset Hitungan
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Expected vs Variance Banner */}
           <div
             data-testid="daily-closing-variance-banner"
@@ -597,7 +696,7 @@ export function DailyClosingModal({ open, onClose, onNotify }: DailyClosingModal
                 </p>
                 <p className="opacity-90">
                   {closing.varianceStatus === 'PAS'
-                    ? 'PAS — Uang fisik cocok 100% dengan catatan sistem.'
+                    ? 'PAS: Uang fisik cocok 100% dengan catatan sistem.'
                     : closing.varianceStatus === 'LEBIH'
                     ? `LEBIH +${formatRupiah(closing.cashVariance)} dibanding catatan sistem.`
                     : `KURANG ${formatRupiah(closing.cashVariance)} dibanding catatan sistem.${

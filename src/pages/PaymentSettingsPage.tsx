@@ -568,16 +568,16 @@ export const PaymentSettingsPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Paket LITE Gate Notice */}
+      {/* QRIS Dinamis Add-On Notice */}
       {!nonCashAllowed && (
         <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
             <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
             <div className="text-sm text-amber-900">
-              <p className="font-bold">Paket LITE hanya mengaktifkan pembayaran Tunai di Kasir</p>
+              <p className="font-bold">Kasir aktif dengan Bayar Tunai &amp; QRIS Instan (Verifikasi Manual)</p>
               <p className="text-amber-800 mt-0.5">
-                Anda tetap dapat menyiapkan pengaturan di sini. Untuk membuka pembayaran <strong>QRIS Dinamis (DOKU)</strong>{' '}
-                di Kasir, tambahkan <strong>Add-On Pembayaran Non-Tunai (+Rp25.000/bln)</strong> atau upgrade ke Paket BASIC.
+                Anda tetap dapat menyiapkan pengaturan di sini. Untuk membuka <strong>QRIS Dinamis Otomatis (DOKU)</strong>{' '}
+                di Kasir, aktifkan <strong>Add-On QRIS Dinamis (+Rp25.000/bln)</strong> pada menu Paket &amp; Add-On.
               </p>
             </div>
           </div>

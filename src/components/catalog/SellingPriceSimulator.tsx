@@ -94,7 +94,6 @@ export function SellingPriceSimulator({
     ]
   );
 
-  // Plan LITE Lock Notice (Calm, non-pushy)
   if (!isUnlocked) {
     return (
       <div
@@ -105,11 +104,11 @@ export function SellingPriceSimulator({
           <Lock className="w-4 h-4 text-stone-500 shrink-0 mt-0.5" strokeWidth={1.75} />
           <div className="space-y-0.5">
             <p className="text-xs font-bold text-stone-900">
-              Simulasi Harga Jual &amp; Cek Untung Bersih (Tersedia mulai Paket BASIC)
+              Simulasi Harga Jual &amp; Cek Untung Bersih
             </p>
             <p className="text-[11px] text-stone-600 leading-relaxed max-w-[60ch]">
               Hitung otomatis harga jual dari persentase modal beli (HPP), biaya operasional,
-              potongan QRIS, dan pajak agar jualan tidak rugi. Tersedia di Paket BASIC ke atas.
+              potongan QRIS, dan pajak agar jualan tidak rugi. Sudah termasuk di Paket Basic &amp; Pro.
             </p>
           </div>
         </div>
@@ -117,9 +116,9 @@ export function SellingPriceSimulator({
           <button
             type="button"
             onClick={onUpgradePlan}
-            className="px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap shrink-0 transition-colors"
+            className="px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg shrink-0 transition-colors"
           >
-            Lihat Paket BASIC
+            Lihat Paket
           </button>
         )}
       </div>
@@ -135,27 +134,26 @@ export function SellingPriceSimulator({
       className="bg-stone-50 border border-stone-200 rounded-xl overflow-hidden"
     >
       {/* Header */}
-      <div className="px-4 py-3.5 bg-white border-b border-stone-200 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Calculator className="w-4 h-4 text-emerald-700 shrink-0" strokeWidth={1.75} />
-          <div>
+      <div className="px-4 py-3.5 bg-white border-b border-stone-200 flex flex-col gap-3">
+        <div className="flex items-start gap-2 min-w-0">
+          <Calculator className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" strokeWidth={1.75} />
+          <div className="min-w-0">
             <h4 className="text-xs font-bold text-stone-900">
               Simulasi Harga Jual &amp; Cek Untung Bersih
             </h4>
-            <p className="text-[11px] text-stone-500">
-              Uji dulu harga jual Anda agar biaya operasional, kemasan, potongan QRIS, dan pajak
-              tetap menghasilkan untung yang sehat.
+            <p className="text-[11px] text-stone-500 leading-relaxed">
+              Uji harga jual sebelum disimpan agar biaya operasional, kemasan, potongan bayar, dan pajak tetap untung.
             </p>
           </div>
         </div>
 
-        {/* Mode Switcher */}
-        <div className="inline-flex items-center bg-stone-100 border border-stone-200 rounded-lg p-0.5 text-[11px] font-semibold">
+        {/* Mode Switcher — wraps cleanly on any screen width */}
+        <div className="flex flex-wrap items-center gap-1 bg-stone-100 border border-stone-200 rounded-lg p-1 text-[11px] font-semibold w-full max-w-full">
           {(
             [
-              { id: 'MARKUP_PCT', label: '% dari HPP' },
-              { id: 'TARGET_NET_MARGIN_PCT', label: 'Target Untung Bersih %' },
-              { id: 'MANUAL', label: 'Cek Harga Manual' },
+              { id: 'MARKUP_PCT', label: 'Naik % dari Modal' },
+              { id: 'TARGET_NET_MARGIN_PCT', label: 'Target Untung %' },
+              { id: 'MANUAL', label: 'Uji Harga Sendiri' },
             ] as const
           ).map((tab) => (
             <button
@@ -163,9 +161,9 @@ export function SellingPriceSimulator({
               type="button"
               data-testid={`pricing-sim-mode-${tab.id}`}
               onClick={() => setMode(tab.id)}
-              className={`px-2.5 py-1 rounded-md transition-colors whitespace-nowrap ${
+              className={`flex-1 min-w-[110px] px-2.5 py-1.5 rounded-md transition-colors text-center ${
                 mode === tab.id
-                  ? 'bg-white text-emerald-800 border border-stone-200'
+                  ? 'bg-white text-emerald-800 border border-stone-200 shadow-xs'
                   : 'text-stone-600 hover:text-stone-900'
               }`}
             >
@@ -210,7 +208,7 @@ export function SellingPriceSimulator({
                   ? 'Persentase Kenaikan dari Harga Beli / HPP (%)'
                   : 'Target Untung Bersih yang Diinginkan (%)'}
               </label>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <input
                   id="sim-pct-input"
                   type="number"
@@ -220,7 +218,7 @@ export function SellingPriceSimulator({
                   data-testid="pricing-sim-pct-input"
                   value={percentageValue}
                   onChange={(e) => setPercentageValue(e.target.value)}
-                  className="w-28 px-3 py-1.5 text-sm font-mono bg-white border border-stone-300 rounded-lg text-stone-900"
+                  className="w-24 px-3 py-1.5 text-sm font-mono bg-white border border-stone-300 rounded-lg text-stone-900"
                 />
                 <div className="flex flex-wrap items-center gap-1">
                   {PRESET_MARKUPS.map((pct) => (
@@ -541,9 +539,9 @@ export function SellingPriceSimulator({
                   type="button"
                   data-testid="pricing-sim-apply-btn"
                   onClick={() => onApplySellingPrice(recommendedInt)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors max-w-full"
                 >
-                  <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
                   <span>Pakai Harga {formatRupiah(recommendedInt)}</span>
                 </button>
               </div>

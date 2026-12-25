@@ -1,11 +1,11 @@
 /**
- * Pure, Vertical-Adaptive & Plan-Aware Sidebar Navigation Builder for KasirAkun UMKM (22 Active Verticals).
+ * Pure, Vertical-Adaptive & Plan-Aware Sidebar Navigation Builder for KasirAkun UMKM (25 Active Verticals).
  *
  * Design principles:
  * 1. Show ONLY menus relevant to the active UMKM vertical & active subscription/add-ons
  *    (zero irrelevant or locked add-on clutter for everyday laypersons).
  * 2. Group complex warehouse/purchasing workflows (Kulakan Cepat, Purchase Order,
- *    Stock Opname, Multi-Branch Matrix & Transfers) cleanly inside the 'Gudang & Pembelian' dropdown.
+ *    Gudang/Rak + FMI/SMI/DMI + Stock Opname, Multi-Branch Matrix & Transfers) cleanly inside 'Gudang & Pembelian'.
  * 3. Place high-clarity situational items (Ringkasan, Notifikasi) in 'Utama',
  *    and daily customer/sales/specialized vertical operations in 'Transaksi & Pelanggan'
  *    so every business type sees an intuitive, clean sidebar.
@@ -24,6 +24,7 @@ import { canAccessRouteWithStaffPermissions } from '../rbac/staff-rbac.ts';
 import { getVerticalMeta } from '../verticals/vertical-registry.ts';
 import { verticalSupportsSalesReturns } from '../pos/sales-return-engine.ts';
 import { verticalSupportsDigitalContracts } from '../contracts/digital-contract-engine.ts';
+import { normalizeSubscriptionPlanCode } from '../saas/hybrid-pricing.ts';
 
 export type SidebarIconKey =
   | 'dashboard'
@@ -50,7 +51,10 @@ export type SidebarIconKey =
   | 'returns'
   | 'contracts'
   | 'globe'
-  | 'wrench';
+  | 'wrench'
+  | 'tag'
+  | 'attendance'
+  | 'payroll';
 
 export interface SidebarSubItem {
   path: string;
@@ -66,7 +70,7 @@ export interface SidebarNavItem {
 }
 
 export interface SidebarNavGroup {
-  id: 'UTAMA' | 'TRANSAKSI' | 'STOK_GUDANG' | 'KEUANGAN' | 'PENGATURAN';
+  id: 'UTAMA' | 'TRANSAKSI' | 'STOK_GUDANG' | 'KEUANGAN' | 'PEGAWAI' | 'PENGATURAN';
   title: string;
   items: SidebarNavItem[];
 }
@@ -78,6 +82,10 @@ export interface BuildSidebarInput {
   hasAddOn: (code: AddOnModuleCode) => boolean;
   session: Pick<AppSession, 'role' | 'staffPermissions'>;
   notifBadgeCount: number;
+  /** Number of staff accounts added by owner; HR Attendance & Payroll menu appears ONLY when > 0 (or STAFF session) */
+  staffCount?: number;
+  /** Number of active branches; multi-branch stock transfer items appear only when > 1 */
+  branchCount?: number;
 }
 
 export function getVerticalOperationsSubMenus(vertical: BusinessVertical): {
@@ -253,7 +261,8 @@ export function getVerticalOperationsSubMenus(vertical: BusinessVertical): {
 }
 
 export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup[] {
-  const { vertical, plan, billingCycle, hasAddOn, session, notifBadgeCount } = input;
+  const { vertical, plan: rawPlan, billingCycle, hasAddOn, session, notifBadgeCount } = input;
+  const plan = normalizeSubscriptionPlanCode(rawPlan);
   const verticalCaps = getVerticalCapabilities(vertical);
   const verticalMeta = getVerticalMeta(vertical);
   const crmCopy = getCrmVerticalCopy(vertical);
@@ -279,45 +288,41 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
     },
   ];
 
-  // 2. TRANSAKSI & PELANGGAN — Daily selling, separated specialized vertical sub-menus, history & customer relationships
+  // 2. TRANSAKSI & PELANGGAN — Daily selling, separated specialized vertical sub-menus, standalone Promo & Diskon (available on Lite/Basic/Pro/Expert), history & customer relationships
   const supportsPromoMenu = verticalMeta.supportsPromoMenu;
 
   const promoLabel =
-    vertical === 'WARUNG_SEMBAKO' ||
-    vertical === 'TOKO_RETAIL' ||
-    vertical === 'TOKO_BANGUNAN'
+    hasPromoCrm &&
+    (vertical === 'WARUNG_SEMBAKO' ||
+      vertical === 'TOKO_RETAIL' ||
+      vertical === 'TOKO_BANGUNAN')
       ? 'Promo & Harga Grosir'
-      : vertical === 'TOKO_FASHION'
-      ? 'Promo & Diskon Produk'
       : vertical === 'BARBERSHOP' ||
         vertical === 'SALON_KECANTIKAN' ||
         vertical === 'SPA_WELLNESS' ||
         vertical === 'BARBERSHOP_SALON'
-      ? 'Promo & Paket Langganan'
+      ? 'Promo & Diskon Layanan'
       : 'Promo & Diskon';
 
-  const customerItem: SidebarNavItem =
-    hasPromoCrm && supportsPromoMenu
-      ? {
-          path: 'dd-pelanggan-crm',
-          label: 'Pelanggan & Promo',
-          iconKey: 'users',
-          children: [
-            { path: '/crm', label: crmCopy.sidebarLabelPro },
-            { path: '/promo-crm', label: promoLabel },
-          ],
-        }
-      : {
-          path: '/crm',
-          label: hasPromoCrm ? crmCopy.sidebarLabelPro : crmCopy.sidebarLabelLite,
-          iconKey: 'users',
-        };
+  const promoNavItem: SidebarNavItem | null = supportsPromoMenu
+    ? {
+        path: '/promo-crm',
+        label: promoLabel,
+        iconKey: 'tag',
+      }
+    : null;
+
+  const customerItem: SidebarNavItem = {
+    path: '/crm',
+    label: hasPromoCrm ? crmCopy.sidebarLabelPro : crmCopy.sidebarLabelLite,
+    iconKey: 'users',
+  };
 
   const transaksiItems: SidebarNavItem[] = [];
   const opsSubMenu = getVerticalOperationsSubMenus(vertical);
 
   if (vertical === 'WARUNG_SEMBAKO' || vertical === 'TOKO_RETAIL') {
-    // Keep Warung Sembako and Toko Retail navigation clean and intact (per explicit user requirement)
+    // Keep Warung Sembako and Toko Retail navigation clean and intact, with standalone Promo & Diskon
     transaksiItems.push(
       {
         path: '/pos',
@@ -325,6 +330,23 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
         iconKey: 'pos',
       },
       { path: '/transactions', label: 'Riwayat Transaksi', iconKey: 'history' },
+      ...(promoNavItem ? [promoNavItem] : []),
+      customerItem
+    );
+  } else if (
+    vertical === 'TOKO_BUAH_SAYUR' ||
+    vertical === 'TOKO_DUPA_SEMBAHYANG' ||
+    vertical === 'TOKO_FROZEN_FOOD'
+  ) {
+    // Retail with weighing/mixed barcode & standalone time-limited Promo & Diskon
+    transaksiItems.push(
+      {
+        path: '/pos',
+        label: verticalMeta.primarySalesLabel ?? 'Kasir Cepat',
+        iconKey: 'pos',
+      },
+      { path: '/transactions', label: 'Riwayat Transaksi', iconKey: 'history' },
+      ...(promoNavItem ? [promoNavItem] : []),
       customerItem
     );
   } else if (vertical === 'KOST_KONTRAKAN') {
@@ -395,6 +417,7 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
         ],
       });
     }
+    if (promoNavItem) transaksiItems.push(promoNavItem);
     transaksiItems.push(customerItem);
   } else if (vertical === 'TOKO_FASHION') {
     transaksiItems.push(
@@ -410,6 +433,7 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
             : []),
         ],
       },
+      ...(promoNavItem ? [promoNavItem] : []),
       customerItem
     );
   } else if (vertical === 'FREELANCE') {
@@ -449,6 +473,7 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
     } else {
       transaksiItems.push({ path: '/transactions', label: 'Riwayat Pembayaran', iconKey: 'history' });
     }
+    if (promoNavItem) transaksiItems.push(promoNavItem);
     transaksiItems.push(customerItem);
   }
 
@@ -544,6 +569,12 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
                 ? 'Produk Fashion & Ukuran'
                 : vertical === 'TOKO_BANGUNAN'
                 ? 'Material & Harga Grosir'
+                : vertical === 'TOKO_BUAH_SAYUR'
+                ? 'Daftar Buah & Sayur'
+                : vertical === 'TOKO_DUPA_SEMBAHYANG'
+                ? 'Daftar Dupa & Alat Altar'
+                : vertical === 'TOKO_FROZEN_FOOD'
+                ? 'Daftar Produk Beku & Saos'
                 : vertical === 'PET_SHOP'
                 ? 'Pakan, Aksesoris & Grooming'
                 : vertical === 'SEWA_LAPANGAN'
@@ -554,7 +585,17 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
                 ? 'Daftar Layanan & Produk'
                 : 'Daftar Barang & Harga',
           },
-          { path: '/catalog/taxonomy', label: 'Kategori, Merek & Satuan' },
+          {
+            path: '/catalog/taxonomy',
+            label:
+              vertical === 'TOKO_BUAH_SAYUR'
+                ? 'Kategori & Satuan Timbang'
+                : vertical === 'TOKO_DUPA_SEMBAHYANG'
+                ? 'Kategori & Satuan'
+                : vertical === 'TOKO_FROZEN_FOOD'
+                ? 'Kategori, Merek & Satuan'
+                : 'Kategori, Merek & Satuan',
+          },
         ];
 
     const katalogLabel = isManufaktur
@@ -575,6 +616,12 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
       ? 'Katalog Fashion'
       : vertical === 'TOKO_BANGUNAN'
       ? 'Katalog Material'
+      : vertical === 'TOKO_BUAH_SAYUR'
+      ? 'Katalog Buah & Sayur'
+      : vertical === 'TOKO_DUPA_SEMBAHYANG'
+      ? 'Katalog Dupa & Altar'
+      : vertical === 'TOKO_FROZEN_FOOD'
+      ? 'Katalog Frozen Food'
       : vertical === 'PET_SHOP'
       ? 'Katalog Pet Shop'
       : vertical === 'SEWA_LAPANGAN'
@@ -598,6 +645,12 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
       ? 'Belanja Sampo & Catatan'
       : vertical === 'TOKO_BANGUNAN'
       ? 'Belanja Material & Catatan'
+      : vertical === 'TOKO_BUAH_SAYUR'
+      ? 'Belanja Pasar & Supplier'
+      : vertical === 'TOKO_DUPA_SEMBAHYANG'
+      ? 'Belanja Pengrajin & Supplier'
+      : vertical === 'TOKO_FROZEN_FOOD'
+      ? 'Belanja Freezer & Agen'
       : vertical === 'PETERNAKAN_PERTANIAN'
       ? 'Belanja Pakan & Catatan'
       : 'Kulakan & Catatan Belanja';
@@ -609,8 +662,8 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
       ...(hasPurchaseOrder
         ? [{ path: '/purchasing/po', label: 'Pesanan Supplier' }]
         : []),
-      ...(hasInventoryPro ? [{ path: '/opname', label: 'Cek Fisik Stok' }] : []),
-      ...(hasExtraBranch
+      ...(hasInventoryPro ? [{ path: '/opname', label: 'Gudang, Rak & Opname' }] : []),
+      ...(hasExtraBranch && (input.branchCount === undefined || input.branchCount > 1)
         ? [
             { path: '/branches/matrix', label: 'Stok per Cabang' },
             { path: '/branches/transfers', label: 'Transfer Antar Cabang' },
@@ -641,21 +694,39 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
         label: 'Pajak & Kepatuhan',
         iconKey: 'tax',
         children: [
-          { path: '/kepatuhan-pajak', label: 'Rekap PPh Final 0,5%' },
-          { path: '/tax', label: 'Coretax, PPN & Pajak Daerah' },
+          { path: '/kepatuhan-pajak', label: 'Pajak UMKM (PPh 0,5%)' },
+          { path: '/tax', label: 'Pajak Pro (PPN, PB1 & Coretax)' },
         ],
       }
-    : { path: '/kepatuhan-pajak', label: 'Pajak PPh Final 0,5%', iconKey: 'tax' };
+    : { path: '/kepatuhan-pajak', label: 'Pajak UMKM (PPh 0,5%)', iconKey: 'tax' };
 
   const keuanganItems: SidebarNavItem[] = [
     { path: '/expenses', label: 'Biaya Operasional', iconKey: 'expenses' },
     {
       path: '/accounting',
-      label: hasAccountingPro ? 'Akuntansi & Laporan' : 'Laporan Laba & Kas',
+      label: hasAccountingPro ? 'Pembukuan Pro & Laporan' : 'Laporan Laba & Kas',
       iconKey: 'accounting',
     },
     taxNavItem,
   ];
+
+  // 4b. KELOLA PEGAWAI — Dedicated HR Attendance, Overtime, BPJS & Payroll module.
+  // Appears ONLY when the owner has added at least 1 employee (staffCount > 0) or when logged in as STAFF.
+  const hasEmployees = (input.staffCount ?? 0) > 0 || session.role === 'STAFF';
+  const pegawaiItems: SidebarNavItem[] = hasEmployees
+    ? [
+        {
+          path: '/hr/attendance',
+          label: session.role === 'STAFF' ? 'Absensi & Lembur Saya' : 'Absensi & Lembur',
+          iconKey: 'attendance',
+        },
+        {
+          path: '/hr/payroll',
+          label: session.role === 'STAFF' ? 'Kitir Gaji Saya' : 'Gaji, BPJS & Kitir Gaji',
+          iconKey: 'payroll',
+        },
+      ]
+    : [];
 
   // 5. PENGATURAN — Account, payments, team & plan management (Pengaturan Usaha always first for fast access)
   const pengaturanItems: SidebarNavItem[] = [
@@ -663,17 +734,13 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
     ...(hasNonCash
       ? [{ path: '/settings/payments', label: 'Pembayaran & QRIS', iconKey: 'payment' as const }]
       : []),
-    ...(plan !== 'LITE'
-      ? [{ path: '/staff', label: 'Pegawai & Hak Akses', iconKey: 'staff' as const }]
-      : []),
+    { path: '/staff', label: 'Pegawai & Hak Akses', iconKey: 'staff' as const },
     { path: '/settings/landing-page', label: 'Halaman Profil Usaha', iconKey: 'globe' },
     { path: '/billing', label: 'Paket & Fitur', iconKey: 'billing' },
     ...(billingCycle === 'LIFETIME'
       ? [{ path: '/lifetime-maintenance', label: 'Layanan Maintenance', iconKey: 'wrench' as const }]
       : []),
-    ...(plan !== 'LITE' || isMaster
-      ? [{ path: '/activity-log', label: 'Log Audit Usaha', iconKey: 'activity' as const }]
-      : []),
+    { path: '/activity-log', label: 'Log Audit Usaha', iconKey: 'activity' as const },
   ];
 
   const filterAllowed = (items: SidebarNavItem[]): SidebarNavItem[] =>
@@ -694,6 +761,7 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
     { id: 'TRANSAKSI', title: 'Transaksi & Pelanggan', items: filterAllowed(transaksiItems) },
     { id: 'STOK_GUDANG', title: stokGudangTitle, items: filterAllowed(stokGudangItems) },
     { id: 'KEUANGAN', title: 'Keuangan', items: filterAllowed(keuanganItems) },
+    { id: 'PEGAWAI', title: 'Kelola Pegawai', items: filterAllowed(pegawaiItems) },
     { id: 'PENGATURAN', title: 'Pengaturan', items: filterAllowed(pengaturanItems) },
   ];
 

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
+  Apple,
   ArrowLeft,
   ArrowRight,
   BedDouble,
@@ -11,6 +12,7 @@ import {
   Coffee,
   Droplets,
   Factory,
+  Flame,
   GraduationCap,
   Hammer,
   Home,
@@ -21,6 +23,7 @@ import {
   ShieldCheck,
   Shirt,
   ShoppingBag,
+  Snowflake,
   Sparkles,
   Sprout,
   Store,
@@ -82,6 +85,12 @@ function getVerticalIcon(id: BusinessVertical) {
       return Shirt;
     case 'TOKO_BANGUNAN':
       return Hammer;
+    case 'TOKO_BUAH_SAYUR':
+      return Apple;
+    case 'TOKO_DUPA_SEMBAHYANG':
+      return Flame;
+    case 'TOKO_FROZEN_FOOD':
+      return Snowflake;
     case 'KEDAI_MAKAN':
       return Coffee;
     case 'RESTORAN':

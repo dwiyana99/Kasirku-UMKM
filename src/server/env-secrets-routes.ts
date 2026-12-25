@@ -28,6 +28,7 @@ import { resetS3ClientCache } from '../lib/storage/s3-client.ts';
 import type { SignedSessionPayload } from '../lib/db/tenant-db.ts';
 import { evaluateEnvVerification } from '../lib/security/env-verification.ts';
 import { recordSystemActivityLog } from '../lib/security/system-activity-log.ts';
+import { fetchAblyLiveStats, isAblyRealtimeConfigured } from './ably-realtime.ts';
 
 export type EnvSecretCategory =
   | 'AUTH_SSO'
@@ -377,32 +378,49 @@ export const STANDARD_ENV_CATALOG: EnvSecretCatalogItem[] = [
     ],
   },
   {
-    key: 'UPSTASH_REDIS_REST_URL',
-    label: 'Upstash Redis REST URL (Opsional SSE Multi-Perangkat Tanpa Neon DB)',
+    key: 'ABLY_API_KEY',
+    label: 'Ably API Key (Realtime Push Utama — 6 Juta Pesan/Bln Gratis)',
     category: 'SECURITY_CUSTOM',
-    serviceName: 'Upstash Redis REST',
+    serviceName: 'Ably Free Push',
+    isSecret: true,
+    placeholder: 'appId.keyId:secretKey',
+    description:
+      'Engine realtime utama (0 query Neon DB) untuk sinkronisasi live Kasir, HP Owner, Dapur (KDS), Layar Pelanggan, dan QR Meja. Aktif otomatis hanya jika ≥ 2 perangkat UMKM online.',
+    portalUrl: 'https://ably.com/signup',
+    guideSteps: [
+      'Daftar akun gratis di ably.com/signup lalu pilih paket Free (6 juta pesan/bulan, 200 koneksi simultan).',
+      'Buat aplikasi baru (misal: kasirakun-umkm) lalu buka tab API Keys.',
+      'Salin Root API Key (format appId.keyId:secretKey) yang memiliki izin Publish, Subscribe, History, dan Stats.',
+      'Tempel di Vercel Environment Variables sebagai ABLY_API_KEY lalu klik Redeploy (atau simpan di brankas ini).',
+    ],
+  },
+  {
+    key: 'UPSTASH_REDIS_REST_URL',
+    label: 'Upstash Redis REST URL (Cadangan Opsional jika Ably Kosong)',
+    category: 'SECURITY_CUSTOM',
+    serviceName: 'Upstash Redis (Cadangan)',
     isSecret: false,
     placeholder: 'https://xxxx.upstash.io',
     description:
-      'Opsional: menghubungkan sinyal real-time SSE antar-perangkat di Vercel (Kasir -> Layar Pelanggan / Dapur / QR) tanpa membangunkan database Neon PostgreSQL sama sekali.',
+      'Cadangan opsional: hanya dipakai otomatis jika ABLY_API_KEY belum diisi. Jika sudah memakai Ably, variabel ini boleh dikosongkan.',
     portalUrl: 'https://console.upstash.com',
     guideSteps: [
-      'Buat database Redis gratis di console.upstash.com (pilih region terdekat Singapore/ap-southeast-1).',
-      'Buka tab REST API lalu salin UPSTASH_REDIS_REST_URL dan UPSTASH_REDIS_REST_TOKEN ke Vercel Environment Variables.',
+      'Opsional saja jika Anda tidak menggunakan Ably Free Push.',
+      'Buka tab REST API di console.upstash.com lalu salin UPSTASH_REDIS_REST_URL dan UPSTASH_REDIS_REST_TOKEN.',
     ],
   },
   {
     key: 'UPSTASH_REDIS_REST_TOKEN',
-    label: 'Upstash Redis REST Token (Opsional SSE Multi-Instance)',
+    label: 'Upstash Redis REST Token (Cadangan Opsional)',
     category: 'SECURITY_CUSTOM',
-    serviceName: 'Upstash Redis REST',
+    serviceName: 'Upstash Redis (Cadangan)',
     isSecret: true,
     placeholder: 'AXxxAAxxxxxxxxxxxxxxxxxxxxxxxx',
     description:
-      'Token autentikasi REST Upstash Redis untuk menyimpan ring buffer sinyal SSE antar-instance serverless Vercel tanpa query SQL Neon.',
+      'Token cadangan Upstash Redis. Tidak dibutuhkan apabila ABLY_API_KEY sudah aktif.',
     portalUrl: 'https://console.upstash.com',
     guideSteps: [
-      'Salin UPSTASH_REDIS_REST_TOKEN dari Upstash Console > tab REST API lalu simpan di Vercel.',
+      'Opsional: hanya diperlukan bila memakai Upstash Redis sebagai cadangan pengganti Ably.',
     ],
   },
 ];
@@ -1315,10 +1333,28 @@ export function mountMasterEnvSecretsRoutes(
 
     const nowIso = new Date().toISOString();
 
-    // 1. Live Upstash Redis Ping (NEVER wakes Neon DB)
+    // 1. Live Ably Free Push Ping (Primary) or Upstash Redis Fallback (NEVER wakes Neon DB)
     const sseGroup = report.groups.find((g) => g.id === 'SSE_UPSTASH');
     if (sseGroup) {
-      if (report.summary.sseUpstashConfigured) {
+      if (isAblyRealtimeConfigured()) {
+        const ablyStats = await fetchAblyLiveStats({ forceRefresh: true });
+        const isOk = ablyStats.status === 'CONNECTED';
+        sseGroup.liveTest = {
+          tested: true,
+          ok: isOk,
+          latencyMs: ablyStats.latencyMs,
+          summary: isOk
+            ? `Terhubung nyata ke Ably Free Push (${ablyStats.latencyMs ?? 0} ms). Sisa kuota bulan ini: ${ablyStats.monthlyMessagesRemaining.toLocaleString('id-ID')} / 6.000.000 pesan (0 query Neon DB).`
+            : ablyStats.errorMessage || 'Gagal terhubung ke Ably REST API. Periksa kembali ABLY_API_KEY di Vercel.',
+          checkedAt: nowIso,
+        };
+        if (!isOk) {
+          sseGroup.status = 'PARTIAL';
+          sseGroup.statusLabel = ablyStats.status === 'AUTH_ERROR' ? 'API Key Ditolak' : 'Gagal Terhubung';
+          sseGroup.actionHint =
+            'ABLY_API_KEY terbaca, tetapi koneksi ke rest.ably.io gagal. Pastikan menyalin Root API Key lengkap (appId.keyId:secret) lalu Redeploy.';
+        }
+      } else if (report.summary.sseUpstashConfigured) {
         const upstashUrl = (process.env.UPSTASH_REDIS_REST_URL || '').trim().replace(/\/+$/, '');
         const upstashToken = (process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
         const startedAt = Date.now();
@@ -1336,15 +1372,15 @@ export function mountMasterEnvSecretsRoutes(
             ok: isPong,
             latencyMs,
             summary: isPong
-              ? `Terhubung nyata ke Upstash Redis (PONG · ${latencyMs} ms). SSE lintas perangkat aktif tanpa membangunkan Neon DB.`
-              : `Upstash menolak koneksi (HTTP ${pingRes.status}${pingJson.error ? `: ${pingJson.error}` : ''}). Periksa kembali URL & Token di Vercel.`,
+              ? `Terhubung ke cadangan Upstash Redis (PONG · ${latencyMs} ms). Disarankan beralih ke ABLY_API_KEY untuk kuota 6 juta pesan/bulan gratis.`
+              : `Upstash menolak koneksi (HTTP ${pingRes.status}${pingJson.error ? `: ${pingJson.error}` : ''}).`,
             checkedAt: nowIso,
           };
           if (!isPong) {
             sseGroup.status = 'PARTIAL';
             sseGroup.statusLabel = 'Kunci Tidak Valid';
             sseGroup.actionHint =
-              'Env Upstash sudah terbaca di server, namun ping gagal. Pastikan salin REST URL dan REST Token (bukan Redis CLI password) lalu Redeploy Vercel.';
+              'Ping Upstash gagal. Anda bisa langsung beralih ke ABLY_API_KEY (gratis 6 juta pesan/bulan) atau periksa ulang REST URL & Token Upstash.';
           }
         } catch (err) {
           sseGroup.liveTest = {
@@ -1363,7 +1399,7 @@ export function mountMasterEnvSecretsRoutes(
           ok: false,
           latencyMs: null,
           summary:
-            'Upstash belum diisi. SSE tetap jalan untuk perangkat pada server yang sama, namun di Vercel multi-instance disarankan mengisi Upstash Redis.',
+            'ABLY_API_KEY belum diisi. SSE tetap jalan pada server yang sama, namun di Vercel multi-instance disarankan memasang ABLY_API_KEY (gratis 6 juta pesan/bulan).',
           checkedAt: nowIso,
         };
       }

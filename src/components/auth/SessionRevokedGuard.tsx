@@ -11,6 +11,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ShieldAlert } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { ModalShell } from '../ui/ModalShell';
+import { resolveMobileRealtimeUrl } from '../../lib/platform/mobile-fetch-bridge';
 
 export function SessionRevokedGuard() {
   const { session, logoutSession, navigate } = useApp();
@@ -44,7 +45,9 @@ export function SessionRevokedGuard() {
       return;
     }
 
-    const url = `/api/realtime/events?channel=${encodeURIComponent(session.realtimeUserChannel)}`;
+    const url = resolveMobileRealtimeUrl(
+      `/api/realtime/events?channel=${encodeURIComponent(session.realtimeUserChannel)}`,
+    );
     let es: EventSource | null = null;
     try {
       es = new EventSource(url);

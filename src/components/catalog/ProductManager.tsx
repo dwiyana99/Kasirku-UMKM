@@ -1,9 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import Decimal from 'decimal.js';
 import {
+  Barcode,
   Edit3,
   Eye,
+  History,
+  Minus,
   Plus,
+  Printer,
   Search,
   Trash2,
 } from 'lucide-react';
@@ -14,13 +18,18 @@ import {
   isValidProductImageSource,
 } from '../../lib/catalog/recipe-bom-utils';
 import { formatRupiah } from '../../lib/pos/checkout-service';
+import { isWeightDecimalUnit } from '../../lib/pos/barcode-scanner-engine';
+import { computePricePer100Gram } from '../../lib/pos/weight-scale-barcode-engine';
+import { ShelfBarcodeLabelModal } from '../pos/ShelfBarcodeLabelModal';
 import { DataTable, type DataTableColumn } from '../ui/DataTable';
 import { ReceiptPreviewModal } from '../ui/ModalShell';
+import { downloadShelfLabelsPdf } from '../../lib/pdf/shelf-label-pdf';
 import type { Product } from '../../types/domain';
 
 interface ProductManagerProps {
   onOpenAddModal: () => void;
   onEditProduct: (product: Product) => void;
+  onOpenStockCard?: (product: Product) => void;
   onNotify: (msg: string) => void;
   canManageCatalog?: boolean;
 }
@@ -28,15 +37,23 @@ interface ProductManagerProps {
 export function ProductManager({
   onOpenAddModal,
   onEditProduct,
+  onOpenStockCard,
   onNotify,
   canManageCatalog = true,
 }: ProductManagerProps) {
-  const { activeWorkspace, deleteProduct } = useApp();
+  const { activeWorkspace, deleteProduct, quickAdjustProductStock } = useApp();
 
   const isCleanRetailCatalog =
     activeWorkspace.tenant.vertical === 'WARUNG_SEMBAKO' ||
     activeWorkspace.tenant.vertical === 'TOKO_RETAIL' ||
-    activeWorkspace.tenant.vertical === 'TOKO_BANGUNAN';
+    activeWorkspace.tenant.vertical === 'TOKO_BANGUNAN' ||
+    activeWorkspace.tenant.vertical === 'TOKO_BUAH_SAYUR' ||
+    activeWorkspace.tenant.vertical === 'TOKO_FROZEN_FOOD' ||
+    activeWorkspace.tenant.vertical === 'TOKO_DUPA_SEMBAHYANG';
+
+  const supportsShelfScaleLabels =
+    activeWorkspace.tenant.vertical === 'TOKO_BUAH_SAYUR' ||
+    activeWorkspace.tenant.vertical === 'TOKO_FROZEN_FOOD';
 
   const verticalCaps = useMemo(
     () => getVerticalCapabilities(activeWorkspace.tenant.vertical),
@@ -56,6 +73,7 @@ export function ProductManager({
   const [searchQuery, setSearchQuery] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [previewReceiptProd, setPreviewReceiptProd] = useState<Product | null>(null);
+  const [shelfLabelModalOpen, setShelfLabelModalOpen] = useState(false);
 
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -65,6 +83,7 @@ export function ProductManager({
         p.name.toLowerCase().includes(q) ||
         p.sku.toLowerCase().includes(q) ||
         p.barcodeQr.toLowerCase().includes(q) ||
+        (p.pluCode ?? '').toLowerCase().includes(q) ||
         (p.brand ?? '').toLowerCase().includes(q) ||
         (p.variant ?? '').toLowerCase().includes(q) ||
         (p.productType ?? '').toLowerCase().includes(q)
@@ -102,13 +121,18 @@ export function ProductManager({
             )}
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-1.5">
-                <p className="font-semibold text-slate-900 truncate">{prod.name}</p>
+                <p className="font-semibold text-stone-900 dark:text-stone-100 truncate">{prod.name}</p>
+                {prod.variantMatrix && prod.variantMatrix.length > 0 && (
+                  <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                    ({prod.variantMatrix.length} varian)
+                  </span>
+                )}
                 {!prod.isAvailable && (
                   <span className="text-[11px] font-semibold text-rose-600">Nonaktif</span>
                 )}
               </div>
-              <p className="text-[11px] text-slate-500 mt-0.5 truncate">
-                {specLine || prod.description || '—'}
+              <p className="text-[11px] text-stone-500 dark:text-stone-400 mt-0.5 truncate">
+                {specLine || prod.description || '-'}
               </p>
             </div>
           </div>
@@ -127,9 +151,17 @@ export function ProductManager({
           <p className="font-medium text-slate-800">
             {(prod.categoryId && categoryMap.get(prod.categoryId)) || 'Umum'}
           </p>
-          <p className="text-[11px] font-mono text-slate-500">
+          <p className="text-[11px] font-mono tabular-nums text-slate-500">
             {prod.sku} · {prod.unit}
+            {prod.pluCode ? ` · PLU ${prod.pluCode}` : ''}
           </p>
+          {supportsShelfScaleLabels && (
+            <p className="text-[11px] text-stone-500 mt-0.5 font-mono tabular-nums">
+              {prod.barcodeQr?.trim()
+                ? `Barcode: ${prod.barcodeQr}`
+                : 'Tanpa Barcode (Ketuk Cepat)'}
+            </p>
+          )}
         </div>
       ),
     },
@@ -158,15 +190,56 @@ export function ProductManager({
         return (
           <div className="space-y-1">
             {prod.itemType === 'RETAIL_GOODS' ? (
-              <p className="font-mono font-semibold text-slate-800 whitespace-nowrap">
-                {new Decimal(prod.stockQty || '0').toFixed(0)} {prod.unit}
-              </p>
+              <div className="inline-flex items-center gap-1.5">
+                {canManageCatalog && (!prod.variantMatrix || prod.variantMatrix.length === 0) && (
+                  <button
+                    type="button"
+                    data-testid={`prod-quick-stock-minus-${prod.id}`}
+                    aria-label={`Kurangi stok ${prod.name}`}
+                    onClick={() => {
+                      const res = quickAdjustProductStock({
+                        productId: prod.id,
+                        delta: -1,
+                        reason: 'Kurangi cepat dari Katalog',
+                      });
+                      if (res.ok) onNotify(`Stok "${prod.name}" kini ${Number(res.newStock).toLocaleString('id-ID')} ${prod.unit}.`);
+                    }}
+                    className="w-6 h-6 rounded border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-800 hover:bg-stone-100 flex items-center justify-center text-stone-600 dark:text-stone-300"
+                  >
+                    <Minus className="w-3 h-3" strokeWidth={1.75} />
+                  </button>
+                )}
+                <p
+                  data-testid={`prod-stock-qty-${prod.id}`}
+                  className="font-mono font-semibold tabular-nums text-stone-800 dark:text-stone-100 whitespace-nowrap min-w-[48px] text-center"
+                >
+                  {new Decimal(prod.stockQty || '0').toFixed(0)} {prod.unit}
+                </p>
+                {canManageCatalog && (!prod.variantMatrix || prod.variantMatrix.length === 0) && (
+                  <button
+                    type="button"
+                    data-testid={`prod-quick-stock-plus-${prod.id}`}
+                    aria-label={`Tambah stok ${prod.name}`}
+                    onClick={() => {
+                      const res = quickAdjustProductStock({
+                        productId: prod.id,
+                        delta: 1,
+                        reason: 'Tambah cepat dari Katalog',
+                      });
+                      if (res.ok) onNotify(`Stok "${prod.name}" kini ${Number(res.newStock).toLocaleString('id-ID')} ${prod.unit}.`);
+                    }}
+                    className="w-6 h-6 rounded border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-800 hover:bg-emerald-50 hover:border-emerald-300 flex items-center justify-center text-emerald-700 dark:text-emerald-400"
+                  >
+                    <Plus className="w-3 h-3" strokeWidth={1.75} />
+                  </button>
+                )}
+              </div>
             ) : recipeMetrics ? (
               <p className="text-emerald-700 font-medium whitespace-nowrap">
                 Resep ({linkedRecipes.length} bahan · {recipeMetrics.maxCraftablePortions} porsi)
               </p>
             ) : (
-              <span className="text-slate-400">—</span>
+              <span className="text-stone-400">-</span>
             )}
             {prod.purchaseReceiptImageUrl && (
               <button
@@ -193,9 +266,23 @@ export function ProductManager({
         const sell = new Decimal(prod.sellingPrice || '0');
         const cost = new Decimal(prod.costPriceAvg || '0');
         const profit = sell.minus(cost);
+        const per100g =
+          prod.unit.trim().toLowerCase() === 'kg'
+            ? computePricePer100Gram(prod.sellingPrice)
+            : null;
         return (
           <div className="font-mono tabular-nums whitespace-nowrap">
-            <p className="font-bold text-slate-900">{formatRupiah(sell)}</p>
+            <p className="font-bold text-slate-900">
+              {formatRupiah(sell)}
+              {isWeightDecimalUnit(prod.unit) && (
+                <span className="text-[11px] font-normal text-stone-500"> /{prod.unit}</span>
+              )}
+            </p>
+            {per100g && (
+              <p className="text-[11px] text-emerald-700 font-medium">
+                {formatRupiah(per100g)} / 100g
+              </p>
+            )}
             <p className="text-[11px] text-slate-500">
               Modal {formatRupiah(cost)} ·{' '}
               <span className={profit.gte(0) ? 'text-emerald-700 font-semibold' : 'text-rose-600'}>
@@ -212,14 +299,46 @@ export function ProductManager({
       align: 'right',
       render: (prod) =>
         canManageCatalog ? (
-          <div className="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
+          <div className="inline-flex items-center justify-end gap-1 whitespace-nowrap">
+            {onOpenStockCard && prod.itemType !== 'SERVICE_FREELANCE' && (
+              <button
+                type="button"
+                data-testid={`prod-stock-card-${prod.id}`}
+                onClick={() => onOpenStockCard(prod)}
+                title="Lihat riwayat Kartu Stok masuk & keluar"
+                aria-label={`Kartu Stok ${prod.name}`}
+                className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 border border-emerald-200 dark:border-emerald-800 rounded-lg"
+              >
+                <History className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <span className="hidden xl:inline">Kartu Stok</span>
+              </button>
+            )}
+            {prod.itemType === 'RETAIL_GOODS' && (
+              <button
+                type="button"
+                data-testid={`prod-print-label-${prod.id}`}
+                onClick={() => {
+                  const fname = downloadShelfLabelsPdf({
+                    tenantName: activeWorkspace.tenant.name,
+                    products: [prod],
+                    categories: activeWorkspace.categories,
+                  });
+                  if (fname) onNotify(`Label rak "${prod.name}" siap dicetak.`);
+                }}
+                title="Cetak label harga rak PDF"
+                aria-label={`Label rak ${prod.name}`}
+                className="p-1.5 text-stone-500 hover:text-stone-900 hover:bg-stone-100 rounded-lg"
+              >
+                <Barcode className="w-4 h-4" strokeWidth={1.75} />
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onEditProduct(prod)}
               aria-label={`Edit ${prod.name}`}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-stone-700 bg-stone-100 hover:bg-stone-200 rounded-lg"
             >
-              <Edit3 className="w-3.5 h-3.5" />
+              <Edit3 className="w-3.5 h-3.5" strokeWidth={1.75} />
               <span>Edit</span>
             </button>
             {confirmDeleteId === prod.id ? (
@@ -239,14 +358,14 @@ export function ProductManager({
                 type="button"
                 onClick={() => setConfirmDeleteId(prod.id)}
                 aria-label={`Hapus ${prod.name}`}
-                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                className="p-1.5 text-stone-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg"
               >
-                <Trash2 className="w-4 h-4" />
+                <Trash2 className="w-4 h-4" strokeWidth={1.75} />
               </button>
             )}
           </div>
         ) : (
-          <span className="text-[11px] text-slate-400">Hanya Lihat</span>
+          <span className="text-[11px] text-stone-400">Hanya Lihat</span>
         ),
     },
   ];
@@ -270,9 +389,22 @@ export function ProductManager({
           />
         </div>
 
-        <span className="text-xs font-mono tabular-nums text-slate-500 shrink-0">
-          {filteredProducts.length} item
-        </span>
+        <div className="flex items-center gap-2.5 shrink-0">
+          {supportsShelfScaleLabels && (
+            <button
+              type="button"
+              data-testid="catalog-print-shelf-labels-btn"
+              onClick={() => setShelfLabelModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-stone-800 bg-stone-50 hover:bg-stone-100 border border-stone-200 rounded-lg transition-colors"
+            >
+              <Printer className="w-3.5 h-3.5 text-emerald-700" strokeWidth={1.75} />
+              <span>Cetak Label Rak &amp; Timbang</span>
+            </button>
+          )}
+          <span className="text-xs font-mono tabular-nums text-slate-500">
+            {filteredProducts.length} item
+          </span>
+        </div>
       </div>
 
       <DataTable
@@ -316,6 +448,15 @@ export function ProductManager({
         }
         onClose={() => setPreviewReceiptProd(null)}
       />
+
+      {supportsShelfScaleLabels && (
+        <ShelfBarcodeLabelModal
+          open={shelfLabelModalOpen}
+          onClose={() => setShelfLabelModalOpen(false)}
+          tenantName={activeWorkspace.tenant.name}
+          products={sellableProducts}
+        />
+      )}
     </section>
   );
 }

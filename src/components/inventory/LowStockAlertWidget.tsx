@@ -13,7 +13,8 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { processUploadedImageFile } from '../../lib/catalog/image-upload';
+import { uploadImageWithS3Fallback } from '../../lib/catalog/image-upload';
+import { normalizeWorkspaceSyncPolicy } from '../../lib/offline/daily-backup-scheduler';
 import { isValidProductImageSource } from '../../lib/catalog/recipe-bom-utils';
 import {
   evaluateStockAlerts,
@@ -40,7 +41,7 @@ interface LowStockAlertWidgetProps {
 }
 
 export function LowStockAlertWidget({ onRestockSuccess }: LowStockAlertWidgetProps) {
-  const { activeWorkspace, navigate, restockInventoryItem, replaceProductPriceTiers } = useApp();
+  const { activeWorkspace, session, navigate, restockInventoryItem, replaceProductPriceTiers } = useApp();
 
   const evaluation = useMemo(
     () => evaluateStockAlerts(activeWorkspace.products),
@@ -139,10 +140,17 @@ export function LowStockAlertWidget({ onRestockSuccess }: LowStockAlertWidgetPro
     setUploadingReceipt(true);
     setRestockError(null);
     try {
-      const dataUrl = await processUploadedImageFile(file);
-      setRestockReceiptImg(dataUrl);
+      const syncPolicy = normalizeWorkspaceSyncPolicy(activeWorkspace.tenant.settings?.syncPolicy);
+      const uploaded = await uploadImageWithS3Fallback(file, {
+        tenantId: activeWorkspace.tenant.id,
+        folder: 'receipts',
+        authToken: session.token,
+        allowPdf: true,
+        deferUntilBackup: syncPolicy.mode === 'DAILY_SCHEDULED',
+      });
+      setRestockReceiptImg(uploaded.url);
     } catch (err) {
-      setRestockError(err instanceof Error ? err.message : 'Gagal memproses foto nota.');
+      setRestockError(err instanceof Error ? err.message : 'Gagal memproses bukti nota.');
     } finally {
       setUploadingReceipt(false);
       if (quickReceiptFileRef.current) quickReceiptFileRef.current.value = '';
@@ -649,52 +657,10 @@ export function LowStockAlertWidget({ onRestockSuccess }: LowStockAlertWidgetPro
               </div>
             </div>
 
-            {/* Optional Purchase Receipt Upload */}
-            <div className="p-3 bg-amber-50/60 border border-amber-200 rounded-lg space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold text-amber-950 flex items-center gap-1">
-                  <FileText className="w-3.5 h-3.5 text-amber-700" />
-                  <span>Foto Bukti Pembelian / Nota (Opsional)</span>
-                </span>
-                <input
-                  ref={quickReceiptFileRef}
-                  type="file"
-                  accept="image/*"
-                  onChange={(e) => void handleUploadQuickReceipt(e)}
-                  className="sr-only"
-                />
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    disabled={uploadingReceipt}
-                    onClick={() => quickReceiptFileRef.current?.click()}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-amber-950 bg-white hover:bg-amber-100 border border-amber-300 rounded-md"
-                  >
-                    <Upload className="w-3 h-3" />
-                    <span>{uploadingReceipt ? '...' : 'Unggah Nota'}</span>
-                  </button>
-                  {restockReceiptImg && (
-                    <button
-                      type="button"
-                      onClick={() => setRestockReceiptImg('')}
-                      aria-label="Hapus foto nota"
-                      className="p-1 text-rose-600 hover:bg-rose-50 rounded"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-              </div>
-              {isValidProductImageSource(restockReceiptImg) && (
-                <div className="flex items-center gap-2 text-[11px] text-emerald-800">
-                  <img
-                    src={restockReceiptImg}
-                    alt="Pratinjau nota"
-                    className="w-10 h-10 rounded object-cover border border-amber-200"
-                  />
-                  <span>Bukti nota siap diarsipkan untuk cross-check &amp; pajak ✓</span>
-                </div>
-              )}
+            <div className="p-3 bg-stone-50 border border-stone-200 rounded-lg">
+              <p className="text-[11px] text-stone-600 leading-relaxed">
+                Modul unggah berkas bukti pengiriman/nota sementara ditutup. Cukup catat No. Nota di atas dan simpan berkas fisiknya secara manual.
+              </p>
             </div>
 
             <div className="px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg flex items-center justify-between">

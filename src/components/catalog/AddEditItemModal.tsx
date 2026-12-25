@@ -15,6 +15,7 @@ import {
   Trash2,
   Upload,
   X,
+  Layers,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import {
@@ -24,6 +25,12 @@ import {
   isValidProductImageSource,
 } from '../../lib/catalog/recipe-bom-utils';
 import { uploadImageWithS3Fallback } from '../../lib/catalog/image-upload';
+import {
+  allowsCatalogItemPhotoUpload,
+  allowsDeliveryProofUpload,
+  getCatalogPhotoFieldLabel,
+} from '../../lib/catalog/media-upload-policy';
+import { normalizeWorkspaceSyncPolicy } from '../../lib/offline/daily-backup-scheduler';
 import {
   buildSuggestedProductName,
   getAllowedMeasurementUnitsForSelection,
@@ -37,14 +44,27 @@ import {
   shouldKeepNameAutoSyncAfterManualEdit,
 } from '../../lib/catalog/taxonomy-presets';
 import { formatRupiah } from '../../lib/pos/checkout-service';
+import {
+  computePricePer100Gram,
+  generateShelfPluBarcode,
+} from '../../lib/pos/weight-scale-barcode-engine';
 import { useHardwareBarcodeScanner } from '../../hooks/useHardwareBarcodeScanner';
-import { playScannerBeep } from '../../lib/pos/barcode-scanner-engine';
+import {
+  isWeightDecimalUnit,
+  playScannerBeep,
+} from '../../lib/pos/barcode-scanner-engine';
 import { BarcodeScannerModal } from '../BarcodeScannerModal';
 import { ModalShell } from '../ui/ModalShell';
+import { SearchableSelect } from '../ui/SearchableSelect';
 import { FieldCharCounter } from '../ui/FormFieldMeta';
 import { UnifiedPricingSection } from './UnifiedPricingSection';
 import { WholesalePricingSection } from './WholesalePricingSection';
 import { evaluateWholesalePrice } from '../../lib/catalog/wholesale-pricing-engine';
+import {
+  computeTotalVariantStock,
+  generateVariantCombinations,
+  type ProductVariantItem,
+} from '../../lib/catalog/variant-matrix-engine';
 import {
   lookupBarcodeForAutofill,
   mapMasterCatalogHitToAutofill,
@@ -95,7 +115,13 @@ export function AddEditItemModal({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const receiptFileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const isWarungSembako = activeWorkspace.tenant.vertical === 'WARUNG_SEMBAKO';
+  const vertical = activeWorkspace.tenant.vertical;
+  const isWarungSembako = vertical === 'WARUNG_SEMBAKO';
+  const isTokoBuahSayur = vertical === 'TOKO_BUAH_SAYUR';
+  const isTokoFrozenFood = vertical === 'TOKO_FROZEN_FOOD';
+  const isTokoDupa = vertical === 'TOKO_DUPA_SEMBAHYANG';
+  const isNonBarcodeVertical = isTokoBuahSayur || isTokoDupa;
+  const isWeighingCapableVertical = isTokoBuahSayur || isTokoFrozenFood;
 
   const verticalCaps = useMemo(
     () => getVerticalCapabilities(activeWorkspace.tenant.vertical),
@@ -135,7 +161,8 @@ export function AddEditItemModal({
   const [customSizeAmount, setCustomSizeAmount] = useState('');
   const [customSizeUnit, setCustomSizeUnit] = useState('gram');
   const [sku, setSku] = useState('');
-  const [hasBarcode, setHasBarcode] = useState(true);
+  const [pluCode, setPluCode] = useState('');
+  const [hasBarcode, setHasBarcode] = useState(!isNonBarcodeVertical);
   const [barcodeQr, setBarcodeQr] = useState('');
   const [barcodeScannerOpen, setBarcodeScannerOpen] = useState(false);
   const [barcodeLookupStatus, setBarcodeLookupStatus] = useState<
@@ -326,6 +353,7 @@ export function AddEditItemModal({
   const [wholesaleUnitPrice, setWholesaleUnitPrice] = useState('');
   const [stockQty, setStockQty] = useState('25');
   const [minStockAlert, setMinStockAlert] = useState('5');
+  const [expiryDate, setExpiryDate] = useState('');
   // Product photo (non-Warung Sembako only)
   const [imageUrl, setImageUrl] = useState('');
   const [uploadingImage, setUploadingImage] = useState(false);
@@ -335,13 +363,20 @@ export function AddEditItemModal({
   const [supplierName, setSupplierName] = useState('');
   const [uploadingReceipt, setUploadingReceipt] = useState(false);
 
-  const [isTaxExempt, setIsTaxExempt] = useState(isWarungSembako);
+  const [isTaxExempt, setIsTaxExempt] = useState(isWarungSembako || isTokoBuahSayur);
   const [isLuxuryGoods, setIsLuxuryGoods] = useState(false);
   const [isAvailable, setIsAvailable] = useState(true);
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>('');
   const [bomRows, setBomRows] = useState<RecipeTemplateIngredient[]>([]);
   const [customValues, setCustomValues] = useState<Record<string, string | boolean>>({});
   const [localError, setLocalError] = useState<string | null>(null);
+  // Multi-Attribute Variant Matrix (Ukuran / Warna / Rasa / Kemasan)
+  const [enableVariantMatrix, setEnableVariantMatrix] = useState(false);
+  const [variantAttr1Name, setVariantAttr1Name] = useState('Ukuran');
+  const [variantAttr1Values, setVariantAttr1Values] = useState('');
+  const [variantAttr2Name, setVariantAttr2Name] = useState('Warna');
+  const [variantAttr2Values, setVariantAttr2Values] = useState('');
+  const [variantMatrixRows, setVariantMatrixRows] = useState<ProductVariantItem[]>([]);
 
   // Initialize form whenever modal opens
   useEffect(() => {
@@ -368,6 +403,7 @@ export function AddEditItemModal({
       setVariant(editingProduct.variant ?? '');
       setSizeLabel(editingProduct.sizeLabel ?? '');
       setSku(editingProduct.sku);
+      setPluCode(editingProduct.pluCode ?? '');
       setHasBarcode(Boolean(editingProduct.barcodeQr?.trim()));
       setBarcodeQr(editingProduct.barcodeQr);
       setUnit(editingProduct.unit);
@@ -386,6 +422,7 @@ export function AddEditItemModal({
       setCostPriceAvg(new Decimal(editingProduct.costPriceAvg || '0').toFixed(0));
       setStockQty(new Decimal(editingProduct.stockQty || '0').toFixed(2));
       setMinStockAlert(new Decimal(editingProduct.minStockAlert || '5').toFixed(2));
+      setExpiryDate(editingProduct.expiryDate ?? '');
       setImageUrl(editingProduct.imageUrl ?? '');
       setPurchaseReceiptImageUrl(editingProduct.purchaseReceiptImageUrl ?? '');
       setPurchaseReceiptNumber(editingProduct.purchaseReceiptNumber ?? '');
@@ -408,6 +445,11 @@ export function AddEditItemModal({
         attrs[k] = typeof v === 'boolean' ? v : String(v);
       }
       setCustomValues(attrs);
+      const existingMatrix = editingProduct.variantMatrix ?? [];
+      setEnableVariantMatrix(existingMatrix.length > 0);
+      setVariantMatrixRows(existingMatrix);
+      setVariantAttr1Values('');
+      setVariantAttr2Values('');
     } else if (preselectedTemplate) {
       const m = calculateRecipeFormulationMetrics(
         preselectedTemplate.ingredients,
@@ -434,6 +476,7 @@ export function AddEditItemModal({
       setCostPriceAvg(new Decimal(m.unitCost).toFixed(0));
       setStockQty('0');
       setMinStockAlert('0');
+      setExpiryDate('');
       setImageUrl('');
       setPurchaseReceiptImageUrl('');
       setPurchaseReceiptNumber('');
@@ -449,6 +492,10 @@ export function AddEditItemModal({
         }))
       );
       setCustomValues({});
+      setEnableVariantMatrix(false);
+      setVariantMatrixRows([]);
+      setVariantAttr1Values('');
+      setVariantAttr2Values('');
     } else {
       const defType = verticalCaps.defaultSellableItemType;
       setItemType(defType);
@@ -461,13 +508,20 @@ export function AddEditItemModal({
       setVariant('');
       setSizeLabel('');
       setSku('');
-      setHasBarcode(true);
+      setPluCode('');
+      setHasBarcode(!isNonBarcodeVertical);
       setBarcodeQr('');
       setUnit(
         defType === 'MENU_ITEM'
           ? 'porsi'
           : defType === 'SERVICE_FREELANCE'
           ? 'proyek'
+          : isTokoBuahSayur
+          ? 'kg'
+          : isTokoFrozenFood
+          ? 'pack'
+          : isTokoDupa
+          ? 'bungkus'
           : taxonomy.units[0] ?? 'pcs'
       );
       setEnableWholesale(false);
@@ -477,11 +531,12 @@ export function AddEditItemModal({
       setCostPriceAvg('');
       setStockQty('25');
       setMinStockAlert('5');
+      setExpiryDate('');
       setImageUrl('');
       setPurchaseReceiptImageUrl('');
       setPurchaseReceiptNumber('');
       setSupplierName('');
-      setIsTaxExempt(isWarungSembako);
+      setIsTaxExempt(isWarungSembako || isTokoBuahSayur);
       setIsLuxuryGoods(false);
       setIsAvailable(true);
       setSelectedTemplateId('');
@@ -858,11 +913,13 @@ export function AddEditItemModal({
     setUploadingImage(true);
     setLocalError(null);
     try {
+      const syncPolicy = normalizeWorkspaceSyncPolicy(activeWorkspace.tenant.settings?.syncPolicy);
       const uploaded = await uploadImageWithS3Fallback(file, {
         tenantId: activeWorkspace.tenant.id,
         folder: 'products',
         authToken: session.token,
-        maxDim: 640,
+        maxDim: 800,
+        deferUntilBackup: syncPolicy.mode === 'DAILY_SCHEDULED',
       });
       setImageUrl(uploaded.url);
     } catch (err) {
@@ -879,15 +936,18 @@ export function AddEditItemModal({
     setUploadingReceipt(true);
     setLocalError(null);
     try {
+      const syncPolicy = normalizeWorkspaceSyncPolicy(activeWorkspace.tenant.settings?.syncPolicy);
       const uploaded = await uploadImageWithS3Fallback(file, {
         tenantId: activeWorkspace.tenant.id,
         folder: 'receipts',
         authToken: session.token,
-        maxDim: 800,
+        maxDim: 960,
+        allowPdf: true,
+        deferUntilBackup: syncPolicy.mode === 'DAILY_SCHEDULED',
       });
       setPurchaseReceiptImageUrl(uploaded.url);
     } catch (err) {
-      setLocalError(err instanceof Error ? err.message : 'Gagal memproses foto bukti pembelian.');
+      setLocalError(err instanceof Error ? err.message : 'Gagal memproses bukti pembelian (JPG/PNG/PDF).');
     } finally {
       setUploadingReceipt(false);
       if (receiptFileInputRef.current) receiptFileInputRef.current.value = '';
@@ -943,6 +1003,15 @@ export function AddEditItemModal({
       cleanAttrs[k] = v;
     }
 
+    const activeVariantMatrix =
+      enableVariantMatrix && variantMatrixRows.length > 0 ? variantMatrixRows : undefined;
+    const syncedStockQty =
+      itemType === 'RETAIL_GOODS'
+        ? activeVariantMatrix
+          ? computeTotalVariantStock(activeVariantMatrix)
+          : new Decimal(stockQty || '0').toFixed(4)
+        : '0.0000';
+
     const payload: Omit<Product, 'id' | 'tenantId' | 'createdAt'> = {
       categoryId: categoryId || null,
       productType: productType.trim() || undefined,
@@ -950,6 +1019,7 @@ export function AddEditItemModal({
       variant: variant.trim() || undefined,
       sizeLabel: sizeLabel.trim() || undefined,
       sku: sku.trim() || `SKU-${Date.now().toString().slice(-4)}`,
+      pluCode: pluCode.trim() || undefined,
       barcodeQr: isRetailType && !hasBarcode ? '' : barcodeQr.trim(),
       name: effectiveName,
       description:
@@ -959,9 +1029,11 @@ export function AddEditItemModal({
           : itemType === 'SERVICE_FREELANCE'
           ? 'Layanan profesional.'
           : [productType, brand, variant, sizeLabel].filter(Boolean).join(' · ') || 'Barang dagangan ritel.'),
-      // Warung Sembako omits product photo and stores purchase receipt proof instead
-      imageUrl: isWarungSembako ? undefined : imageUrl.trim() || undefined,
-      purchaseReceiptImageUrl: purchaseReceiptImageUrl.trim() || undefined,
+      // Product photo is enabled ONLY for visual showcase verticals (Resto, Kedai, Villa, Jasa, Fashion, dll.)
+      imageUrl: allowsCatalogItemPhotoUpload(vertical) ? imageUrl.trim() || undefined : undefined,
+      purchaseReceiptImageUrl: allowsDeliveryProofUpload()
+        ? purchaseReceiptImageUrl.trim() || undefined
+        : undefined,
       purchaseReceiptNumber: purchaseReceiptNumber.trim() || undefined,
       supplierName: supplierName.trim() || undefined,
       itemType,
@@ -971,10 +1043,7 @@ export function AddEditItemModal({
       secondaryUnitSellingPrice: undefined,
       sellingPrice: sellDec.toFixed(4),
       costPriceAvg: effectiveCost,
-      stockQty:
-        itemType === 'RETAIL_GOODS'
-          ? new Decimal(stockQty || '0').toFixed(4)
-          : '0.0000',
+      stockQty: syncedStockQty,
       minStockAlert:
         itemType === 'RETAIL_GOODS'
           ? new Decimal(minStockAlert || '5').toFixed(4)
@@ -982,7 +1051,9 @@ export function AddEditItemModal({
       isLuxuryGoods,
       isTaxExempt,
       isAvailable,
+      expiryDate: expiryDate.trim() || undefined,
       recipeTemplateId: itemType === 'MENU_ITEM' ? selectedTemplateId || null : null,
+      variantMatrix: activeVariantMatrix,
       customAttributes: cleanAttrs,
     };
 
@@ -1068,11 +1139,23 @@ export function AddEditItemModal({
           ? `Edit Item: ${editingProduct.name}`
           : isWarungSembako
           ? 'Tambah Barang Sembako Baru'
+          : isTokoBuahSayur
+          ? 'Tambah Buah & Sayur Baru'
+          : isTokoFrozenFood
+          ? 'Tambah Produk Frozen Food Baru'
+          : isTokoDupa
+          ? 'Tambah Dupa & Alat Sembahyang Baru'
           : 'Tambah Item Katalog Baru'
       }
       subtitle={
         isWarungSembako
-          ? 'Pilih kategori, merek, ukuran & satuan barang. Unggah foto nota pembelian jika ada.'
+          ? 'Pilih kategori, merek, ukuran & satuan barang. Catat No. Nota pembelian bila diperlukan.'
+          : isTokoBuahSayur
+          ? 'Isi harga per kg/pack dan kode PLU bila memakai timbangan label atau barcode rak. Bisa juga langsung tanpa barcode.'
+          : isTokoFrozenFood
+          ? 'Scan barcode pabrik untuk nugget/sosis/saos, atau centang Tanpa Barcode untuk dimsum/daging repack mandiri.'
+          : isTokoDupa
+          ? 'Tanpa barcode secara bawaan agar tampil rapi per kategori di kasir. Centang barcode hanya bila barang punya kode kemasan.'
           : 'Lengkapi data barang atau menu. Barcode boleh dikosongkan bila tidak ada.'
       }
       testId="add-item-modal"
@@ -1096,8 +1179,8 @@ export function AddEditItemModal({
           </div>
         )}
 
-        {/* Quick Factory Barcode Auto-Fill Strip (for adding retail/sembako items fast) */}
-        {isRetailType && !editingProduct && (
+        {/* Quick Factory Barcode Auto-Fill Strip (hidden by default for non-barcode retail unless user enables barcode) */}
+        {isRetailType && !editingProduct && (!isNonBarcodeVertical || hasBarcode) && (
           <div
             data-testid="modal-barcode-autofill-bar"
             className="p-3.5 bg-stone-50 border border-stone-200 rounded-xl space-y-2.5"
@@ -1355,91 +1438,67 @@ export function AddEditItemModal({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
             <div>
-              <label htmlFor="cat-product-type" className="block text-[11px] font-semibold text-slate-700 mb-1">
-                1. Jenis ({typeOptions.length})
-              </label>
-              <select
-                id="cat-product-type"
-                data-testid="select-product-type"
+              <span className="block text-[11px] font-semibold text-stone-700 mb-1">
+                1. Jenis ({typeOptions.length}) · Opsional
+              </span>
+              <SearchableSelect
+                testId="select-product-type"
                 disabled={isScanOrLookupLocked}
                 value={productType}
-                onChange={(e) => handleProductTypeChange(e.target.value)}
-                className="w-full px-2.5 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600 disabled:bg-stone-100 disabled:opacity-60"
-              >
-                <option value="">
-                  {typeOptions.length > 0 ? '-- Pilih Jenis --' : '-- Belum ada jenis di kategori ini --'}
-                </option>
-                {typeOptions.map((opt) => (
-                  <option key={opt} value={opt}>
-                    {opt}
-                  </option>
-                ))}
-              </select>
+                onChange={handleProductTypeChange}
+                options={typeOptions.map((opt) => ({ value: opt, label: opt }))}
+                placeholder={typeOptions.length > 0 ? 'Pilih jenis...' : 'Belum ada jenis'}
+                searchPlaceholder="Cari jenis barang..."
+                ariaLabel="Pilih jenis produk opsional"
+              />
             </div>
 
             <div>
-              <label htmlFor="cat-brand" className="block text-[11px] font-semibold text-slate-700 mb-1">
-                2. Merek ({brandOptions.length})
-              </label>
-              <select
-                id="cat-brand"
-                data-testid="select-brand"
+              <span className="block text-[11px] font-semibold text-stone-700 mb-1">
+                2. Merek ({brandOptions.length}) · Opsional
+              </span>
+              <SearchableSelect
+                testId="select-brand"
                 disabled={isScanOrLookupLocked}
                 value={brand}
-                onChange={(e) => handleBrandChange(e.target.value)}
-                className="w-full px-2.5 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600 disabled:bg-stone-100 disabled:opacity-60"
-              >
-                <option value="">
-                  {brandOptions.length > 0 ? '-- Tanpa Merek / Pilih Merek --' : '-- Tanpa Merek --'}
-                </option>
-                {brandOptions.map((opt) => (
-                  <option key={opt} value={opt}>
-                    {opt}
-                  </option>
-                ))}
-              </select>
+                onChange={handleBrandChange}
+                options={brandOptions.map((opt) => ({ value: opt, label: opt }))}
+                placeholder="Tanpa merek / pilih..."
+                searchPlaceholder="Cari merek..."
+                ariaLabel="Pilih merek opsional"
+              />
             </div>
 
             <div>
-              <label htmlFor="cat-variant" className="block text-[11px] font-semibold text-slate-700 mb-1">
-                3. Varian ({variantOptions.length})
-              </label>
-              <select
-                id="cat-variant"
-                data-testid="select-variant"
+              <span className="block text-[11px] font-semibold text-stone-700 mb-1">
+                3. Varian ({variantOptions.length}) · Opsional
+              </span>
+              <SearchableSelect
+                testId="select-variant"
                 disabled={isScanOrLookupLocked}
                 value={variant}
-                onChange={(e) => setVariant(e.target.value)}
-                className="w-full px-2.5 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600 disabled:bg-stone-100 disabled:opacity-60"
-              >
-                <option value="">-- Tanpa / Pilih Varian --</option>
-                {variantOptions.map((opt) => (
-                  <option key={opt} value={opt}>
-                    {opt}
-                  </option>
-                ))}
-              </select>
+                onChange={setVariant}
+                options={variantOptions.map((opt) => ({ value: opt, label: opt }))}
+                placeholder="Tanpa varian / pilih..."
+                searchPlaceholder="Cari varian..."
+                ariaLabel="Pilih varian opsional"
+              />
             </div>
 
             <div>
-              <label htmlFor="cat-size" className="block text-[11px] font-semibold text-slate-700 mb-1">
-                4. Ukuran / Berat
-              </label>
-              <select
-                id="cat-size"
-                data-testid="select-size"
+              <span className="block text-[11px] font-semibold text-stone-700 mb-1">
+                4. Ukuran / Berat · Opsional
+              </span>
+              <SearchableSelect
+                testId="select-size"
                 disabled={isScanOrLookupLocked}
                 value={sizeLabel}
-                onChange={(e) => setSizeLabel(e.target.value)}
-                className="w-full px-2.5 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600 disabled:bg-stone-100 disabled:opacity-60"
-              >
-                <option value="">-- Pilih Ukuran --</option>
-                {sizeOptions.map((opt) => (
-                  <option key={opt} value={opt}>
-                    {opt}
-                  </option>
-                ))}
-              </select>
+                onChange={setSizeLabel}
+                options={sizeOptions.map((opt) => ({ value: opt, label: opt }))}
+                placeholder="Pilih ukuran..."
+                searchPlaceholder="Cari ukuran / berat..."
+                ariaLabel="Pilih ukuran atau berat opsional"
+              />
             </div>
 
             <div>
@@ -1770,7 +1829,7 @@ export function AddEditItemModal({
         {isRetailType ? (
           <div
             data-testid="modal-retail-stock-section"
-            className="p-4 bg-slate-50 border border-slate-200 rounded-xl grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"
+            className="p-4 bg-stone-50 border border-stone-200 rounded-xl grid grid-cols-1 sm:grid-cols-3 gap-3"
           >
             <div>
               <label htmlFor="cat-stock" className="block text-xs font-semibold text-slate-700 mb-1">
@@ -1817,7 +1876,27 @@ export function AddEditItemModal({
                 className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-lg disabled:bg-stone-100 disabled:opacity-60"
               />
             </div>
-            <div>
+            <div className="sm:col-span-3">
+              <label
+                htmlFor="cat-expiry-date"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                Tanggal Kedaluwarsa / Expired (Opsional)
+              </label>
+              <input
+                id="cat-expiry-date"
+                data-testid="cat-expiry-date-input"
+                type="date"
+                disabled={isScanOrLookupLocked}
+                value={expiryDate}
+                onChange={(e) => setExpiryDate(e.target.value)}
+                className="w-full sm:w-64 px-3 py-2 text-sm font-mono bg-white border border-slate-200 rounded-lg disabled:bg-stone-100 disabled:opacity-60"
+              />
+              <p className="text-[11px] text-stone-500 mt-1">
+                Jika diisi, sistem otomatis memberi peringatan di Ringkasan mulai 30 hari sebelum tanggal kedaluwarsa.
+              </p>
+            </div>
+            <div className="sm:col-span-3">
               <div className="flex items-center justify-between gap-2 mb-1">
                 <label htmlFor="cat-barcode" className="block text-xs font-semibold text-slate-700">
                   Barcode Kemasan
@@ -1840,7 +1919,9 @@ export function AddEditItemModal({
               </div>
               {!hasBarcode ? (
                 <div className="px-3 py-2 text-xs text-stone-500 bg-white border border-dashed border-stone-300 rounded-lg">
-                  Disimpan tanpa kode barcode
+                  {isNonBarcodeVertical
+                    ? 'Tanpa barcode · langsung tampil di kasir'
+                    : 'Disimpan tanpa kode barcode'}
                 </div>
               ) : (
                 <div className="flex gap-1.5">
@@ -1886,6 +1967,74 @@ export function AddEditItemModal({
                 </div>
               )}
             </div>
+
+            {isWeighingCapableVertical && (
+              <div className="sm:col-span-2 lg:col-span-4 pt-3 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="cat-plu" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Kode PLU Timbangan / Rak (Opsional)
+                  </label>
+                  <div className="flex gap-1.5">
+                    <input
+                      id="cat-plu"
+                      data-testid="cat-plu-input"
+                      type="text"
+                      maxLength={10}
+                      disabled={isScanOrLookupLocked}
+                      value={pluCode}
+                      onChange={(e) => setPluCode(e.target.value.replace(/[^0-9]/g, ''))}
+                      placeholder="Contoh: 101"
+                      className="flex-1 min-w-0 px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-200 rounded-lg disabled:bg-stone-100 disabled:opacity-60"
+                    />
+                    <button
+                      type="button"
+                      data-testid="cat-generate-shelf-barcode-btn"
+                      disabled={isScanOrLookupLocked || !pluCode.trim()}
+                      onClick={() => {
+                        try {
+                          const shelfEan = generateShelfPluBarcode(pluCode.trim());
+                          setHasBarcode(true);
+                          setBarcodeQr(shelfEan);
+                        } catch {
+                          setLocalError('Kode PLU harus berisi 1 sampai 5 digit angka (mis. 101).');
+                        }
+                      }}
+                      className="px-2.5 py-2 text-xs font-semibold text-stone-800 bg-white hover:bg-stone-100 disabled:opacity-50 border border-stone-300 rounded-lg shrink-0"
+                    >
+                      Buat Barcode Rak
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-stone-500 mt-1">
+                    Dipakai untuk stiker timbangan barcode (DIGI/CAS) atau scan label harga di rak.
+                  </p>
+                </div>
+
+                <div className="flex flex-col justify-center bg-white border border-slate-200 rounded-lg px-3 py-2">
+                  <p className="text-[11px] font-medium text-stone-500">
+                    Patokan Harga Eceran di Rak
+                  </p>
+                  {isWeightDecimalUnit(unit) &&
+                  unit.trim().toLowerCase() === 'kg' &&
+                  sellingPrice &&
+                  Number(sellingPrice) > 0 ? (
+                    <div className="mt-0.5 space-y-0.5 font-mono tabular-nums">
+                      <p className="text-sm font-bold text-emerald-700">
+                        {formatRupiah(computePricePer100Gram(sellingPrice))} / 100 gram
+                      </p>
+                      <p className="text-[11px] text-stone-600">
+                        {formatRupiah(sellingPrice)} / {unit}
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-stone-600 mt-0.5">
+                      {isTokoFrozenFood
+                        ? 'Satuan pack/pcs langsung jual per kemasan. Ubah satuan ke kg untuk produk curah timbang.'
+                        : 'Pilih satuan kg dan isi harga jual untuk melihat harga per 100 gram otomatis.'}
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1935,125 +2084,11 @@ export function AddEditItemModal({
           </div>
         )}
 
-        {/* WARUNG SEMBAKO: Replace Product Photo with Purchase Receipt Proof Upload */}
-        {isWarungSembako ? (
-          <div
-            data-testid="modal-sembako-purchase-receipt-section"
-            className="p-4 bg-amber-50/60 border border-amber-200 rounded-xl space-y-3"
-          >
-            <div className="flex items-start gap-2">
-              <FileText className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-              <div>
-                <p className="text-xs font-bold text-amber-950">
-                  Foto Bukti Pembelian / Nota Supplier (Opsional — Cross-Check &amp; Pajak)
-                </p>
-                <p className="text-[11px] text-amber-900/80">
-                  Khusus Warung Sembako, unggahan foto produk ditiadakan agar input cepat. Lampirkan
-                  foto nota pembelian supplier bila tersedia untuk arsip cross-check &amp; pelaporan pajak.
-                </p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label
-                  htmlFor="item-receipt-number"
-                  className="block text-[11px] font-semibold text-slate-700 mb-1"
-                >
-                  No. Nota / Faktur Pembelian (Opsional)
-                </label>
-                <input
-                  id="item-receipt-number"
-                  type="text"
-                  disabled={isScanOrLookupLocked}
-                  value={purchaseReceiptNumber}
-                  onChange={(e) => setPurchaseReceiptNumber(e.target.value)}
-                  placeholder="Mis. INV-GROSIR-2026-01"
-                  className="w-full px-3 py-1.5 text-xs font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600 disabled:bg-stone-100 disabled:opacity-60"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="item-supplier-name"
-                  className="block text-[11px] font-semibold text-slate-700 mb-1"
-                >
-                  Nama Agen / Supplier (Opsional)
-                </label>
-                <input
-                  id="item-supplier-name"
-                  type="text"
-                  disabled={isScanOrLookupLocked}
-                  value={supplierName}
-                  onChange={(e) => setSupplierName(e.target.value)}
-                  placeholder="Mis. Agen Sembako Jaya Makmur"
-                  className="w-full px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600 disabled:bg-stone-100 disabled:opacity-60"
-                />
-              </div>
-            </div>
-
-            <div className="flex items-start gap-3">
-              <div className="w-20 h-20 rounded-xl border border-amber-200 bg-white overflow-hidden flex items-center justify-center shrink-0">
-                {isValidProductImageSource(purchaseReceiptImageUrl) ? (
-                  <img
-                    src={purchaseReceiptImageUrl}
-                    alt="Pratinjau bukti nota pembelian"
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <FileText className="w-6 h-6 text-amber-300" />
-                )}
-              </div>
-              <div className="flex-1 space-y-2 min-w-0">
-                <input
-                  ref={receiptFileInputRef}
-                  id="sembako-receipt-file"
-                  data-testid="sembako-receipt-file-input"
-                  type="file"
-                  accept="image/*"
-                  disabled={isScanOrLookupLocked}
-                  onChange={(e) => void handleUploadReceiptImage(e)}
-                  className="sr-only"
-                />
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={isScanOrLookupLocked || uploadingReceipt}
-                    onClick={() => receiptFileInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-950 bg-white hover:bg-amber-100 disabled:opacity-50 border border-amber-300 rounded-lg transition-colors"
-                  >
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>
-                      {uploadingReceipt
-                        ? 'Memproses Nota...'
-                        : 'Unggah Foto Bukti Pembelian / Nota'}
-                    </span>
-                  </button>
-                  {purchaseReceiptImageUrl && (
-                    <button
-                      type="button"
-                      disabled={isScanOrLookupLocked}
-                      onClick={() => setPurchaseReceiptImageUrl('')}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-rose-600 hover:bg-rose-50 disabled:opacity-50 rounded-lg"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                      <span>Hapus Nota</span>
-                    </button>
-                  )}
-                </div>
-                <p className="text-[11px] text-amber-900/75">
-                  {purchaseReceiptImageUrl
-                    ? 'Bukti nota berhasil dilampirkan & siap dicross-check di menu Kulakan & Pajak ✓'
-                    : 'Format JPG/PNG/WebP. Otomatis terkompresi dan tercatat di arsip bukti pembelian.'}
-                </p>
-              </div>
-            </div>
-          </div>
-        ) : (
-          /* NON-WARUNG SEMBAKO (Kedai/Restoran/Jasa): Retain Product/Menu Photo Upload */
+        {/* Product/Menu Photo Upload: ONLY for visual showcase verticals (Restoran/Kedai Kopi/Villa/Fashion/Jasa) */}
+        {allowsCatalogItemPhotoUpload(vertical) ? (
           <div data-testid="modal-product-photo-section" className="space-y-2">
             <span className="block text-xs font-semibold text-stone-700">
-              Foto Produk / Menu (Opsional)
+              {getCatalogPhotoFieldLabel(vertical)}
             </span>
             <div className="flex items-start gap-3">
               <div className="w-20 h-20 rounded-xl border border-stone-200 bg-stone-50 overflow-hidden flex items-center justify-center shrink-0">
@@ -2116,6 +2151,276 @@ export function AddEditItemModal({
                 />
               </div>
             </div>
+          </div>
+        ) : (
+          <div
+            data-testid="modal-manual-archive-info"
+            className="p-3.5 bg-stone-50 border border-stone-200 rounded-xl space-y-3"
+          >
+            <div className="flex items-start gap-2">
+              <FileText className="w-4 h-4 text-stone-500 shrink-0 mt-0.5" strokeWidth={1.75} />
+              <div>
+                <p className="text-xs font-semibold text-stone-800">
+                  Catatan Supplier &amp; No. Nota Pembelian (Opsional)
+                </p>
+                <p className="text-[11px] text-stone-500 mt-0.5">
+                  Modul unggah foto produk tidak diaktifkan untuk jenis usaha ini agar input barang lebih cepat. Upload berkas bukti pengiriman/nota sementara ditutup, silakan simpan berkas fisiknya secara manual.
+                </p>
+              </div>
+            </div>
+
+            {isRetailType && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="item-receipt-number"
+                    className="block text-[11px] font-semibold text-stone-700 mb-1"
+                  >
+                    No. Nota / Faktur Pembelian (Opsional)
+                  </label>
+                  <input
+                    id="item-receipt-number"
+                    type="text"
+                    disabled={isScanOrLookupLocked}
+                    value={purchaseReceiptNumber}
+                    onChange={(e) => setPurchaseReceiptNumber(e.target.value)}
+                    placeholder="Mis. INV-GROSIR-2026-01"
+                    className="w-full px-3 py-1.5 text-xs font-mono bg-white border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600 disabled:bg-stone-100 disabled:opacity-60"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="item-supplier-name"
+                    className="block text-[11px] font-semibold text-stone-700 mb-1"
+                  >
+                    Nama Agen / Supplier (Opsional)
+                  </label>
+                  <input
+                    id="item-supplier-name"
+                    type="text"
+                    disabled={isScanOrLookupLocked}
+                    value={supplierName}
+                    onChange={(e) => setSupplierName(e.target.value)}
+                    placeholder="Mis. Agen Sembako Jaya Makmur"
+                    className="w-full px-3 py-1.5 text-xs bg-white border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600 disabled:bg-stone-100 disabled:opacity-60"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Matriks Varian Produk (Ukuran / Warna / Rasa / Kemasan) */}
+        {itemType !== 'SERVICE_FREELANCE' && (
+          <div className="pt-3 border-t border-stone-200 dark:border-stone-800 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Layers className="w-4 h-4 text-emerald-700 dark:text-emerald-400" strokeWidth={1.75} />
+                <div>
+                  <p className="text-xs font-semibold text-stone-900 dark:text-stone-100">
+                    Matriks Varian (Ukuran / Warna / Rasa)
+                  </p>
+                  <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                    Opsional. Kelola stok dan harga tiap kombinasi varian dalam satu barang induk.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                data-testid="cat-variant-toggle"
+                onClick={() => setEnableVariantMatrix((prev) => !prev)}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-lg border whitespace-nowrap ${
+                  enableVariantMatrix
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
+                }`}
+              >
+                {enableVariantMatrix ? 'Aktif' : 'Tambah Varian'}
+              </button>
+            </div>
+
+            {enableVariantMatrix && (
+              <div className="p-3.5 rounded-xl bg-stone-50 dark:bg-stone-900/50 border border-stone-200 dark:border-stone-800 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-medium text-stone-600 mb-1">
+                      Atribut 1 (mis. Ukuran / Rasa)
+                    </label>
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        value={variantAttr1Name}
+                        onChange={(e) => setVariantAttr1Name(e.target.value)}
+                        placeholder="Ukuran"
+                        className="w-24 px-2 py-1.5 text-xs bg-white border border-stone-200 rounded-lg"
+                      />
+                      <input
+                        type="text"
+                        data-testid="cat-variant-attr1-values"
+                        value={variantAttr1Values}
+                        onChange={(e) => setVariantAttr1Values(e.target.value)}
+                        placeholder="S, M, L, XL"
+                        className="flex-1 px-2.5 py-1.5 text-xs bg-white border border-stone-200 rounded-lg"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-stone-600 mb-1">
+                      Atribut 2 Opsional (mis. Warna / Kemasan)
+                    </label>
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        value={variantAttr2Name}
+                        onChange={(e) => setVariantAttr2Name(e.target.value)}
+                        placeholder="Warna"
+                        className="w-24 px-2 py-1.5 text-xs bg-white border border-stone-200 rounded-lg"
+                      />
+                      <input
+                        type="text"
+                        data-testid="cat-variant-attr2-values"
+                        value={variantAttr2Values}
+                        onChange={(e) => setVariantAttr2Values(e.target.value)}
+                        placeholder="Hitam, Putih"
+                        className="flex-1 px-2.5 py-1.5 text-xs bg-white border border-stone-200 rounded-lg"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    data-testid="cat-variant-generate-btn"
+                    onClick={() => {
+                      const groups = [
+                        {
+                          name: variantAttr1Name.trim() || 'Varian',
+                          values: variantAttr1Values
+                            .split(',')
+                            .map((v) => v.trim())
+                            .filter(Boolean),
+                        },
+                        {
+                          name: variantAttr2Name.trim() || 'Pilihan',
+                          values: variantAttr2Values
+                            .split(',')
+                            .map((v) => v.trim())
+                            .filter(Boolean),
+                        },
+                      ].filter((g) => g.values.length > 0);
+                      if (groups.length === 0) return;
+                      const generated = generateVariantCombinations({
+                        baseSku: sku.trim() || 'VAR',
+                        baseSellingPrice: sellingPrice || '0',
+                        baseCostPrice: costPriceAvg || '0',
+                        groups,
+                        existingVariants: variantMatrixRows,
+                      });
+                      setVariantMatrixRows(generated);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg"
+                  >
+                    <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    <span>Buat Kombinasi Varian</span>
+                  </button>
+                  {variantMatrixRows.length > 0 && (
+                    <span className="text-[11px] font-mono tabular-nums text-stone-600">
+                      Total Stok Varian: {Number(computeTotalVariantStock(variantMatrixRows)).toLocaleString('id-ID')} {unit}
+                    </span>
+                  )}
+                </div>
+
+                {variantMatrixRows.length > 0 && (
+                  <div className="border border-stone-200 rounded-lg overflow-hidden bg-white">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-stone-50 border-b border-stone-200 text-stone-600">
+                        <tr>
+                          <th className="py-1.5 px-2.5">Varian</th>
+                          <th className="py-1.5 px-2.5">SKU</th>
+                          <th className="py-1.5 px-2.5 text-right">Harga Khusus</th>
+                          <th className="py-1.5 px-2.5 text-right">Stok</th>
+                          <th className="py-1.5 px-2 text-right"></th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-stone-100">
+                        {variantMatrixRows.map((row, idx) => (
+                          <tr key={row.id}>
+                            <td className="py-1.5 px-2.5 font-medium text-stone-900">{row.name}</td>
+                            <td className="py-1.5 px-2.5">
+                              <input
+                                type="text"
+                                value={row.sku}
+                                onChange={(e) =>
+                                  setVariantMatrixRows((prev) =>
+                                    prev.map((r, i) => (i === idx ? { ...r, sku: e.target.value } : r))
+                                  )
+                                }
+                                className="w-28 px-2 py-1 text-[11px] font-mono border border-stone-200 rounded"
+                              />
+                            </td>
+                            <td className="py-1.5 px-2.5 text-right">
+                              <input
+                                type="number"
+                                value={row.sellingPrice ? Number(row.sellingPrice) : ''}
+                                placeholder="Ikut induk"
+                                onChange={(e) =>
+                                  setVariantMatrixRows((prev) =>
+                                    prev.map((r, i) =>
+                                      i === idx
+                                        ? {
+                                            ...r,
+                                            sellingPrice: e.target.value.trim()
+                                              ? new Decimal(e.target.value).toFixed(4)
+                                              : undefined,
+                                          }
+                                        : r
+                                    )
+                                  )
+                                }
+                                className="w-24 px-2 py-1 text-right text-[11px] font-mono tabular-nums border border-stone-200 rounded"
+                              />
+                            </td>
+                            <td className="py-1.5 px-2.5 text-right">
+                              <input
+                                type="number"
+                                min={0}
+                                value={Number(row.stockQty || '0')}
+                                onChange={(e) =>
+                                  setVariantMatrixRows((prev) =>
+                                    prev.map((r, i) =>
+                                      i === idx
+                                        ? {
+                                            ...r,
+                                            stockQty: new Decimal(e.target.value || '0').toFixed(4),
+                                          }
+                                        : r
+                                    )
+                                  )
+                                }
+                                className="w-16 px-2 py-1 text-right text-[11px] font-mono tabular-nums border border-stone-200 rounded"
+                              />
+                            </td>
+                            <td className="py-1.5 px-2 text-right">
+                              <button
+                                type="button"
+                                aria-label={`Hapus varian ${row.name}`}
+                                onClick={() =>
+                                  setVariantMatrixRows((prev) => prev.filter((_, i) => i !== idx))
+                                }
+                                className="p-1 text-stone-400 hover:text-rose-600"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 

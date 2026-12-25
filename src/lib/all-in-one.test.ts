@@ -96,7 +96,7 @@ function assertJournalBalanced(
   assert.equal(res.valid, true, res.error || 'Journal must be balanced');
 }
 
-test('Hybrid Pricing: Calibrated bundle discounts (every higher tier strictly cheaper than lower tier + individual Add-Ons), Annual 2 months free, Lifetime with server-only recurring gating, Smart upsells, Separate AI Add-On', () => {
+test('Hybrid Pricing: Simplified 2-plan model (BASIC Rp49rb & PRO Rp99rb), Annual 2 months free, Lifetime recurring gating, and Smart upsell to PRO', () => {
   const basicMonthly = calculateHybridPricing({
     planCode: 'BASIC',
     billingCycle: 'MONTHLY',
@@ -104,7 +104,7 @@ test('Hybrid Pricing: Calibrated bundle discounts (every higher tier strictly ch
     extraBranchQty: 0,
     extraStaffQty: 0,
   });
-  assert.equal(basicMonthly.billingSubtotal, '79000.0000');
+  assert.equal(basicMonthly.billingSubtotal, '49000.0000');
   assert.equal(basicMonthly.smartUpsellRecommendation, null);
 
   const basicAnnual = calculateHybridPricing({
@@ -112,73 +112,67 @@ test('Hybrid Pricing: Calibrated bundle discounts (every higher tier strictly ch
     billingCycle: 'ANNUAL',
     selectedAddOns: [],
   });
-  // 79,000 * 10 (gratis 2 bulan) = 790,000 -> 65,833/mo
-  assert.equal(basicAnnual.billingSubtotal, '790000.0000');
-  assert.equal(basicAnnual.effectiveMonthlySubtotal, '65833.0000');
+  // 49,000 * 10 (gratis 2 bulan) = 490,000 -> 40,833/mo
+  assert.equal(basicAnnual.billingSubtotal, '490000.0000');
+  assert.equal(basicAnnual.effectiveMonthlySubtotal, '40833.0000');
 
-  // Lifetime BASIC (1.490.000) + Lifetime-eligible QR Meja (750.000) + Recurring-only WA Fonnte (35.000/bln)
+  const proAnnual = calculateHybridPricing({
+    planCode: 'PRO',
+    billingCycle: 'ANNUAL',
+    selectedAddOns: [],
+  });
+  // 99,000 * 10 (gratis 2 bulan) = 990,000 -> 82,500/mo
+  assert.equal(proAnnual.billingSubtotal, '990000.0000');
+  assert.equal(proAnnual.effectiveMonthlySubtotal, '82500.0000');
+
+  // Lifetime BASIC (990.000) + Lifetime-eligible QR Meja (750.000) + Recurring-only WA Fonnte (35.000/bln)
   const basicLifetime = calculateHybridPricing({
     planCode: 'BASIC',
     billingCycle: 'LIFETIME',
     selectedAddOns: ['ADDON_RESTO_QR_KDS', 'ADDON_WA_FONNTE'],
     waFonnteQuotaTier: '1000',
   });
-  assert.equal(basicLifetime.lifetimeBaseSubtotal, '2240000.0000');
+  assert.equal(basicLifetime.lifetimeBaseSubtotal, '1740000.0000');
   assert.equal(basicLifetime.recurringAddOnsMonthly, '35000.0000');
   assert.deepEqual(basicLifetime.recurringOnlyAddOns, ['ADDON_WA_FONNTE']);
-  assert.equal(basicLifetime.billingSubtotal, '2275000.0000');
+  assert.equal(basicLifetime.billingSubtotal, '1775000.0000');
 
-  // Strict Bundle Value Invariant: Every higher bundle MUST be strictly cheaper than lower tier + its newly included Add-Ons!
-  // LITE (39k) + Non-Cash (19k) + Receipt (12k) + Simulator (12k) = 82k > BASIC (79k)
-  const litePlusBasicAddOns = calculateHybridPricing({
-    planCode: 'LITE',
-    billingCycle: 'MONTHLY',
-    selectedAddOns: ['ADDON_NON_CASH_PAYMENT', 'ADDON_THERMAL_RECEIPT', 'ADDON_PRICING_SIMULATOR'],
-  });
-  assert.equal(litePlusBasicAddOns.billingSubtotal, '82000.0000');
-  assert.ok(new Decimal(litePlusBasicAddOns.billingSubtotal).gt(new Decimal('79000')));
-  assert.ok(litePlusBasicAddOns.smartUpsellRecommendation?.includes('Rp79.000'));
-
-  // BASIC (79k) + PO (19k) + Inventory Pro (29k) + Promo CRM (25k) = 152k > PRO (149k)
+  // Strict Bundle Value Invariant: BASIC (49k) + Gudang Pro (29k) + Pembukuan Pro (29k) = 107k > PRO (99k)
   const basicPlusProAddOns = calculateHybridPricing({
     planCode: 'BASIC',
     billingCycle: 'MONTHLY',
-    selectedAddOns: ['ADDON_PURCHASE_ORDER', 'ADDON_INVENTORY_PRO', 'ADDON_PROMO_CRM'],
+    selectedAddOns: ['ADDON_INVENTORY_PRO', 'ADDON_ACCOUNTING_PRO'],
   });
-  assert.equal(basicPlusProAddOns.billingSubtotal, '152000.0000');
-  assert.ok(new Decimal(basicPlusProAddOns.billingSubtotal).gt(new Decimal('149000')));
-  assert.ok(basicPlusProAddOns.smartUpsellRecommendation?.includes('Rp149.000'));
+  assert.equal(basicPlusProAddOns.billingSubtotal, '107000.0000');
+  assert.ok(new Decimal(basicPlusProAddOns.billingSubtotal).gt(new Decimal('99000')));
+  assert.ok(basicPlusProAddOns.smartUpsellRecommendation?.includes('Rp99.000'));
 
-  // PRO (149k) + Accounting Pro (59k) + Tax Coretax (35k) = 243k > EXPERT (229k)
-  const proPlusExpertAddOns = calculateHybridPricing({
-    planCode: 'PRO',
-    billingCycle: 'MONTHLY',
-    selectedAddOns: ['ADDON_ACCOUNTING_PRO', 'ADDON_TAX_CORETAX'],
-  });
-  assert.equal(proPlusExpertAddOns.billingSubtotal, '243000.0000');
-  assert.ok(new Decimal(proPlusExpertAddOns.billingSubtotal).gt(new Decimal('229000')));
-  assert.ok(proPlusExpertAddOns.smartUpsellRecommendation?.includes('Rp229.000'));
+  // BASIC includes receipt, pricing simulator, promo & CRM automatically (Rp0 extra)
+  const basicAddOns = resolveTenantEffectiveAddOns({ subscriptionPlan: 'BASIC', activeAddOns: [] });
+  assert.equal(basicAddOns.has('ADDON_THERMAL_RECEIPT'), true);
+  assert.equal(basicAddOns.has('ADDON_PRICING_SIMULATOR'), true);
+  assert.equal(basicAddOns.has('ADDON_PROMO_CRM'), true);
+  assert.equal(basicAddOns.has('ADDON_INVENTORY_PRO'), false);
 
-  // Rebalanced PRO & EXPERT do NOT auto-include ADDON_RESTO_QR_KDS (strictly modular Add-On for F&B only!)
+  // PRO includes Pergudangan Pro, PO, Pembukuan Pro, and Pajak Pro, while keeping QR Meja & Extra Branch modular
   const proAddOns = resolveTenantEffectiveAddOns({ subscriptionPlan: 'PRO', activeAddOns: [] });
   assert.equal(proAddOns.has('ADDON_INVENTORY_PRO'), true);
-  assert.equal(proAddOns.has('ADDON_PROMO_CRM'), true);
+  assert.equal(proAddOns.has('ADDON_PURCHASE_ORDER'), true);
+  assert.equal(proAddOns.has('ADDON_ACCOUNTING_PRO'), true);
+  assert.equal(proAddOns.has('ADDON_TAX_CORETAX'), true);
   assert.equal(proAddOns.has('ADDON_RESTO_QR_KDS'), false);
-
-  // EXPERT plan does NOT include ADDON_RESTO_QR_KDS or ADDON_EXTRA_BRANCH automatically!
-  const expertAddOns = resolveTenantEffectiveAddOns({ subscriptionPlan: 'EXPERT', activeAddOns: [] });
-  assert.equal(expertAddOns.has('ADDON_ACCOUNTING_PRO'), true);
-  assert.equal(expertAddOns.has('ADDON_TAX_CORETAX'), true);
-  assert.equal(expertAddOns.has('ADDON_RESTO_QR_KDS'), false);
   assert.equal(
-    tenantHasAddOn({ subscriptionPlan: 'EXPERT', activeAddOns: [] }, 'ADDON_EXTRA_BRANCH'),
+    tenantHasAddOn({ subscriptionPlan: 'PRO', activeAddOns: [] }, 'ADDON_EXTRA_BRANCH'),
     false
   );
   assert.equal(
-    tenantHasAddOn(
-      { subscriptionPlan: 'EXPERT', activeAddOns: ['ADDON_EXTRA_BRANCH'] },
-      'ADDON_EXTRA_BRANCH'
-    ),
+    tenantHasAddOn({ subscriptionPlan: 'PRO', activeAddOns: ['ADDON_EXTRA_WAREHOUSE'] }, 'ADDON_EXTRA_WAREHOUSE'),
+    true
+  );
+
+  // Legacy LITE/EXPERT normalize transparently to BASIC/PRO
+  assert.equal(
+    tenantHasAddOn({ subscriptionPlan: 'EXPERT', activeAddOns: [] }, 'ADDON_TAX_CORETAX'),
     true
   );
 });
@@ -857,19 +851,19 @@ test('WhatsApp Fonnte Add-On (ADDON_WA_FONNTE) is Rp35.000/bln (1.000 pesan) or 
     true
   );
 
-  // Exact Decimal billing calculation: BASIC (79,000) + Fonnte 1.000 pesan (35,000) = 114,000 subtotal
+  // Exact Decimal billing calculation: BASIC (49,000) + Fonnte 1.000 pesan (35,000) = 84,000 subtotal
   const quote1k = calculateHybridPricing({
     planCode: 'BASIC',
     selectedAddOns: ['ADDON_WA_FONNTE'],
     billingCycle: 'MONTHLY',
     waFonnteQuotaTier: '1000',
   });
-  assert.equal(quote1k.basePlanMonthly, '79000.0000');
+  assert.equal(quote1k.basePlanMonthly, '49000.0000');
   assert.equal(quote1k.paidAddOnsMonthly, '35000.0000');
-  assert.equal(quote1k.effectiveMonthlySubtotal, '114000.0000');
-  assert.ok(new Decimal(quote1k.grandTotal).gt(new Decimal('114000')));
+  assert.equal(quote1k.effectiveMonthlySubtotal, '84000.0000');
+  assert.ok(new Decimal(quote1k.grandTotal).gt(new Decimal('84000')));
 
-  // Tier 10.000 pesan/bln: BASIC (79,000) + Fonnte 10.000 pesan (70,000) = 149,000 subtotal
+  // Tier 10.000 pesan/bln: BASIC (49,000) + Fonnte 10.000 pesan (70,000) = 119,000 subtotal
   const quote10k = calculateHybridPricing({
     planCode: 'BASIC',
     selectedAddOns: ['ADDON_WA_FONNTE'],
@@ -877,7 +871,7 @@ test('WhatsApp Fonnte Add-On (ADDON_WA_FONNTE) is Rp35.000/bln (1.000 pesan) or 
     waFonnteQuotaTier: '10000',
   });
   assert.equal(quote10k.paidAddOnsMonthly, '70000.0000');
-  assert.equal(quote10k.effectiveMonthlySubtotal, '149000.0000');
+  assert.equal(quote10k.effectiveMonthlySubtotal, '119000.0000');
 });
 
 test('jsPDF Real PDF Generators produce valid %PDF- documents for PO and Stock Transfer Surat Jalan', () => {

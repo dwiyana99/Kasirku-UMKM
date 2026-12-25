@@ -7,6 +7,7 @@ import {
   decryptSecret,
   maskSecretKey,
 } from './crypto';
+import { getPaymentChannelMeta } from '../pos/payment-verifier';
 import {
   getPaymentAdapter,
   signSimulatorWebhook,
@@ -371,49 +372,66 @@ test('renderWaTemplate replaces placeholders and buildWaMeUrl formats Indonesian
 });
 
 // =============================================================================
-// 5. PAKET LITE (Rp39.000/bln) + MODULAR ADD-ONS (PO, STRUK, NON-TUNAI)
+// 5. SIMPLIFIED 2 PLANS: BASIC (Rp49.000/bln) & PRO (Rp99.000/bln) + MODULAR ADD-ONS
 // =============================================================================
-test('Paket LITE costs Rp39.000/bln with 0 included add-ons and gates Non-Cash, Thermal, PO', () => {
-  const lite = getHybridPlan('LITE');
-  assert.equal(lite.monthlyPrice, '39000.0000');
-  assert.equal(lite.annualPrice, '390000.0000');
-  assert.equal(lite.lifetimePrice, '790000.0000');
-  assert.equal(lite.includedAddOns.length, 0);
+test('Paket BASIC costs Rp49.000/bln (2 staff incl. owner) & includes Receipt, Simulator, Promo, while PRO costs Rp99.000/bln (4 staff incl. owner)', () => {
+  const basic = getHybridPlan('BASIC');
+  assert.equal(basic.monthlyPrice, '49000.0000');
+  assert.equal(basic.annualPrice, '490000.0000');
+  assert.equal(basic.maxStaff, 2);
 
-  const liteTenant = { subscriptionPlan: 'LITE' as const, activeAddOns: [] };
-  assert.equal(tenantHasAddOn(liteTenant, 'ADDON_NON_CASH_PAYMENT'), false);
-  assert.equal(tenantHasAddOn(liteTenant, 'ADDON_THERMAL_RECEIPT'), false);
-  assert.equal(tenantHasAddOn(liteTenant, 'ADDON_PURCHASE_ORDER'), false);
+  const pro = getHybridPlan('PRO');
+  assert.equal(pro.monthlyPrice, '99000.0000');
+  assert.equal(pro.annualPrice, '990000.0000');
+  assert.equal(pro.maxStaff, 4);
 
-  const liteWithQris = {
-    subscriptionPlan: 'LITE' as const,
-    activeAddOns: ['ADDON_NON_CASH_PAYMENT' as const],
-  };
-  assert.equal(tenantHasAddOn(liteWithQris, 'ADDON_NON_CASH_PAYMENT'), true);
-  assert.equal(tenantHasAddOn(liteWithQris, 'ADDON_PURCHASE_ORDER'), false);
+  // Legacy LITE normalizes transparently to BASIC
+  const legacyLite = getHybridPlan('LITE');
+  assert.equal(legacyLite.code, 'BASIC');
+  assert.equal(legacyLite.monthlyPrice, '49000.0000');
 
   const basicTenant = { subscriptionPlan: 'BASIC' as const, activeAddOns: [] };
-  assert.equal(tenantHasAddOn(basicTenant, 'ADDON_NON_CASH_PAYMENT'), true);
   assert.equal(tenantHasAddOn(basicTenant, 'ADDON_THERMAL_RECEIPT'), true);
-  assert.equal(tenantHasAddOn(basicTenant, 'ADDON_PURCHASE_ORDER'), false);
+  assert.equal(tenantHasAddOn(basicTenant, 'ADDON_PRICING_SIMULATOR'), true);
+  assert.equal(tenantHasAddOn(basicTenant, 'ADDON_PROMO_CRM'), true);
+  assert.equal(tenantHasAddOn(basicTenant, 'ADDON_NON_CASH_PAYMENT'), false);
+  assert.equal(tenantHasAddOn(basicTenant, 'ADDON_INVENTORY_PRO'), false);
+
+  const basicWithQris = {
+    subscriptionPlan: 'BASIC' as const,
+    activeAddOns: ['ADDON_NON_CASH_PAYMENT' as const],
+  };
+  assert.equal(tenantHasAddOn(basicWithQris, 'ADDON_NON_CASH_PAYMENT'), true);
 
   const proTenant = { subscriptionPlan: 'PRO' as const, activeAddOns: [] };
+  assert.equal(tenantHasAddOn(proTenant, 'ADDON_INVENTORY_PRO'), true);
   assert.equal(tenantHasAddOn(proTenant, 'ADDON_PURCHASE_ORDER'), true);
+  assert.equal(tenantHasAddOn(proTenant, 'ADDON_ACCOUNTING_PRO'), true);
+  assert.equal(tenantHasAddOn(proTenant, 'ADDON_TAX_CORETAX'), true);
+  assert.equal(tenantHasAddOn(proTenant, 'ADDON_EXTRA_WAREHOUSE'), false);
 });
 
-test('Paket LITE with 3 modular add-ons triggers smart upsell to Paket BASIC', () => {
+test('Paket BASIC with 2 Pro add-ons triggers smart upsell to Paket PRO (Rp99.000/bln)', () => {
   const pricing = calculateHybridPricing({
-    planCode: 'LITE',
+    planCode: 'BASIC',
     selectedAddOns: [
-      'ADDON_NON_CASH_PAYMENT', // 19k
-      'ADDON_THERMAL_RECEIPT', // 12k
-      'ADDON_PURCHASE_ORDER', // 19k
+      'ADDON_INVENTORY_PRO', // 29k
+      'ADDON_ACCOUNTING_PRO', // 29k
     ],
     billingCycle: 'MONTHLY',
   });
-  // 39k + 50k = 89k > 79k BASIC
-  assert.equal(new Decimal(pricing.effectiveMonthlySubtotal).toFixed(0), '89000');
-  assert.ok(pricing.smartUpsellRecommendation?.includes('BASIC'));
+  // 49k + 58k = 107k > 99k PRO
+  assert.equal(new Decimal(pricing.effectiveMonthlySubtotal).toFixed(0), '107000');
+  assert.ok(pricing.smartUpsellRecommendation?.toLowerCase().includes('pro'));
+});
+
+test('QRIS Instan (QRIS_STATIC) metadata is registered cleanly for manual cashier verification', () => {
+  const meta = getPaymentChannelMeta('QRIS_STATIC');
+  assert.equal(meta.id, 'QRIS_STATIC');
+  assert.equal(meta.group, 'QRIS');
+  assert.equal(meta.requiresAutoVerify, false);
+  assert.equal(meta.settlementAccountCode, '1102');
+  assert.equal(meta.label.toLowerCase().includes('qris instan'), true);
 });
 
 // =============================================================================

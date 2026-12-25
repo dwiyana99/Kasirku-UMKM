@@ -113,7 +113,7 @@ jobs:
           npx cap sync android
           printf 'sdk.dir=%s\n' "$ANDROID_HOME" > android/local.properties
 
-      - name: Configure Android permissions (Camera, Network & Biometric), OAuth Deep Link, and App Version
+      - name: Configure Android permissions (Camera, Network, Biometric & Bluetooth Thermal), OAuth Deep Link, and App Version
         env:
           APP_VERSION_NAME: ${{ inputs.version_name }}
           APP_VERSION_CODE: ${{ inputs.version_code }}
@@ -122,15 +122,22 @@ jobs:
             const fs = require("fs");
             const manifestPath = "android/app/src/main/AndroidManifest.xml";
             let manifest = fs.readFileSync(manifestPath, "utf8");
-            for (const perm of [
-              "android.permission.CAMERA",
-              "android.permission.ACCESS_NETWORK_STATE",
-              "android.permission.USE_BIOMETRIC",
-            ]) {
-              if (!manifest.includes(perm)) {
+            const manifestEntries = [
+              { marker: "android.permission.CAMERA", tag: "<uses-permission android:name=\"android.permission.CAMERA\" />" },
+              { marker: "android.permission.ACCESS_NETWORK_STATE", tag: "<uses-permission android:name=\"android.permission.ACCESS_NETWORK_STATE\" />" },
+              { marker: "android.permission.USE_BIOMETRIC", tag: "<uses-permission android:name=\"android.permission.USE_BIOMETRIC\" />" },
+              { marker: "android.permission.BLUETOOTH_CONNECT", tag: "<uses-permission android:name=\"android.permission.BLUETOOTH_CONNECT\" />" },
+              { marker: "android.permission.BLUETOOTH_SCAN", tag: "<uses-permission android:name=\"android.permission.BLUETOOTH_SCAN\" android:usesPermissionFlags=\"neverForLocation\" />" },
+              { marker: "android.permission.BLUETOOTH\"", tag: "<uses-permission android:name=\"android.permission.BLUETOOTH\" android:maxSdkVersion=\"30\" />" },
+              { marker: "android.permission.BLUETOOTH_ADMIN", tag: "<uses-permission android:name=\"android.permission.BLUETOOTH_ADMIN\" android:maxSdkVersion=\"30\" />" },
+              { marker: "android.hardware.bluetooth\"", tag: "<uses-feature android:name=\"android.hardware.bluetooth\" android:required=\"false\" />" },
+              { marker: "android.hardware.bluetooth_le", tag: "<uses-feature android:name=\"android.hardware.bluetooth_le\" android:required=\"false\" />" },
+            ];
+            for (const entry of manifestEntries) {
+              if (!manifest.includes(entry.marker)) {
                 manifest = manifest.replace(
                   /<uses-permission\s+android:name="android\.permission\.INTERNET"\s*\/>/,
-                  (match) => `${match}\n    <uses-permission android:name="${perm}" />`
+                  (match) => `${match}\n    ${entry.tag}`
                 );
               }
             }

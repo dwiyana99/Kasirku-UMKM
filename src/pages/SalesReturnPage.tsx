@@ -4,11 +4,13 @@ import {
   AlertCircle,
   BookOpen,
   CheckCircle2,
+  MessageCircle,
   PackageCheck,
   RotateCcw,
   Search,
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
+import { WaDocShareModal } from '../components/whatsapp/WaDocShareModal';
 import { useApp } from '../context/AppContext';
 import { formatRupiah } from '../lib/pos/checkout-service';
 import {
@@ -16,7 +18,12 @@ import {
   SALES_RETURN_REASON_LABELS,
   verticalSupportsSalesReturns,
 } from '../lib/pos/sales-return-engine';
-import type { SalesReturnReason } from '../types/domain';
+import { buildSalesReturnPublicDocPayload } from '../lib/whatsapp/doc-payload-builders';
+import {
+  formatSalesReturnWaMessage,
+  type PublicShareDocumentPayload,
+} from '../lib/whatsapp/shareable-wa-doc';
+import type { SalesReturnReason, SalesReturnRecord } from '../types/domain';
 
 export function SalesReturnPage() {
   const { activeWorkspace, processSalesReturn, navigate } = useApp();
@@ -40,6 +47,27 @@ export function SalesReturnPage() {
   const [refundAccountCode, setRefundAccountCode] = useState<'1101' | '1102'>('1101');
   const [notes, setNotes] = useState('');
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [waReturnShare, setWaReturnShare] = useState<{
+    ret: SalesReturnRecord;
+    payload: PublicShareDocumentPayload;
+    customerPhoneWa: string;
+  } | null>(null);
+
+  const openShareReturnWa = (ret: SalesReturnRecord) => {
+    const matchedCust = (activeWorkspace.crmCustomers ?? []).find(
+      (c) => c.name.trim().toLowerCase() === (ret.customerName || '').trim().toLowerCase()
+    );
+    const payload = buildSalesReturnPublicDocPayload({
+      ret,
+      tenant: activeWorkspace.tenant,
+      customerPhoneWa: matchedCust?.phoneWa,
+    });
+    setWaReturnShare({
+      ret,
+      payload,
+      customerPhoneWa: matchedCust?.phoneWa || '',
+    });
+  };
 
   const filteredOrders = useMemo(() => {
     const q = orderSearch.trim().toLowerCase();
@@ -134,6 +162,9 @@ export function SalesReturnPage() {
       type: 'ok',
       text: `Retur ${res.record?.returnNumber} berhasil diproses. Stok gudang & jurnal akuntansi pembalik sudah otomatis diperbarui.`,
     });
+    if (res.record) {
+      openShareReturnWa(res.record);
+    }
     setQtyInputs({});
     setNotes('');
   };
@@ -497,6 +528,7 @@ export function SalesReturnPage() {
                     <th className="px-4 py-2.5">Barang &amp; Gudang</th>
                     <th className="px-4 py-2.5 text-right">Dana Kembali</th>
                     <th className="px-4 py-2.5 text-right">HPP Dipulihkan</th>
+                    <th className="px-4 py-2.5 text-right">Bukti WA</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-stone-100 text-xs">
@@ -536,6 +568,17 @@ export function SalesReturnPage() {
                       <td className="px-4 py-3 text-right font-mono font-semibold tabular-nums text-emerald-700">
                         {formatRupiah(ret.totalCogsRestored)}
                       </td>
+                      <td className="px-4 py-3 text-right">
+                        <button
+                          type="button"
+                          data-testid={`share-return-wa-btn-${ret.id}`}
+                          onClick={() => openShareReturnWa(ret)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg whitespace-nowrap"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" strokeWidth={1.75} />
+                          <span>Kirim WA</span>
+                        </button>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -544,6 +587,28 @@ export function SalesReturnPage() {
           )}
         </div>
       </div>
+
+      <WaDocShareModal
+        open={Boolean(waReturnShare)}
+        onClose={() => setWaReturnShare(null)}
+        title={`Kirim Bukti Retur ${waReturnShare?.ret.returnNumber ?? ''} ke WhatsApp`}
+        recipientLabel="Nomor WhatsApp Pelanggan"
+        defaultPhoneWa={waReturnShare?.customerPhoneWa || ''}
+        payload={waReturnShare?.payload || null}
+        buildMessage={(shareUrl) =>
+          waReturnShare
+            ? formatSalesReturnWaMessage({
+                tenantName: activeWorkspace.tenant.name,
+                customerName: waReturnShare.ret.customerName || 'Pelanggan',
+                returnNumber: waReturnShare.ret.returnNumber,
+                orderNumber: waReturnShare.ret.orderNumber,
+                refundAmount: waReturnShare.ret.totalRefundAmount,
+                reason: SALES_RETURN_REASON_LABELS[waReturnShare.ret.reason] || waReturnShare.ret.reason,
+                shareUrl,
+              })
+            : ''
+        }
+      />
     </AppShell>
   );
 }

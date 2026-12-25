@@ -119,6 +119,45 @@ export function getCrmVerticalCopy(vertical: BusinessVertical): CrmVerticalCopy 
       emptySubtitle: 'Catat kontak mandor dan pelanggan proyek untuk memudahkan pengiriman & tagihan.',
     };
   }
+  if (vertical === 'TOKO_BUAH_SAYUR') {
+    return {
+      pageTitle: 'Pelanggan & Langganan Buah/Sayur',
+      pageSubtitle:
+        'Simpan kontak ibu rumah tangga, kafe, atau pemesan parcel buah agar mudah dikabari saat buah musiman atau promo diskon tersedia.',
+      sidebarLabelLite: 'Pelanggan',
+      sidebarLabelPro: 'Daftar Pelanggan',
+      entitySingular: 'Pelanggan',
+      addButtonLabel: 'Tambah Pelanggan',
+      emptyTitle: 'Belum ada pelanggan tersimpan',
+      emptySubtitle: 'Simpan nomor WA pelanggan langganan untuk kirim info promo buah segar atau parcel.',
+    };
+  }
+  if (vertical === 'TOKO_DUPA_SEMBAHYANG') {
+    return {
+      pageTitle: 'Pelanggan & Langganan Sarana Sembahyang',
+      pageSubtitle:
+        'Simpan kontak pelanggan dan pemesan paket hari raya agar mudah mengirim info diskon Purnama, Tilem, atau hari besar lainnya.',
+      sidebarLabelLite: 'Pelanggan',
+      sidebarLabelPro: 'Daftar Pelanggan',
+      entitySingular: 'Pelanggan',
+      addButtonLabel: 'Tambah Pelanggan',
+      emptyTitle: 'Belum ada pelanggan tersimpan',
+      emptySubtitle: 'Simpan kontak pelanggan setia untuk memudahkan pengingat promo menjelang hari raya.',
+    };
+  }
+  if (vertical === 'TOKO_FROZEN_FOOD') {
+    return {
+      pageTitle: 'Pelanggan & Reseller Frozen Food',
+      pageSubtitle:
+        'Simpan kontak pembeli rumahan, agen reseller, kafe, atau katering agar mudah mengirim info restok daging/dimsum dan promo akhir pekan.',
+      sidebarLabelLite: 'Pelanggan & Reseller',
+      sidebarLabelPro: 'Daftar Pelanggan & Reseller',
+      entitySingular: 'Pelanggan / Reseller',
+      addButtonLabel: 'Tambah Pelanggan',
+      emptyTitle: 'Belum ada pelanggan atau reseller tersimpan',
+      emptySubtitle: 'Simpan nomor WA pelanggan tetap atau agen untuk info promo mingguan dan harga grosir.',
+    };
+  }
   if (vertical === 'PETERNAKAN_PERTANIAN') {
     return {
       pageTitle: 'Kontak Pembeli & Riwayat Panen',

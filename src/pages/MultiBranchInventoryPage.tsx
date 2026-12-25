@@ -8,6 +8,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  MessageCircle,
   Plus,
   Printer,
   ShieldAlert,
@@ -15,15 +16,27 @@ import {
 import { AppShell } from '../components/AppShell';
 import { FeatureGuard } from '../components/FeatureGuard';
 import { StockForecastingPanel } from '../components/inventory/StockForecastingPanel';
+import {
+  WarehouseProPanel,
+  type WarehouseProSubTab,
+} from '../components/inventory/WarehouseProPanel';
 import { DataTable, type DataTableColumn } from '../components/ui/DataTable';
 import { ModalShell } from '../components/ui/ModalShell';
+import { SearchableSelect } from '../components/ui/SearchableSelect';
+import { WaDocShareModal } from '../components/whatsapp/WaDocShareModal';
 import { useApp } from '../context/AppContext';
+import { computePartialPoReceivePlan } from '../lib/accounting/reconciliation-and-branch-pnl';
 import { ensureBranchStocksForTenant } from '../lib/inventory/multi-branch-engine';
 import {
   downloadPurchaseOrderPdf,
   downloadStockTransferPdf,
 } from '../lib/pdf/po-pdf-generator';
 import { formatRupiah } from '../lib/pos/checkout-service';
+import { buildPoPublicDocPayload } from '../lib/whatsapp/doc-payload-builders';
+import {
+  formatPoSupplierWaMessage,
+  type PublicShareDocumentPayload,
+} from '../lib/whatsapp/shareable-wa-doc';
 import type {
   Product,
   PurchaseOrder,
@@ -51,6 +64,7 @@ export function MultiBranchInventoryPage({
     addSupplier,
     createPurchaseOrder,
     receivePoWithLandedCost,
+    receivePurchaseOrderPartial,
     paySupplierDebt,
     createBlindOpnameSession,
     updateOpnamePhysicalQty,
@@ -102,19 +116,29 @@ export function MultiBranchInventoryPage({
   const [poQty, setPoQty] = useState('20');
   const [poUnitCost, setPoUnitCost] = useState('15000');
 
-  // Receive PO Modal
+  // Receive PO Modal (supports Partial Receiving)
   const [receivePo, setReceivePo] = useState<PurchaseOrder | null>(null);
   const [poReceiveBranchId, setPoReceiveBranchId] = useState('');
-  const [poLandedShipping, setPoLandedShipping] = useState('50000');
+  const [poLandedShipping, setPoLandedShipping] = useState('0');
   const [poPaymentType, setPoPaymentType] = useState<'TUNAI' | 'TEMPO_HUTANG'>('TEMPO_HUTANG');
   const [poPayAccount, setPoPayAccount] = useState<'1101' | '1102'>('1102');
+  const [poPartialQtys, setPoPartialQtys] = useState<Record<string, string>>({});
+  const [poReceiveNotes, setPoReceiveNotes] = useState('');
+
+  // Zero-API WA Share Modal for PO
+  const [waPoShare, setWaPoShare] = useState<{
+    po: PurchaseOrder;
+    payload: PublicShareDocumentPayload;
+    supplierPhone: string;
+  } | null>(null);
 
   // Pay Supplier Debt Modal
   const [payDebtPo, setPayDebtPo] = useState<PurchaseOrder | null>(null);
   const [debtPayAmount, setDebtPayAmount] = useState('');
   const [debtPayAccount, setDebtPayAccount] = useState<'1101' | '1102'>('1102');
 
-  // Blind Stock Opname State
+  // Blind Stock Opname & Pergudangan Pro State
+  const [warehouseProSubTab, setWarehouseProSubTab] = useState<WarehouseProSubTab>('GUDANG_RAK');
   const [opnameBranchId, setOpnameBranchId] = useState('');
   const [blindModeToggle, setBlindModeToggle] = useState(true);
   const [activeOpnameId, setActiveOpnameId] = useState<string | null>(null);
@@ -314,21 +338,72 @@ export function MultiBranchInventoryPage({
     setFeedback({ type: 'success', text: 'Purchase Order baru berhasil dibuat.' });
   };
 
+  const openReceivePoModal = (po: PurchaseOrder) => {
+    const initQtys: Record<string, string> = {};
+    for (const it of po.items) {
+      const rem = Decimal.max(
+        new Decimal(0),
+        new Decimal(it.orderedQty || '0').minus(new Decimal(it.receivedQty || '0'))
+      );
+      initQtys[it.productId] = rem.toDecimalPlaces(2).toString();
+    }
+    setPoPartialQtys(initQtys);
+    setPoReceiveBranchId(po.branchId || branches[0]?.id || '');
+    setPoLandedShipping('0');
+    setPoPaymentType(po.paymentType || 'TEMPO_HUTANG');
+    setPoReceiveNotes('');
+    setReceivePo(po);
+  };
+
+  const openSharePoWaModal = (po: PurchaseOrder) => {
+    const sup = suppliers.find((s) => s.id === po.supplierId || s.name === po.supplierName);
+    const branchName = branches.find((b) => b.id === po.branchId)?.name;
+    const payload = buildPoPublicDocPayload({
+      po,
+      tenant: activeWorkspace.tenant,
+      branchName,
+      supplierPhoneWa: sup?.phone,
+    });
+    setWaPoShare({
+      po,
+      payload,
+      supplierPhone: sup?.phone || '',
+    });
+  };
+
+  const receivePoPreviewPlan = useMemo(() => {
+    if (!receivePo) return null;
+    return computePartialPoReceivePlan(
+      receivePo,
+      receivePo.items.map((it) => ({
+        productId: it.productId,
+        receiveNowQty: poPartialQtys[it.productId] ?? '0',
+      }))
+    );
+  }, [receivePo, poPartialQtys]);
+
   const handleReceivePoSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!receivePo) return;
     try {
-      receivePoWithLandedCost({
+      const res = receivePurchaseOrderPartial({
         poId: receivePo.id,
         branchId: poReceiveBranchId || receivePo.branchId || branches[0]?.id || '',
+        items: receivePo.items.map((it) => ({
+          productId: it.productId,
+          receiveNowQty: poPartialQtys[it.productId] ?? '0',
+        })),
         landedCostShipping: new Decimal(poLandedShipping || '0').toFixed(4),
         paymentType: poPaymentType,
         paymentAccountCode: poPayAccount,
+        notes: poReceiveNotes.trim() || undefined,
       });
       setReceivePo(null);
       setFeedback({
         type: 'success',
-        text: `PO ${receivePo.poNumber} diterima! Ongkir Landed Cost otomatis masuk HPP Moving Avg & dijurnal ${
+        text: `PO ${receivePo.poNumber} ${
+          res.nextStatus === 'PARTIAL' ? 'diterima sebagian (PARTIAL)' : 'selesai diterima (RECEIVED)'
+        }! ${res.receivedItemCount} item masuk stok (${formatRupiah(res.batchTotal)}) & otomatis dijurnal ke ${
           poPaymentType === 'TEMPO_HUTANG' ? 'Utang Usaha (2101)' : 'Kas/Bank'
         }.`,
       });
@@ -660,16 +735,25 @@ export function MultiBranchInventoryPage({
     },
     {
       key: 'items',
-      header: 'Ringkasan Barang',
+      header: 'Ringkasan Barang & Progres Terima',
       render: (po) => (
         <div className="space-y-0.5">
-          {po.items.slice(0, 2).map((it) => (
-            <p key={it.productId} className="text-xs text-slate-700">
-              {it.productNameSnapshot ?? it.productName ?? it.productId} ×{' '}
-              {new Decimal(it.orderedQty).toDecimalPlaces(0).toString()}{' '}
-              {it.unitSnapshot ?? it.unit ?? 'pcs'}
-            </p>
-          ))}
+          {po.items.slice(0, 2).map((it) => {
+            const ord = new Decimal(it.orderedQty || '0').toDecimalPlaces(0).toString();
+            const rec = new Decimal(it.receivedQty || '0');
+            return (
+              <p key={it.productId} className="text-xs text-slate-700">
+                {it.productNameSnapshot ?? it.productName ?? it.productId} ×{' '}
+                <span className="font-mono tabular-nums">{ord}</span>{' '}
+                {it.unitSnapshot ?? it.unit ?? 'pcs'}
+                {rec.gt(0) && (
+                  <span className="ml-1.5 text-[11px] font-mono tabular-nums text-emerald-700 font-semibold">
+                    (Diterima {rec.toDecimalPlaces(0).toString()}/{ord})
+                  </span>
+                )}
+              </p>
+            );
+          })}
           {po.items.length > 2 && (
             <p className="text-[11px] text-slate-400">+{po.items.length - 2} item lainnya</p>
           )}
@@ -718,10 +802,29 @@ export function MultiBranchInventoryPage({
         );
         const paid = new Decimal(po.paidAmount || po.amountPaid || '0');
         const rem = Decimal.max(new Decimal(0), total.minus(paid));
+        const statusText =
+          po.status === 'PARTIAL'
+            ? 'Sebagian Diterima'
+            : po.status === 'RECEIVED'
+            ? 'Selesai Diterima'
+            : po.status === 'ORDERED'
+            ? 'Dipesan'
+            : po.status;
         return (
           <div className="text-right">
-            <p className="text-xs font-semibold text-slate-800">{po.status}</p>
-            {po.status === 'RECEIVED' && po.paymentType === 'TEMPO_HUTANG' && (
+            <p
+              data-testid={`po-status-${po.id}`}
+              className={`text-xs font-semibold ${
+                po.status === 'RECEIVED'
+                  ? 'text-emerald-700'
+                  : po.status === 'PARTIAL'
+                  ? 'text-amber-700'
+                  : 'text-slate-800'
+              }`}
+            >
+              {statusText}
+            </p>
+            {(po.status === 'RECEIVED' || po.status === 'PARTIAL') && po.paymentType === 'TEMPO_HUTANG' && (
               <p
                 className={`text-[11px] font-mono tabular-nums ${
                   rem.gt(0) ? 'text-rose-700 font-semibold' : 'text-emerald-700'
@@ -748,37 +851,46 @@ export function MultiBranchInventoryPage({
           <div className="inline-flex items-center gap-1.5 justify-end flex-wrap">
             <button
               type="button"
+              data-testid={`share-po-wa-btn-${po.id}`}
+              onClick={() => openSharePoWaModal(po)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg whitespace-nowrap"
+            >
+              <MessageCircle className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <span>Kirim WA</span>
+            </button>
+            <button
+              type="button"
               data-testid={`download-po-pdf-btn-${po.id}`}
               onClick={() => handleDownloadPoPdf(po)}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg whitespace-nowrap"
             >
-              <Download className="w-3.5 h-3.5" />
-              <span>Unduh PDF</span>
+              <Download className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <span>PDF</span>
             </button>
             {po.status !== 'RECEIVED' && po.status !== 'CANCELLED' && (
               <button
                 type="button"
-                onClick={() => {
-                  setReceivePo(po);
-                  setPoReceiveBranchId(po.branchId || branches[0]?.id || '');
-                }}
+                data-testid={`receive-po-btn-${po.id}`}
+                onClick={() => openReceivePoModal(po)}
                 className="px-2.5 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap"
               >
-                Terima Barang PO
+                {po.status === 'PARTIAL' ? 'Terima Sisa PO' : 'Terima Barang PO'}
               </button>
             )}
-            {po.status === 'RECEIVED' && po.paymentType === 'TEMPO_HUTANG' && rem.gt(0) && (
-              <button
-                type="button"
-                onClick={() => {
-                  setPayDebtPo(po);
-                  setDebtPayAmount(rem.toDecimalPlaces(0).toString());
-                }}
-                className="px-2.5 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg whitespace-nowrap"
-              >
-                Bayar Hutang
-              </button>
-            )}
+            {(po.status === 'RECEIVED' || po.status === 'PARTIAL') &&
+              po.paymentType === 'TEMPO_HUTANG' &&
+              rem.gt(0) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPayDebtPo(po);
+                    setDebtPayAmount(rem.toDecimalPlaces(0).toString());
+                  }}
+                  className="px-2.5 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg whitespace-nowrap"
+                >
+                  Bayar Hutang
+                </button>
+              )}
           </div>
         );
       },
@@ -801,9 +913,9 @@ export function MultiBranchInventoryPage({
         };
       case 'OPNAME':
         return {
-          title: 'Stock Opname (Blind Count)',
+          title: 'Pergudangan Pro & Stok Opname',
           subtitle:
-            'Hitung stok fisik gudang tanpa melihat stok sistem terlebih dahulu (anti-manipulasi) dan posting jurnal selisih otomatis (6108 vs 1105).',
+            'Kelola sisa stok gudang dan rak toko, analisis barang FMI / SMI / DMI, serta hitung fisik stok opname otomatis.',
         };
       case 'MATRIX':
       default:
@@ -1152,192 +1264,199 @@ export function MultiBranchInventoryPage({
           </div>
         )}
 
-        {/* TAB 4: BLIND STOCK OPNAME */}
+        {/* TAB 4: PERGUDANGAN PRO (GUDANG/RAK, FMI/SMI/DMI & STOK OPNAME) */}
         {activeTab === 'OPNAME' && (
           <FeatureGuard moduleCode="ADDON_INVENTORY_PRO">
-            <div className="space-y-5">
-              <div className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-wrap items-end justify-between gap-4">
-                <div className="flex flex-wrap items-end gap-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Cabang / Gudang Opname
-                    </label>
-                    <select
-                      value={opnameBranchId || branches[0]?.id || ''}
-                      onChange={(e) => setOpnameBranchId(e.target.value)}
-                      className="px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
-                    >
-                      {branches.map((b) => (
-                        <option key={b.id} value={b.id}>
-                          {b.name} ({b.code})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 py-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={blindModeToggle}
-                      onChange={(e) => setBlindModeToggle(e.target.checked)}
-                      className="rounded border-slate-300 text-emerald-600"
-                    />
-                    <span>Aktifkan Blind Count Mode (Sembunyikan Stok Sistem)</span>
-                  </label>
-                </div>
-
-                <button
-                  type="button"
-                  data-testid="start-blind-opname-btn"
-                  onClick={handleStartOpname}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap"
-                >
-                  <ClipboardCheck className="w-3.5 h-3.5" />
-                  <span>Mulai Sesi Opname Baru</span>
-                </button>
-              </div>
-
-              {activeOpname ? (
-                <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-                  <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <p className="text-sm font-bold text-slate-900">
-                        {activeOpname.sessionNumber} — {activeOpname.branchName}
-                      </p>
-                      <p className="text-xs text-slate-500">
-                        Status: <strong>{activeOpname.status}</strong> · Mode:{' '}
-                        {activeOpname.isBlindCount ? (
-                          <span className="inline-flex items-center gap-1 font-semibold text-amber-700">
-                            <EyeOff className="w-3 h-3" /> Blind Count (Stok Sistem Disembunyikan saat DRAFT)
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 text-slate-700">
-                            <Eye className="w-3 h-3" /> Mode Terbuka
-                          </span>
-                        )}
-                      </p>
+            <WarehouseProPanel
+              activeSubTab={warehouseProSubTab}
+              onChangeSubTab={setWarehouseProSubTab}
+              onNotify={(type, text) => setFeedback({ type, text })}
+              renderOpnameContent={() => (
+                <div className="space-y-5">
+                  <div className="bg-white border border-stone-200 rounded-xl p-5 flex flex-wrap items-end justify-between gap-4">
+                    <div className="flex flex-wrap items-end gap-4">
+                      <div>
+                        <label className="block text-xs font-semibold text-stone-700 mb-1">
+                          Cabang / Gudang Opname
+                        </label>
+                        <select
+                          value={opnameBranchId || branches[0]?.id || ''}
+                          onChange={(e) => setOpnameBranchId(e.target.value)}
+                          className="px-3 py-2 text-xs border border-stone-300 rounded-lg bg-white"
+                        >
+                          {branches.map((b) => (
+                            <option key={b.id} value={b.id}>
+                              {b.name} ({b.code})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <label className="inline-flex items-center gap-2 text-xs font-semibold text-stone-800 py-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={blindModeToggle}
+                          onChange={(e) => setBlindModeToggle(e.target.checked)}
+                          className="rounded border-stone-300 text-emerald-600"
+                        />
+                        <span>Sembunyikan Stok Sistem saat Menghitung (Mode Blind Count)</span>
+                      </label>
                     </div>
 
-                    {activeOpname.status === 'DRAFT' && (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <form onSubmit={handleBarcodeOpnameScan} className="flex items-center gap-1.5">
-                          <input
-                            type="text"
-                            placeholder="Scan Barcode / SKU + Enter (+1)"
-                            value={barcodeScanInput}
-                            onChange={(e) => setBarcodeScanInput(e.target.value)}
-                            className="px-3 py-1.5 text-xs font-mono border border-slate-300 rounded-lg w-56"
-                          />
-                          <button
-                            type="submit"
-                            className="px-3 py-1.5 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg"
-                          >
-                            +1 Scan
-                          </button>
-                        </form>
-
-                        <button
-                          type="button"
-                          data-testid="approve-opname-btn"
-                          onClick={() => {
-                            approveOpnameSessionById(activeOpname.id);
-                            setFeedback({
-                              type: 'success',
-                              text: `Sesi ${activeOpname.sessionNumber} disetujui! Jurnal selisih opname (6108 vs 1105) otomatis diposting.`,
-                            });
-                          }}
-                          className="px-4 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg whitespace-nowrap"
-                        >
-                          Approve &amp; Posting Jurnal Selisih
-                        </button>
-                      </div>
-                    )}
+                    <button
+                      type="button"
+                      data-testid="start-blind-opname-btn"
+                      onClick={handleStartOpname}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap"
+                    >
+                      <ClipboardCheck className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      <span>Mulai Sesi Opname Baru</span>
+                    </button>
                   </div>
 
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs border-collapse">
-                      <thead>
-                        <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500">
-                          <th className="px-4 py-3">Produk &amp; SKU</th>
-                          <th className="px-4 py-3 text-right">Stok Sistem</th>
-                          <th className="px-4 py-3 text-right">Hitungan Fisik</th>
-                          <th className="px-4 py-3 text-right">Selisih Qty</th>
-                          <th className="px-4 py-3 text-right">Nilai Selisih (HPP)</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {activeOpname.items.map((item) => {
-                          const hideSystem =
-                            activeOpname.isBlindCount && activeOpname.status === 'DRAFT';
-                          const varQty = new Decimal(item.varianceQty || '0');
-                          return (
-                            <tr key={item.id}>
-                              <td className="px-4 py-3">
-                                <p className="font-semibold text-slate-900">{item.productName}</p>
-                                <p className="text-[11px] font-mono text-slate-500">
-                                  {item.sku} · {item.unit}
-                                </p>
-                              </td>
-                              <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-600">
-                                {hideSystem ? (
-                                  <span className="text-slate-400 italic">Tersembunyi (Blind)</span>
-                                ) : (
-                                  new Decimal(item.systemQtySnapshot).toDecimalPlaces(1).toString()
-                                )}
-                              </td>
-                              <td className="px-4 py-3 text-right">
-                                {activeOpname.status === 'DRAFT' ? (
-                                  <input
-                                    type="number"
-                                    step="0.1"
-                                    min="0"
-                                    aria-label={`Hitungan fisik ${item.productName}`}
-                                    value={new Decimal(item.physicalQty).toDecimalPlaces(1).toString()}
-                                    onChange={(e) =>
-                                      updateOpnamePhysicalQty(
-                                        activeOpname.id,
-                                        item.productId,
-                                        e.target.value || '0'
-                                      )
-                                    }
-                                    className="w-24 px-2 py-1 text-right font-mono text-xs border border-slate-300 rounded-md"
-                                  />
-                                ) : (
-                                  <span className="font-mono font-semibold tabular-nums text-slate-900">
-                                    {new Decimal(item.physicalQty).toDecimalPlaces(1).toString()}
-                                  </span>
-                                )}
-                              </td>
-                              <td
-                                className={`px-4 py-3 text-right font-mono font-semibold tabular-nums ${
-                                  hideSystem
-                                    ? 'text-slate-400'
-                                    : varQty.lt(0)
-                                    ? 'text-rose-700'
-                                    : varQty.gt(0)
-                                    ? 'text-emerald-700'
-                                    : 'text-slate-500'
-                                }`}
+                  {activeOpname ? (
+                    <div className="bg-white border border-stone-200 rounded-xl overflow-hidden">
+                      <div className="px-5 py-4 border-b border-stone-200 flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <p className="text-sm font-bold text-stone-900">
+                            {activeOpname.sessionNumber} · {activeOpname.branchName}
+                          </p>
+                          <p className="text-xs text-stone-500">
+                            Status: <strong>{activeOpname.status === 'DRAFT' ? 'Sedang Dihitung' : 'Selesai & Disetujui'}</strong> · Mode:{' '}
+                            {activeOpname.isBlindCount ? (
+                              <span className="inline-flex items-center gap-1 font-semibold text-amber-700">
+                                <EyeOff className="w-3 h-3" strokeWidth={1.75} /> Hitung Tanpa Lihat Stok Sistem
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-stone-700">
+                                <Eye className="w-3 h-3" strokeWidth={1.75} /> Mode Terbuka
+                              </span>
+                            )}
+                          </p>
+                        </div>
+
+                        {activeOpname.status === 'DRAFT' && (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <form onSubmit={handleBarcodeOpnameScan} className="flex items-center gap-1.5">
+                              <input
+                                type="text"
+                                placeholder="Scan Barcode / SKU + Enter (+1)"
+                                value={barcodeScanInput}
+                                onChange={(e) => setBarcodeScanInput(e.target.value)}
+                                className="px-3 py-1.5 text-xs font-mono border border-stone-300 rounded-lg w-52 sm:w-56"
+                              />
+                              <button
+                                type="submit"
+                                className="px-3 py-1.5 text-xs font-semibold text-stone-800 bg-stone-100 hover:bg-stone-200 rounded-lg"
                               >
-                                {hideSystem
-                                  ? '—'
-                                  : `${varQty.gt(0) ? '+' : ''}${varQty.toDecimalPlaces(1).toString()}`}
-                              </td>
-                              <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-800">
-                                {hideSystem ? '—' : formatRupiah(item.varianceValue)}
-                              </td>
+                                +1 Scan
+                              </button>
+                            </form>
+
+                            <button
+                              type="button"
+                              data-testid="approve-opname-btn"
+                              onClick={() => {
+                                approveOpnameSessionById(activeOpname.id);
+                                setFeedback({
+                                  type: 'success',
+                                  text: `Sesi ${activeOpname.sessionNumber} disetujui! Stok fisik diperbarui dan jurnal selisih otomatis tercatat.`,
+                                });
+                              }}
+                              className="px-4 py-1.5 text-xs font-semibold text-white bg-stone-900 hover:bg-stone-800 rounded-lg whitespace-nowrap"
+                            >
+                              Setujui &amp; Catat Selisih Stok
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs border-collapse">
+                          <thead>
+                            <tr className="bg-stone-50 border-b border-stone-200 text-[11px] font-semibold text-stone-500">
+                              <th className="px-4 py-3">Produk &amp; SKU</th>
+                              <th className="px-4 py-3 text-right">Stok di Sistem</th>
+                              <th className="px-4 py-3 text-right">Hitungan Fisik</th>
+                              <th className="px-4 py-3 text-right">Selisih Jumlah</th>
+                              <th className="px-4 py-3 text-right">Nilai Selisih (Modal)</th>
                             </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              ) : (
-                <div className="bg-white border border-slate-200 rounded-xl p-10 text-center text-sm text-slate-500">
-                  Belum ada sesi Stock Opname. Klik Mulai Sesi Opname Baru di atas untuk menghitung stok fisik.
+                          </thead>
+                          <tbody className="divide-y divide-stone-100">
+                            {activeOpname.items.map((item) => {
+                              const hideSystem =
+                                activeOpname.isBlindCount && activeOpname.status === 'DRAFT';
+                              const varQty = new Decimal(item.varianceQty || '0');
+                              return (
+                                <tr key={item.id}>
+                                  <td className="px-4 py-3">
+                                    <p className="font-semibold text-stone-900">{item.productName}</p>
+                                    <p className="text-[11px] font-mono text-stone-500">
+                                      {item.sku} · {item.unit}
+                                    </p>
+                                  </td>
+                                  <td className="px-4 py-3 text-right font-mono tabular-nums text-stone-600">
+                                    {hideSystem ? (
+                                      <span className="text-stone-400 italic">Disembunyikan</span>
+                                    ) : (
+                                      new Decimal(item.systemQtySnapshot).toDecimalPlaces(1).toString()
+                                    )}
+                                  </td>
+                                  <td className="px-4 py-3 text-right">
+                                    {activeOpname.status === 'DRAFT' ? (
+                                      <input
+                                        type="number"
+                                        step="0.1"
+                                        min="0"
+                                        aria-label={`Hitungan fisik ${item.productName}`}
+                                        value={new Decimal(item.physicalQty).toDecimalPlaces(1).toString()}
+                                        onChange={(e) =>
+                                          updateOpnamePhysicalQty(
+                                            activeOpname.id,
+                                            item.productId,
+                                            e.target.value || '0'
+                                          )
+                                        }
+                                        className="w-24 px-2 py-1 text-right font-mono text-xs border border-stone-300 rounded-md"
+                                      />
+                                    ) : (
+                                      <span className="font-mono font-semibold tabular-nums text-stone-900">
+                                        {new Decimal(item.physicalQty).toDecimalPlaces(1).toString()}
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td
+                                    className={`px-4 py-3 text-right font-mono font-semibold tabular-nums ${
+                                      hideSystem
+                                        ? 'text-stone-400'
+                                        : varQty.lt(0)
+                                        ? 'text-rose-700'
+                                        : varQty.gt(0)
+                                        ? 'text-emerald-700'
+                                        : 'text-stone-500'
+                                    }`}
+                                  >
+                                    {hideSystem
+                                      ? '-'
+                                      : `${varQty.gt(0) ? '+' : ''}${varQty.toDecimalPlaces(1).toString()}`}
+                                  </td>
+                                  <td className="px-4 py-3 text-right font-mono tabular-nums text-stone-800">
+                                    {hideSystem ? '-' : formatRupiah(item.varianceValue)}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="bg-white border border-stone-200 rounded-xl p-10 text-center text-sm text-stone-500">
+                      Belum ada sesi Stok Opname. Klik tombol Mulai Sesi Opname Baru di atas untuk menghitung stok fisik.
+                    </div>
+                  )}
                 </div>
               )}
-            </div>
+            />
           </FeatureGuard>
         )}
         </>
@@ -1606,13 +1725,15 @@ export function MultiBranchInventoryPage({
         <form onSubmit={handleCreatePo} className="p-6 space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Supplier</label>
-              <select value={poSupplierId} onChange={(e) => setPoSupplierId(e.target.value)} className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg">
-                <option value="">Supplier Umum</option>
-                {suppliers.map((s) => (
-                  <option key={s.id} value={s.id}>{s.name}</option>
-                ))}
-              </select>
+              <label className="block text-xs font-semibold text-stone-700 mb-1">Supplier (Opsional)</label>
+              <SearchableSelect
+                value={poSupplierId}
+                onChange={setPoSupplierId}
+                options={suppliers.map((s) => ({ value: s.id, label: s.name, sublabel: s.phone }))}
+                placeholder="Supplier Umum"
+                searchPlaceholder="Cari nama supplier..."
+                ariaLabel="Pilih supplier opsional"
+              />
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Gudang / Cabang Penerima</label>
@@ -1646,9 +1767,92 @@ export function MultiBranchInventoryPage({
         </form>
       </ModalShell>
 
-      {/* Receive PO + Landed Cost Modal */}
-      <ModalShell open={Boolean(receivePo)} onClose={() => setReceivePo(null)} headerId="receive-po-title" title={`Terima Barang PO — ${receivePo?.poNumber ?? ''}`} subtitle="Ongkos kirim (Landed Cost) akan dibagi proporsional ke HPP Moving Average barang.">
+      {/* Receive PO (Partial or Full) + Landed Cost Modal */}
+      <ModalShell
+        open={Boolean(receivePo)}
+        onClose={() => setReceivePo(null)}
+        headerId="receive-po-title"
+        title={`Terima Barang PO ${receivePo?.poNumber ?? ''}`}
+        subtitle="Bisa terima sebagian (parsial) atau sekaligus penuh. Stok gudang, HPP rata-rata, dan jurnal pembukuan otomatis tercatat sesuai batch yang diterima hari ini."
+      >
         <form onSubmit={handleReceivePoSubmit} className="p-6 space-y-4">
+          {receivePo && (
+            <div className="border border-stone-200 rounded-lg overflow-hidden">
+              <div className="bg-stone-50 px-3 py-2 border-b border-stone-200 flex items-center justify-between text-xs">
+                <span className="font-semibold text-stone-800">Jumlah Barang Diterima Hari Ini</span>
+                {receivePoPreviewPlan && (
+                  <span
+                    className={`font-semibold ${
+                      receivePoPreviewPlan.nextStatus === 'RECEIVED'
+                        ? 'text-emerald-700'
+                        : 'text-amber-700'
+                    }`}
+                  >
+                    {receivePoPreviewPlan.nextStatus === 'RECEIVED'
+                      ? 'Akan Selesai Penuh'
+                      : 'Status: Sebagian Diterima'}
+                  </span>
+                )}
+              </div>
+              <div className="divide-y divide-stone-100 max-h-56 overflow-y-auto">
+                {receivePo.items.map((it) => {
+                  const ordered = new Decimal(it.orderedQty || '0');
+                  const prevRec = new Decimal(it.receivedQty || '0');
+                  const rem = Decimal.max(new Decimal(0), ordered.minus(prevRec));
+                  return (
+                    <div
+                      key={it.productId}
+                      className="px-3 py-2.5 flex items-center justify-between gap-3 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-semibold text-stone-900 truncate">
+                          {it.productNameSnapshot ?? it.productName ?? it.productId}
+                        </p>
+                        <p className="text-[11px] text-stone-500 font-mono tabular-nums">
+                          Pesan {ordered.toDecimalPlaces(0).toString()} · Sudah terima{' '}
+                          {prevRec.toDecimalPlaces(0).toString()} · Sisa{' '}
+                          {rem.toDecimalPlaces(0).toString()} {it.unitSnapshot ?? it.unit ?? 'pcs'}
+                        </p>
+                      </div>
+                      <div className="w-28 shrink-0">
+                        <label className="block text-[10px] font-semibold text-stone-600 mb-0.5">
+                          Terima Sekarang
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          max={rem.toString()}
+                          step="any"
+                          data-testid={`partial-receive-qty-${it.productId}`}
+                          value={poPartialQtys[it.productId] ?? '0'}
+                          onChange={(e) =>
+                            setPoPartialQtys((prev) => ({
+                              ...prev,
+                              [it.productId]: e.target.value,
+                            }))
+                          }
+                          className="w-full px-2.5 py-1.5 text-xs font-mono border border-stone-300 rounded-lg text-right"
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              {receivePoPreviewPlan && (
+                <div className="bg-stone-50 px-3 py-2 border-t border-stone-200 flex items-center justify-between text-xs">
+                  <span className="text-stone-600">Nilai Batch Diterima + Ongkir</span>
+                  <span className="font-mono font-bold tabular-nums text-stone-900">
+                    {formatRupiah(
+                      new Decimal(receivePoPreviewPlan.batchSubtotal)
+                        .plus(new Decimal(poLandedShipping || '0'))
+                        .toFixed(4)
+                    )}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Cabang / Gudang Tujuan</label>
@@ -1659,7 +1863,7 @@ export function MultiBranchInventoryPage({
               </select>
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Ongkir / Landed Cost (Rp)</label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Ongkir Batch Ini (Rp)</label>
               <input type="number" min="0" value={poLandedShipping} onChange={(e) => setPoLandedShipping(e.target.value)} className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg" />
             </div>
             <div>
@@ -1678,16 +1882,27 @@ export function MultiBranchInventoryPage({
                 </select>
               </div>
             )}
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Catatan Surat Jalan / Penerimaan (Opsional)</label>
+              <input type="text" value={poReceiveNotes} onChange={(e) => setPoReceiveNotes(e.target.value)} placeholder="Contoh: Pengiriman tahap 1 via kurir distributor" className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg" />
+            </div>
           </div>
           <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
             <button type="button" onClick={() => setReceivePo(null)} className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 rounded-lg">Batal</button>
-            <button type="submit" className="px-4 py-2 text-xs font-semibold text-white bg-emerald-600 rounded-lg">Terima Barang &amp; Posting Jurnal</button>
+            <button
+              type="submit"
+              data-testid="confirm-receive-po-btn"
+              disabled={!receivePoPreviewPlan?.hasAnyReceivedNow}
+              className="px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:bg-stone-300 rounded-lg"
+            >
+              Simpan Penerimaan &amp; Posting Jurnal
+            </button>
           </div>
         </form>
       </ModalShell>
 
       {/* Pay Supplier Debt Modal */}
-      <ModalShell open={Boolean(payDebtPo)} onClose={() => setPayDebtPo(null)} headerId="pay-debt-title" title={`Bayar Hutang Supplier — ${payDebtPo?.poNumber ?? ''}`} subtitle="Jurnal otomatis: Debit Utang Usaha (2101), Kredit Kas/Bank.">
+      <ModalShell open={Boolean(payDebtPo)} onClose={() => setPayDebtPo(null)} headerId="pay-debt-title" title={`Bayar Hutang Supplier ${payDebtPo?.poNumber ?? ''}`} subtitle="Jurnal otomatis: Debit Utang Usaha (2101), Kredit Kas/Bank.">
         <form onSubmit={handlePayDebtSubmit} className="p-6 space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
@@ -1708,6 +1923,33 @@ export function MultiBranchInventoryPage({
           </div>
         </form>
       </ModalShell>
+
+      {/* Zero-API WhatsApp Share Modal for PO */}
+      <WaDocShareModal
+        open={Boolean(waPoShare)}
+        onClose={() => setWaPoShare(null)}
+        title={`Kirim PO ${waPoShare?.po.poNumber ?? ''} ke WhatsApp Supplier`}
+        recipientLabel="Nomor WhatsApp Supplier"
+        defaultPhoneWa={waPoShare?.supplierPhone || ''}
+        payload={waPoShare?.payload || null}
+        buildMessage={(shareUrl) =>
+          waPoShare
+            ? formatPoSupplierWaMessage({
+                tenantName: activeWorkspace.tenant.name,
+                poNumber: waPoShare.po.poNumber,
+                supplierName: waPoShare.po.supplierName,
+                itemCount: waPoShare.po.items.length,
+                totalAmount: waPoShare.po.totalEstimatedCost,
+                paymentTypeLabel:
+                  waPoShare.po.paymentType === 'TEMPO_HUTANG'
+                    ? 'Tempo / Hutang Usaha'
+                    : 'Tunai / Transfer',
+                notes: waPoShare.po.notes,
+                shareUrl,
+              })
+            : ''
+        }
+      />
     </AppShell>
   );
 }

@@ -197,6 +197,8 @@ export function canAccessRouteWithStaffPermissions(
   switch (route) {
     case '/dashboard':
     case '/notifications':
+    case '/hr/attendance':
+    case '/hr/payroll':
       return true;
     case '/pos':
     case '/transactions':

@@ -1,0 +1,6 @@
+{
+  "autoActivateOnMultiDevice": true,
+  "minDevicesToActivate": 2,
+  "deviceTtlSeconds": 95,
+  "updatedAt": "2026-12-25T13:02:08.658Z"
+}

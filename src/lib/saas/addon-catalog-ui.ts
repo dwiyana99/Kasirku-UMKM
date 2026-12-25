@@ -75,11 +75,18 @@ export const ADDON_UI_META: Record<AddOnModuleCode, AddOnUiMetadata> = {
     benefitHeadline: 'Resep bahan baku, satuan dus/pcs & cek fisik stok',
     suitableFor: 'Kuliner, produksi & toko grosir',
   },
+  ADDON_EXTRA_WAREHOUSE: {
+    category: 'STOK_CABANG',
+    categoryLabel: 'Stok & Cabang',
+    iconKey: 'inventory',
+    benefitHeadline: 'Tambah +1 gudang penyimpanan terpisah untuk stok induk',
+    suitableFor: 'Toko grosir & usaha dengan gudang terpisah dari rak',
+  },
   ADDON_EXTRA_BRANCH: {
     category: 'STOK_CABANG',
     categoryLabel: 'Stok & Cabang',
     iconKey: 'branch',
-    benefitHeadline: 'Tambah +1 cabang/gudang & kirim stok antar cabang',
+    benefitHeadline: 'Tambah +1 cabang usaha & kirim stok antar cabang',
     suitableFor: 'Usaha dengan lebih dari 1 lokasi',
   },
   ADDON_EXTRA_STAFF: {

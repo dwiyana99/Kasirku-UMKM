@@ -26,8 +26,8 @@ Bangun platform SaaS multi-tenant "KasirAkun UMKM" berbasis React + Vite + TypeS
 - Keamanan & Multi-Tenant:
   * Isolasi ketat per tenantId, RBAC Staff (OWNER, MANAGER, CASHIER, KITCHEN, ACCOUNTANT), HMAC-SHA256 signed session cookie, WebAuthn Passkey + Biometrik Native Android, Anti-Bot CAPTCHA bawaan / Cloudflare Turnstile, serta enkripsi AES-256-GCM untuk kredensial payment gateway & Master Vault API Keys.
 
-[FASE 2 — 22 VERTIKAL UMKM, POS, QR MEJA, KDS & OPERASIONAL KHUSUS]
-Dukung 22 jenis usaha UMKM Indonesia secara native dalam registry terpadu (ACTIVE_VERTICAL_DEFINITIONS):
+[FASE 2 — 25 VERTIKAL UMKM, POS TIMBANG 3-MODE, MIX BARCODE FROZEN FOOD, QR MEJA, KDS & OPERASIONAL KHUSUS]
+Dukung 25 jenis usaha UMKM Indonesia secara native dalam registry terpadu (ACTIVE_VERTICAL_DEFINITIONS):
 1. Warung Sembako / Kelontong (Barcode + Harga Grosir/Eceran + Hutang Pelanggan)
 2. Toko Retail / Minimarket (Multi-varian, Barcode, Master Katalog Global)
 3. Peternakan & Pertanian (Modul Agro /agro: Siklus Panen/Ternak, HPP Pakan/Bibit)
@@ -50,6 +50,9 @@ Dukung 22 jenis usaha UMKM Indonesia secara native dalam registry terpadu (ACTIV
 20. Bimbel & Kursus / Les Privat (Modul /operations: Siswa, Tagihan SPP, Jadwal Tutor)
 21. Penginapan / Homestay & Villa (Modul /operations: Unit Kamar, Check-in/Check-out, Tarif Malam)
 22. Bengkel Motor & Mobil (Modul /operations: Pit/Bay Servis, Suku Cadang, Jasa Mekanik)
+23. Toko Buah, Sayur & Hasil Bumi (POS Timbang 3-Mode, Harga per Kg/Ons/Ikat)
+24. Toko Daging, Ikan & Frozen Food (Mix Barcode Timbang + Kemasan, Kontrol Suhu/Batch)
+25. Kedai Kopi / Coffee Shop & Roastery (Resep/BOM Gramasi Kopi, Modifier Minuman, QR Meja/KDS)
 
 [FASE 3 — AKUNTANSI SAK EMKM & PERPAJAKAN DJP / CORETAX 2026]
 - Semua nominal uang wajib memakai decimal.js (NUMERIC(19, 4)), dilarang memakai floating-point JS untuk perhitungan akuntansi.
@@ -61,9 +64,9 @@ Dukung 22 jenis usaha UMKM Indonesia secara native dalam registry terpadu (ACTIV
   * PPN 11% Efektif menggunakan skema DPP Nilai Lain 11/12 x 12% untuk PKP.
   * Pemotongan PPh Jasa / Freelance (Pasal 21 / 56).
 
-[FASE 4 — PAKET HYBRID SAAS, ADD-ON, PEMBAYARAN DOKU QRIS & WHATSAPP FONNTE]
-- Model harga Hybrid 4 Paket (LITE, BASIC, PRO, EXPERT) dengan 2 siklus publik (MONTHLY & ANNUAL gratis 2 bulan) serta 13 Add-On modular. Lisensi LIFETIME khusus diberikan langsung oleh Master Admin disertai menu Layanan Maintenance eksklusif.
-- Integrasi DOKU QRIS Dinamis (Sandbox & Production) untuk pembayaran langganan SaaS akun Master (server-side payment gate) sekaligus QRIS Dinamis di kasir tiap tenant (kredensial terenkripsi AES-256-GCM per tenant).
+[FASE 4 — 2 PAKET SAAS (BASIC & PRO), ADD-ON MODULAR, QRIS INSTAN & WHATSAPP FONNTE]
+- Model harga disederhanakan menjadi 2 paket inti: BASIC (Rp49.000/bln atau Rp490.000/thn · maks 2 pegawai termasuk pemilik) dan PRO (Rp99.000/bln atau Rp990.000/thn · maks 4 pegawai termasuk pemilik). Cetak struk, simulasi harga jual, promo & pelanggan, serta pajak UMKM sederhana termasuk di semua paket. Paket Pro menambahkan Stok Opname, Pergudangan Pro (Sisa Stok Gudang, Stok di Rak, FMI/SMI/DMI), Pajak Pro, dan Pembukuan Pro. Sisa modul menjadi Add-On modular (Tambah Gudang, Cabang, Landing Page, Pegawai, QR Meja & Dapur, QRIS Dinamis DOKU, WA Otomatis). Lisensi LIFETIME khusus diberikan langsung oleh Master Admin disertai menu Layanan Maintenance eksklusif.
+- Integrasi DOKU QRIS Dinamis (Sandbox & Production) untuk pembayaran langganan SaaS akun Master dan kasir; saat QRIS Dinamis nonaktif, kasir otomatis menyediakan Bayar Tunai dan QRIS Instan (QRIS statis dengan verifikasi manual kasir).
 - Integrasi WhatsApp Fonnte untuk struk digital, tagihan kost/membership/invoice, dan relay numpang device Master dengan kuota harian per tenant.
 
 [FASE 5 — OFFLINE-FIRST, MODE HEMAT DATABASE NEON & REALTIME TANPA QUERY DB]
@@ -98,7 +101,43 @@ Dukung 22 jenis usaha UMKM Indonesia secara native dalam registry terpadu (ACTIV
 - Pilihan Pasca-Login Web vs Aplikasi (APK Prioritas 1, PWA Prioritas 2): Login di browser Web tetap di Web hingga selesai autentikasi, lalu menampilkan dialog pilihan "Tetap di Browser Web" atau "Pindah ke Aplikasi (Utamakan APK, lalu PWA)" dengan membawa token serah-terima 1x pakai (/app-handoff?token=...) agar akun langsung terkunci di APK/PWA tanpa perlu login ulang.
 - Penyederhanaan Metode Login & Perlindungan Bentrok Perangkat (Single Active Device): Menghapus metode Kode 1x Pakai (OTP) & QR Perangkat (tersisa Username/Email+Sandi, Google, dan Sidik Jari/Passkey). Saat akun yang sama login di perangkat kedua, sistem menampilkan pilihan "Tetap Aktif di Perangkat Sebelumnya" atau "Pindah ke Perangkat Ini" yang secara otomatis menonaktifkan sesi perangkat lama secara real-time melalui SSE tanpa membangunkan database.
 - Validasi Ketat Akun Demo 7 Hari: Validasi keunikan email, username, dan nomor WhatsApp (10–15 digit, blokir akun demo kedaluwarsa agar tidak bisa daftar ulang gratis terus-menerus), penguncian otomatis client & server (HTTP 402 DEMO_EXPIRED) saat masa pakai 7 hari habis, dan pengalihan langsung ke pembelian paket.
-- Lisensi Lifetime Khusus Master Admin & Menu Layanan Maintenance: Opsi Lifetime dihapus dari seluruh halaman publik (Landing, Onboarding, Paket & Fitur, Trial Banner) serta diblokir dari checkout publik; hanya Master Admin yang dapat mengaktifkan status Lifetime melalui tab "Lifetime & Maintenance". Akun Lifetime otomatis mendapatkan menu eksklusif "Layanan Maintenance" di sidebar dengan pilihan paket Rp20.000/bulan, Rp100.000/semester (6 bulan), dan Rp175.000/tahun (12 bulan) mencakup konsultasi, backup bulanan, pembaruan berkala, cek kesehatan data, serta pembuatan & penggunaan menu kustom unik yang terisolasi khusus per akun Lifetime.`;
+- Lisensi Lifetime Khusus Master Admin & Menu Layanan Maintenance: Opsi Lifetime dihapus dari seluruh halaman publik (Landing, Onboarding, Paket & Fitur, Trial Banner) serta diblokir dari checkout publik; hanya Master Admin yang dapat mengaktifkan status Lifetime melalui tab "Lifetime & Maintenance". Akun Lifetime otomatis mendapatkan menu eksklusif "Layanan Maintenance" di sidebar dengan pilihan paket Rp20.000/bulan, Rp100.000/semester (6 bulan), dan Rp175.000/tahun (12 bulan) mencakup konsultasi, backup bulanan, pembaruan berkala, cek kesehatan data, serta pembuatan & penggunaan menu kustom unik yang terisolasi khusus per akun Lifetime.
+
+[FASE 10 & 11 — PENYEDERHANAAN 2 PAKET (BASIC & PRO), PERGUDANGAN PRO (GUDANG/RAK & FMI/SMI/DMI), QRIS INSTAN & AUDIT UI]
+- Paket Basic (Rp49rb/bln, 2 pegawai incl. pemilik) & Pro (Rp99rb/bln, 4 pegawai incl. pemilik), tahunan gratis 2 bulan, dengan Cetak Struk, Simulasi Harga, Promo & Pelanggan, serta Pajak UMKM Sederhana termasuk di semua paket.
+- Pergudangan Pro menambahkan Sisa Stok Gudang (warehouseQty), Stok di Rak (shelfQty), transfer Gudang <-> Rak, Stok Opname, dan perhitungan barang FMI / SMI / DMI di menu Gudang, Rak & Opname (/opname).
+- Kasir menyediakan Bayar Tunai & QRIS Instan (QRIS statis dengan verifikasi manual kasir, dijurnal ke Bank 1102) saat QRIS Dinamis nonaktif, seluruh field opsional panjang memakai SearchableSelect, dan seluruh bug tombol melewati layar / tombol tambah di bawah tabel pada modul Pembukuan, Pajak, dan Simulasi Harga telah diperbaiki.
+
+[FASE 12 — PENGELOLAAN PEGAWAI KONDISIONAL: ABSENSI WAJAH & SIDIK JARI, LEMBUR, STATUS SAH BPJS & CETAK KITIR GAJI]
+- Grup menu Kelola Pegawai (/hr/attendance Absensi & Lembur dan /hr/payroll Gaji, BPJS & Kitir Gaji) hanya muncul otomatis jika pemilik menambahkan minimal 1 pegawai (atau saat pegawai login).
+- Check-In/Check-Out mendukung Pengenalan Wajah (wajib pendaftaran wajah 2 sampel terlebih dahulu), Sidik Jari/Passkey perangkat bila didukung hardware (termasuk auto Check-In saat pegawai login memakai Sidik Jari), dan fallback aman Absen Aplikasi, lengkap dengan hitung telat & lembur otomatis.
+- Penetapan gaji (Bulanan/Harian), lembur, potongan, serta status sah BPJS Kesehatan & BPJS Ketenagakerjaan (BELUM_TERDAFTAR dikunci mutlak Rp0 agar tidak ada potongan ilegal; TERDAFTAR_AKTIF menghitung iuran sesuai Perpres 64/2020 & BPJS TK). Mendukung cetak Kitir Gaji PDF A4, Thermal 80mm, salin ringkasan WA, dan penjurnalan akuntansi ganda seimbang saat dibayar.
+
+[FASE 13 — WHATSAPP GRATIS TANPA API (LINK 30 HARI PDF/EXCEL), EKSPOR PDF/EXCEL, PENUTUPAN UPLOAD NOTA & HARDENING NEON/KEAMANAN]
+- WhatsApp Gratis Tanpa API (wa.me): pengiriman PO ke supplier, retur barang, struk pelanggan, dan ringkasan laporan langsung dari aplikasi tanpa langganan pihak ketiga, menautkan link dokumen publik (/dokumen/:token) aktif 30 hari dengan opsi unduh salinan PDF & Excel (.xls) langsung di halaman penerima.
+- Ekspor Laporan Terstandar: seluruh laporan akuntansi, stok, pembelian, dan log sistem menggunakan format PDF & Excel (.xls) (tanpa CSV).
+- Kebijakan Upload Media Terkontrol: modul upload bukti pengiriman sementara ditutup di UI dan dikunci di server (/api/upload menolak folder receipts/proofs dengan HTTP 403); upload foto produk hanya aktif bagi vertikal usaha yang membutuhkan tampilan visual (kuliner, kamar kost/villa, produk/jasa visual).
+- Hardening Keamanan, SSE & Mode Hemat Neon: penutupan celah bypass SIMULATION tanpa otorisasi Master pada /api/auth/register-onboarded, validasi ketat email & WhatsApp pendaftaran, reconnect otomatis SSE saat perangkat Web/APK/AAB bangun dari sleep (visibilitychange), serta penjadwalan backup log sistem 1x/hari pukul 00:00 WITA tanpa membangunkan Neon saat idle (isNeonWarm guard).
+
+[FASE 14 - KELANCARAN KASIR HARIAN, STRUK BLUETOOTH THERMAL & KENDALI PEMILIK]
+- Kasir harian: pembayaran campur (Tunai + QRIS Instan dalam 1 struk), tahan nota sementara (Hold/Resume Cart), struk kustom dengan logo toko & footer WhatsApp, serta cetak langsung ke printer Bluetooth Thermal 58mm/80mm.
+- Kendali pemilik di Ringkasan & Stok: deteksi barang mendekati kedaluwarsa, daftar margin produk terendah, peringatan anomali kasir (diskon/retur tidak wajar), serta target omzet harian & bulanan dengan progres otomatis.
+
+[FASE 15 - POS RETAIL MODERN, KARTU STOK, VARIAN, ANALITIK, IMPOR EXCEL, MARKETPLACE & ANDROID 12+ BLUETOOTH]
+- Kasir Retail Modern: metode bayar Kartu Debit/Kredit (EDC) dan Transfer Bank (terjurnal ke Bank 1102), Mode Layar Penuh (Fullscreen POS), serta Pintasan Keyboard Kasir (F2 cari/scan, F4 tahan nota, F8 bayar, Esc tutup).
+- Katalog & Stok: Kartu Stok kronologis (saldo berjalan + ekspor Excel/PDF), Matriks Varian produk (SKU, harga & stok per kombinasi), Impor Excel (.xlsx/.xls) + template, Ubah Harga Massal, dan Tambah Stok Cepat 1-klik (+1/+5/+10).
+- Analitik, Marketplace & Pembukuan: analitik jam tersibuk, Top 10 produk, perbandingan omzet periode lalu, prediksi hari habis stok, pencatatan penjualan Marketplace (Shopee/Tokopedia/TikTok/GoFood) dengan jurnal komisi otomatis (6107), Biaya Rutin 1-Klik, dan Kunci Periode Akuntansi Bulanan.
+- Penyederhanaan UX, Mode Hemat Neon & Android 12+ APK/AAB: pemilih cabang/gudang kosong disembunyikan otomatis bagi usaha 1 lokasi; seluruh data baru otomatis masuk snapshot Tenant.settings JSONB di jadwal backup 00:00 WITA tanpa query Neon tambahan; workflow Android APK/AAB menyuntikkan izin Bluetooth Thermal Android 12+ (BLUETOOTH_CONNECT, BLUETOOTH_SCAN neverForLocation, legacy maxSdkVersion 30, dan hardware feature required=false).
+
+[FASE 16 - LIVE DELTA MULTI-PERANGKAT ZERO-NEON, CATCH-UP HARIAN 26 JAM, ADAPTIVE UPSTASH POLLER & INDIKATOR STATUS NAVBAR]
+- Pantauan lintas jaringan 0 query Neon: WORKSPACE_LIVE_DELTA lewat SSE + Upstash Redis menyiarkan order POS, pelunasan nota, biaya operasional, retur, void, dan perubahan stok beserta jurnal akuntansi sehingga Ringkasan, Stok, Laba Rugi, Neraca, Arus Kas, dan Kitchen langsung sinkron di perangkat Owner, Kasir, Pegawai, dan Dapur.
+- Catch-Up Harian 26 Jam (GET /api/realtime/daily-catchup) + originDeviceId: perangkat yang baru dibuka sore hari langsung menarik riwayat delta harian dari Upstash tanpa membangunkan Neon; perangkat yang ikut transaksi sekaligus memantau (atau usaha 1 perangkat) bebas duplikasi antrean backup.
+- Shared Adaptive Upstash Poller (2,5s aktif -> 6s hangat -> 15s idle; 25s user:) menghemat 80-90% perintah Upstash Redis untuk skala 50+ UMKM, dilengkapi indikator ConnectionSyncBadge di Navbar (tombol biru untuk Hemat DB · Live / 1 Perangkat, hijau untuk Real-Time · Live, kuning untuk Offline/Menyambung) dan dukungan penuh Android APK/AAB.
+
+[FASE 17 - ABLY FREE PUSH (6 JUTA PESAN/BLN & 200 KONEKSI), AKTIVASI OTOMATIS >= 2 PERANGKAT & MONITOR ABLY MASTER ADMIN]
+- Jalur Realtime Utama Ably Push (ABLY_API_KEY): menerbitkan HS256 JWT baca-saja (50 menit, khusus channel kasirakun:tenant:<tenantId>) di server, streaming langsung lewat https://main.realtime.ably.net/sse tanpa polling sehingga hemat kuota untuk 50+ UMKM aktif gratis, dengan fallback otomatis ke SSE Server Langsung bila belum dikonfigurasi.
+- Smart 2-Device Gate (/api/realtime/presence): UMKM dengan 1 perangkat online otomatis menidurkan Ably (0 koneksi & 0 pesan Ably, simpan lokal + backup harian); begitu perangkat ke-2 dengan tenantId sama ikut online, Ably langsung aktif otomatis untuk UMKM tersebut.
+- Menu Master Admin Monitor Ably & Perangkat (/api/master/realtime-monitor): memantau konektivitas Ably live, sisa kuota 6 juta pesan/bln & 200 koneksi simultan dari Ably /stats API, jumlah perangkat aktif per UMKM, slot yang dihemat, pengaturan minimal perangkat (2-5), serta panduan setup akun Ably Free.`;
 
 export const API_KEY_DOCS: ApiKeyDocEntry[] = [
   {
@@ -329,25 +368,37 @@ export const API_KEY_DOCS: ApiKeyDocEntry[] = [
   },
   {
     no: 21,
-    key: 'UPSTASH_REDIS_REST_URL',
+    key: 'ABLY_API_KEY',
     group: 'SECURITY_SSE',
-    groupLabel: 'Turnstile & Upstash SSE',
+    groupLabel: 'Turnstile & Ably Realtime',
     requiredLabel: 'Disarankan',
-    portalName: 'Upstash Console',
-    portalUrl: 'https://console.upstash.com',
+    portalName: 'Ably Dashboard (Free 6 Juta Pesan/Bln)',
+    portalUrl: 'https://ably.com/signup',
     howToGet:
-      'Buat database Redis gratis di console.upstash.com (region Singapore ap-southeast-1) -> buka tab REST API -> salin UPSTASH_REDIS_REST_URL agar Layar Pelanggan, KDS & QR real-time tanpa membangunkan Neon DB.',
-    exampleValue: 'https://xxxx.upstash.io',
+      'Daftar gratis di ably.com/signup -> Create New App -> buka tab API Keys -> salin Root API Key (appId.keyId:secret). Aktif otomatis hanya jika >= 2 perangkat UMKM online; Layar Pelanggan & QR Meja juga tersambung langsung lewat token publik baca-saja.',
+    exampleValue: 'appId12.key01:xxxxxxxxxxxxxxxxxxxxxxxxxxxx',
   },
   {
     no: 22,
+    key: 'UPSTASH_REDIS_REST_URL',
+    group: 'SECURITY_SSE',
+    groupLabel: 'Turnstile & Ably Realtime',
+    requiredLabel: 'Opsional',
+    portalName: 'Upstash Console (Cadangan)',
+    portalUrl: 'https://console.upstash.com',
+    howToGet:
+      'Cadangan opsional saja jika ABLY_API_KEY tidak dipakai. Jika sudah memasang ABLY_API_KEY, variabel Upstash boleh dikosongkan.',
+    exampleValue: 'https://xxxx.upstash.io',
+  },
+  {
+    no: 23,
     key: 'UPSTASH_REDIS_REST_TOKEN',
     group: 'SECURITY_SSE',
-    groupLabel: 'Turnstile & Upstash SSE',
-    requiredLabel: 'Disarankan',
-    portalName: 'Upstash Console',
+    groupLabel: 'Turnstile & Ably Realtime',
+    requiredLabel: 'Opsional',
+    portalName: 'Upstash Console (Cadangan)',
     portalUrl: 'https://console.upstash.com',
-    howToGet: 'Salin UPSTASH_REDIS_REST_TOKEN dari tab REST API pada halaman database Upstash yang sama.',
+    howToGet: 'Token cadangan Upstash Redis (tidak diperlukan bila ABLY_API_KEY sudah aktif).',
     exampleValue: 'AXxxAAxxxxxxxxxxxxxxxxxxxxxxxx',
   },
 ];
@@ -390,49 +441,49 @@ export const SETUP_AUTOMATION_SECTIONS: SetupStepSection[] = [
   },
   {
     id: 'doku-fonnte-upstash',
-    title: '4. DOKU QRIS, WhatsApp Fonnte & Upstash Redis SSE',
-    summary: 'Pembayaran QRIS otomatis, kirim struk WA, dan realtime KDS/Layar Pelanggan 0-query Neon.',
-    autoNote: 'Otomatis: webhook DOKU memverifikasi HMAC-SHA256 & meneruskan sinyal lunas ke kasir via SSE/Upstash.',
+    title: '4. DOKU QRIS, WhatsApp Fonnte & Ably Free Push Realtime',
+    summary: 'Pembayaran QRIS otomatis, kirim struk WA, dan realtime Kasir/Owner/KDS/Display/QR 0-query Neon.',
+    autoNote: 'Otomatis: webhook DOKU memverifikasi HMAC-SHA256 & meneruskan sinyal lunas via Ably Free Push (gate otomatis >= 2 perangkat UMKM).',
     steps: [
       'Di dashboard.doku.com -> Configuration / Webhook, pasang Notification URL: https://DOMAIN-ANDA/api/webhooks/payment/doku/master.',
       'Simpan DOKU_CLIENT_ID, DOKU_SECRET_KEY, dan DOKU_ENVIRONMENT (SANDBOX atau PRODUCTION).',
       'Hubungkan nomor WA bisnis di md.fonnte.com lalu tempel FONNTE_TOKEN.',
-      'Buat Redis Free di console.upstash.com (Singapore) lalu simpan UPSTASH_REDIS_REST_URL & UPSTASH_REDIS_REST_TOKEN.',
+      'Buat akun gratis di ably.com/signup -> Create App -> salin Root API Key lalu simpan sebagai ABLY_API_KEY di Vercel Environment Variables.',
     ],
   },
   {
     id: 'vault-2way',
     title: '5. Sinkronisasi Otomatis 2-Arah Master Vault (Anti Lupa Key)',
-    summary: 'Simpan 22 API key sekali saja di Brankas Master Admin agar otomatis terpasang di semua server.',
+    summary: 'Simpan API key sekali saja di Brankas Master Admin agar otomatis terpasang di semua server.',
     autoNote: 'Otomatis: server baru cukup diisi DATABASE_URL saja, lalu seluruh key terenkripsi AES-256-GCM otomatis ditarik saat boot.',
     steps: [
       'Buka Konsol Master Admin -> menu API, Secret & Diagnostik.',
-      'Isi seluruh key yang dipakai dan klik Simpan ke Brankas Neon.',
+      'Isi seluruh key yang dipakai (termasuk ABLY_API_KEY) dan klik Simpan ke Brankas Neon.',
       'Di lingkungan baru (misal AI Studio atau VPS Biznet Gio), cukup isi DATABASE_URL -> sistem otomatis memuat key dari Neon Vault.',
       'Gunakan tombol ekspor .env untuk menyimpan salinan cadangan offline.',
     ],
   },
   {
     id: 'android-aab',
-    title: '6. Build Otomatis Android APK & Play Store AAB',
-    summary: 'Pemaketan Capacitor native dengan Biometrik, Barcode Scanner, dan transport __gzipBase64 anti-korupsi.',
-    autoNote: 'Otomatis: pipeline .github/workflows/android-playstore-aab.yml membangun APK & AAB langsung di GitHub.',
+    title: '6. Build Otomatis Android APK & Play Store AAB (Bluetooth Thermal Android 12+)',
+    summary: 'Pemaketan Capacitor native dengan Kamera Barcode, Biometrik, izin Bluetooth Thermal Android 12+ aman Play Store, dan transport __gzipBase64 anti-korupsi.',
+    autoNote: 'Otomatis: pipeline .github/workflows/android-playstore-aab.yml menyuntikkan BLUETOOTH_CONNECT, BLUETOOTH_SCAN (neverForLocation), legacy maxSdkVersion 30, dan hardware feature required=false lalu membangun APK & AAB di GitHub.',
     steps: [
       'Di GitHub Repo -> Settings -> Secrets and variables -> Actions, tambahkan VITE_API_BASE_URL (URL Vercel Anda).',
       'Untuk rilis Google Play Store, tambahkan ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, dan ANDROID_KEY_PASSWORD.',
-      'Buka tab GitHub Actions -> pilih Build Android APK & Play Store AAB -> klik Run workflow -> unduh artefak .aab & .apk.',
+      'Buka tab GitHub Actions -> pilih Build Android APK Uji Coba & Play Store AAB -> klik Run workflow (naikkan version_name & version_code tiap update rilis) -> unduh artefak app-release.aab & app-debug.apk.',
     ],
   },
   {
     id: 'verify-env-sse',
-    title: '7. Cara Mengecek Status Env Variable & Koneksi SSE/Upstash di Vercel',
-    summary: 'Pastikan seluruh variabel Vercel sudah aktif terbaca dan SSE lintas perangkat jalan tanpa membangunkan Neon DB.',
-    autoNote: 'Otomatis: cek standar langsung ping Upstash Redis (PONG) dan uji stream SSE dengan 0 query ke Neon PostgreSQL.',
+    title: '7. Cara Mengecek Status Env Variable & Koneksi Ably Push di Vercel',
+    summary: 'Pastikan seluruh variabel Vercel sudah aktif terbaca dan Ably Push lintas perangkat jalan tanpa membangunkan Neon DB.',
+    autoNote: 'Otomatis: cek standar langsung menguji koneksi ke rest.ably.io, sisa kuota 6 juta pesan/bulan, dan stream live dengan 0 query ke Neon PostgreSQL.',
     steps: [
       'Setelah mengisi atau mengubah variabel di Vercel (Settings -> Environment Variables), wajib klik Redeploy agar server memuat nilai baru.',
-      'Masuk Konsol Master Admin -> menu Cek Status Env & SSE -> klik Cek Cepat (Tanpa Bangunkan DB) untuk melihat status 22 variabel, hasil ping Upstash (PONG + latensi ms), dan hasil uji live jalur SSE dari browser.',
-      'Untuk verifikasi manual lewat browser, buka https://DOMAIN-ANDA/api/realtime/events?channel=display:cek-koneksi dan pastikan tertulis "upstashEnabled":true, lalu buka https://DOMAIN-ANDA/api/auth/diagnostics untuk memastikan domain dan Google OAuth sudah cocok.',
-      'Uji nyata di 2 perangkat (Kasir di perangkat A + Layar Pelanggan/Dapur di perangkat B): tambahkan 1 item di kasir, layar B akan berubah dalam 1-2 detik, di Upstash Console muncul perintah RPUSH/LRANGE, dan compute Neon tetap bisa tidur (Idle).',
+      'Masuk Konsol Master Admin -> menu Cek Status Env & SSE -> klik Cek Cepat (Tanpa Bangunkan DB) untuk melihat status semua variabel serta hasil tes live Ably.',
+      'Buka menu Master Admin -> Monitor Ably & Perangkat untuk memantau sisa kuota bulanan (dari 6 juta pesan), koneksi simultan (dari 200), daftar UMKM online, dan ambang minimal aktivasi perangkat (default 2 perangkat).',
+      'Uji nyata di 2 perangkat (Kasir di perangkat A + HP Owner/Layar Pelanggan/Dapur di perangkat B): tombol biru berubah ke Hemat DB · Live (2) dan transaksi tampil instan tanpa membangunkan Neon DB.',
     ],
   },
 ];
@@ -653,6 +704,11 @@ export const NEON_WAKEUP_MATRIX = [
     neonStatus: 'TIDUR (0 Query)',
     mechanism: 'Status lunas dikirim lewat SSE/Upstash; hanya tulis ke Neon jika tidak ada listener SSE.',
   },
+  {
+    activity: 'Pencatatan & Backup Log Sistem Harian (Retensi 7 Hari)',
+    neonStatus: 'TIDUR (0 Query saat idle)',
+    mechanism: 'Dicatat lokal terlebih dahulu; hanya mirror ke Postgres jika Neon sudah hangat (isNeonWarm) dan disinkronkan 1x sehari pukul 00:00 WITA bila ada log baru.',
+  },
 ];
 
 export const AUDIT_FIXES_LOG = [
@@ -739,6 +795,36 @@ export const AUDIT_FIXES_LOG = [
     scope: 'Menu Cek Status Env & Koneksi SSE Live (0-Query Neon)',
     issue: 'Pemilik platform memerlukan menu khusus untuk memastikan 22 env Vercel sudah aktif dan SSE + Upstash benar-benar terhubung tanpa membangunkan Neon DB.',
     fix: 'Ditambahkan menu Cek Status Env & SSE di Konsol Master Admin lengkap dengan ping live Upstash (PONG), uji EventSource SSE dari browser, opsi ping SQL Neon terpisah, dan panduan pengecekan mandiri 3 langkah.',
+  },
+  {
+    severity: 'HR & PAYROLL',
+    scope: 'Menu Pengelolaan Pegawai Kondisional, Absensi Wajah/Sidik Jari, Status Sah BPJS & Cetak Kitir Gaji',
+    issue: 'Pemilik usaha dengan pegawai membutuhkan absensi masuk/pulang/lembur via wajah atau sidik jari (jika didukung perangkat), penetapan gaji/potongan/status kepesertaan sah BPJS, dan cetak kitir gaji tanpa membebani menu usaha tunggal.',
+    fix: 'Ditambahkan grup menu Kelola Pegawai (muncul otomatis hanya jika ada pegawai), absensi Pengenalan Wajah (daftar wajah dulu) & Sidik Jari/Passkey (termasuk auto Check-In saat login sidik jari), kunci legal Rp0 untuk BPJS Belum Terdaftar, cetak Kitir Gaji PDF A4 & 80mm, serta jurnal akuntansi ganda otomatis saat gaji dibayar.',
+  },
+  {
+    severity: 'KEAMANAN & NEON',
+    scope: 'Audit Menyeluruh UI, WA Gratis 30 Hari, Keamanan Pendaftaran/Upload, SSE Mobile & Hemat Neon',
+    issue: 'Log aktivitas sistem sebelumnya membangunkan Neon setiap 6 jam & tiap event baru, endpoint onboarding SIMULATION belum mewajibkan sesi Master Admin, folder bukti pengiriman belum diblokir di sisi API, dan drawer mobile belum punya warna Dark Mode.',
+    fix: 'Penulisan log dijaga dengan isNeonWarm() + jadwal backup 00:00 WITA, onboarding SIMULATION wajib token Master Admin + validasi format email/WA, API /api/upload memblokir receipts/proofs (HTTP 403), SSE auto-reconnect saat APK/web bangun dari background, dan Dark Mode drawer mobile + Konsol Master (25 UMKM, Excel/JSON) diperbarui menyeluruh.',
+  },
+  {
+    severity: 'KASIR & PEMILIK',
+    scope: 'Bayar Campur, Tahan Nota, Struk Bluetooth Thermal & Kendali Pemilik',
+    issue: 'Kasir harian membutuhkan pembayaran gabungan Tunai + QRIS Instan, tahan nota sementara, struk kustom berlogo via printer Bluetooth Thermal, serta deteksi dini kedaluwarsa, margin terendah, anomali kasir, dan progres target omzet.',
+    fix: 'Ditambahkan pembayaran campur Tunai + QRIS Instan dalam 1 struk, tahan/panggil nota sementara, struk kustom dengan logo & footer WA, cetak Bluetooth Thermal 58mm/80mm, serta panel kendali pemilik otomatis di Ringkasan.',
+  },
+  {
+    severity: 'POS RETAIL & APK',
+    scope: 'Standar POS Retail Modern, Kartu Stok, Matriks Varian, Analitik, Excel, Marketplace & Bluetooth Android 12+',
+    issue: 'Pelaku retail memerlukan Kartu Stok kronologis, pembayaran EDC & Transfer Bank, Matriks Varian, Impor Excel (.xlsx) & Ubah Harga Massal, Analitik Jam Ramai/Prediksi Stok, pencatatan Marketplace, Biaya Rutin 1-klik, Kunci Periode Akuntansi, tampilan sederhana untuk usaha 1 lokasi, serta izin Bluetooth Thermal Android 12+ di build APK/AAB.',
+    fix: 'Seluruh paket POS Retail Modern diterapkan tanpa menambah query Mode Hemat Neon (tetap 00:00 WITA di snapshot Tenant.settings JSONB), UI usaha 1 lokasi disederhanakan otomatis, dan workflow GitHub Actions Android APK/AAB diperbarui dengan BLUETOOTH_CONNECT, BLUETOOTH_SCAN (neverForLocation), legacy maxSdkVersion 30, dan hardware feature opsional.',
+  },
+  {
+    severity: 'LIVE SYNC & SKALA',
+    scope: 'Live Delta Laporan & Stok Zero-Neon, Catch-Up 26 Jam, Adaptive Upstash Poller & Indikator Status Navbar',
+    issue: 'Pada Mode Hemat Database Neon, perangkat Owner lintas jaringan baru menerima order POS saja (belum jurnal, stok, biaya, retur), belum ada catch-up 26 jam bila HP Owner dibuka sore hari, polling Upstash 1,8 detik per koneksi boros untuk 50+ UMKM, dan pengguna perlu indikator jelas status Hemat DB / Offline / SSE.',
+    fix: 'Ditambahkan WORKSPACE_LIVE_DELTA + GET /api/realtime/daily-catchup (26 jam, 0 query Neon) dengan originDeviceId anti-duplikasi, Shared Adaptive Upstash Poller (hemat 80-90% perintah Redis), indikator ConnectionSyncBadge di Navbar dengan tombol Tarik Live & Backup DB, serta resolveMobileRealtimeUrl & Capacitor appStateChange untuk APK/AAB.',
   },
 ];
 

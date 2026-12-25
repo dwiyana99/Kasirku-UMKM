@@ -23,6 +23,7 @@ import { TenantSettings } from '../components/TenantSettings';
 import { ReceiptDesigner } from '../components/ReceiptDesigner';
 import { TenantWaChannelPanel } from '../components/whatsapp/TenantWaChannelPanel';
 import { SyncAndAndroidSettingsCard } from '../components/settings/SyncAndAndroidSettingsCard';
+import { uploadImageWithS3Fallback } from '../lib/catalog/image-upload';
 import { useApp } from '../context/AppContext';
 import { FEATURE_MODULES } from '../data/seedData';
 import { formatRupiah } from '../lib/pos/checkout-service';
@@ -66,6 +67,7 @@ function resolveTabFromUrl(): CoreSettingsTab {
 export function SettingsPage() {
   const {
     activeWorkspace,
+    session,
     route,
     hasAddOn,
     addCustomField,
@@ -91,10 +93,24 @@ export function SettingsPage() {
   );
   const [waError, setWaError] = useState<string | null>(null);
 
+  // Static QRIS (QRIS Instan) state
+  const [staticQrisMerchantInput, setStaticQrisMerchantInput] = useState<string>(
+    activeWorkspace.tenant.settings?.staticQrisMerchantName ?? activeWorkspace.tenant.name
+  );
+  const [staticQrisUploading, setStaticQrisUploading] = useState(false);
+
   useEffect(() => {
     setOwnerWaInput(activeWorkspace.tenant.settings?.businessWhatsappNumber ?? '');
+    setStaticQrisMerchantInput(
+      activeWorkspace.tenant.settings?.staticQrisMerchantName ?? activeWorkspace.tenant.name
+    );
     setWaError(null);
-  }, [activeWorkspace.tenant.id, activeWorkspace.tenant.settings?.businessWhatsappNumber]);
+  }, [
+    activeWorkspace.tenant.id,
+    activeWorkspace.tenant.name,
+    activeWorkspace.tenant.settings?.businessWhatsappNumber,
+    activeWorkspace.tenant.settings?.staticQrisMerchantName,
+  ]);
 
   useEffect(() => {
     const requested = resolveTabFromUrl();
@@ -548,6 +564,150 @@ export function SettingsPage() {
                   transaksi selesai.
                 </p>
               </form>
+            </section>
+
+            {/* QRIS Instan (QRIS Statis Milik Usaha — Tersedia di Semua Paket) */}
+            <section
+              data-testid="settings-static-qris-card"
+              className="bg-white border border-stone-200 rounded-xl p-6 space-y-4"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-700 shrink-0">
+                    <QrCode className="w-5 h-5" strokeWidth={1.75} />
+                  </div>
+                  <div className="space-y-1">
+                    <h2 className="text-base font-bold text-stone-900">
+                      QRIS Instan (QRIS Statis Milik Usaha)
+                    </h2>
+                    <p className="text-xs text-stone-600 leading-relaxed max-w-[65ch]">
+                      Unggah gambar QRIS statis toko Anda (BCA, BRI, Mandiri, GoPay Merchant, DANA Bisnis, dll.). Saat QRIS Dinamis tidak aktif, kasir menampilkan QRIS ini di layar lalu memverifikasi uang masuk secara manual.
+                    </p>
+                  </div>
+                </div>
+                <span
+                  className={`text-xs font-semibold whitespace-nowrap ${
+                    activeWorkspace.tenant.settings?.staticQrisImageUrl
+                      ? 'text-emerald-700'
+                      : 'text-stone-500'
+                  }`}
+                >
+                  {activeWorkspace.tenant.settings?.staticQrisImageUrl
+                    ? 'Gambar QRIS Terpasang'
+                    : 'Belum Diunggah'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
+                <div className="md:col-span-7 space-y-3">
+                  <div>
+                    <label
+                      htmlFor="settings-static-qris-name"
+                      className="block text-xs font-semibold text-stone-700 mb-1"
+                    >
+                      Nama Merchant pada QRIS
+                    </label>
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        id="settings-static-qris-name"
+                        type="text"
+                        value={staticQrisMerchantInput}
+                        onChange={(e) => setStaticQrisMerchantInput(e.target.value)}
+                        placeholder="Nama usaha sesuai QRIS Anda"
+                        className="flex-1 min-w-[200px] px-3 py-2 text-xs border border-stone-300 rounded-lg bg-white text-stone-900 focus:outline-none focus:border-emerald-600"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          updateTenantRegionalAndWa({
+                            staticQrisMerchantName:
+                              staticQrisMerchantInput.trim() || activeWorkspace.tenant.name,
+                          });
+                          flashNotice('Nama merchant QRIS Instan berhasil disimpan.');
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap"
+                      >
+                        <Save className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        <span>Simpan Nama</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-stone-800 bg-stone-100 hover:bg-stone-200 border border-stone-200 rounded-lg cursor-pointer">
+                      <QrCode className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      <span>
+                        {staticQrisUploading
+                          ? 'Mengompres & Menyimpan...'
+                          : activeWorkspace.tenant.settings?.staticQrisImageUrl
+                          ? 'Ganti Gambar QRIS Statis'
+                          : 'Unggah Gambar QRIS Statis'}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        className="hidden"
+                        disabled={staticQrisUploading}
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          if (!file) return;
+                          setStaticQrisUploading(true);
+                          try {
+                            const res = await uploadImageWithS3Fallback(file, {
+                              folder: 'logos',
+                              tenantId: activeWorkspace.tenant.id,
+                              authToken: session.token ?? undefined,
+                            });
+                            updateTenantRegionalAndWa({
+                              staticQrisImageUrl: res.url,
+                              staticQrisMerchantName:
+                                staticQrisMerchantInput.trim() || activeWorkspace.tenant.name,
+                            });
+                            flashNotice(
+                              'Gambar QRIS Instan (Statis) berhasil dikompres dan disimpan. Siap dipakai di Kasir!'
+                            );
+                          } catch (err) {
+                            flashNotice(
+                              err instanceof Error ? err.message : 'Gagal mengunggah gambar QRIS.'
+                            );
+                          } finally {
+                            setStaticQrisUploading(false);
+                          }
+                        }}
+                      />
+                    </label>
+
+                    {activeWorkspace.tenant.settings?.staticQrisImageUrl && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          updateTenantRegionalAndWa({ staticQrisImageUrl: '' });
+                          flashNotice('Gambar QRIS Instan dihapus.');
+                        }}
+                        className="px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 rounded-lg"
+                      >
+                        Hapus Gambar
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="md:col-span-5 flex justify-center md:justify-end">
+                  {activeWorkspace.tenant.settings?.staticQrisImageUrl ? (
+                    <img
+                      src={activeWorkspace.tenant.settings.staticQrisImageUrl}
+                      alt="Pratinjau QRIS Statis Usaha"
+                      className="max-h-40 w-auto rounded-xl border border-stone-200 bg-white p-2 object-contain"
+                    />
+                  ) : (
+                    <div className="w-40 h-32 rounded-xl border border-dashed border-stone-300 bg-stone-50 flex flex-col items-center justify-center text-center p-3 text-[11px] text-stone-500">
+                      <QrCode className="w-6 h-6 text-stone-400 mb-1" strokeWidth={1.75} />
+                      <span>Belum ada gambar QRIS statis</span>
+                    </div>
+                  )}
+                </div>
+              </div>
             </section>
 
             {/* WhatsApp Otomatis Panel (hidden while frozen in Master Admin) */}

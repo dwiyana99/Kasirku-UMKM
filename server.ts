@@ -26,6 +26,11 @@ import {
   type SignedSessionPayload,
 } from './src/lib/db/tenant-db.ts';
 import {
+  checkPublicDocRateLimit,
+  createStoredPublicDoc,
+  getStoredPublicDoc,
+} from './src/server/public-doc-store.ts';
+import {
   createInitialCustomers,
   createInitialWorkspaces,
   DEFAULT_SYSTEM_DEMO_CONFIG,
@@ -35,6 +40,7 @@ import {
   calculateHybridPricing,
   deriveLegacyModulesFromHybrid,
   enforceWorkspacePlanEntitlements,
+  normalizeSubscriptionPlanCode,
   resolveWaFonnteMonthlyLimit,
   tenantHasAddOn,
 } from './src/lib/saas/hybrid-pricing.ts';
@@ -219,6 +225,9 @@ const ALL_VERTICAL_ENUM = [
   'TOKO_RETAIL',
   'TOKO_FASHION',
   'TOKO_BANGUNAN',
+  'TOKO_BUAH_SAYUR',
+  'TOKO_DUPA_SEMBAHYANG',
+  'TOKO_FROZEN_FOOD',
   'MANUFAKTUR_KECIL',
   'BARBERSHOP',
   'SALON_KECANTIKAN',
@@ -2523,7 +2532,20 @@ export async function createExpressApp(
     }
 
     const { code, ttlMinutes } = issuedRes.issued;
-    const fonnteToken = (process.env.FONNTE_TOKEN || '').trim();
+    let fonnteToken = (process.env.FONNTE_TOKEN || '').trim();
+    if (!fonnteToken || fonnteToken === 'YOUR_FONNTE_DEVICE_TOKEN') {
+      try {
+        const storedVault = loadJsonFile<{ masterEncryptedToken?: string }>(FONNTE_GATEWAY_PATH, {});
+        if (storedVault.masterEncryptedToken) {
+          const decrypted = decryptLocalVaultSecret(storedVault.masterEncryptedToken).plaintext.trim();
+          if (decrypted && decrypted !== 'YOUR_FONNTE_DEVICE_TOKEN') {
+            fonnteToken = decrypted;
+          }
+        }
+      } catch {
+        fonnteToken = '';
+      }
+    }
     const hasValidPhone = Boolean(
       targetAccount.phone && targetAccount.phone.replace(/\D/g, '').length >= 9,
     );
@@ -2704,6 +2726,11 @@ export async function createExpressApp(
     }
 
     const emailNorm = body.customer.email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(emailNorm)) {
+      return res.status(400).json({
+        error: 'Format alamat email tidak valid. Periksa kembali email yang Anda masukkan.',
+      });
+    }
     const existing = tenantDb.findCustomerByEmail(emailNorm);
     if (existing && existing.id !== body.customer.id) {
       return res.status(409).json({
@@ -2711,11 +2738,21 @@ export async function createExpressApp(
       });
     }
 
-    const targetScope: 'REAL' | 'SIMULATION' =
+    const requestedSimulation =
       body.customer.accountScope === 'SIMULATION' ||
-      body.workspace.tenant.accountScope === 'SIMULATION'
-        ? 'SIMULATION'
-        : 'REAL';
+      body.workspace.tenant.accountScope === 'SIMULATION';
+
+    if (requestedSimulation) {
+      const callerSession = extractSessionFromRequest(req);
+      if (!callerSession || callerSession.role !== 'MASTER_ADMIN') {
+        return res.status(403).json({
+          error:
+            'Pendaftaran akun Simulasi tanpa pembayaran hanya dapat dilakukan oleh Master Admin.',
+        });
+      }
+    }
+
+    const targetScope: 'REAL' | 'SIMULATION' = requestedSimulation ? 'SIMULATION' : 'REAL';
 
     let verifiedInvoice: StoredSubscriptionInvoice | undefined;
     if (targetScope === 'REAL') {
@@ -3304,6 +3341,43 @@ export async function createExpressApp(
     });
   });
 
+  // 0a-8. Shareable Public Document Links for Zero-API WhatsApp (/dokumen/:token)
+  app.post('/api/public-docs/create', (req, res) => {
+    const ipKey = `pubdoc-create:${req.ip || req.socket.remoteAddress || 'unknown'}`;
+    if (!checkPublicDocRateLimit(ipKey, 45)) {
+      return res.status(429).json({
+        error: 'Terlalu banyak permintaan pembuatan tautan dokumen. Coba lagi sebentar lagi.',
+      });
+    }
+    const result = createStoredPublicDoc(req.body);
+    if (!result.ok) {
+      return res.status(400).json({ error: result.error });
+    }
+    return res.status(201).json({
+      ok: true,
+      token: result.doc.token,
+      sharePath: `/dokumen/${result.doc.token}`,
+      expiresAt: result.doc.expiresAt,
+    });
+  });
+
+  app.get('/api/public-docs/:token', (req, res) => {
+    const ipKey = `pubdoc-read:${req.ip || req.socket.remoteAddress || 'unknown'}`;
+    if (!checkPublicDocRateLimit(ipKey, 120)) {
+      return res.status(429).json({ error: 'Terlalu banyak permintaan. Coba lagi sebentar lagi.' });
+    }
+    const token = String(req.params.token || '').trim();
+    const doc = getStoredPublicDoc(token);
+    if (!doc) {
+      return res.status(404).json({
+        error: 'Dokumen tidak ditemukan atau masa berlaku tautan telah berakhir.',
+      });
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    return res.status(200).json({ ok: true, document: doc });
+  });
+
   async function syncPlatformEnvVaultBestEffort(reason: string): Promise<void> {
     if (!envSecretsHandle) return;
     try {
@@ -3565,7 +3639,7 @@ export async function createExpressApp(
     const moduleCfg = tenantDb.getPlatformModuleConfig();
     const qrisFrozen = isQrisDokuFrozen(moduleCfg.frozenAddOnCodes);
     const {
-      planCode,
+      planCode: rawPlanCode,
       selectedAddOns: rawSelectedAddOns,
       waFonnteQuotaTier,
       billingCycle,
@@ -3575,6 +3649,7 @@ export async function createExpressApp(
       customerPhone,
       tenantId,
     } = parsed.data;
+    const planCode = normalizeSubscriptionPlanCode(rawPlanCode);
     // Strip any module currently frozen by Master Admin so invoices never charge disabled modules
     const selectedAddOns = sanitizeSelectedAddOns(rawSelectedAddOns, moduleCfg.frozenAddOnCodes);
     const paymentMethod: PaymentMethod = qrisFrozen ? 'BANK_TRANSFER' : 'QRIS_DYNAMIC';
@@ -4526,11 +4601,9 @@ export async function createExpressApp(
     }
 
     const durationDays = Number(req.body?.durationDays || systemDemoConfig.defaultDemoDurationDays || 7);
-    const allowedPlan = (req.body?.allowedPlan || systemDemoConfig.allowedDemoPlan || 'EXPERT') as
-      | 'LITE'
-      | 'BASIC'
-      | 'PRO'
-      | 'EXPERT';
+    const allowedPlan = normalizeSubscriptionPlanCode(
+      (req.body?.allowedPlan || systemDemoConfig.allowedDemoPlan || 'PRO') as SubscriptionPlanCode
+    );
 
     // Clone the matching realistic vertical template into an isolated DEMO workspace for this prospect
     const templateWs =
@@ -5221,14 +5294,14 @@ export async function createExpressApp(
       return res.status(404).json({ error: `Akun demo untuk kategori ${vertical} tidak ditemukan.` });
     }
 
-    const requestedPlan = (
-      req.body?.selectedPlan === 'LITE' ||
+    const requestedPlan = normalizeSubscriptionPlanCode(
+      (req.body?.selectedPlan === 'LITE' ||
       req.body?.selectedPlan === 'BASIC' ||
       req.body?.selectedPlan === 'PRO' ||
       req.body?.selectedPlan === 'EXPERT'
         ? req.body.selectedPlan
-        : demoCust.subscriptionPlan ?? 'EXPERT'
-    ) as SubscriptionPlanCode;
+        : demoCust.subscriptionPlan ?? 'PRO') as SubscriptionPlanCode
+    );
 
     const requestedAddOns: AddOnModuleCode[] = Array.isArray(req.body?.selectedAddOns)
       ? (req.body.selectedAddOns as AddOnModuleCode[]).filter((code) =>
@@ -7035,13 +7108,21 @@ export async function createExpressApp(
     },
   });
 
-  // Automatic 6-hour log backup & 7-day retention purge scheduler (non-blocking)
+  // Neon Economy Mode: check hourly in RAM (0 DB wakeups) and run daily log backup & 7-day purge
+  // ONLY once per day at 00:00 WITA (UTC+8), aligned with tenant daily backup schedule.
   if (!process.env.VERCEL) {
+    let lastDailyLogBackupDateKey = '';
     const logBackupTimer = setInterval(() => {
-      void getSystemActivityLogStore()
-        .backupAndPurge({ triggerType: 'AUTO_BACKUP', createdBy: 'system-scheduler' })
-        .catch(() => {});
-    }, 6 * 60 * 60 * 1000);
+      const witaNow = new Date(Date.now() + 8 * 60 * 60 * 1000);
+      const witaHour = witaNow.getUTCHours();
+      const dateKey = witaNow.toISOString().slice(0, 10);
+      if (witaHour === 0 && lastDailyLogBackupDateKey !== dateKey) {
+        lastDailyLogBackupDateKey = dateKey;
+        void getSystemActivityLogStore()
+          .backupAndPurge({ triggerType: 'AUTO_BACKUP', createdBy: 'system-scheduler-00wita' })
+          .catch(() => {});
+      }
+    }, 60 * 60 * 1000);
     if (typeof logBackupTimer.unref === 'function') {
       logBackupTimer.unref();
     }

@@ -8,6 +8,8 @@ import type {
   AgroBatch,
   AgroBatchUsage,
   AppSession,
+  AttendanceStatus,
+  AttendanceVerificationMethod,
   AuditLog,
   BoardingFacilityAddOn,
   BoardingInvoice,
@@ -18,6 +20,7 @@ import type {
   CashierShift,
   CatalogTaxonomy,
   Category,
+  ClosedAccountingPeriod,
   CrmCustomer,
   CustomFieldDefinition,
   DemoAppointmentRequest,
@@ -25,6 +28,7 @@ import type {
   DigitalContractTemplate,
   FeatureModule,
   FixedAsset,
+  HrWorkspaceSettings,
   InventoryMovement,
   KitchenStatus,
   ManagedCustomerAccount,
@@ -33,6 +37,7 @@ import type {
   OrderMode,
   PaymentMethod,
   PaymentStatus,
+  PayrollSlip,
   PriceTier,
   Product,
   ProductRecipe,
@@ -42,11 +47,16 @@ import type {
   ReceiptDesignConfig,
   RecipeTemplate,
   RecipeTemplateIngredient,
+  RecurringExpenseTemplate,
   RegionalTaxRule,
   RestaurantTable,
+  SalesChannelType,
   SalesReturnReason,
   SalesReturnRecord,
   StaffAccount,
+  StaffAttendanceRecord,
+  StaffBiometricProfile,
+  StaffCompensationProfile,
   StaffPermission,
   StockAdjustmentReasonCode,
   StockOpnameSession,
@@ -67,6 +77,15 @@ import type {
   WorkspaceSyncPolicy,
 } from '../types/domain';
 import {
+  buildPayrollJournalEntry,
+  calculateMonthlyPayrollSlip,
+  computeCheckInMetrics,
+  computeCheckOutMetrics,
+  createDefaultStaffCompensation,
+  DEFAULT_HR_SETTINGS,
+  formatLocalDateYmd,
+} from '../lib/hr/payroll-attendance-engine';
+import {
   createInitialCustomers,
   createInitialWorkspaces,
   DEFAULT_SYSTEM_DEMO_CONFIG,
@@ -82,6 +101,11 @@ import {
 } from '../lib/accounting/journal-engine';
 import { processOrderCheckout, type CartLineInput } from '../lib/pos/checkout-service';
 import {
+  applyStockDeltaToSplit,
+  resolveProductStockSplit,
+  transferWarehouseAndShelf,
+} from '../lib/inventory/warehouse-fmi-engine';
+import {
   buildSalesReturnExecution,
   type ReturnLineRequest,
 } from '../lib/pos/sales-return-engine';
@@ -96,11 +120,17 @@ import {
   createIndexedDbOfflineTxRepository,
   deletePendingWorkspaceSnapshot,
   listOfflineTransactionRecords,
+  listPendingMediaUploads,
   listPendingWorkspaceSnapshots,
   mergeServerWorkspacesWithPendingSnapshots,
+  requestPersistentBrowserStorage,
   saveOfflineTransactionRecord,
   savePendingWorkspaceSnapshot,
 } from '../lib/offline/offline-store';
+import {
+  flushPendingMediaUploads,
+  replaceWorkspaceMediaUrls,
+} from '../lib/offline/media-sync-queue';
 import {
   buildIndexedDbOfflineTransaction,
   syncPendingOfflineTransactions,
@@ -115,9 +145,22 @@ import {
   encodeSyncBodyMaybeGzip,
 } from '../lib/offline/workspace-delta-sync';
 import {
+  fetchDailyRealtimeCatchup,
+  flushRealtimeOutbox,
+  getPendingRealtimeOutboxCount,
   publishRealtimeClientEvent,
+  sendRealtimePresenceHeartbeat,
   subscribeRealtimeChannel,
+  subscribeRealtimeOutbox,
+  type ClientRealtimeEvent,
 } from '../lib/realtime/realtime-client';
+import {
+  applyWorkspaceLiveDelta,
+  extractStockUpdatesFromProducts,
+  getOrCreateLocalDeviceId,
+  type SseConnectionState,
+  type WorkspaceLiveDeltaPayload,
+} from '../lib/realtime/live-delta-engine';
 import {
   flushPendingMasterContributions,
   listPendingMasterContributions,
@@ -130,6 +173,10 @@ import {
 import { isNativeCapacitorPlatform } from '../lib/platform/mobile-fetch-bridge';
 import { ACTIVE_SYNC_MODE_STORAGE_KEY } from '../lib/catalog/barcode-catalog-lookup';
 import { calculateWithholdingTax } from '../lib/tax/indonesia-tax-engine';
+import {
+  evaluateMonthlyClosingReadiness,
+  isDateInLockedPeriod,
+} from '../lib/accounting/period-lock-engine';
 import {
   DEFAULT_INDONESIA_REGIONAL_TAXES,
   mergeLatestRegionalTaxRegistry,
@@ -209,6 +256,7 @@ import {
 } from '../lib/auth-client';
 import { authenticateWithPasskey } from '../lib/auth/passkey-client';
 import type { PasskeyLoginTab } from '../lib/auth/passkey-service';
+import { computePartialPoReceivePlan } from '../lib/accounting/reconciliation-and-branch-pnl';
 
 export interface AutoPrintNotification {
   id: string;
@@ -254,7 +302,24 @@ interface AppContextValue {
     stylistName?: string;
     stylistCommissionRate?: string;
     customAttributes?: Record<string, string | number | boolean>;
+    splitPayment?: {
+      cashAmount: string;
+      qrisAmount?: string;
+    };
+    paymentNote?: string;
+    salesChannel?: SalesChannelType;
+    channelCommissionFee?: string;
   }) => Order;
+  quickAdjustProductStock: (params: {
+    productId: string;
+    delta: number;
+    reason?: string;
+  }) => { ok: boolean; newStock?: string; error?: string };
+  saveRecurringExpense: (tpl: Omit<RecurringExpenseTemplate, 'id' | 'tenantId' | 'createdAt'> & { id?: string }) => void;
+  deleteRecurringExpense: (id: string) => void;
+  payRecurringExpenseNow: (id: string, monthKey?: string) => { ok: boolean; error?: string };
+  lockAccountingPeriod: (monthKey: string, notes?: string) => { ok: boolean; error?: string };
+  unlockAccountingPeriod: (monthKey: string) => void;
   createPendingQrOrder: (params: {
     tenantId: string;
     tableId: string;
@@ -389,6 +454,57 @@ interface AppContextValue {
   ) => void;
   updateTenantStaffIdleTimeout: (tenantId: string, staffId: string, idleTimeoutMinutes: number) => void;
   deleteStaffAccount: (staffId: string) => void;
+  // HR: Attendance (Face Recognition / Device Fingerprint), Overtime, BPJS & Payroll Slips
+  updateHrSettings: (patch: Partial<HrWorkspaceSettings>) => void;
+  saveStaffBiometricProfile: (
+    staffId: string,
+    patch: Partial<Omit<StaffBiometricProfile, 'staffId' | 'tenantId' | 'updatedAt'>>
+  ) => StaffBiometricProfile;
+  recordStaffAttendanceCheckIn: (input: {
+    staffId: string;
+    method: AttendanceVerificationMethod;
+    faceMatchScorePct?: number | null;
+    photoUrl?: string | null;
+    notes?: string;
+    workDate?: string;
+    timestampIso?: string;
+  }) => { ok: boolean; error?: string; record?: StaffAttendanceRecord };
+  recordStaffAttendanceCheckOut: (input: {
+    staffId: string;
+    method: AttendanceVerificationMethod;
+    faceMatchScorePct?: number | null;
+    photoUrl?: string | null;
+    notes?: string;
+    workDate?: string;
+    timestampIso?: string;
+  }) => { ok: boolean; error?: string; record?: StaffAttendanceRecord };
+  upsertManualStaffAttendance: (input: {
+    staffId: string;
+    workDate: string;
+    status: AttendanceStatus;
+    overtimeMinutes?: number;
+    overtimeApproved?: boolean;
+    lateMinutes?: number;
+    notes?: string;
+  }) => { ok: boolean; error?: string; record?: StaffAttendanceRecord };
+  saveStaffCompensationProfile: (
+    staffId: string,
+    patch: Partial<Omit<StaffCompensationProfile, 'id' | 'tenantId' | 'staffId' | 'updatedAt'>>
+  ) => StaffCompensationProfile;
+  generateOrUpdatePayrollSlip: (input: {
+    staffId: string;
+    periodMonth: string;
+    bonusAmount?: string;
+    cashAdvanceDeduction?: string;
+    extraOtherDeduction?: string;
+    extraOtherDeductionLabel?: string;
+    notes?: string;
+  }) => { ok: boolean; error?: string; slip?: PayrollSlip };
+  approveAndPayPayrollSlip: (input: {
+    slipId: string;
+    paymentMethod: 'CASH' | 'BANK_TRANSFER';
+    recordToAccounting?: boolean;
+  }) => { ok: boolean; error?: string; slip?: PayrollSlip };
   saveProductRecipes: (
     menuProductId: string,
     items: Array<{ ingredientProductId: string; quantityRequired: string }>
@@ -744,6 +860,24 @@ interface AppContextValue {
     paymentType: 'TUNAI' | 'TEMPO_HUTANG';
     paymentAccountCode: '1101' | '1102';
   }) => void;
+  receivePurchaseOrderPartial: (input: {
+    poId: string;
+    branchId?: string;
+    items: Array<{
+      productId: string;
+      receiveNowQty: string;
+      unitCostOverride?: string;
+    }>;
+    landedCostShipping?: string;
+    paymentType: 'TUNAI' | 'TEMPO_HUTANG';
+    paymentAccountCode: '1101' | '1102';
+    receiptNumber?: string;
+    notes?: string;
+  }) => {
+    nextStatus: 'ORDERED' | 'PARTIAL' | 'RECEIVED';
+    batchTotal: string;
+    receivedItemCount: number;
+  };
   paySupplierDebt: (
     poId: string,
     payAmount: string,
@@ -753,6 +887,12 @@ interface AppContextValue {
   createBlindOpnameSession: (branchId: string, isBlindCount: boolean) => StockOpnameSession;
   updateOpnamePhysicalQty: (sessionId: string, productId: string, physicalQty: string) => void;
   approveOpnameSessionById: (sessionId: string) => void;
+  transferProductShelfWarehouse: (input: {
+    productId: string;
+    qty: string;
+    direction: 'TO_SHELF' | 'TO_WAREHOUSE';
+    notes?: string;
+  }) => { warehouseQty: string; shelfQty: string; totalQty: string };
   // Advanced POS: Shift, Open/Split Bill, Move/Merge Table, Void Audit, Promo, PriceTier, CRM
   openCashierShift: (openingCash: string) => CashierShift;
   closeActiveCashierShift: (actualClosingCash: string) => {
@@ -782,6 +922,11 @@ interface AppContextValue {
   ) => void;
   voidOrderWithAudit: (orderId: string, reason: string) => void;
   addPromotion: (input: Omit<Promotion, 'id' | 'tenantId' | 'createdAt'>) => Promotion;
+  updatePromotion: (
+    promoId: string,
+    patch: Partial<Omit<Promotion, 'id' | 'tenantId' | 'createdAt'>>
+  ) => void;
+  deletePromotion: (promoId: string) => void;
   togglePromotion: (promoId: string) => void;
   addPriceTier: (input: Omit<PriceTier, 'id' | 'tenantId'>) => PriceTier;
   deletePriceTier: (tierId: string) => void;
@@ -793,8 +938,13 @@ interface AppContextValue {
   recordCrmReceivablePayment: (
     customerId: string,
     payAmount: string,
-    paymentAccountCode: '1101' | '1102'
-  ) => void;
+    paymentAccountCode: '1101' | '1102',
+    notes?: string
+  ) => {
+    receiptNumber: string;
+    paidAmount: string;
+    remainingAfter: string;
+  } | null;
   // Indonesia Regional Tax (PBJT / UU HKPD) & 22-Vertical Operations Engine
   regionalTaxRegistry: RegionalTaxRule[];
   updateRegionalTaxRule: (rule: RegionalTaxRule) => void;
@@ -808,6 +958,8 @@ interface AppContextValue {
     businessWhatsappNumber?: string;
     whatsappChannelMode?: WhatsappChannelPreference;
     manualMonthlyTurnoverAdjustments?: Record<string, string>;
+    staticQrisImageUrl?: string;
+    staticQrisMerchantName?: string;
   }) => void;
   updateVerticalOps: (
     updater: (prev: VerticalOperationsState) => VerticalOperationsState,
@@ -868,6 +1020,16 @@ interface AppContextValue {
     error?: string;
   }>;
   sseConnected: boolean;
+  sseStatus: SseConnectionState;
+  sseAblyEnabled: boolean;
+  sseUpstashEnabled: boolean;
+  ablySleepingSolo: boolean;
+  activeDeviceCount: number;
+  minDevicesToActivateAbly: number;
+  lastLiveEventAt: string | null;
+  localDeviceId: string;
+  pendingRealtimeOutboxCount: number;
+  refreshLiveCatchupNow: () => Promise<{ ok: boolean; appliedCount: number; flushedCount?: number }>;
   hydrateLiveKitchenTickets: (tenantId: string) => Promise<void>;
   trialStatus: {
     isRealTrial: boolean;
@@ -1573,25 +1735,37 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         await syncLocalMasterCatalogBundleIfNeeded({ authToken: token }).catch(() => null);
       }
 
-      // 3. Sync workspace deltas/snapshots with lastAutoBackupAt stamped in ONE Neon write per tenant
+      // 3. Drain local-first media queue to Object Storage (0 Neon DB queries) then sync workspace delta
       let snapSyncedCount = 0;
       let snapLastError: string | null = null;
       const backupStampIso = new Date().toISOString();
       for (const snap of pendingSnapshots) {
+        const mediaFlush = await flushPendingMediaUploads({
+          tenantId: snap.workspace.tenant.id,
+          authToken: token,
+        }).catch(() => ({
+          uploadedCount: 0,
+          failedCount: 0,
+          skippedUnconfigured: false,
+          replacements: new Map<string, string>(),
+        }));
+        const swappedMedia = replaceWorkspaceMediaUrls(snap.workspace, mediaFlush.replacements);
+        const workspaceForSync = swappedMedia.workspace;
+
         const latestKnownVer =
-          latestVersionByTenantRef.current.get(snap.workspace.tenant.id) ??
-          snap.workspace.tenant.workspaceVersion;
+          latestVersionByTenantRef.current.get(workspaceForSync.tenant.id) ??
+          workspaceForSync.tenant.workspaceVersion;
         const wsWithBackupStamp: TenantWorkspaceData = {
-          ...snap.workspace,
+          ...workspaceForSync,
           tenant: {
-            ...snap.workspace.tenant,
+            ...workspaceForSync.tenant,
             ...(typeof latestKnownVer === 'number' && latestKnownVer > 0
               ? { workspaceVersion: latestKnownVer }
               : {}),
             settings: {
-              ...snap.workspace.tenant.settings,
+              ...workspaceForSync.tenant.settings,
               syncPolicy: {
-                ...normalizeWorkspaceSyncPolicy(snap.workspace.tenant.settings?.syncPolicy),
+                ...normalizeWorkspaceSyncPolicy(workspaceForSync.tenant.settings?.syncPolicy),
                 lastAutoBackupAt: backupStampIso,
               },
             },
@@ -1604,40 +1778,45 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         });
         if (ok) {
           snapSyncedCount += 1;
-          syncedTenantIds.push(snap.workspace.tenant.id);
+          syncedTenantIds.push(workspaceForSync.tenant.id);
           setWorkspaces((prev) =>
-            prev.map((w) =>
-              w.tenant.id === snap.workspace.tenant.id
-                ? {
-                    ...w,
-                    tenant: {
-                      ...w.tenant,
-                      settings: {
-                        ...w.tenant.settings,
-                        syncPolicy: {
-                          ...normalizeWorkspaceSyncPolicy(w.tenant.settings?.syncPolicy),
-                          lastAutoBackupAt: backupStampIso,
-                        },
-                      },
+            prev.map((w) => {
+              if (w.tenant.id !== workspaceForSync.tenant.id) return w;
+              const updatedMediaWs = replaceWorkspaceMediaUrls(w, mediaFlush.replacements).workspace;
+              return {
+                ...updatedMediaWs,
+                tenant: {
+                  ...updatedMediaWs.tenant,
+                  settings: {
+                    ...updatedMediaWs.tenant.settings,
+                    syncPolicy: {
+                      ...normalizeWorkspaceSyncPolicy(updatedMediaWs.tenant.settings?.syncPolicy),
+                      lastAutoBackupAt: backupStampIso,
                     },
-                  }
-                : w
-            )
+                  },
+                },
+              };
+            })
           );
         } else {
           snapLastError = `Sebagian data lokal (${snap.workspace.tenant.name}) belum tersinkron. Klik coba lagi.`;
         }
       }
 
+      // Also request durable browser/PWA storage so IndexedDB is protected from OS eviction
+      void requestPersistentBrowserStorage();
+
       const remainingTxs = await listOfflineTransactionRecords({
         statuses: ['PENDING', 'FAILED'],
       });
       const remainingSnaps = await listPendingWorkspaceSnapshots();
       const remainingContrib = await listPendingMasterContributions();
+      const remainingMedia = await listPendingMediaUploads();
       const remainingCount = Math.max(
         remainingTxs.length,
         remainingSnaps.length,
-        remainingContrib.length
+        remainingContrib.length,
+        remainingMedia.length
       );
       const totalSynced = Math.max(
         txSyncedCount,
@@ -2309,19 +2488,532 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
   }, [session.role, session.token]);
 
+  const localDeviceId = useMemo(() => getOrCreateLocalDeviceId(), []);
   const [sseConnected, setSseConnected] = useState(false);
+  const [sseStatus, setSseStatus] = useState<SseConnectionState>('DISCONNECTED');
+  const [sseAblyEnabled, setSseAblyEnabled] = useState(false);
+  const [sseUpstashEnabled, setSseUpstashEnabled] = useState(false);
+  const [ablySleepingSolo, setAblySleepingSolo] = useState(false);
+  const [activeDeviceCount, setActiveDeviceCount] = useState(1);
+  const [minDevicesToActivateAbly, setMinDevicesToActivateAbly] = useState(2);
+  const [ablySseUrl, setAblySseUrl] = useState<string | null>(null);
+  const [lastLiveEventAt, setLastLiveEventAt] = useState<string | null>(null);
+  const [pendingRealtimeOutboxCount, setPendingRealtimeOutboxCount] = useState<number>(() =>
+    getPendingRealtimeOutboxCount(),
+  );
+  const lastCatchupSeqRef = useRef<Map<string, number>>(new Map());
+  const prevAblyActiveRef = useRef(false);
+  const sseConnectedRef = useRef(false);
+  sseConnectedRef.current = sseConnected;
 
-  // Zero-DB cross-device SSE + same-device BroadcastChannel subscription for Kitchen / POS / QR updates
+  const applyIncomingRealtimeEvent = useCallback(
+    (targetTenantId: string, evt: ClientRealtimeEvent<Record<string, unknown>>): boolean => {
+      const payload = evt.payload ?? {};
+      const evtTenantId =
+        typeof payload.tenantId === 'string' && payload.tenantId
+          ? payload.tenantId
+          : targetTenantId;
+      if (evtTenantId !== targetTenantId) return false;
+
+      if (typeof evt.seq === 'number' && evt.seq > 0) {
+        const prevSeq = lastCatchupSeqRef.current.get(targetTenantId) ?? 0;
+        if (evt.seq > prevSeq) {
+          lastCatchupSeqRef.current.set(targetTenantId, evt.seq);
+        }
+      }
+
+      if (evt.type === 'WORKSPACE_LIVE_DELTA') {
+        const delta = payload as unknown as WorkspaceLiveDeltaPayload;
+        if (delta.originDeviceId && delta.originDeviceId === localDeviceId) {
+          return false;
+        }
+        let applied = false;
+        setWorkspaces((prev) =>
+          prev.map((w) => {
+            if (w.tenant.id !== targetTenantId) return w;
+            const res = applyWorkspaceLiveDelta(w, delta, localDeviceId);
+            if (!res.changed) return w;
+            applied = true;
+            return res.workspace;
+          }),
+        );
+        if (applied) {
+          setLastLiveEventAt(evt.emittedAt || new Date().toISOString());
+        }
+        return applied;
+      }
+
+      if (evt.type === 'KITCHEN_TICKET_UPDATE') {
+        const orderId = typeof payload.orderId === 'string' ? payload.orderId : '';
+        const nextKitchenStatus = payload.kitchenStatus as KitchenStatus | undefined;
+        const nextPaymentStatus = payload.paymentStatus as PaymentStatus | undefined;
+        if (!orderId) return false;
+
+        let applied = false;
+        setWorkspaces((prev) =>
+          prev.map((w) => {
+            if (w.tenant.id !== targetTenantId) return w;
+            let changed = false;
+            const nextOrders = w.orders.map((o) => {
+              if (o.id !== orderId) return o;
+              const updatedKitchen = nextKitchenStatus ?? o.kitchenStatus;
+              const updatedPay = nextPaymentStatus ?? o.paymentStatus;
+              if (updatedKitchen === o.kitchenStatus && updatedPay === o.paymentStatus) {
+                return o;
+              }
+              changed = true;
+              return {
+                ...o,
+                kitchenStatus: updatedKitchen,
+                paymentStatus: updatedPay,
+              };
+            });
+            if (changed) applied = true;
+            return changed ? { ...w, orders: nextOrders } : w;
+          }),
+        );
+        if (applied) {
+          setLastLiveEventAt(evt.emittedAt || new Date().toISOString());
+        }
+        return applied;
+      }
+
+      if (evt.type === 'ORDER_PAYMENT_UPDATE') {
+        const originDev =
+          typeof payload.originDeviceId === 'string' ? payload.originDeviceId : '';
+        if (originDev && originDev === localDeviceId) {
+          return false;
+        }
+        const incomingOrder =
+          payload.order && typeof payload.order === 'object'
+            ? (payload.order as Order)
+            : null;
+        const orderId =
+          (typeof payload.orderId === 'string' && payload.orderId) || incomingOrder?.id || '';
+        const nextKitchenStatus = payload.kitchenStatus as KitchenStatus | undefined;
+        const nextPaymentStatus = payload.paymentStatus as PaymentStatus | undefined;
+        if (!orderId && !incomingOrder) return false;
+
+        const printCandidate: {
+          value: { order: Order; tenantName: string; paidAt: string } | null;
+        } = { value: null };
+        const persistOfflineCandidate: {
+          value: { tenantId: string; order: Order } | null;
+        } = { value: null };
+        let applied = false;
+
+        setWorkspaces((prev) =>
+          prev.map((w) => {
+            if (w.tenant.id !== targetTenantId) return w;
+            const existingIdx = w.orders.findIndex((o) => o.id === orderId);
+            const isDailySaverOrOffline =
+              (typeof navigator !== 'undefined' && !navigator.onLine) ||
+              normalizeWorkspaceSyncPolicy(w.tenant.settings?.syncPolicy).mode ===
+                'DAILY_SCHEDULED';
+            // Only buffer server-originated QR orders locally; peer-device orders are already queued on origin device
+            const isServerOriginated = !originDev;
+
+            if (existingIdx === -1 && incomingOrder) {
+              applied = true;
+              if (
+                isServerOriginated &&
+                incomingOrder.paymentStatus === 'PAID' &&
+                isDailySaverOrOffline
+              ) {
+                persistOfflineCandidate.value = {
+                  tenantId: w.tenant.id,
+                  order: incomingOrder,
+                };
+              }
+              if (
+                incomingOrder.orderSource === 'QR_SELF_ORDER' &&
+                incomingOrder.paymentStatus === 'PAID' &&
+                w.tenant.settings.autoPrintQrOrders
+              ) {
+                printCandidate.value = {
+                  order: incomingOrder,
+                  tenantName: w.tenant.name,
+                  paidAt: incomingOrder.payment?.paidAt || new Date().toISOString(),
+                };
+              }
+              return {
+                ...w,
+                orders: [incomingOrder, ...w.orders],
+              };
+            }
+            if (existingIdx === -1) return w;
+
+            const current = w.orders[existingIdx];
+            const updatedKitchen =
+              nextKitchenStatus ?? incomingOrder?.kitchenStatus ?? current.kitchenStatus;
+            const updatedPay =
+              nextPaymentStatus ?? incomingOrder?.paymentStatus ?? current.paymentStatus;
+            if (
+              updatedKitchen === current.kitchenStatus &&
+              updatedPay === current.paymentStatus
+            ) {
+              return w;
+            }
+            applied = true;
+            const mergedOrder: Order = {
+              ...current,
+              ...(incomingOrder ?? {}),
+              kitchenStatus: updatedKitchen,
+              paymentStatus: updatedPay,
+            };
+            if (
+              isServerOriginated &&
+              current.paymentStatus !== 'PAID' &&
+              mergedOrder.paymentStatus === 'PAID' &&
+              isDailySaverOrOffline
+            ) {
+              persistOfflineCandidate.value = {
+                tenantId: w.tenant.id,
+                order: mergedOrder,
+              };
+            }
+            if (
+              mergedOrder.orderSource === 'QR_SELF_ORDER' &&
+              current.paymentStatus !== 'PAID' &&
+              mergedOrder.paymentStatus === 'PAID' &&
+              w.tenant.settings.autoPrintQrOrders
+            ) {
+              printCandidate.value = {
+                order: mergedOrder,
+                tenantName: w.tenant.name,
+                paidAt: mergedOrder.payment?.paidAt || new Date().toISOString(),
+              };
+            }
+            const nextOrders = [...w.orders];
+            nextOrders[existingIdx] = mergedOrder;
+            return { ...w, orders: nextOrders };
+          }),
+        );
+
+        if (applied) {
+          setLastLiveEventAt(evt.emittedAt || new Date().toISOString());
+        }
+
+        if (persistOfflineCandidate.value) {
+          const { tenantId: offTenantId, order: offOrder } = persistOfflineCandidate.value;
+          const src = offOrder.orderSource === 'QR_SELF_ORDER' ? 'QR_SELF_ORDER' : 'POS_CASHIER';
+          enqueueOfflineTransaction({
+            source: src,
+            tenantId: offTenantId,
+            orderNumber: offOrder.orderNumber,
+            summary: `Meja ${offOrder.tableNumber || '-'} · ${offOrder.customerName}`,
+            grandTotal: offOrder.grandTotal,
+          });
+          void saveOfflineTransactionRecord(
+            buildIndexedDbOfflineTransaction({
+              tenantId: offTenantId,
+              source: src,
+              order: offOrder,
+              inventoryMovements: [],
+              journalEntries: [],
+            }),
+          );
+        }
+
+        if (printCandidate.value) {
+          const printItem = printCandidate.value;
+          setAutoPrintQueue((q) =>
+            q.some((item) => item.id === `ap-${printItem.order.id}`)
+              ? q
+              : [
+                  {
+                    id: `ap-${printItem.order.id}`,
+                    order: printItem.order,
+                    tenantName: printItem.tenantName,
+                    receivedAt: printItem.paidAt,
+                  },
+                  ...q,
+                ],
+          );
+        }
+        return applied;
+      }
+
+      return false;
+    },
+    [localDeviceId],
+  );
+
+  const pullDailyCatchupForTenant = useCallback(
+    async (targetTenantId: string, token: string): Promise<{ ok: boolean; appliedCount: number }> => {
+      if (!targetTenantId || !token) return { ok: false, appliedCount: 0 };
+      const sinceSeq = lastCatchupSeqRef.current.get(targetTenantId) ?? 0;
+      const res = await fetchDailyRealtimeCatchup<Record<string, unknown>>({
+        tenantId: targetTenantId,
+        authToken: token,
+        sinceSeq,
+      });
+      if (!res.ok) return { ok: false, appliedCount: 0 };
+      if (res.ablyEnabled) {
+        setSseAblyEnabled(true);
+      }
+      if (res.upstashEnabled) {
+        setSseUpstashEnabled(true);
+      }
+      let appliedCount = 0;
+      for (const evt of res.events) {
+        if (applyIncomingRealtimeEvent(targetTenantId, evt)) {
+          appliedCount += 1;
+        }
+      }
+      if (res.latestSeq > sinceSeq) {
+        lastCatchupSeqRef.current.set(targetTenantId, res.latestSeq);
+      }
+      if (appliedCount > 0) {
+        setLastLiveEventAt(new Date().toISOString());
+      }
+      return { ok: true, appliedCount };
+    },
+    [applyIncomingRealtimeEvent],
+  );
+
+  const refreshLiveCatchupNow = useCallback(async () => {
+    if (!activeTenantId || !session.token) {
+      return { ok: false, appliedCount: 0, flushedCount: 0 };
+    }
+    const flushRes = await flushRealtimeOutbox({
+      authToken: session.token,
+      tenantId: activeTenantId,
+    });
+    const pullRes = await pullDailyCatchupForTenant(activeTenantId, session.token);
+    return {
+      ok: pullRes.ok || flushRes.sentCount > 0,
+      appliedCount: pullRes.appliedCount,
+      flushedCount: flushRes.sentCount,
+    };
+  }, [activeTenantId, pullDailyCatchupForTenant, session.token]);
+
+  // Persistent Realtime Outbox observer & automatic FIFO retry (survives tab close, PWA restart, and Android APK/AAB kill)
+  useEffect(() => {
+    const syncCount = () => {
+      setPendingRealtimeOutboxCount(getPendingRealtimeOutboxCount(activeTenantId));
+    };
+    syncCount();
+    const unsubOutbox = subscribeRealtimeOutbox(syncCount);
+
+    if (session.role === 'GUEST' || !session.token || !activeTenantId) {
+      return () => {
+        unsubOutbox();
+      };
+    }
+
+    const token = session.token;
+    const tenantId = activeTenantId;
+    const tryFlush = () => {
+      if (getPendingRealtimeOutboxCount(tenantId) > 0) {
+        void flushRealtimeOutbox({ authToken: token, tenantId });
+      }
+    };
+
+    // 1. Immediate flush on app startup / tab reopen / login restore
+    tryFlush();
+
+    // 2. Periodic safety retry every 20s while online and queue is non-empty
+    const retryTimer = window.setInterval(() => {
+      if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+        tryFlush();
+      }
+    }, 20_000);
+
+    // 3. Flush on online & foreground resume (Web/PWA + Capacitor Android APK/AAB)
+    const onOnline = () => tryFlush();
+    const onVisible = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        tryFlush();
+      }
+    };
+    window.addEventListener('online', onOnline);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisible);
+    }
+
+    let capRemove: (() => void) | null = null;
+    try {
+      const cap = (
+        window as unknown as {
+          Capacitor?: {
+            Plugins?: {
+              App?: {
+                addListener?: (
+                  evt: 'appStateChange',
+                  cb: (st: { isActive?: boolean }) => void,
+                ) => Promise<{ remove?: () => void }> | { remove?: () => void };
+              };
+            };
+          };
+        }
+      ).Capacitor;
+      const addListener = cap?.Plugins?.App?.addListener;
+      if (typeof addListener === 'function') {
+        Promise.resolve(
+          addListener('appStateChange', (st) => {
+            if (st?.isActive) tryFlush();
+          }),
+        )
+          .then((handle) => {
+            if (handle && typeof handle.remove === 'function') {
+              capRemove = () => handle.remove?.();
+            }
+          })
+          .catch(() => {});
+      }
+    } catch {
+      // ignore outside Capacitor native shell
+    }
+
+    return () => {
+      unsubOutbox();
+      window.clearInterval(retryTimer);
+      window.removeEventListener('online', onOnline);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisible);
+      }
+      capRemove?.();
+    };
+  }, [activeTenantId, session.role, session.token]);
+
+  // Lightweight multi-device presence heartbeat & smart 2-device Ably activation gate (0 Neon queries)
   useEffect(() => {
     if (session.role === 'GUEST' || !session.token || !activeTenantId) {
-      setSseConnected(false);
+      setAblySleepingSolo(false);
+      setAblySseUrl(null);
+      setActiveDeviceCount(1);
+      prevAblyActiveRef.current = false;
       return undefined;
     }
     const targetTenantId = activeTenantId;
+    const token = session.token;
+    if (session.role !== 'MASTER_ADMIN') {
+      try {
+        const rawPayload = token.split('.')[0];
+        if (rawPayload) {
+          const base64 = rawPayload.replace(/-/g, '+').replace(/_/g, '/');
+          const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+          const decoded = JSON.parse(atob(padded)) as { allowedTenantIds?: string[] };
+          if (
+            Array.isArray(decoded.allowedTenantIds) &&
+            decoded.allowedTenantIds.length > 0 &&
+            !decoded.allowedTenantIds.includes(targetTenantId)
+          ) {
+            return undefined;
+          }
+        }
+      } catch {
+        // non-blocking
+      }
+    }
+
+    let cancelled = false;
+    const tenantName =
+      workspaces.find((w) => w.tenant.id === targetTenantId)?.tenant.name || targetTenantId;
+    const syncMode =
+      workspaces.find((w) => w.tenant.id === targetTenantId)?.tenant.settings?.syncPolicy?.mode ||
+      'DAILY_SCHEDULED';
+    const deviceLabel =
+      typeof navigator !== 'undefined' && /android|iphone|ipad|mobile/i.test(navigator.userAgent)
+        ? `HP ${session.fullName || 'Kasir'}`
+        : `Perangkat ${session.fullName || 'Kasir'}`;
+
+    const runHeartbeat = async () => {
+      if (cancelled) return;
+      const res = await sendRealtimePresenceHeartbeat({
+        tenantId: targetTenantId,
+        tenantName,
+        deviceId: localDeviceId,
+        deviceLabel,
+        page: typeof window !== 'undefined' ? window.location.pathname : '/dashboard',
+        syncMode,
+        ablyAttached: sseConnectedRef.current,
+        action: 'heartbeat',
+        authToken: token,
+      });
+      if (cancelled || !res) return;
+      setActiveDeviceCount(Math.max(1, res.activeDeviceCount));
+      setMinDevicesToActivateAbly(Math.max(1, res.minDevicesToActivate));
+      setSseAblyEnabled(Boolean(res.ablyConfigured));
+
+      const isSleepingSolo =
+        Boolean(res.ablyConfigured) &&
+        !res.ablyEnabledForTenant &&
+        res.reason === 'SINGLE_DEVICE_LOCAL_ONLY';
+      setAblySleepingSolo(isSleepingSolo);
+
+      if (res.ablyEnabledForTenant && res.ablySseUrl) {
+        setAblySseUrl((prev) => (prev === res.ablySseUrl ? prev : res.ablySseUrl ?? null));
+        if (!prevAblyActiveRef.current) {
+          prevAblyActiveRef.current = true;
+          void pullDailyCatchupForTenant(targetTenantId, token);
+        }
+      } else {
+        prevAblyActiveRef.current = false;
+        setAblySseUrl(null);
+      }
+    };
+
+    void runHeartbeat();
+    const timer = window.setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        void runHeartbeat();
+      }
+    }, 40_000);
+
+    const onFocusOrOnline = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        void runHeartbeat();
+      }
+    };
+    const onLeave = () => {
+      void sendRealtimePresenceHeartbeat({
+        tenantId: targetTenantId,
+        deviceId: localDeviceId,
+        action: 'leave',
+        authToken: token,
+      });
+    };
+
+    window.addEventListener('online', onFocusOrOnline);
+    window.addEventListener('pagehide', onLeave);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onFocusOrOnline);
+    }
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener('online', onFocusOrOnline);
+      window.removeEventListener('pagehide', onLeave);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onFocusOrOnline);
+      }
+      onLeave();
+    };
+  }, [
+    activeTenantId,
+    localDeviceId,
+    pullDailyCatchupForTenant,
+    session.fullName,
+    session.role,
+    session.token,
+  ]);
+
+  // Zero-DB cross-device Ably Push / SSE + same-device BroadcastChannel + 26h Daily Catch-Up subscription
+  useEffect(() => {
+    if (session.role === 'GUEST' || !session.token || !activeTenantId) {
+      setSseConnected(false);
+      setSseStatus('DISCONNECTED');
+      return undefined;
+    }
+    const targetTenantId = activeTenantId;
+    const token = session.token;
     // Wait until activeTenantId matches an authorized tenant in the token (avoids transient 403 during bootstrap)
     if (session.role !== 'MASTER_ADMIN') {
       try {
-        const rawPayload = session.token.split('.')[0];
+        const rawPayload = token.split('.')[0];
         if (rawPayload) {
           const base64 = rawPayload.replace(/-/g, '+').replace(/_/g, '/');
           const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
@@ -2332,6 +3024,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             !decoded.allowedTenantIds.includes(targetTenantId)
           ) {
             setSseConnected(false);
+            setSseStatus('DISCONNECTED');
             return undefined;
           }
         }
@@ -2339,187 +3032,65 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         // non-blocking: server still enforces strict token authorization
       }
     }
-    setSseConnected(true);
+
     const unsubscribe = subscribeRealtimeChannel<Record<string, unknown>>({
       channel: `tenant:${targetTenantId}`,
-      authToken: session.token,
-      onEvent: (evt) => {
-        const payload = evt.payload ?? {};
-        const evtTenantId =
-          typeof payload.tenantId === 'string' && payload.tenantId
-            ? payload.tenantId
-            : targetTenantId;
-        if (evtTenantId !== targetTenantId) return;
-
-        if (evt.type === 'KITCHEN_TICKET_UPDATE') {
-          const orderId = typeof payload.orderId === 'string' ? payload.orderId : '';
-          const nextKitchenStatus = payload.kitchenStatus as KitchenStatus | undefined;
-          const nextPaymentStatus = payload.paymentStatus as PaymentStatus | undefined;
-          if (!orderId) return;
-
-          setWorkspaces((prev) =>
-            prev.map((w) => {
-              if (w.tenant.id !== targetTenantId) return w;
-              let changed = false;
-              const nextOrders = w.orders.map((o) => {
-                if (o.id !== orderId) return o;
-                const updatedKitchen = nextKitchenStatus ?? o.kitchenStatus;
-                const updatedPay = nextPaymentStatus ?? o.paymentStatus;
-                if (updatedKitchen === o.kitchenStatus && updatedPay === o.paymentStatus) {
-                  return o;
-                }
-                changed = true;
-                return {
-                  ...o,
-                  kitchenStatus: updatedKitchen,
-                  paymentStatus: updatedPay,
-                };
-              });
-              return changed ? { ...w, orders: nextOrders } : w;
-            })
-          );
-          return;
+      authToken: token,
+      ablySseUrl,
+      pausedForSingleDevice: ablySleepingSolo,
+      onConnectionChange: (nextStatus, meta) => {
+        setSseStatus(nextStatus);
+        setSseConnected(nextStatus === 'CONNECTED');
+        if (meta && typeof meta.ablyEnabled === 'boolean') {
+          setSseAblyEnabled(meta.ablyEnabled);
         }
-
-        if (evt.type === 'ORDER_PAYMENT_UPDATE') {
-          const incomingOrder =
-            payload.order && typeof payload.order === 'object'
-              ? (payload.order as Order)
-              : null;
-          const orderId =
-            (typeof payload.orderId === 'string' && payload.orderId) || incomingOrder?.id || '';
-          const nextKitchenStatus = payload.kitchenStatus as KitchenStatus | undefined;
-          const nextPaymentStatus = payload.paymentStatus as PaymentStatus | undefined;
-          if (!orderId && !incomingOrder) return;
-
-          const printCandidate: {
-            value: { order: Order; tenantName: string; paidAt: string } | null;
-          } = { value: null };
-          const persistOfflineCandidate: {
-            value: { tenantId: string; order: Order } | null;
-          } = { value: null };
-
-          setWorkspaces((prev) =>
-            prev.map((w) => {
-              if (w.tenant.id !== targetTenantId) return w;
-              const existingIdx = w.orders.findIndex((o) => o.id === orderId);
-              const isDailySaverOrOffline =
-                (typeof navigator !== 'undefined' && !navigator.onLine) ||
-                normalizeWorkspaceSyncPolicy(w.tenant.settings?.syncPolicy).mode ===
-                  'DAILY_SCHEDULED';
-
-              if (existingIdx === -1 && incomingOrder) {
-                if (incomingOrder.paymentStatus === 'PAID' && isDailySaverOrOffline) {
-                  persistOfflineCandidate.value = {
-                    tenantId: w.tenant.id,
-                    order: incomingOrder,
-                  };
-                }
-                if (
-                  incomingOrder.orderSource === 'QR_SELF_ORDER' &&
-                  incomingOrder.paymentStatus === 'PAID' &&
-                  w.tenant.settings.autoPrintQrOrders
-                ) {
-                  printCandidate.value = {
-                    order: incomingOrder,
-                    tenantName: w.tenant.name,
-                    paidAt: incomingOrder.payment?.paidAt || new Date().toISOString(),
-                  };
-                }
-                return {
-                  ...w,
-                  orders: [incomingOrder, ...w.orders],
-                };
-              }
-              if (existingIdx === -1) return w;
-
-              const current = w.orders[existingIdx];
-              const updatedKitchen =
-                nextKitchenStatus ?? incomingOrder?.kitchenStatus ?? current.kitchenStatus;
-              const updatedPay =
-                nextPaymentStatus ?? incomingOrder?.paymentStatus ?? current.paymentStatus;
-              if (
-                updatedKitchen === current.kitchenStatus &&
-                updatedPay === current.paymentStatus
-              ) {
-                return w;
-              }
-              const mergedOrder: Order = {
-                ...current,
-                ...(incomingOrder ?? {}),
-                kitchenStatus: updatedKitchen,
-                paymentStatus: updatedPay,
-              };
-              if (
-                current.paymentStatus !== 'PAID' &&
-                mergedOrder.paymentStatus === 'PAID' &&
-                isDailySaverOrOffline
-              ) {
-                persistOfflineCandidate.value = {
-                  tenantId: w.tenant.id,
-                  order: mergedOrder,
-                };
-              }
-              if (
-                mergedOrder.orderSource === 'QR_SELF_ORDER' &&
-                current.paymentStatus !== 'PAID' &&
-                mergedOrder.paymentStatus === 'PAID' &&
-                w.tenant.settings.autoPrintQrOrders
-              ) {
-                printCandidate.value = {
-                  order: mergedOrder,
-                  tenantName: w.tenant.name,
-                  paidAt: mergedOrder.payment?.paidAt || new Date().toISOString(),
-                };
-              }
-              const nextOrders = [...w.orders];
-              nextOrders[existingIdx] = mergedOrder;
-              return { ...w, orders: nextOrders };
-            })
+        if (meta && typeof meta.upstashEnabled === 'boolean') {
+          setSseUpstashEnabled(meta.upstashEnabled);
+        }
+        if (nextStatus === 'CONNECTED') {
+          void flushRealtimeOutbox({ authToken: token, tenantId: targetTenantId }).then(() =>
+            pullDailyCatchupForTenant(targetTenantId, token),
           );
-
-          if (persistOfflineCandidate.value) {
-            const { tenantId: offTenantId, order: offOrder } = persistOfflineCandidate.value;
-            const src = offOrder.orderSource === 'QR_SELF_ORDER' ? 'QR_SELF_ORDER' : 'POS_CASHIER';
-            enqueueOfflineTransaction({
-              source: src,
-              tenantId: offTenantId,
-              orderNumber: offOrder.orderNumber,
-              summary: `Meja ${offOrder.tableNumber || '-'} · ${offOrder.customerName}`,
-              grandTotal: offOrder.grandTotal,
-            });
-            void saveOfflineTransactionRecord(
-              buildIndexedDbOfflineTransaction({
-                tenantId: offTenantId,
-                source: src,
-                order: offOrder,
-                inventoryMovements: [],
-                journalEntries: [],
-              })
-            );
-          }
-
-          if (printCandidate.value) {
-            const printItem = printCandidate.value;
-            setAutoPrintQueue((q) =>
-              q.some((item) => item.id === `ap-${printItem.order.id}`)
-                ? q
-                : [
-                    {
-                      id: `ap-${printItem.order.id}`,
-                      order: printItem.order,
-                      tenantName: printItem.tenantName,
-                      receivedAt: printItem.paidAt,
-                    },
-                    ...q,
-                  ]
-            );
-          }
         }
       },
+      onEvent: (evt) => {
+        applyIncomingRealtimeEvent(targetTenantId, evt);
+      },
     });
-    return () => unsubscribe();
-  }, [activeTenantId, session.role, session.token]);
+
+    const handleResumeCatchup = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        void pullDailyCatchupForTenant(targetTenantId, token);
+      }
+    };
+    const handleOnlineCatchup = () => {
+      void pullDailyCatchupForTenant(targetTenantId, token);
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleResumeCatchup);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', handleOnlineCatchup);
+    }
+
+    return () => {
+      unsubscribe();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleResumeCatchup);
+      }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('online', handleOnlineCatchup);
+      }
+    };
+  }, [
+    ablySleepingSolo,
+    ablySseUrl,
+    activeTenantId,
+    applyIncomingRealtimeEvent,
+    pullDailyCatchupForTenant,
+    session.role,
+    session.token,
+  ]);
 
   const loginAsMaster = useCallback(
     async (email: string, password: string): Promise<{ ok: boolean; error?: string }> => {
@@ -2952,6 +3523,55 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       if (data.role === 'STAFF' && data.staff && isolatedWorkspaces.length > 0) {
         const staffWs = isolatedWorkspaces[0];
+        const nowIso = new Date().toISOString();
+        const todayYmd = formatLocalDateYmd(new Date(nowIso));
+        const hrCfg = { ...DEFAULT_HR_SETTINGS, ...(staffWs.hrSettings ?? {}) };
+        const staffBio = (staffWs.staffBiometrics ?? []).find((b) => b.staffId === data.staff!.id);
+        const autoCheckInEnabled =
+          hrCfg.autoCheckInOnFingerprintLogin &&
+          (staffBio ? staffBio.autoCheckInOnFingerprintLogin !== false : true);
+        const existingTodayAtt = (staffWs.staffAttendances ?? []).find(
+          (a) => a.staffId === data.staff!.id && a.workDate === todayYmd
+        );
+
+        let nextAttendances = staffWs.staffAttendances ?? [];
+        const extraLogs: ActivityLogEntry[] = [];
+        if (autoCheckInEnabled && !existingTodayAtt) {
+          const checkInMetrics = computeCheckInMetrics({
+            checkInIso: nowIso,
+            settings: hrCfg,
+          });
+          const autoAtt: StaffAttendanceRecord = {
+            id: `att-${todayYmd}-${data.staff.id}`,
+            tenantId: staffWs.tenant.id,
+            staffId: data.staff.id,
+            staffName: data.staff.fullName,
+            roleTitle: data.staff.roleTitle,
+            workDate: todayYmd,
+            checkInAt: nowIso,
+            checkInMethod: 'FINGERPRINT_LOGIN',
+            status: checkInMetrics.status,
+            lateMinutes: checkInMetrics.lateMinutes,
+            workMinutes: 0,
+            overtimeMinutes: 0,
+            overtimeApproved: true,
+            notes: 'Otomatis Check-In saat login menggunakan Sidik Jari / Passkey perangkat.',
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          };
+          nextAttendances = [autoAtt, ...nextAttendances];
+          extraLogs.push({
+            id: `act-att-login-${Date.now()}`,
+            tenantId: staffWs.tenant.id,
+            actorName: data.staff.fullName,
+            actorEmail: data.staff.email,
+            actorRole: 'STAFF',
+            actionType: 'HR_ATTENDANCE',
+            summary: `Check-In otomatis via Sidik Jari Login (${checkInMetrics.status}${checkInMetrics.lateMinutes > 0 ? `, terlambat ${checkInMetrics.lateMinutes} mnt` : ''}).`,
+            createdAt: nowIso,
+          });
+        }
+
         const loginLog: ActivityLogEntry = {
           id: `act-login-${Date.now()}`,
           tenantId: staffWs.tenant.id,
@@ -2959,12 +3579,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           actorEmail: data.staff.email,
           actorRole: 'STAFF',
           actionType: 'AUTH_LOGIN',
-          summary: `Pegawai (${data.staff.roleTitle}) masuk via Passkey ke workspace ${staffWs.tenant.name}.`,
-          createdAt: new Date().toISOString(),
+          summary: `Pegawai (${data.staff.roleTitle}) masuk via Passkey / Sidik Jari ke workspace ${staffWs.tenant.name}.`,
+          createdAt: nowIso,
         };
         const updatedStaffWs: TenantWorkspaceData = {
           ...staffWs,
-          activityLogs: [loginLog, ...(staffWs.activityLogs ?? [])].slice(0, 300),
+          staffAttendances: nextAttendances,
+          activityLogs: [...extraLogs, loginLog, ...(staffWs.activityLogs ?? [])].slice(0, 300),
         };
 
         setCustomers(data.ownerAccount ? [data.ownerAccount] : []);
@@ -3720,32 +4341,53 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         stylistName: params.stylistName,
         stylistCommissionRate: params.stylistCommissionRate,
         customAttributes: params.customAttributes,
+        splitPayment: params.splitPayment,
+        paymentNote: params.paymentNote,
+        salesChannel: params.salesChannel,
+        channelCommissionFee: params.channelCommissionFee,
         markPaidImmediately: true,
         journalSeqStart: ws.journalEntries.length + 1,
         regionalTaxRegistry,
       });
 
+      const discountDec = new Decimal(params.discountAmount || '0');
+      const discountNote = discountDec.gt(0)
+        ? ` [Audit Diskon Manual Rp${discountDec.toFixed(0)}]`
+        : '';
       const saleLog = makeActivityLog(
         ws.tenant.id,
         'POS_SALE',
-        `Transaksi POS #${result.order.orderNumber} (${params.customerName || 'Pelanggan Umum'}) · Total Rp${new Decimal(result.order.grandTotal).toFixed(0)} (${params.paymentMethod})`
+        `Transaksi POS #${result.order.orderNumber} (${params.customerName || 'Pelanggan Umum'}) · Total Rp${new Decimal(result.order.grandTotal).toFixed(0)} (${params.paymentMethod})${discountNote}`
       );
 
       const normalizedCustKey = (params.customerName || '').trim().toLowerCase();
       updateWorkspaceById(ws.tenant.id, (prev) => {
         const orderGrand = new Decimal(result.order.grandTotal || '0');
-        const isCashOrder = (result.order.payment?.paymentMethod ?? params.paymentMethod) === 'CASH';
+        const resolvedMethod = result.order.payment?.paymentMethod ?? params.paymentMethod;
         const updatedShifts = (prev.cashierShifts ?? []).map((sh) => {
           if (sh.status !== 'OPEN') return sh;
           if (sh.branchId && result.order.branchId && sh.branchId !== result.order.branchId) {
             return sh;
           }
-          if (isCashOrder) {
+          if (resolvedMethod === 'CASH') {
             return {
               ...sh,
               expectedCash: new Decimal(sh.expectedCash || sh.openingCash || '0')
                 .plus(orderGrand)
                 .toFixed(4),
+            };
+          }
+          if (resolvedMethod === 'SPLIT_CASH_QRIS') {
+            const cashPart = new Decimal(result.order.payment?.cashPortion || '0');
+            const nonCashPart = result.order.payment?.nonCashPortion
+              ? new Decimal(result.order.payment.nonCashPortion)
+              : Decimal.max(new Decimal(0), orderGrand.minus(cashPart));
+            return {
+              ...sh,
+              expectedCash: new Decimal(sh.expectedCash || sh.openingCash || '0')
+                .plus(cashPart)
+                .toFixed(4),
+              nonCashTotal: new Decimal(sh.nonCashTotal || '0').plus(nonCashPart).toFixed(4),
             };
           }
           return {
@@ -3799,15 +4441,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         );
       }
 
+      const stockUpdates = extractStockUpdatesFromProducts(ws.products, result.updatedProducts);
       void publishRealtimeClientEvent({
         channel: `tenant:${ws.tenant.id}`,
-        type: 'ORDER_PAYMENT_UPDATE',
+        type: 'WORKSPACE_LIVE_DELTA',
         payload: {
+          originDeviceId: localDeviceId,
           tenantId: ws.tenant.id,
-          orderId: result.order.id,
-          order: result.order,
-          paymentStatus: result.order.paymentStatus,
-          kitchenStatus: result.order.kitchenStatus ?? 'PENDING',
+          action: 'POS_SALE',
+          actorName: session.fullName || 'Kasir',
+          orders: [result.order],
+          journalEntries: result.newJournalEntries,
+          inventoryMovements: result.newInventoryMovements,
+          stockUpdates,
+          emittedAt: new Date().toISOString(),
         },
         authToken: session.token,
       });
@@ -3816,8 +4463,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     },
     [
       activeWorkspace,
+      localDeviceId,
       makeActivityLog,
       regionalTaxRegistry,
+      session.fullName,
       session.token,
       updateWorkspaceById,
     ]
@@ -4019,6 +4668,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const recordOperationalExpense: AppContextValue['recordOperationalExpense'] = useCallback(
     (params) => {
       const ws = activeWorkspace;
+      const lockStatus = isDateInLockedPeriod(params.expenseDate, ws.closedAccountingPeriods);
+      if (lockStatus.locked) {
+        throw new Error(lockStatus.message || 'Periode akuntansi untuk tanggal ini sudah dikunci.');
+      }
       const wh = calculateWithholdingTax(params.amount, params.withholdingTaxType);
       const expense: OperationalExpense = {
         id: `exp-${Date.now()}`,
@@ -4054,7 +4707,270 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         activityLogs: [expLog, ...(prev.activityLogs ?? [])].slice(0, 300),
       }));
 
+      void publishRealtimeClientEvent({
+        channel: `tenant:${ws.tenant.id}`,
+        type: 'WORKSPACE_LIVE_DELTA',
+        payload: {
+          originDeviceId: localDeviceId,
+          tenantId: ws.tenant.id,
+          action: 'EXPENSE',
+          actorName: session.fullName || 'Pemilik',
+          expenses: [expense],
+          journalEntries: [journal],
+          emittedAt: new Date().toISOString(),
+        },
+        authToken: session.token,
+      });
+
       return expense;
+    },
+    [activeWorkspace, localDeviceId, makeActivityLog, session.fullName, session.token, updateWorkspaceById]
+  );
+
+  const quickAdjustProductStock: AppContextValue['quickAdjustProductStock'] = useCallback(
+    (params) => {
+      const ws = activeWorkspace;
+      const target = ws.products.find((p) => p.id === params.productId);
+      if (!target) return { ok: false, error: 'Barang tidak ditemukan.' };
+      if (!Number.isFinite(params.delta) || params.delta === 0) {
+        return { ok: false, error: 'Perubahan stok tidak boleh 0.' };
+      }
+      const currentDec = new Decimal(target.stockQty || '0');
+      const nextRaw = currentDec.plus(new Decimal(params.delta));
+      if (nextRaw.lt(0)) {
+        return { ok: false, error: 'Stok tidak boleh menjadi negatif.' };
+      }
+      const nextSplit = applyStockDeltaToSplit({
+        product: target,
+        delta: new Decimal(params.delta).toFixed(4),
+      });
+      const movement: InventoryMovement = {
+        id: `mov-adj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        tenantId: ws.tenant.id,
+        productId: target.id,
+        movementType: 'OPNAME_ADJ',
+        qtyChange: new Decimal(params.delta).toFixed(4),
+        unitCost: target.costPriceAvg || '0.0000',
+        referenceId: null,
+        reasonCode: params.delta > 0 ? 'OPNAME_SURPLUS' : 'CORRECTION',
+        notes: params.reason?.trim() || `Penyesuaian cepat stok (${params.delta > 0 ? '+' : ''}${params.delta} ${target.unit})`,
+        actorName: session.fullName || session.email || 'Pemilik',
+        createdAt: new Date().toISOString(),
+      };
+      const log = makeActivityLog(
+        ws.tenant.id,
+        'STOCK_OPNAME',
+        `Penyesuaian cepat stok ${target.name}: ${params.delta > 0 ? '+' : ''}${params.delta} ${target.unit}`
+      );
+      updateWorkspaceById(ws.tenant.id, (prev) => ({
+        ...prev,
+        products: prev.products.map((p) =>
+          p.id === target.id
+            ? {
+                ...p,
+                stockQty: nextSplit.stockQty,
+                warehouseQty: nextSplit.warehouseQty,
+                shelfQty: nextSplit.shelfQty,
+              }
+            : p
+        ),
+        inventoryMovements: [movement, ...prev.inventoryMovements],
+        activityLogs: [log, ...(prev.activityLogs ?? [])].slice(0, 300),
+      }));
+      void publishRealtimeClientEvent({
+        channel: `tenant:${ws.tenant.id}`,
+        type: 'WORKSPACE_LIVE_DELTA',
+        payload: {
+          originDeviceId: localDeviceId,
+          tenantId: ws.tenant.id,
+          action: 'STOCK_UPDATE',
+          actorName: session.fullName || 'Pemilik',
+          inventoryMovements: [movement],
+          stockUpdates: [
+            {
+              productId: target.id,
+              stockQty: nextSplit.stockQty,
+              warehouseQty: nextSplit.warehouseQty,
+              shelfQty: nextSplit.shelfQty,
+            },
+          ],
+          emittedAt: new Date().toISOString(),
+        },
+        authToken: session.token,
+      });
+      return { ok: true, newStock: nextSplit.stockQty };
+    },
+    [activeWorkspace, localDeviceId, makeActivityLog, session.email, session.fullName, session.token, updateWorkspaceById]
+  );
+
+  const saveRecurringExpense: AppContextValue['saveRecurringExpense'] = useCallback(
+    (tpl) => {
+      const ws = activeWorkspace;
+      const nowIso = new Date().toISOString();
+      updateWorkspaceById(ws.tenant.id, (prev) => {
+        const list = prev.recurringExpenses ?? [];
+        if (tpl.id && list.some((r) => r.id === tpl.id)) {
+          return {
+            ...prev,
+            recurringExpenses: list.map((r) =>
+              r.id === tpl.id
+                ? {
+                    ...r,
+                    name: tpl.name.trim(),
+                    expenseAccountId: tpl.expenseAccountId,
+                    paymentAccountId: tpl.paymentAccountId,
+                    amount: new Decimal(tpl.amount || '0').toFixed(4),
+                    dueDayOfMonth: Math.min(28, Math.max(1, Number(tpl.dueDayOfMonth) || 1)),
+                    isActive: tpl.isActive,
+                    notes: tpl.notes,
+                  }
+                : r
+            ),
+          };
+        }
+        const created: RecurringExpenseTemplate = {
+          id: tpl.id || `rec-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          tenantId: ws.tenant.id,
+          name: tpl.name.trim(),
+          expenseAccountId: tpl.expenseAccountId,
+          paymentAccountId: tpl.paymentAccountId,
+          amount: new Decimal(tpl.amount || '0').toFixed(4),
+          dueDayOfMonth: Math.min(28, Math.max(1, Number(tpl.dueDayOfMonth) || 1)),
+          lastPaidMonth: tpl.lastPaidMonth ?? null,
+          isActive: tpl.isActive,
+          notes: tpl.notes,
+          createdAt: nowIso,
+        };
+        return {
+          ...prev,
+          recurringExpenses: [created, ...list],
+        };
+      });
+    },
+    [activeWorkspace, updateWorkspaceById]
+  );
+
+  const deleteRecurringExpense: AppContextValue['deleteRecurringExpense'] = useCallback(
+    (id) => {
+      updateWorkspaceById(activeWorkspace.tenant.id, (prev) => ({
+        ...prev,
+        recurringExpenses: (prev.recurringExpenses ?? []).filter((r) => r.id !== id),
+      }));
+    },
+    [activeWorkspace.tenant.id, updateWorkspaceById]
+  );
+
+  const payRecurringExpenseNow: AppContextValue['payRecurringExpenseNow'] = useCallback(
+    (id, targetMonthKey) => {
+      const ws = activeWorkspace;
+      const tpl = (ws.recurringExpenses ?? []).find((r) => r.id === id);
+      if (!tpl) return { ok: false, error: 'Jadwal biaya rutin tidak ditemukan.' };
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const monthKey = targetMonthKey || todayIso.slice(0, 7);
+      const expenseDate =
+        monthKey === todayIso.slice(0, 7)
+          ? todayIso
+          : `${monthKey}-${String(Math.min(28, Math.max(1, tpl.dueDayOfMonth))).padStart(2, '0')}`;
+      const lockCheck = isDateInLockedPeriod(expenseDate, ws.closedAccountingPeriods);
+      if (lockCheck.locked) {
+        return { ok: false, error: lockCheck.message || 'Periode akuntansi bulan ini sudah dikunci.' };
+      }
+
+      const expense: OperationalExpense = {
+        id: `exp-rec-${Date.now()}`,
+        tenantId: ws.tenant.id,
+        expenseAccountId: tpl.expenseAccountId,
+        paymentAccountId: tpl.paymentAccountId,
+        expenseDate,
+        description: `${tpl.name} (${monthKey})`,
+        amount: new Decimal(tpl.amount || '0').toFixed(4),
+        withholdingTaxType: 'NONE',
+        withholdingTaxAmount: '0.0000',
+        customAttributes: { recurringTemplateId: tpl.id },
+        createdAt: new Date().toISOString(),
+      };
+      const journal = createExpenseJournalEntry({
+        tenantId: ws.tenant.id,
+        expense,
+        accounts: ws.accounts,
+        entrySeq: ws.journalEntries.length + 1,
+      });
+      const expLog = makeActivityLog(
+        ws.tenant.id,
+        'EXPENSE_RECORD',
+        `Bayar biaya rutin 1-klik: ${expense.description} · Rp${new Decimal(expense.amount).toFixed(0)}`
+      );
+      updateWorkspaceById(ws.tenant.id, (prev) => ({
+        ...prev,
+        expenses: [expense, ...prev.expenses],
+        journalEntries: [journal, ...prev.journalEntries],
+        recurringExpenses: (prev.recurringExpenses ?? []).map((r) =>
+          r.id === tpl.id ? { ...r, lastPaidMonth: monthKey } : r
+        ),
+        activityLogs: [expLog, ...(prev.activityLogs ?? [])].slice(0, 300),
+      }));
+      return { ok: true };
+    },
+    [activeWorkspace, makeActivityLog, updateWorkspaceById]
+  );
+
+  const lockAccountingPeriod: AppContextValue['lockAccountingPeriod'] = useCallback(
+    (monthKey, notes) => {
+      const ws = activeWorkspace;
+      if (!/^\d{4}-\d{2}$/.test(monthKey)) {
+        return { ok: false, error: 'Format bulan tidak valid (YYYY-MM).' };
+      }
+      if ((ws.closedAccountingPeriods ?? []).some((p) => p.monthKey === monthKey)) {
+        return { ok: false, error: `Periode ${monthKey} sudah dikunci.` };
+      }
+      const readiness = evaluateMonthlyClosingReadiness({
+        monthKey,
+        orders: ws.orders,
+        expenses: ws.expenses,
+        cashierShifts: ws.cashierShifts,
+        recurringExpenses: ws.recurringExpenses,
+        closedPeriods: ws.closedAccountingPeriods,
+      });
+      const record: ClosedAccountingPeriod = {
+        monthKey,
+        closedAt: new Date().toISOString(),
+        closedBy: session.fullName || session.email || 'Pemilik Usaha',
+        netProfitSnapshot: readiness.estimatedNetProfit,
+        totalRevenueSnapshot: readiness.monthRevenue,
+        notes: notes?.trim() || undefined,
+      };
+      const log = makeActivityLog(
+        ws.tenant.id,
+        'ACCOUNTING_ACTION',
+        `Tutup Buku & Kunci Periode Akuntansi ${monthKey}`
+      );
+      updateWorkspaceById(ws.tenant.id, (prev) => ({
+        ...prev,
+        closedAccountingPeriods: [record, ...(prev.closedAccountingPeriods ?? [])].sort((a, b) =>
+          b.monthKey.localeCompare(a.monthKey)
+        ),
+        activityLogs: [log, ...(prev.activityLogs ?? [])].slice(0, 300),
+      }));
+      return { ok: true };
+    },
+    [activeWorkspace, makeActivityLog, session.email, session.fullName, updateWorkspaceById]
+  );
+
+  const unlockAccountingPeriod: AppContextValue['unlockAccountingPeriod'] = useCallback(
+    (monthKey) => {
+      const ws = activeWorkspace;
+      const log = makeActivityLog(
+        ws.tenant.id,
+        'ACCOUNTING_ACTION',
+        `Buka kunci periode akuntansi ${monthKey}`
+      );
+      updateWorkspaceById(ws.tenant.id, (prev) => ({
+        ...prev,
+        closedAccountingPeriods: (prev.closedAccountingPeriods ?? []).filter(
+          (p) => p.monthKey !== monthKey
+        ),
+        activityLogs: [log, ...(prev.activityLogs ?? [])].slice(0, 300),
+      }));
     },
     [activeWorkspace, makeActivityLog, updateWorkspaceById]
   );
@@ -5123,19 +6039,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }`;
 
       updateWorkspaceById(ws.tenant.id, (prev) => {
-        const nextProducts = prev.products.map((p) =>
-          p.id === target.id
-            ? {
-                ...p,
-                stockQty: calc.newQty,
-                costPriceAvg: calc.newAvgCost,
-                ...(updatedSellingPrice ? { sellingPrice: updatedSellingPrice } : {}),
-                ...(updatedSecondarySellingPrice
-                  ? { secondaryUnitSellingPrice: updatedSecondarySellingPrice }
-                  : {}),
-              }
-            : p
-        );
+        const nextProducts = prev.products.map((p) => {
+          if (p.id !== target.id) return p;
+          const nextSplit = applyStockDeltaToSplit({
+            product: p,
+            delta: params.addedQty,
+            preferredAddBucket: 'WAREHOUSE',
+          });
+          return {
+            ...p,
+            stockQty: calc.newQty,
+            warehouseQty: nextSplit.warehouseQty,
+            shelfQty: nextSplit.shelfQty,
+            costPriceAvg: calc.newAvgCost,
+            ...(updatedSellingPrice ? { sellingPrice: updatedSellingPrice } : {}),
+            ...(updatedSecondarySellingPrice
+              ? { secondaryUnitSellingPrice: updatedSecondarySellingPrice }
+              : {}),
+          };
+        });
         // Sync dependent BOM menu HPP automatically when raw material Moving Average changes
         const affectedMenus = new Set(
           prev.recipes
@@ -5163,6 +6085,36 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         };
       });
 
+      const nextSplitPreview = applyStockDeltaToSplit({
+        product: target,
+        delta: params.addedQty,
+        preferredAddBucket: 'WAREHOUSE',
+      });
+      void publishRealtimeClientEvent({
+        channel: `tenant:${ws.tenant.id}`,
+        type: 'WORKSPACE_LIVE_DELTA',
+        payload: {
+          originDeviceId: localDeviceId,
+          tenantId: ws.tenant.id,
+          action: 'STOCK_UPDATE',
+          actorName: session.fullName || 'Pengguna',
+          inventoryMovements: [movement],
+          journalEntries: journal ? [journal] : [],
+          stockUpdates: [
+            {
+              productId: target.id,
+              stockQty: calc.newQty,
+              warehouseQty: nextSplitPreview.warehouseQty,
+              shelfQty: nextSplitPreview.shelfQty,
+              costPriceAvg: calc.newAvgCost,
+              ...(updatedSellingPrice ? { sellingPrice: updatedSellingPrice } : {}),
+            },
+          ],
+          emittedAt: new Date().toISOString(),
+        },
+        authToken: session.token,
+      });
+
       return {
         ...calc,
         updatedSellingPrice,
@@ -5171,8 +6123,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     },
     [
       activeWorkspace,
+      localDeviceId,
       makeActivityLog,
       session.fullName,
+      session.token,
       updateWorkspaceById,
     ]
   );
@@ -5227,11 +6181,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ...(prev.activityLogs ?? []),
         ],
       }));
+      void publishRealtimeClientEvent({
+        channel: `tenant:${ws.tenant.id}`,
+        type: 'WORKSPACE_LIVE_DELTA',
+        payload: {
+          originDeviceId: localDeviceId,
+          tenantId: ws.tenant.id,
+          action: 'STOCK_UPDATE',
+          actorName: session.fullName || 'Pengguna',
+          inventoryMovements: [movement],
+          journalEntries: journal ? [journal] : [],
+          stockUpdates: [{ productId: target.id, stockQty: actualQty.toFixed(4) }],
+          emittedAt: new Date().toISOString(),
+        },
+        authToken: session.token,
+      });
     },
     [
       activeWorkspace,
+      localDeviceId,
       makeActivityLog,
       session.fullName,
+      session.token,
       updateWorkspaceById,
     ]
   );
@@ -5455,6 +6426,461 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ...(prev.activityLogs ?? []),
         ],
       }));
+    },
+    [activeWorkspace, makeActivityLog, updateWorkspaceById]
+  );
+
+  // ============================================================================
+  // HR: ABSENSI (FACE RECOGNITION / SIDIK JARI), LEMBUR, BPJS & KITIR GAJI
+  // ============================================================================
+
+  const updateHrSettings: AppContextValue['updateHrSettings'] = useCallback(
+    (patch) => {
+      const ws = activeWorkspace;
+      updateWorkspaceById(ws.tenant.id, (prev) => ({
+        ...prev,
+        hrSettings: {
+          ...DEFAULT_HR_SETTINGS,
+          ...(prev.hrSettings ?? {}),
+          ...patch,
+        },
+        activityLogs: [
+          makeActivityLog(
+            ws.tenant.id,
+            'HR_ATTENDANCE',
+            `Memperbarui pengaturan jam kerja & metode absensi pegawai.`
+          ),
+          ...(prev.activityLogs ?? []),
+        ],
+      }));
+    },
+    [activeWorkspace, makeActivityLog, updateWorkspaceById]
+  );
+
+  const saveStaffBiometricProfile: AppContextValue['saveStaffBiometricProfile'] = useCallback(
+    (staffId, patch) => {
+      const ws = activeWorkspace;
+      const nowIso = new Date().toISOString();
+      const existing = (ws.staffBiometrics ?? []).find((b) => b.staffId === staffId);
+      const staff = (ws.staffAccounts ?? []).find((s) => s.id === staffId);
+      const next: StaffBiometricProfile = {
+        staffId,
+        tenantId: ws.tenant.id,
+        faceEnrolled: existing?.faceEnrolled ?? false,
+        faceDescriptor: existing?.faceDescriptor,
+        faceThumbnailUrl: existing?.faceThumbnailUrl ?? null,
+        faceEnrolledAt: existing?.faceEnrolledAt ?? null,
+        fingerprintEnrolled: existing?.fingerprintEnrolled ?? false,
+        fingerprintCredentialId: existing?.fingerprintCredentialId ?? null,
+        fingerprintDeviceLabel: existing?.fingerprintDeviceLabel ?? null,
+        fingerprintEnrolledAt: existing?.fingerprintEnrolledAt ?? null,
+        autoCheckInOnFingerprintLogin: existing?.autoCheckInOnFingerprintLogin ?? true,
+        ...patch,
+        updatedAt: nowIso,
+      };
+      updateWorkspaceById(ws.tenant.id, (prev) => {
+        const list = prev.staffBiometrics ?? [];
+        const exists = list.some((b) => b.staffId === staffId);
+        return {
+          ...prev,
+          staffBiometrics: exists
+            ? list.map((b) => (b.staffId === staffId ? next : b))
+            : [next, ...list],
+          activityLogs: [
+            makeActivityLog(
+              ws.tenant.id,
+              'HR_ATTENDANCE',
+              `Memperbarui data biometrik (${patch.faceEnrolled ? 'Wajah' : patch.fingerprintEnrolled ? 'Sidik Jari' : 'Profil'}) untuk pegawai "${staff?.fullName ?? staffId}".`
+            ),
+            ...(prev.activityLogs ?? []),
+          ],
+        };
+      });
+      return next;
+    },
+    [activeWorkspace, makeActivityLog, updateWorkspaceById]
+  );
+
+  const recordStaffAttendanceCheckIn: AppContextValue['recordStaffAttendanceCheckIn'] = useCallback(
+    (input) => {
+      const ws = activeWorkspace;
+      const staff = (ws.staffAccounts ?? []).find((s) => s.id === input.staffId);
+      if (!staff) {
+        return { ok: false, error: 'Data pegawai tidak ditemukan.' };
+      }
+      const nowIso = input.timestampIso ?? new Date().toISOString();
+      const workDate = input.workDate ?? formatLocalDateYmd(new Date(nowIso));
+      const existing = (ws.staffAttendances ?? []).find(
+        (a) => a.staffId === staff.id && a.workDate === workDate
+      );
+      if (existing && existing.checkInAt) {
+        return { ok: false, error: `${staff.fullName} sudah melakukan Check-In pada tanggal ${workDate}.` };
+      }
+      const cfg = { ...DEFAULT_HR_SETTINGS, ...(ws.hrSettings ?? {}) };
+      const metrics = computeCheckInMetrics({ checkInIso: nowIso, settings: cfg });
+      const record: StaffAttendanceRecord = {
+        id: existing?.id ?? `att-${workDate}-${staff.id}`,
+        tenantId: ws.tenant.id,
+        staffId: staff.id,
+        staffName: staff.fullName,
+        roleTitle: staff.roleTitle,
+        workDate,
+        checkInAt: nowIso,
+        checkOutAt: existing?.checkOutAt ?? null,
+        checkInMethod: input.method,
+        checkOutMethod: existing?.checkOutMethod ?? null,
+        faceMatchScorePct: input.faceMatchScorePct ?? null,
+        checkInPhotoUrl: input.photoUrl ?? null,
+        checkOutPhotoUrl: existing?.checkOutPhotoUrl ?? null,
+        status: metrics.status,
+        lateMinutes: metrics.lateMinutes,
+        workMinutes: existing?.workMinutes ?? 0,
+        overtimeMinutes: existing?.overtimeMinutes ?? 0,
+        overtimeApproved: true,
+        notes: input.notes?.trim() || existing?.notes || '',
+        createdAt: existing?.createdAt ?? nowIso,
+        updatedAt: nowIso,
+      };
+
+      const methodLabel =
+        input.method === 'FACE_RECOGNITION'
+          ? `Wajah (${input.faceMatchScorePct ?? 100}%)`
+          : input.method === 'FINGERPRINT_APP' || input.method === 'FINGERPRINT_LOGIN'
+            ? 'Sidik Jari'
+            : 'Aplikasi';
+
+      updateWorkspaceById(ws.tenant.id, (prev) => {
+        const list = prev.staffAttendances ?? [];
+        const has = list.some((a) => a.id === record.id);
+        return {
+          ...prev,
+          staffAttendances: has
+            ? list.map((a) => (a.id === record.id ? record : a))
+            : [record, ...list],
+          activityLogs: [
+            makeActivityLog(
+              ws.tenant.id,
+              'HR_ATTENDANCE',
+              `Check-In "${staff.fullName}" via ${methodLabel} (${metrics.status}${metrics.lateMinutes > 0 ? `, terlambat ${metrics.lateMinutes} mnt` : ''}).`
+            ),
+            ...(prev.activityLogs ?? []),
+          ],
+        };
+      });
+
+      return { ok: true, record };
+    },
+    [activeWorkspace, makeActivityLog, updateWorkspaceById]
+  );
+
+  const recordStaffAttendanceCheckOut: AppContextValue['recordStaffAttendanceCheckOut'] = useCallback(
+    (input) => {
+      const ws = activeWorkspace;
+      const staff = (ws.staffAccounts ?? []).find((s) => s.id === input.staffId);
+      if (!staff) {
+        return { ok: false, error: 'Data pegawai tidak ditemukan.' };
+      }
+      const nowIso = input.timestampIso ?? new Date().toISOString();
+      const workDate = input.workDate ?? formatLocalDateYmd(new Date(nowIso));
+      const existing = (ws.staffAttendances ?? []).find(
+        (a) => a.staffId === staff.id && a.workDate === workDate
+      );
+      if (!existing || !existing.checkInAt) {
+        return { ok: false, error: `${staff.fullName} belum melakukan Check-In hari ini.` };
+      }
+      if (existing.checkOutAt) {
+        return { ok: false, error: `${staff.fullName} sudah melakukan Check-Out hari ini.` };
+      }
+      const cfg = { ...DEFAULT_HR_SETTINGS, ...(ws.hrSettings ?? {}) };
+      const outMetrics = computeCheckOutMetrics({
+        checkInIso: existing.checkInAt,
+        checkOutIso: nowIso,
+        existingStatus: existing.status,
+        settings: cfg,
+      });
+
+      const updated: StaffAttendanceRecord = {
+        ...existing,
+        checkOutAt: nowIso,
+        checkOutMethod: input.method,
+        checkOutPhotoUrl: input.photoUrl ?? existing.checkOutPhotoUrl ?? null,
+        faceMatchScorePct: input.faceMatchScorePct ?? existing.faceMatchScorePct ?? null,
+        status: outMetrics.status,
+        workMinutes: outMetrics.workMinutes,
+        overtimeMinutes: Math.max(existing.overtimeMinutes, outMetrics.overtimeMinutes),
+        notes: input.notes?.trim()
+          ? [existing.notes, input.notes.trim()].filter(Boolean).join(' · ')
+          : existing.notes,
+        updatedAt: nowIso,
+      };
+
+      updateWorkspaceById(ws.tenant.id, (prev) => ({
+        ...prev,
+        staffAttendances: (prev.staffAttendances ?? []).map((a) =>
+          a.id === updated.id ? updated : a
+        ),
+        activityLogs: [
+          makeActivityLog(
+            ws.tenant.id,
+            'HR_ATTENDANCE',
+            `Check-Out "${staff.fullName}" (durasi ${Math.floor(outMetrics.workMinutes / 60)}j ${outMetrics.workMinutes % 60}m${updated.overtimeMinutes > 0 ? `, lembur ${updated.overtimeMinutes} mnt` : ''}).`
+          ),
+          ...(prev.activityLogs ?? []),
+        ],
+      }));
+
+      return { ok: true, record: updated };
+    },
+    [activeWorkspace, makeActivityLog, updateWorkspaceById]
+  );
+
+  const upsertManualStaffAttendance: AppContextValue['upsertManualStaffAttendance'] = useCallback(
+    (input) => {
+      const ws = activeWorkspace;
+      const staff = (ws.staffAccounts ?? []).find((s) => s.id === input.staffId);
+      if (!staff) {
+        return { ok: false, error: 'Data pegawai tidak ditemukan.' };
+      }
+      const nowIso = new Date().toISOString();
+      const existing = (ws.staffAttendances ?? []).find(
+        (a) => a.staffId === staff.id && a.workDate === input.workDate
+      );
+      const record: StaffAttendanceRecord = {
+        id: existing?.id ?? `att-${input.workDate}-${staff.id}`,
+        tenantId: ws.tenant.id,
+        staffId: staff.id,
+        staffName: staff.fullName,
+        roleTitle: staff.roleTitle,
+        workDate: input.workDate,
+        checkInAt: existing?.checkInAt ?? null,
+        checkOutAt: existing?.checkOutAt ?? null,
+        checkInMethod: existing?.checkInMethod ?? 'APP_MANUAL',
+        checkOutMethod: existing?.checkOutMethod ?? null,
+        faceMatchScorePct: existing?.faceMatchScorePct ?? null,
+        checkInPhotoUrl: existing?.checkInPhotoUrl ?? null,
+        checkOutPhotoUrl: existing?.checkOutPhotoUrl ?? null,
+        status: input.status,
+        lateMinutes: Math.max(0, Math.round(input.lateMinutes ?? existing?.lateMinutes ?? 0)),
+        workMinutes: existing?.workMinutes ?? (input.status === 'HADIR' || input.status === 'LEMBUR' ? 480 : 0),
+        overtimeMinutes: Math.max(
+          0,
+          Math.round(input.overtimeMinutes ?? existing?.overtimeMinutes ?? 0)
+        ),
+        overtimeApproved: input.overtimeApproved ?? existing?.overtimeApproved ?? true,
+        notes: input.notes !== undefined ? input.notes.trim() : existing?.notes ?? '',
+        createdAt: existing?.createdAt ?? nowIso,
+        updatedAt: nowIso,
+      };
+
+      updateWorkspaceById(ws.tenant.id, (prev) => {
+        const list = prev.staffAttendances ?? [];
+        const has = list.some((a) => a.id === record.id);
+        return {
+          ...prev,
+          staffAttendances: has
+            ? list.map((a) => (a.id === record.id ? record : a))
+            : [record, ...list],
+          activityLogs: [
+            makeActivityLog(
+              ws.tenant.id,
+              'HR_ATTENDANCE',
+              `Catatan kehadiran "${staff.fullName}" (${input.workDate}): ${input.status}${record.overtimeMinutes > 0 ? `, lembur ${record.overtimeMinutes} mnt (${record.overtimeApproved ? 'Disetujui' : 'Menunggu'})` : ''}.`
+            ),
+            ...(prev.activityLogs ?? []),
+          ],
+        };
+      });
+
+      return { ok: true, record };
+    },
+    [activeWorkspace, makeActivityLog, updateWorkspaceById]
+  );
+
+  const saveStaffCompensationProfile: AppContextValue['saveStaffCompensationProfile'] = useCallback(
+    (staffId, patch) => {
+      const ws = activeWorkspace;
+      const nowIso = new Date().toISOString();
+      const staff = (ws.staffAccounts ?? []).find((s) => s.id === staffId);
+      const existing =
+        (ws.staffCompensations ?? []).find((c) => c.staffId === staffId) ??
+        createDefaultStaffCompensation(ws.tenant.id, staffId, nowIso);
+      const next: StaffCompensationProfile = {
+        ...existing,
+        ...patch,
+        tenantId: ws.tenant.id,
+        staffId,
+        updatedAt: nowIso,
+      };
+
+      updateWorkspaceById(ws.tenant.id, (prev) => {
+        const list = prev.staffCompensations ?? [];
+        const has = list.some((c) => c.staffId === staffId);
+        return {
+          ...prev,
+          staffCompensations: has
+            ? list.map((c) => (c.staffId === staffId ? next : c))
+            : [next, ...list],
+          activityLogs: [
+            makeActivityLog(
+              ws.tenant.id,
+              'HR_PAYROLL',
+              `Menyimpan penetapan gaji & status BPJS untuk "${staff?.fullName ?? staffId}" (BPJS Kes: ${next.bpjsKesehatanStatus}, BPJS TK: ${next.bpjsKetenagakerjaanStatus}).`
+            ),
+            ...(prev.activityLogs ?? []),
+          ],
+        };
+      });
+
+      return next;
+    },
+    [activeWorkspace, makeActivityLog, updateWorkspaceById]
+  );
+
+  const generateOrUpdatePayrollSlip: AppContextValue['generateOrUpdatePayrollSlip'] = useCallback(
+    (input) => {
+      const ws = activeWorkspace;
+      const staff = (ws.staffAccounts ?? []).find((s) => s.id === input.staffId);
+      if (!staff) {
+        return { ok: false, error: 'Data pegawai tidak ditemukan.' };
+      }
+      const profile =
+        (ws.staffCompensations ?? []).find((c) => c.staffId === staff.id) ??
+        createDefaultStaffCompensation(ws.tenant.id, staff.id);
+      const existing = (ws.payrollSlips ?? []).find(
+        (s) => s.staffId === staff.id && s.periodMonth === input.periodMonth
+      );
+      if (existing && existing.status === 'PAID') {
+        return {
+          ok: false,
+          error: `Kitir gaji ${staff.fullName} untuk periode ${input.periodMonth} sudah berstatus Dibayar dan terkunci untuk audit.`,
+        };
+      }
+
+      const slip = calculateMonthlyPayrollSlip({
+        tenantId: ws.tenant.id,
+        periodMonth: input.periodMonth,
+        staff,
+        profile,
+        attendances: ws.staffAttendances ?? [],
+        bonusAmount: input.bonusAmount,
+        cashAdvanceDeduction: input.cashAdvanceDeduction,
+        extraOtherDeduction: input.extraOtherDeduction,
+        extraOtherDeductionLabel: input.extraOtherDeductionLabel,
+        notes: input.notes,
+        existingSlipId: existing?.id,
+        existingSlipNumber: existing?.slipNumber,
+      });
+
+      updateWorkspaceById(ws.tenant.id, (prev) => {
+        const list = prev.payrollSlips ?? [];
+        const has = list.some((s) => s.id === slip.id);
+        return {
+          ...prev,
+          payrollSlips: has
+            ? list.map((s) => (s.id === slip.id ? slip : s))
+            : [slip, ...list],
+          activityLogs: [
+            makeActivityLog(
+              ws.tenant.id,
+              'HR_PAYROLL',
+              `Menghitung kitir gaji ${slip.slipNumber} untuk "${staff.fullName}" periode ${input.periodMonth} (Gaji Bersih Rp${new Decimal(slip.netTakeHomePay).toFixed(0)}).`
+            ),
+            ...(prev.activityLogs ?? []),
+          ],
+        };
+      });
+
+      return { ok: true, slip };
+    },
+    [activeWorkspace, makeActivityLog, updateWorkspaceById]
+  );
+
+  const approveAndPayPayrollSlip: AppContextValue['approveAndPayPayrollSlip'] = useCallback(
+    (input) => {
+      const ws = activeWorkspace;
+      const target = (ws.payrollSlips ?? []).find((s) => s.id === input.slipId);
+      if (!target) {
+        return { ok: false, error: 'Kitir gaji tidak ditemukan.' };
+      }
+      if (target.status === 'PAID') {
+        return { ok: false, error: 'Kitir gaji ini sudah ditandai lunas/dibayar.' };
+      }
+      const nowIso = new Date().toISOString();
+      const shouldJournal = input.recordToAccounting !== false;
+      const journalEntry = shouldJournal
+        ? buildPayrollJournalEntry({
+            slip: target,
+            paymentMethod: input.paymentMethod,
+            accounts: ws.accounts,
+            nowIso,
+          })
+        : null;
+
+      const updatedSlip: PayrollSlip = {
+        ...target,
+        status: 'PAID',
+        paymentMethod: input.paymentMethod,
+        paidAt: nowIso,
+        journalEntryId: journalEntry?.id ?? null,
+      };
+
+      const totalCostToBusiness = new Decimal(target.grossEarnings)
+        .minus(new Decimal(target.lateDeduction))
+        .minus(new Decimal(target.absentDeduction))
+        .plus(new Decimal(target.totalEmployerObligations));
+
+      const salaryCoa = ws.accounts.find((a) => a.code === '6101');
+      const paymentCode = input.paymentMethod === 'CASH' ? '1101' : '1102';
+      const paymentCoa =
+        ws.accounts.find((a) => a.code === paymentCode) ??
+        ws.accounts.find((a) => a.code === '1101');
+
+      const expenseRecord: OperationalExpense | null = shouldJournal
+        ? {
+            id: `exp-pay-${target.id}`,
+            tenantId: ws.tenant.id,
+            expenseAccountId: salaryCoa?.id ?? `acc-${ws.tenant.id}-6101`,
+            expenseAccountCode: salaryCoa?.code ?? '6101',
+            paymentAccountId: paymentCoa?.id ?? `acc-${ws.tenant.id}-${paymentCode}`,
+            paymentAccountCode: paymentCoa?.code ?? paymentCode,
+            expenseDate: nowIso.slice(0, 10),
+            description: `Gaji & BPJS Pegawai: ${target.staffName} (${target.periodMonth} · ${target.slipNumber})`,
+            amount: Decimal.max(new Decimal(0), totalCostToBusiness).toFixed(4),
+            withholdingTaxType: 'NONE',
+            withholdingTaxAmount: new Decimal(target.pph21Deduction || '0').toFixed(4),
+            customAttributes: {
+              payrollSlipId: target.id,
+              slipNumber: target.slipNumber,
+              periodMonth: target.periodMonth,
+              staffId: target.staffId,
+              netTakeHomePay: target.netTakeHomePay,
+            },
+            createdAt: nowIso,
+          }
+        : null;
+
+      updateWorkspaceById(ws.tenant.id, (prev) => ({
+        ...prev,
+        payrollSlips: (prev.payrollSlips ?? []).map((s) =>
+          s.id === updatedSlip.id ? updatedSlip : s
+        ),
+        journalEntries: journalEntry
+          ? [journalEntry, ...prev.journalEntries]
+          : prev.journalEntries,
+        expenses: expenseRecord
+          ? [expenseRecord, ...prev.expenses]
+          : prev.expenses,
+        activityLogs: [
+          makeActivityLog(
+            ws.tenant.id,
+            'HR_PAYROLL',
+            `Membayar kitir gaji ${updatedSlip.slipNumber} ("${updatedSlip.staffName}") via ${input.paymentMethod === 'CASH' ? 'Kas Tunai' : 'Transfer Bank'}${journalEntry ? ' + otomatis tercatat di Pembukuan' : ''}.`
+          ),
+          ...(prev.activityLogs ?? []),
+        ],
+      }));
+
+      return { ok: true, slip: updatedSlip };
     },
     [activeWorkspace, makeActivityLog, updateWorkspaceById]
   );
@@ -6887,6 +8313,191 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [activeWorkspace, updateWorkspaceById]
   );
 
+  const receivePurchaseOrderPartial: AppContextValue['receivePurchaseOrderPartial'] = useCallback(
+    (input) => {
+      const ws = activeWorkspace;
+      const po = (ws.purchaseOrders ?? []).find((p) => p.id === input.poId);
+      if (!po) throw new Error('Purchase Order tidak ditemukan.');
+      if (po.status === 'RECEIVED' || po.status === 'CANCELLED') {
+        throw new Error('PO ini sudah selesai diterima atau dibatalkan.');
+      }
+
+      const plan = computePartialPoReceivePlan(po, input.items);
+      if (!plan.hasAnyReceivedNow) {
+        throw new Error('Masukkan minimal 1 barang dengan jumlah terima lebih dari 0.');
+      }
+
+      const now = new Date().toISOString();
+      const targetBranchId = input.branchId || po.branchId || ws.branches?.[0]?.id || '';
+      const shippingDec = new Decimal(input.landedCostShipping || '0');
+      const batchSubtotalDec = new Decimal(plan.batchSubtotal);
+      const batchGrandDec = batchSubtotalDec.plus(shippingDec);
+
+      const updatedProductMap = new Map(ws.products.map((p) => [p.id, { ...p }]));
+      const ensuredBranchStocks = ensureBranchStocksForTenant({
+        tenantId: ws.tenant.id,
+        branches: ws.branches ?? [],
+        products: ws.products,
+        existingStocks: ws.branchStocks ?? [],
+      }).map((bs) => ({ ...bs }));
+
+      const newMovements: InventoryMovement[] = [];
+      let receivedItemCount = 0;
+
+      for (const planItem of plan.items) {
+        const recNow = new Decimal(planItem.receivedNowQty);
+        if (recNow.lte(0)) continue;
+        receivedItemCount += 1;
+
+        // Allocate shipping cost proportionally by batch line value
+        const lineVal = new Decimal(planItem.batchLineTotal);
+        const allocatedShipping =
+          shippingDec.gt(0) && batchSubtotalDec.gt(0)
+            ? shippingDec.times(lineVal.div(batchSubtotalDec))
+            : new Decimal(0);
+        const effectiveUnitCost = new Decimal(planItem.unitCost).plus(
+          recNow.gt(0) ? allocatedShipping.div(recNow) : new Decimal(0)
+        );
+
+        const prod = updatedProductMap.get(planItem.productId);
+        if (prod) {
+          const calc = calculateRestockMovingAverage({
+            currentQty: prod.stockQty,
+            currentAvgCost: prod.costPriceAvg,
+            addedQty: recNow.toFixed(4),
+            purchaseUnitCost: effectiveUnitCost.toFixed(4),
+          });
+          prod.stockQty = calc.newQty;
+          prod.costPriceAvg = calc.newAvgCost;
+        }
+
+        if (targetBranchId) {
+          const bs = ensuredBranchStocks.find(
+            (b) => b.branchId === targetBranchId && b.productId === planItem.productId
+          );
+          if (bs) {
+            const calcBr = calculateRestockMovingAverage({
+              currentQty: bs.stockQty,
+              currentAvgCost: bs.movingAvgCost,
+              addedQty: recNow.toFixed(4),
+              purchaseUnitCost: effectiveUnitCost.toFixed(4),
+            });
+            bs.stockQty = calcBr.newQty;
+            bs.movingAvgCost = calcBr.newAvgCost;
+            bs.updatedAt = now;
+          }
+        }
+
+        newMovements.push({
+          id: `mov-popart-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          tenantId: ws.tenant.id,
+          productId: planItem.productId,
+          movementType: 'IN_PURCHASE',
+          qtyChange: recNow.toFixed(4),
+          unitCost: effectiveUnitCost.toFixed(4),
+          referenceId: input.receiptNumber?.trim() || po.poNumber,
+          notes:
+            input.notes?.trim() ||
+            `Terima ${plan.nextStatus === 'PARTIAL' ? 'parsial' : 'penuh'} PO ${po.poNumber}`,
+          receiptNumber: input.receiptNumber?.trim() || po.poNumber,
+          supplierName: po.supplierName,
+          actorName: session.fullName || 'Pengguna',
+          createdAt: now,
+        });
+      }
+
+      const newJournals: typeof ws.journalEntries = [];
+      if (batchGrandDec.gt(0)) {
+        const creditAccountCode =
+          input.paymentType === 'TEMPO_HUTANG' ? '2101' : input.paymentAccountCode;
+        const entryDate = now.slice(0, 10);
+        newJournals.push(
+          buildJournalEntry({
+            id: `je-popart-${Date.now()}`,
+            tenantId: ws.tenant.id,
+            branchId: targetBranchId || null,
+            entryNumber: `PO-${entryDate.replace(/-/g, '')}-${String(ws.journalEntries.length + 1).padStart(4, '0')}`,
+            entryDate,
+            sourceModule: 'INVENTORY',
+            sourceId: po.id,
+            description: `Penerimaan ${plan.nextStatus === 'PARTIAL' ? 'Parsial' : 'Selesai'} PO ${po.poNumber} (${po.supplierName})`,
+            accounts: ws.accounts,
+            draftLines: [
+              {
+                accountCode: '1105',
+                debit: batchGrandDec.toFixed(4),
+                credit: '0.0000',
+                memo: `Masuk stok dari PO ${po.poNumber} (${receivedItemCount} item)`,
+              },
+              {
+                accountCode: creditAccountCode,
+                debit: '0.0000',
+                credit: batchGrandDec.toFixed(4),
+                memo:
+                  input.paymentType === 'TEMPO_HUTANG'
+                    ? `Utang supplier ${po.supplierName} (${po.poNumber})`
+                    : `Pembayaran tunai/transfer PO ${po.poNumber}`,
+              },
+            ],
+          })
+        );
+      }
+
+      const planByProduct = new Map(plan.items.map((pi) => [pi.productId, pi]));
+      const updatedPo: PurchaseOrder = {
+        ...po,
+        branchId: targetBranchId || po.branchId,
+        status: plan.nextStatus,
+        paymentType: input.paymentType,
+        landedCostShipping: new Decimal(po.landedCostShipping || '0')
+          .plus(shippingDec)
+          .toFixed(4),
+        paidAmount:
+          input.paymentType === 'TUNAI'
+            ? new Decimal(po.paidAmount || po.amountPaid || '0')
+                .plus(batchGrandDec)
+                .toFixed(4)
+            : po.paidAmount || po.amountPaid || '0.0000',
+        receivedAt: plan.nextStatus === 'RECEIVED' ? now : po.receivedAt,
+        items: po.items.map((it) => {
+          const pi = planByProduct.get(it.productId);
+          return pi
+            ? {
+                ...it,
+                receivedQty: pi.newTotalReceivedQty,
+              }
+            : it;
+        }),
+      };
+
+      updateWorkspaceById(ws.tenant.id, (prev) => ({
+        ...prev,
+        products: prev.products.map((p) => updatedProductMap.get(p.id) ?? p),
+        branchStocks: ensuredBranchStocks,
+        inventoryMovements: [...newMovements, ...prev.inventoryMovements],
+        journalEntries: [...newJournals, ...prev.journalEntries],
+        purchaseOrders: (prev.purchaseOrders ?? []).map((p) =>
+          p.id === po.id ? updatedPo : p
+        ),
+        activityLogs: [
+          makeActivityLog(
+            ws.tenant.id,
+            'PURCHASE_ORDER',
+            `[Audit Terima PO ${plan.nextStatus === 'PARTIAL' ? 'Parsial' : 'Lengkap'}] ${po.poNumber} (${po.supplierName}) · ${receivedItemCount} item masuk stok · Batch Rp${batchGrandDec.toFixed(0)} · Sisa ${new Decimal(plan.totalRemainingQty).toDecimalPlaces(0).toString()} unit`
+          ),
+          ...(prev.activityLogs ?? []),
+        ].slice(0, 300),
+      }));
+
+      return {
+        nextStatus: plan.nextStatus,
+        batchTotal: batchGrandDec.toFixed(4),
+        receivedItemCount,
+      };
+    },
+    [activeWorkspace, makeActivityLog, session.fullName, updateWorkspaceById]
+  );
+
   const paySupplierDebt: AppContextValue['paySupplierDebt'] = useCallback(
     (poId, payAmount, paymentAccountCode, notes) => {
       const ws = activeWorkspace;
@@ -7004,18 +8615,80 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         accounts: ws.accounts,
         entrySeq: ws.journalEntries.length + 1,
       });
-      updateWorkspaceById(ws.tenant.id, (prev) => ({
-        ...prev,
-        stockOpnameSessions: (prev.stockOpnameSessions ?? []).map((s) =>
-          s.id === sessionId ? res.updatedSession : s
-        ),
-        branchStocks: res.updatedBranchStocks,
-        journalEntries: res.journalEntry
-          ? [res.journalEntry, ...prev.journalEntries]
-          : prev.journalEntries,
-      }));
+      updateWorkspaceById(ws.tenant.id, (prev) => {
+        const itemPhysicalMap = new Map(
+          res.updatedSession.items.map((it) => [it.productId, it.physicalQty])
+        );
+        const nextProducts = prev.products.map((p) => {
+          const phys = itemPhysicalMap.get(p.id);
+          if (phys === undefined) return p;
+          const split = resolveProductStockSplit({
+            ...p,
+            stockQty: phys,
+          });
+          return {
+            ...p,
+            stockQty: split.totalQty,
+            warehouseQty: split.warehouseQty,
+            shelfQty: split.shelfQty,
+          };
+        });
+        return {
+          ...prev,
+          products: nextProducts,
+          stockOpnameSessions: (prev.stockOpnameSessions ?? []).map((s) =>
+            s.id === sessionId ? res.updatedSession : s
+          ),
+          branchStocks: res.updatedBranchStocks,
+          journalEntries: res.journalEntry
+            ? [res.journalEntry, ...prev.journalEntries]
+            : prev.journalEntries,
+        };
+      });
     },
     [activeWorkspace, session.fullName, updateWorkspaceById]
+  );
+
+  const transferProductShelfWarehouse: AppContextValue['transferProductShelfWarehouse'] = useCallback(
+    (input) => {
+      const ws = activeWorkspace;
+      const target = ws.products.find((p) => p.id === input.productId);
+      if (!target) throw new Error('Produk tidak ditemukan.');
+      const res = transferWarehouseAndShelf({
+        product: target,
+        qty: input.qty,
+        direction: input.direction,
+      });
+      const dirLabel =
+        input.direction === 'TO_SHELF' ? 'Gudang ke Rak Pajangan' : 'Rak Pajangan ke Gudang';
+      updateWorkspaceById(ws.tenant.id, (prev) => ({
+        ...prev,
+        products: prev.products.map((p) =>
+          p.id === target.id
+            ? {
+                ...p,
+                stockQty: res.totalQty,
+                warehouseQty: res.warehouseQty,
+                shelfQty: res.shelfQty,
+              }
+            : p
+        ),
+        activityLogs: [
+          makeActivityLog(
+            ws.tenant.id,
+            'STOCK_TRANSFER',
+            `Pindah stok "${target.name}" (${new Decimal(res.transferredQty).toDecimalPlaces(2).toString()} ${target.unit}) dari ${dirLabel}${input.notes?.trim() ? ` · ${input.notes.trim()}` : ''}`
+          ),
+          ...(prev.activityLogs ?? []),
+        ],
+      }));
+      return {
+        warehouseQty: res.warehouseQty,
+        shelfQty: res.shelfQty,
+        totalQty: res.totalQty,
+      };
+    },
+    [activeWorkspace, makeActivityLog, updateWorkspaceById]
   );
 
   // --- ADVANCED POS: SHIFT, OPEN/SPLIT BILL, MOVE/MERGE TABLE, VOID AUDIT, PROMO, PRICETIER, CRM ---
@@ -7227,15 +8900,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         );
       }
 
+      const settledStockUpdates = extractStockUpdatesFromProducts(
+        ws.products,
+        result.updatedProducts,
+      );
       void publishRealtimeClientEvent({
         channel: `tenant:${ws.tenant.id}`,
-        type: 'ORDER_PAYMENT_UPDATE',
+        type: 'WORKSPACE_LIVE_DELTA',
         payload: {
+          originDeviceId: localDeviceId,
           tenantId: ws.tenant.id,
-          orderId: settled.id,
-          order: settled,
-          paymentStatus: 'PAID',
-          kitchenStatus: settled.kitchenStatus ?? 'PENDING',
+          action: 'ORDER_SETTLED',
+          actorName: session.fullName || 'Kasir',
+          orders: [settled],
+          journalEntries: result.newJournalEntries,
+          inventoryMovements: result.newInventoryMovements,
+          stockUpdates: settledStockUpdates,
+          emittedAt: new Date().toISOString(),
         },
         authToken: session.token,
       });
@@ -7441,8 +9122,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           auditLogs: [audit, ...(prev.auditLogs ?? [])],
         };
       });
+      void publishRealtimeClientEvent({
+        channel: `tenant:${ws.tenant.id}`,
+        type: 'WORKSPACE_LIVE_DELTA',
+        payload: {
+          originDeviceId: localDeviceId,
+          tenantId: ws.tenant.id,
+          action: 'ORDER_VOID',
+          actorName: session.fullName || 'Kasir',
+          orders: [{ ...target, paymentStatus: 'VOID', isOpenBill: false }],
+          journalEntries: reversingEntries,
+          reversedJournalIds: relatedJournals.map((r) => r.id),
+          emittedAt: now,
+        },
+        authToken: session.token,
+      });
     },
-    [activeWorkspace, session.email, session.fullName, updateWorkspaceById]
+    [activeWorkspace, localDeviceId, session.email, session.fullName, session.token, updateWorkspaceById]
   );
 
   const addPromotion: AppContextValue['addPromotion'] = useCallback(
@@ -7460,6 +9156,40 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         promotions: [created, ...(prev.promotions ?? [])],
       }));
       return created;
+    },
+    [activeWorkspace.tenant.id, updateWorkspaceById]
+  );
+
+  const updatePromotion: AppContextValue['updatePromotion'] = useCallback(
+    (promoId, patch) => {
+      updateWorkspaceById(activeWorkspace.tenant.id, (prev) => ({
+        ...prev,
+        promotions: (prev.promotions ?? []).map((p) => {
+          if (p.id !== promoId) return p;
+          return {
+            ...p,
+            ...patch,
+            discountValue:
+              patch.discountValue !== undefined
+                ? new Decimal(patch.discountValue || '0').toFixed(4)
+                : p.discountValue,
+            minPurchase:
+              patch.minPurchase !== undefined
+                ? new Decimal(patch.minPurchase || '0').toFixed(4)
+                : p.minPurchase,
+          };
+        }),
+      }));
+    },
+    [activeWorkspace.tenant.id, updateWorkspaceById]
+  );
+
+  const deletePromotion: AppContextValue['deletePromotion'] = useCallback(
+    (promoId) => {
+      updateWorkspaceById(activeWorkspace.tenant.id, (prev) => ({
+        ...prev,
+        promotions: (prev.promotions ?? []).filter((p) => p.id !== promoId),
+      }));
     },
     [activeWorkspace.tenant.id, updateWorkspaceById]
   );
@@ -7576,42 +9306,76 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const recordCrmReceivablePayment: AppContextValue['recordCrmReceivablePayment'] = useCallback(
-    (customerId, payAmount, paymentAccountCode) => {
+    (customerId, payAmount, paymentAccountCode, notes) => {
       const ws = activeWorkspace;
       const cust = (ws.crmCustomers ?? []).find((c) => c.id === customerId);
-      if (!cust) return;
-      const payDec = Decimal.min(new Decimal(cust.receivableBalance || '0'), new Decimal(payAmount || '0'));
-      if (payDec.lte(0)) return;
-      const entryDate = new Date().toISOString().slice(0, 10);
+      if (!cust) return null;
+      const prevBalance = new Decimal(cust.receivableBalance || '0');
+      const payDec = Decimal.min(prevBalance, new Decimal(payAmount || '0'));
+      if (payDec.lte(0)) return null;
+      const remainingAfter = Decimal.max(new Decimal(0), prevBalance.minus(payDec));
+      const nowIso = new Date().toISOString();
+      const entryDate = nowIso.slice(0, 10);
+      const receiptNumber = `KBN-${entryDate.replace(/-/g, '')}-${String(ws.journalEntries.length + 1).padStart(4, '0')}`;
+      const paymentLabel = paymentAccountCode === '1101' ? 'Kas Tunai (1101)' : 'Transfer Bank / QRIS (1102)';
+
       const je = buildJournalEntry({
         id: `je-ar-${Date.now()}`,
         tenantId: ws.tenant.id,
         branchId: activeBranchId !== 'ALL' ? activeBranchId : ws.branches?.[0]?.id ?? null,
-        entryNumber: `AR-${entryDate.replace(/-/g, '')}-${String(ws.journalEntries.length + 1).padStart(4, '0')}`,
+        entryNumber: receiptNumber,
         entryDate,
         sourceModule: 'POS',
         sourceId: cust.id,
-        description: `Pelunasan Piutang Pelanggan ${cust.name}`,
+        description: `Cicilan / Pelunasan Kasbon ${cust.name} (${receiptNumber})`,
         accounts: ws.accounts,
         draftLines: [
-          { accountCode: paymentAccountCode, debit: payDec.toFixed(4), credit: '0.0000', memo: `Penerimaan piutang ${cust.name}` },
+          { accountCode: paymentAccountCode, debit: payDec.toFixed(4), credit: '0.0000', memo: `Penerimaan kasbon ${cust.name}` },
           { accountCode: '1104', debit: '0.0000', credit: payDec.toFixed(4), memo: `Pengurangan piutang usaha ${cust.name}` },
         ],
       });
+
+      const paymentRecord = {
+        id: `kbn-${Date.now().toString(36)}`,
+        receiptNumber,
+        amount: payDec.toFixed(4),
+        remainingAfter: remainingAfter.toFixed(4),
+        paymentAccountCode,
+        paymentLabel,
+        notes: notes?.trim() || undefined,
+        paidAt: nowIso,
+        actorName: session.fullName || 'Pengguna',
+      };
+
       updateWorkspaceById(ws.tenant.id, (prev) => ({
         ...prev,
         crmCustomers: (prev.crmCustomers ?? []).map((c) =>
           c.id === customerId
             ? {
                 ...c,
-                receivableBalance: new Decimal(c.receivableBalance || '0').minus(payDec).toFixed(4),
+                receivableBalance: remainingAfter.toFixed(4),
+                kasbonPayments: [paymentRecord, ...(c.kasbonPayments ?? [])].slice(0, 50),
               }
             : c
         ),
         journalEntries: [je, ...prev.journalEntries],
+        activityLogs: [
+          makeActivityLog(
+            ws.tenant.id,
+            'POS_SALE',
+            `[Audit Cicilan Kasbon] ${cust.name} bayar Rp${payDec.toFixed(0)} (${paymentLabel}) · No. ${receiptNumber} · Sisa Rp${remainingAfter.toFixed(0)}`
+          ),
+          ...(prev.activityLogs ?? []),
+        ].slice(0, 300),
       }));
+
+      return {
+        receiptNumber,
+        paidAmount: payDec.toFixed(4),
+        remainingAfter: remainingAfter.toFixed(4),
+      };
     },
-    [activeBranchId, activeWorkspace, updateWorkspaceById]
+    [activeBranchId, activeWorkspace, makeActivityLog, session.fullName, updateWorkspaceById]
   );
 
   const updateRegionalTaxRule: AppContextValue['updateRegionalTaxRule'] = useCallback((rule) => {
@@ -7717,6 +9481,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               : {}),
             ...(patch.manualMonthlyTurnoverAdjustments !== undefined
               ? { manualMonthlyTurnoverAdjustments: patch.manualMonthlyTurnoverAdjustments }
+              : {}),
+            ...(patch.staticQrisImageUrl !== undefined
+              ? { staticQrisImageUrl: patch.staticQrisImageUrl }
+              : {}),
+            ...(patch.staticQrisMerchantName !== undefined
+              ? { staticQrisMerchantName: patch.staticQrisMerchantName.trim() }
               : {}),
           },
         },
@@ -7889,9 +9659,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         };
       });
 
+      const returnStockUpdates = ws.products
+        .filter((p) => deltaMap.has(p.id))
+        .map((p) => ({
+          productId: p.id,
+          stockQty: new Decimal(p.stockQty || '0').plus(deltaMap.get(p.id)!).toFixed(4),
+        }));
+      void publishRealtimeClientEvent({
+        channel: `tenant:${ws.tenant.id}`,
+        type: 'WORKSPACE_LIVE_DELTA',
+        payload: {
+          originDeviceId: localDeviceId,
+          tenantId: ws.tenant.id,
+          action: 'SALES_RETURN',
+          actorName,
+          salesReturns: [returnRecord],
+          journalEntries: [journalEntry],
+          inventoryMovements: movements,
+          stockUpdates: returnStockUpdates,
+          emittedAt: nowIso,
+        },
+        authToken: session.token,
+      });
+
       return { ok: true, record: returnRecord };
     },
-    [activeBranchId, activeWorkspace, session.email, session.fullName, session.role, updateWorkspaceById]
+    [activeBranchId, activeWorkspace, localDeviceId, session.email, session.fullName, session.role, session.token, updateWorkspaceById]
   );
 
   const updateGlobalContractTemplate: AppContextValue['updateGlobalContractTemplate'] = useCallback(
@@ -8048,6 +9841,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     updateStaffAccount,
     updateTenantStaffIdleTimeout,
     deleteStaffAccount,
+    updateHrSettings,
+    saveStaffBiometricProfile,
+    recordStaffAttendanceCheckIn,
+    recordStaffAttendanceCheckOut,
+    upsertManualStaffAttendance,
+    saveStaffCompensationProfile,
+    generateOrUpdatePayrollSlip,
+    approveAndPayPayrollSlip,
     saveProductRecipes,
     saveRecipeTemplate,
     deleteRecipeTemplate,
@@ -8119,10 +9920,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     receiveStockTransferById,
     addSupplier,
     receivePoWithLandedCost,
+    receivePurchaseOrderPartial,
     paySupplierDebt,
     createBlindOpnameSession,
     updateOpnamePhysicalQty,
     approveOpnameSessionById,
+    transferProductShelfWarehouse,
     openCashierShift,
     closeActiveCashierShift,
     holdOpenBill,
@@ -8131,6 +9934,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     moveOrMergeTable,
     voidOrderWithAudit,
     addPromotion,
+    updatePromotion,
+    deletePromotion,
     togglePromotion,
     addPriceTier,
     deletePriceTier,
@@ -8487,6 +10292,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         };
       }
     },
+    quickAdjustProductStock,
+    saveRecurringExpense,
+    deleteRecurringExpense,
+    payRecurringExpenseNow,
+    lockAccountingPeriod,
+    unlockAccountingPeriod,
+    sseStatus,
+    sseAblyEnabled,
+    sseUpstashEnabled,
+    ablySleepingSolo,
+    activeDeviceCount,
+    minDevicesToActivateAbly,
+    lastLiveEventAt,
+    localDeviceId,
+    pendingRealtimeOutboxCount,
+    refreshLiveCatchupNow,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

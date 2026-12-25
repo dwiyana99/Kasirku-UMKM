@@ -1,11 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import Decimal from 'decimal.js';
 import {
+  AlertCircle,
   AlertTriangle,
+  CalendarClock,
   CheckCircle2,
+  Edit3,
   Layers,
   MessageCircle,
   Plus,
+  Search,
   ShieldAlert,
   Sparkles,
   Tag,
@@ -17,6 +21,7 @@ import { LiteSimpleCrmView } from '../components/crm/LiteSimpleCrmView';
 import { FeatureGuard } from '../components/FeatureGuard';
 import { DataTable, type DataTableColumn } from '../components/ui/DataTable';
 import { ModalShell } from '../components/ui/ModalShell';
+import { WaDocShareModal } from '../components/whatsapp/WaDocShareModal';
 import { useApp } from '../context/AppContext';
 import { getCrmVerticalCopy } from '../lib/crm/customer-history-engine';
 import {
@@ -24,15 +29,45 @@ import {
   evaluateWholesalePrice,
 } from '../lib/catalog/wholesale-pricing-engine';
 import { formatRupiah } from '../lib/pos/checkout-service';
+import {
+  formatLocalDateYmd,
+  formatPromotionPeriodLabel,
+  formatPromotionShortBadge,
+  getPromotionScheduleStatus,
+  type PromotionScheduleStatus,
+} from '../lib/pos/promo-engine';
+import { buildKasbonReceiptPublicDocPayload } from '../lib/whatsapp/doc-payload-builders';
+import {
+  formatKasbonReceiptWaMessage,
+  type PublicShareDocumentPayload,
+} from '../lib/whatsapp/shareable-wa-doc';
 import type { CrmCustomer, PriceTier, Promotion } from '../types/domain';
 
 type PromoTab = 'PROMOS' | 'TIERS' | 'CRM';
+type PromoStatusFilter = 'ALL' | 'ACTIVE' | 'SCHEDULED' | 'ENDED';
+
+function addDaysYmd(baseDate: Date, days: number): string {
+  const next = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate() + days);
+  return formatLocalDateYmd(next);
+}
+
+const STATUS_META: Record<
+  PromotionScheduleStatus,
+  { label: string; textClass: string }
+> = {
+  ACTIVE: { label: 'Aktif Sekarang', textClass: 'text-emerald-700' },
+  SCHEDULED: { label: 'Terjadwal', textClass: 'text-amber-700' },
+  EXPIRED: { label: 'Periode Berakhir', textClass: 'text-stone-500' },
+  INACTIVE: { label: 'Nonaktif', textClass: 'text-stone-400' },
+};
 
 export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab }) {
   const {
     activeWorkspace,
     hasAddOn,
     addPromotion,
+    updatePromotion,
+    deletePromotion,
     togglePromotion,
     addPriceTier,
     deletePriceTier,
@@ -50,17 +85,27 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
   useEffect(() => {
     setActiveTab(initialTab);
   }, [initialTab]);
+
+  const [promoStatusFilter, setPromoStatusFilter] = useState<PromoStatusFilter>('ALL');
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  // Promo Modal
+  // Create / Edit Promo Modal
   const [promoModalOpen, setPromoModalOpen] = useState(false);
+  const [editingPromoId, setEditingPromoId] = useState<string | null>(null);
   const [promoName, setPromoName] = useState('');
   const [promoCode, setPromoCode] = useState('');
   const [promoType, setPromoType] = useState<Promotion['promoType']>('PERCENT');
   const [discountValue, setDiscountValue] = useState('10');
-  const [minPurchase, setMinPurchase] = useState('50000');
+  const [minPurchase, setMinPurchase] = useState('0');
   const [buyQty, setBuyQty] = useState('2');
   const [getQty, setGetQty] = useState('1');
+  const [targetScope, setTargetScope] = useState<'ALL' | 'SPECIFIC'>('SPECIFIC');
+  const [selectedProductIds, setSelectedProductIds] = useState<string[]>([]);
+  const [productSearch, setProductSearch] = useState('');
+  const [startDate, setStartDate] = useState(() => formatLocalDateYmd(new Date()));
+  const [endDate, setEndDate] = useState(() => addDaysYmd(new Date(), 3));
+  const [autoApply, setAutoApply] = useState(true);
+  const [promoModalError, setPromoModalError] = useState<string | null>(null);
 
   // Price Tier Modal
   const [tierModalOpen, setTierModalOpen] = useState(false);
@@ -76,15 +121,70 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
   const [custReceivable, setCustReceivable] = useState('0');
   const [custNotes, setCustNotes] = useState('');
 
-  // Receivable Payment Modal
+  // Receivable Payment Modal (Partial Cicilan & Full Settlement)
   const [payCust, setPayCust] = useState<CrmCustomer | null>(null);
   const [payAmount, setPayAmount] = useState('');
   const [payAccount, setPayAccount] = useState<'1101' | '1102'>('1101');
+  const [payNotes, setPayNotes] = useState('');
+
+  // Zero-API WA Share Modal for Kasbon Receipt
+  const [waKasbonReceipt, setWaKasbonReceipt] = useState<{
+    customerName: string;
+    customerPhoneWa: string;
+    receiptNumber: string;
+    paidNow: string;
+    remainingBalance: string;
+    paymentMethodLabel: string;
+    payload: PublicShareDocumentPayload;
+  } | null>(null);
 
   const promos = activeWorkspace.promotions ?? [];
   const priceTiers = activeWorkspace.priceTiers ?? [];
   const crmCustomers = activeWorkspace.crmCustomers ?? [];
   const products = activeWorkspace.products;
+  const sellableProducts = useMemo(
+    () => products.filter((p) => p.itemType !== 'RAW_MATERIAL'),
+    [products]
+  );
+
+  const productMap = useMemo(
+    () => new Map(products.map((p) => [p.id, p])),
+    [products]
+  );
+
+  const promoStats = useMemo(() => {
+    let activeNow = 0;
+    let scheduled = 0;
+    let productScoped = 0;
+    for (const p of promos) {
+      const st = getPromotionScheduleStatus(p);
+      if (st === 'ACTIVE') activeNow += 1;
+      if (st === 'SCHEDULED') scheduled += 1;
+      if ((p.applicableProductIds?.length ?? 0) > 0) productScoped += 1;
+    }
+    return { activeNow, scheduled, productScoped };
+  }, [promos]);
+
+  const filteredPromos = useMemo(() => {
+    return promos.filter((p) => {
+      const st = getPromotionScheduleStatus(p);
+      if (promoStatusFilter === 'ACTIVE') return st === 'ACTIVE';
+      if (promoStatusFilter === 'SCHEDULED') return st === 'SCHEDULED';
+      if (promoStatusFilter === 'ENDED') return st === 'EXPIRED' || st === 'INACTIVE';
+      return true;
+    });
+  }, [promos, promoStatusFilter]);
+
+  const filteredModalProducts = useMemo(() => {
+    const q = productSearch.trim().toLowerCase();
+    if (!q) return sellableProducts;
+    return sellableProducts.filter(
+      (p) =>
+        p.name.toLowerCase().includes(q) ||
+        p.sku.toLowerCase().includes(q) ||
+        (p.brand ?? '').toLowerCase().includes(q)
+    );
+  }, [sellableProducts, productSearch]);
 
   const totalReceivables = useMemo(
     () =>
@@ -94,23 +194,118 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
     [crmCustomers]
   );
 
-  const handleAddPromo = (e: React.FormEvent) => {
+  const openCreatePromoModal = () => {
+    const today = new Date();
+    setEditingPromoId(null);
+    setPromoName('');
+    setPromoCode('');
+    setPromoType('PERCENT');
+    setDiscountValue('10');
+    setMinPurchase('0');
+    setBuyQty('2');
+    setGetQty('1');
+    setTargetScope(sellableProducts.length > 0 ? 'SPECIFIC' : 'ALL');
+    setSelectedProductIds([]);
+    setProductSearch('');
+    setStartDate(formatLocalDateYmd(today));
+    setEndDate(addDaysYmd(today, 3));
+    setAutoApply(true);
+    setPromoModalError(null);
+    setPromoModalOpen(true);
+  };
+
+  const openEditPromoModal = (promo: Promotion) => {
+    setEditingPromoId(promo.id);
+    setPromoName(promo.name);
+    setPromoCode(promo.code ?? '');
+    setPromoType(promo.promoType);
+    setDiscountValue(new Decimal(promo.discountValue || '0').toDecimalPlaces(0).toString());
+    setMinPurchase(new Decimal(promo.minPurchase || '0').toDecimalPlaces(0).toString());
+    setBuyQty(String(promo.buyQty ?? 2));
+    setGetQty(String(promo.getQty ?? 1));
+    const hasScoped = (promo.applicableProductIds?.length ?? 0) > 0;
+    setTargetScope(hasScoped ? 'SPECIFIC' : 'ALL');
+    setSelectedProductIds(promo.applicableProductIds ?? []);
+    setProductSearch('');
+    setStartDate(promo.startDate ?? '');
+    setEndDate(promo.endDate ?? '');
+    setAutoApply(Boolean(promo.autoApply));
+    setPromoModalError(null);
+    setPromoModalOpen(true);
+  };
+
+  const applyDurationPreset = (days: number) => {
+    const today = new Date();
+    setStartDate(formatLocalDateYmd(today));
+    setEndDate(addDaysYmd(today, days));
+    setPromoModalError(null);
+  };
+
+  const toggleSelectedProduct = (productId: string) => {
+    setPromoModalError(null);
+    setSelectedProductIds((prev) =>
+      prev.includes(productId) ? prev.filter((id) => id !== productId) : [...prev, productId]
+    );
+  };
+
+  const handleSavePromo = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!promoName.trim() || !promoCode.trim()) return;
-    addPromotion({
-      name: promoName.trim(),
-      code: promoCode.trim().toUpperCase(),
+    setPromoModalError(null);
+    const cleanName = promoName.trim();
+    if (!cleanName) {
+      setPromoModalError('Isi nama promo terlebih dahulu.');
+      return;
+    }
+
+    if (startDate && endDate && endDate < startDate) {
+      setPromoModalError('Tanggal berakhir promo tidak boleh lebih awal dari tanggal mulai.');
+      return;
+    }
+
+    if (targetScope === 'SPECIFIC' && selectedProductIds.length === 0) {
+      setPromoModalError('Pilih minimal 1 barang/layanan untuk promo barang tertentu, atau pilih Semua Barang / Menu.');
+      return;
+    }
+
+    const generatedCode =
+      promoCode.trim().toUpperCase() ||
+      cleanName
+        .replace(/[^a-zA-Z0-9]/g, '')
+        .slice(0, 8)
+        .toUpperCase() ||
+      `PROMO${Date.now().toString().slice(-4)}`;
+
+    const payload: Omit<Promotion, 'id' | 'tenantId' | 'createdAt'> = {
+      name: cleanName,
+      code: generatedCode,
       promoType,
       discountValue: new Decimal(discountValue || '0').toFixed(4),
       minPurchase: new Decimal(minPurchase || '0').toFixed(4),
-      buyQty: promoType === 'BUY_X_GET_Y' ? Number(buyQty || 2) : undefined,
-      getQty: promoType === 'BUY_X_GET_Y' ? Number(getQty || 1) : undefined,
+      buyQty: promoType === 'BUY_X_GET_Y' ? Math.max(1, Number(buyQty || 2)) : undefined,
+      getQty: promoType === 'BUY_X_GET_Y' ? Math.max(1, Number(getQty || 1)) : undefined,
+      applicableProductIds: targetScope === 'SPECIFIC' ? selectedProductIds : undefined,
+      startDate: startDate.trim() || undefined,
+      endDate: endDate.trim() || undefined,
+      autoApply,
       isActive: true,
-    });
+    };
+
+    if (editingPromoId) {
+      updatePromotion(editingPromoId, payload);
+      setFeedback({
+        type: 'success',
+        text: `Pengaturan promo "${cleanName}" berhasil diperbarui.`,
+      });
+    } else {
+      addPromotion(payload);
+      setFeedback({
+        type: 'success',
+        text: `Promo "${cleanName}" berhasil disimpan dan langsung aktif di Kasir sesuai jadwalnya.`,
+      });
+    }
+
     setPromoModalOpen(false);
-    setPromoName('');
-    setPromoCode('');
-    setFeedback({ type: 'success', text: 'Promo baru berhasil dibuat dan siap dipakai di Kasir POS.' });
+    setEditingPromoId(null);
   };
 
   const selectedTierProduct = useMemo(
@@ -179,17 +374,72 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
     e.preventDefault();
     if (!payCust) return;
     try {
-      recordCrmReceivablePayment(payCust.id, new Decimal(payAmount || '0').toFixed(4), payAccount);
+      const prevBal = new Decimal(payCust.receivableBalance || '0').toFixed(4);
+      const res = recordCrmReceivablePayment(
+        payCust.id,
+        new Decimal(payAmount || '0').toFixed(4),
+        payAccount,
+        payNotes.trim() || undefined
+      );
+      if (!res) {
+        setFeedback({ type: 'error', text: 'Nominal pembayaran harus lebih dari Rp0.' });
+        return;
+      }
+      const paymentLabel =
+        payAccount === '1101' ? 'Kas Tunai (1101)' : 'Transfer Bank / QRIS (1102)';
+      const paidAt = new Date().toISOString();
+      const updatedHistory = [
+        {
+          receiptNumber: res.receiptNumber,
+          paidAt,
+          amount: res.paidAmount,
+          paymentLabel,
+          remainingAfter: res.remainingAfter,
+        },
+        ...(payCust.kasbonPayments ?? []).map((kp) => ({
+          receiptNumber: kp.receiptNumber,
+          paidAt: kp.paidAt,
+          amount: kp.amount,
+          paymentLabel: kp.paymentLabel,
+          remainingAfter: kp.remainingAfter,
+        })),
+      ];
+      const payload = buildKasbonReceiptPublicDocPayload({
+        tenant: activeWorkspace.tenant,
+        customerName: payCust.name,
+        customerPhoneWa: payCust.phoneWa,
+        receiptNumber: res.receiptNumber,
+        paidAmount: res.paidAmount,
+        previousBalance: prevBal,
+        remainingBalance: res.remainingAfter,
+        paymentLabel,
+        notes: payNotes.trim() || undefined,
+        paidAt,
+        recentHistory: updatedHistory,
+      });
+
+      const targetName = payCust.name;
+      const targetPhone = payCust.phoneWa || '';
       setPayCust(null);
       setPayAmount('');
+      setPayNotes('');
       setFeedback({
         type: 'success',
-        text: `Pelunasan piutang ${payCust.name} berhasil dijurnal (Dr Kas/Bank, Cr Piutang 1104).`,
+        text: `Pembayaran kasbon ${targetName} (${formatRupiah(res.paidAmount)}, No. ${res.receiptNumber}) berhasil dicatat & dijurnal (Dr Kas/Bank, Cr Piutang 1104). Sisa: ${formatRupiah(res.remainingAfter)}.`,
+      });
+      setWaKasbonReceipt({
+        customerName: targetName,
+        customerPhoneWa: targetPhone,
+        receiptNumber: res.receiptNumber,
+        paidNow: res.paidAmount,
+        remainingBalance: res.remainingAfter,
+        paymentMethodLabel: paymentLabel,
+        payload,
       });
     } catch (err) {
       setFeedback({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Gagal mencatat pelunasan piutang.',
+        text: err instanceof Error ? err.message : 'Gagal mencatat pembayaran kasbon.',
       });
     }
   };
@@ -202,22 +452,26 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
         const prod = products.find((p) => p.id === t.productId);
         return (
           <div>
-            <p className="font-semibold text-slate-900">{prod?.name ?? t.productId}</p>
-            <p className="text-[11px] text-slate-500">
+            <p className="font-semibold text-stone-900">{prod?.name ?? t.productId}</p>
+            <p className="text-[11px] text-stone-500">
               Harga Eceran: {prod ? formatRupiah(prod.sellingPrice) : '-'}
             </p>
           </div>
         );
       },
     },
-    { key: 'label', header: 'Label Grosir', render: (t) => <span className="font-medium text-slate-800">{t.label}</span> },
+    {
+      key: 'label',
+      header: 'Label Grosir',
+      render: (t) => <span className="font-medium text-stone-800">{t.label}</span>,
+    },
     {
       key: 'minQty',
       header: 'Min Qty',
       align: 'right',
       render: (t) => (
-        <span className="font-mono font-semibold tabular-nums text-slate-800">
-          ≥ {new Decimal(t.minQty).toDecimalPlaces(0).toString()}
+        <span className="font-mono font-semibold tabular-nums text-stone-800">
+          &ge; {new Decimal(t.minQty).toDecimalPlaces(0).toString()}
         </span>
       ),
     },
@@ -240,9 +494,9 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
           type="button"
           onClick={() => deletePriceTier(t.id)}
           aria-label={`Hapus harga grosir ${t.label}`}
-          className="p-1.5 text-slate-400 hover:text-rose-600 rounded-md"
+          className="p-1.5 text-stone-400 hover:text-rose-600 rounded-md"
         >
-          <Trash2 className="w-4 h-4" />
+          <Trash2 className="w-4 h-4" strokeWidth={1.75} />
         </button>
       ),
     },
@@ -254,22 +508,22 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
       header: 'Pelanggan',
       render: (c) => (
         <div>
-          <p className="font-semibold text-slate-900">{c.name}</p>
-          {c.notes && <p className="text-[11px] text-slate-500">{c.notes}</p>}
+          <p className="font-semibold text-stone-900">{c.name}</p>
+          {c.notes && <p className="text-[11px] text-stone-500">{c.notes}</p>}
         </div>
       ),
     },
     {
       key: 'wa',
       header: 'WhatsApp',
-      render: (c) => <span className="font-mono text-slate-700">{c.phoneWa || '-'}</span>,
+      render: (c) => <span className="font-mono text-stone-700">{c.phoneWa || '-'}</span>,
     },
     {
       key: 'spend',
       header: 'Total Belanja',
       align: 'right',
       render: (c) => (
-        <span className="font-mono tabular-nums text-slate-800">
+        <span className="font-mono tabular-nums text-stone-800">
           {formatRupiah(c.totalSpent ?? c.totalSpend ?? '0')}
         </span>
       ),
@@ -293,7 +547,7 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
         return (
           <span
             className={`font-mono font-semibold tabular-nums ${
-              bal.gt(0) ? 'text-rose-700' : 'text-slate-500'
+              bal.gt(0) ? 'text-rose-700' : 'text-stone-500'
             }`}
           >
             {formatRupiah(c.receivableBalance || '0')}
@@ -321,20 +575,60 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg whitespace-nowrap"
               >
-                <MessageCircle className="w-3.5 h-3.5" />
+                <MessageCircle className="w-3.5 h-3.5" strokeWidth={1.75} />
                 <span>WA</span>
               </a>
             )}
             {hasDebt ? (
               <button
                 type="button"
+                data-testid={`crm-pay-kasbon-btn-${c.id}`}
                 onClick={() => {
                   setPayCust(c);
                   setPayAmount(new Decimal(c.receivableBalance || '0').toDecimalPlaces(0).toString());
+                  setPayNotes('');
                 }}
                 className="px-2.5 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap"
               >
-                Lunasi Bon
+                Bayar / Cicil Bon
+              </button>
+            ) : (c.kasbonPayments?.length ?? 0) > 0 ? (
+              <button
+                type="button"
+                onClick={() => {
+                  const last = c.kasbonPayments![0];
+                  const payload = buildKasbonReceiptPublicDocPayload({
+                    tenant: activeWorkspace.tenant,
+                    customerName: c.name,
+                    customerPhoneWa: c.phoneWa,
+                    receiptNumber: last.receiptNumber,
+                    paidAmount: last.amount,
+                    previousBalance: new Decimal(last.remainingAfter).plus(last.amount).toFixed(4),
+                    remainingBalance: last.remainingAfter,
+                    paymentLabel: last.paymentLabel,
+                    notes: last.notes,
+                    paidAt: last.paidAt,
+                    recentHistory: (c.kasbonPayments ?? []).map((kp) => ({
+                      receiptNumber: kp.receiptNumber,
+                      paidAt: kp.paidAt,
+                      amount: kp.amount,
+                      paymentLabel: kp.paymentLabel,
+                      remainingAfter: kp.remainingAfter,
+                    })),
+                  });
+                  setWaKasbonReceipt({
+                    customerName: c.name,
+                    customerPhoneWa: c.phoneWa || '',
+                    receiptNumber: last.receiptNumber,
+                    paidNow: last.amount,
+                    remainingBalance: last.remainingAfter,
+                    paymentMethodLabel: last.paymentLabel,
+                    payload,
+                  });
+                }}
+                className="px-2.5 py-1.5 text-xs font-semibold text-stone-700 bg-stone-100 hover:bg-stone-200 rounded-lg whitespace-nowrap"
+              >
+                Kuitansi WA
               </button>
             ) : (
               <span className="text-xs text-stone-400 px-1">Lunas</span>
@@ -345,6 +639,7 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
     },
   ];
 
+  // Lite/Basic direct CRM view (no FeatureGuard paywall)
   if (initialTab === 'CRM' && !hasPromoCrmPro) {
     return (
       <AppShell title={liteCrmCopy.pageTitle} subtitle={liteCrmCopy.pageSubtitle}>
@@ -353,72 +648,82 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
     );
   }
 
+  const pageTitle =
+    activeTab === 'CRM'
+      ? 'Manajemen Pelanggan & Piutang'
+      : hasPromoCrmPro
+      ? 'Promo, Diskon & Harga Grosir'
+      : 'Pengaturan Promo & Diskon';
+
+  const pageSubtitle =
+    activeTab === 'CRM'
+      ? 'Daftar pelanggan setia, poin loyalitas, pencatatan bon/piutang, dan pengingat WhatsApp 1-klik.'
+      : 'Buat diskon persen, potongan Rp, atau beli gratis untuk barang tertentu dengan jangka waktu terbatas. Otomatis berhenti saat tanggal berakhir lewat.';
+
   return (
-    <AppShell
-      title={
-        initialTab === 'CRM'
-          ? 'Manajemen CRM & Pelanggan'
-          : 'Promo & Harga Grosir Bertingkat'
-      }
-      subtitle={
-        initialTab === 'CRM'
-          ? 'Database pelanggan setia, poin loyalitas, pencatatan bon/piutang, dan pengingat WhatsApp 1-klik.'
-          : 'Atur diskon otomatis di Kasir POS, harga grosir per minimum qty, poin loyalitas, dan buku piutang pelanggan.'
-      }
-    >
-      <FeatureGuard moduleCode="ADDON_PROMO_CRM">
-        <div className="space-y-6">
-          {feedback && (
-            <div
-              className={`p-4 rounded-xl border text-xs flex items-center justify-between gap-3 ${
-                feedback.type === 'success'
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                  : 'bg-rose-50 border-rose-200 text-rose-900'
+    <AppShell title={pageTitle} subtitle={pageSubtitle}>
+      <div className="space-y-6">
+        {feedback && (
+          <div
+            className={`p-4 rounded-xl border text-xs flex items-center justify-between gap-3 ${
+              feedback.type === 'success'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                : 'bg-rose-50 border-rose-200 text-rose-900'
+            }`}
+          >
+            <span className="flex items-center gap-2 font-medium">
+              {feedback.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+              ) : (
+                <ShieldAlert className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+              )}
+              {feedback.text}
+            </span>
+            <button
+              type="button"
+              onClick={() => setFeedback(null)}
+              className="text-xs font-semibold underline shrink-0"
+            >
+              Tutup
+            </button>
+          </div>
+        )}
+
+        {/* Summary Strip (clean solid surface, hairline divider) */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 bg-white border border-stone-200 rounded-xl divide-y sm:divide-y-0 sm:divide-x divide-stone-200">
+          <div className="p-5">
+            <p className="text-xs text-stone-500">Promo Aktif Sekarang</p>
+            <p className="text-2xl font-bold font-mono tabular-nums text-emerald-700 mt-1">
+              {promoStats.activeNow}{' '}
+              <span className="text-sm font-normal text-stone-400">/ {promos.length}</span>
+            </p>
+          </div>
+          <div className="p-5">
+            <p className="text-xs text-stone-500">
+              {hasPromoCrmPro ? 'Aturan Harga Grosir' : 'Promo Khusus Barang Tertentu'}
+            </p>
+            <p className="text-2xl font-bold font-mono tabular-nums text-stone-900 mt-1">
+              {hasPromoCrmPro ? priceTiers.length : promoStats.productScoped}
+            </p>
+          </div>
+          <div className="p-5">
+            <p className="text-xs text-stone-500">
+              {hasPromoCrmPro ? 'Total Buku Piutang Pelanggan' : 'Promo Terjadwal Mendatang'}
+            </p>
+            <p
+              className={`text-2xl font-bold font-mono tabular-nums mt-1 ${
+                hasPromoCrmPro ? 'text-rose-700' : 'text-stone-900'
               }`}
             >
-              <span className="flex items-center gap-2 font-medium">
-                {feedback.type === 'success' ? (
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                ) : (
-                  <ShieldAlert className="w-4 h-4 shrink-0" />
-                )}
-                {feedback.text}
-              </span>
-              <button
-                type="button"
-                onClick={() => setFeedback(null)}
-                className="text-xs font-semibold underline"
-              >
-                Tutup
-              </button>
-            </div>
-          )}
-
-          {/* Summary Row */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="bg-white border border-slate-200 rounded-xl p-5">
-              <p className="text-xs text-slate-500">Promo Aktif</p>
-              <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1">
-                {promos.filter((p) => p.isActive).length} / {promos.length}
-              </p>
-            </div>
-            <div className="bg-white border border-slate-200 rounded-xl p-5">
-              <p className="text-xs text-slate-500">Aturan Harga Grosir Bertingkat</p>
-              <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1">
-                {priceTiers.length}
-              </p>
-            </div>
-            <div className="bg-white border border-slate-200 rounded-xl p-5">
-              <p className="text-xs text-slate-500">Total Buku Piutang Pelanggan</p>
-              <p className="text-2xl font-bold font-mono tabular-nums text-rose-700 mt-1">
-                {formatRupiah(totalReceivables)}
-              </p>
-            </div>
+              {hasPromoCrmPro ? formatRupiah(totalReceivables) : promoStats.scheduled}
+            </p>
           </div>
+        </div>
 
-          {/* Tabs + Primary Action */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+        {/* Navigation Tabs (Pro/Add-on shows 3 tabs; Lite/Basic shows clean status filters directly) + Primary Action */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {hasPromoCrmPro ? (
+            <div className="inline-flex items-center gap-1 p-1 bg-stone-100 rounded-lg">
               {(
                 [
                   { id: 'PROMOS', label: 'Promo & Diskon', icon: Tag },
@@ -432,231 +737,567 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
                   onClick={() => setActiveTab(tab.id)}
                   className={`px-3.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                     activeTab === tab.id
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'bg-white text-stone-900 shadow-xs'
+                      : 'text-stone-600 hover:text-stone-900'
                   }`}
                 >
                   {tab.label}
                 </button>
               ))}
             </div>
-
-            {activeTab === 'PROMOS' && (
-              <button
-                type="button"
-                onClick={() => setPromoModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Buat Promo</span>
-              </button>
-            )}
-            {activeTab === 'TIERS' && (
-              <button
-                type="button"
-                onClick={() => {
-                  setTierProductId(products[0]?.id ?? '');
-                  setTierModalOpen(true);
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Tambah Harga Grosir</span>
-              </button>
-            )}
-            {activeTab === 'CRM' && (
-              <button
-                type="button"
-                onClick={() => setCrmModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Tambah Pelanggan</span>
-              </button>
-            )}
-          </div>
-
-          {activeTab === 'PROMOS' && (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {promos.length === 0 ? (
-                <div className="md:col-span-2 lg:col-span-3 bg-white border border-slate-200 rounded-xl p-10 text-center text-sm text-slate-500">
-                  Belum ada promo. Klik Buat Promo untuk menambah diskon persen, nominal, atau Buy X Get Y.
-                </div>
-              ) : (
-                promos.map((promo) => (
-                  <div
-                    key={promo.id}
-                    className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between gap-4"
-                  >
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-xs font-bold text-emerald-700">
-                          {promo.code}
-                        </span>
-                        <span
-                          className={`text-xs font-semibold ${
-                            promo.isActive ? 'text-emerald-700' : 'text-slate-400'
-                          }`}
-                        >
-                          {promo.isActive ? 'Aktif' : 'Nonaktif'}
-                        </span>
-                      </div>
-                      <h3 className="text-sm font-bold text-slate-900">{promo.name}</h3>
-                      <p className="text-xs text-slate-500 font-mono tabular-nums">
-                        {promo.promoType === 'PERCENT'
-                          ? `Diskon ${new Decimal(promo.discountValue).toDecimalPlaces(0).toString()}%`
-                          : promo.promoType === 'BUY_X_GET_Y'
-                          ? `Beli ${promo.buyQty ?? 2} Gratis ${promo.getQty ?? 1}`
-                          : `Potongan ${formatRupiah(promo.discountValue)}`}{' '}
-                        · Min. Belanja {formatRupiah(promo.minPurchase)}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => togglePromotion(promo.id)}
-                      className="w-full py-2 text-xs font-semibold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg"
-                    >
-                      {promo.isActive ? 'Nonaktifkan Promo' : 'Aktifkan Kembali'}
-                    </button>
-                  </div>
-                ))
-              )}
+          ) : (
+            <div className="inline-flex items-center gap-1 p-1 bg-stone-100 rounded-lg">
+              {(
+                [
+                  { id: 'ALL', label: `Semua (${promos.length})` },
+                  { id: 'ACTIVE', label: `Aktif (${promoStats.activeNow})` },
+                  { id: 'SCHEDULED', label: `Terjadwal (${promoStats.scheduled})` },
+                  { id: 'ENDED', label: 'Berakhir / Nonaktif' },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setPromoStatusFilter(f.id)}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                    promoStatusFilter === f.id
+                      ? 'bg-white text-stone-900 shadow-xs'
+                      : 'text-stone-600 hover:text-stone-900'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
             </div>
           )}
 
-          {activeTab === 'TIERS' && (
-            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          {activeTab === 'PROMOS' && (
+            <button
+              type="button"
+              data-testid="promo-create-btn"
+              onClick={openCreatePromoModal}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <span>Buat Promo Baru</span>
+            </button>
+          )}
+          {activeTab === 'TIERS' && hasPromoCrmPro && (
+            <button
+              type="button"
+              onClick={() => {
+                setTierProductId(products[0]?.id ?? '');
+                setTierModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <span>Tambah Harga Grosir</span>
+            </button>
+          )}
+          {activeTab === 'CRM' && hasPromoCrmPro && (
+            <button
+              type="button"
+              onClick={() => setCrmModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <span>Tambah Pelanggan</span>
+            </button>
+          )}
+        </div>
+
+        {/* Status Filter Strip when Pro user is on PROMOS tab */}
+        {activeTab === 'PROMOS' && hasPromoCrmPro && (
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-stone-100 rounded-lg w-fit">
+            {(
+              [
+                { id: 'ALL', label: `Semua (${promos.length})` },
+                { id: 'ACTIVE', label: `Aktif (${promoStats.activeNow})` },
+                { id: 'SCHEDULED', label: `Terjadwal (${promoStats.scheduled})` },
+                { id: 'ENDED', label: 'Berakhir / Nonaktif' },
+              ] as const
+            ).map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setPromoStatusFilter(f.id)}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                  promoStatusFilter === f.id
+                    ? 'bg-white text-stone-900 shadow-xs'
+                    : 'text-stone-600 hover:text-stone-900'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* TAB 1: PROMO & DISKON (TERBUKA UNTUK SEMUA PAKET: LITE, BASIC, PRO, EXPERT) */}
+        {activeTab === 'PROMOS' && (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4" data-testid="promo-list-grid">
+            {filteredPromos.length === 0 ? (
+              <div className="md:col-span-2 lg:col-span-3 bg-white border border-stone-200 rounded-xl p-10 text-center space-y-3">
+                <p className="text-sm font-semibold text-stone-800">
+                  {promos.length === 0
+                    ? 'Belum ada promo atau diskon berjangka waktu'
+                    : 'Tidak ada promo pada filter status ini'}
+                </p>
+                <p className="text-xs text-stone-500 max-w-md mx-auto">
+                  Atur diskon khusus untuk barang, buah, menu, atau layanan tertentu pada tanggal yang Anda tentukan. Promo otomatis berhenti setelah tanggal berakhir.
+                </p>
+                {promos.length === 0 && (
+                  <button
+                    type="button"
+                    onClick={openCreatePromoModal}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg"
+                  >
+                    <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    <span>Buat Promo Pertama</span>
+                  </button>
+                )}
+              </div>
+            ) : (
+              filteredPromos.map((promo) => {
+                const status = getPromotionScheduleStatus(promo);
+                const statusInfo = STATUS_META[status];
+                const scopedIds = promo.applicableProductIds?.filter(Boolean) ?? [];
+                const scopedNames = scopedIds
+                  .map((id) => productMap.get(id)?.name)
+                  .filter((n): n is string => Boolean(n));
+                const periodLabel = formatPromotionPeriodLabel(promo);
+
+                return (
+                  <div
+                    key={promo.id}
+                    data-testid={`promo-card-${promo.code || promo.id}`}
+                    className="bg-white border border-stone-200 rounded-xl p-5 flex flex-col justify-between gap-4"
+                  >
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-mono font-bold text-stone-800">
+                          {promo.code || 'PROMO'}
+                        </span>
+                        <span className={`font-semibold ${statusInfo.textClass}`}>
+                          {statusInfo.label}
+                        </span>
+                      </div>
+
+                      <div>
+                        <h3 className="text-sm font-bold text-stone-900 leading-snug">
+                          {promo.name}
+                        </h3>
+                        <p className="text-xs text-emerald-700 font-mono font-semibold tabular-nums mt-1">
+                          {formatPromotionShortBadge(promo)}
+                          {new Decimal(promo.minPurchase || '0').gt(0)
+                            ? ` · Min. ${formatRupiah(promo.minPurchase)}`
+                            : ' · Tanpa min. belanja'}
+                        </p>
+                      </div>
+
+                      <div className="pt-2 border-t border-stone-100 space-y-1.5 text-xs text-stone-600">
+                        <div className="flex items-center gap-1.5">
+                          <CalendarClock className="w-3.5 h-3.5 text-stone-400 shrink-0" strokeWidth={1.75} />
+                          <span className="font-mono text-[11px] tabular-nums">{periodLabel}</span>
+                        </div>
+                        <p className="text-[11px] text-stone-500">
+                          <span className="font-semibold text-stone-700">Berlaku untuk:</span>{' '}
+                          {scopedIds.length === 0
+                            ? 'Semua barang / layanan'
+                            : scopedNames.length > 0
+                            ? `${scopedNames.slice(0, 2).join(', ')}${
+                                scopedNames.length > 2 ? ` +${scopedNames.length - 2} lainnya` : ''
+                              }`
+                            : `${scopedIds.length} produk terpilih`}
+                        </p>
+                        <p className="text-[11px] text-stone-500">
+                          <span className="font-semibold text-stone-700">Penerapan di Kasir:</span>{' '}
+                          {promo.autoApply
+                            ? 'Otomatis terpasang saat item masuk keranjang'
+                            : 'Dipilih manual oleh kasir'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 pt-2 border-t border-stone-100">
+                      <button
+                        type="button"
+                        onClick={() => togglePromotion(promo.id)}
+                        className="flex-1 py-2 text-xs font-semibold text-stone-700 bg-stone-50 hover:bg-stone-100 border border-stone-200 rounded-lg whitespace-nowrap"
+                      >
+                        {promo.isActive ? 'Nonaktifkan' : 'Aktifkan'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openEditPromoModal(promo)}
+                        aria-label={`Ubah promo ${promo.name}`}
+                        className="p-2 text-stone-600 hover:text-stone-900 bg-stone-50 hover:bg-stone-100 border border-stone-200 rounded-lg"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          deletePromotion(promo.id);
+                          setFeedback({
+                            type: 'success',
+                            text: `Promo "${promo.name}" telah dihapus.`,
+                          });
+                        }}
+                        aria-label={`Hapus promo ${promo.name}`}
+                        className="p-2 text-stone-500 hover:text-rose-600 bg-stone-50 hover:bg-rose-50 border border-stone-200 rounded-lg"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        )}
+
+        {/* TAB 2: HARGA GROSIR BERTINGKAT (PRO / ADDON_PROMO_CRM) */}
+        {activeTab === 'TIERS' && (
+          <FeatureGuard moduleCode="ADDON_PROMO_CRM">
+            <div className="bg-white border border-stone-200 rounded-xl overflow-hidden">
               <DataTable
                 data={priceTiers}
                 columns={tierColumns}
                 getRowKey={(t) => t.id}
                 testId="price-tiers-table"
                 emptyState={
-                  <p className="text-sm text-slate-500">
-                    Belum ada harga grosir bertingkat. Saat pembeli membeli mencapai Min Qty di Kasir POS, harga otomatis turun!
+                  <p className="text-sm text-stone-500">
+                    Belum ada harga grosir bertingkat. Saat pembeli mencapai minimal jumlah di Kasir, harga otomatis turun.
                   </p>
                 }
               />
             </div>
-          )}
+          </FeatureGuard>
+        )}
 
-          {activeTab === 'CRM' && (
-            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        {/* TAB 3: CRM PRO & PIUTANG (PRO / ADDON_PROMO_CRM) */}
+        {activeTab === 'CRM' && (
+          <FeatureGuard moduleCode="ADDON_PROMO_CRM">
+            <div className="bg-white border border-stone-200 rounded-xl overflow-hidden">
               <DataTable
                 data={crmCustomers}
                 columns={crmColumns}
                 getRowKey={(c) => c.id}
                 testId="crm-customers-table"
                 emptyState={
-                  <p className="text-sm text-slate-500">
+                  <p className="text-sm text-stone-500">
                     Belum ada pelanggan CRM tercatat.
                   </p>
                 }
               />
             </div>
-          )}
-        </div>
-      </FeatureGuard>
+          </FeatureGuard>
+        )}
+      </div>
 
-      {/* Modals */}
+      {/* Modal Buat / Ubah Promo Terbatas Waktu & Barang Tertentu */}
       <ModalShell
         open={promoModalOpen}
         onClose={() => setPromoModalOpen(false)}
         headerId="add-promo-modal-title"
-        title="Buat Promo / Diskon Kasir"
+        title={editingPromoId ? 'Ubah Pengaturan Promo & Diskon' : 'Buat Promo & Diskon Terbatas Waktu'}
+        subtitle="Atur potongan harga untuk barang tertentu atau seluruh transaksi dengan batas tanggal mulai dan selesai."
       >
-        <form onSubmit={handleAddPromo} className="p-6 space-y-4">
+        <form onSubmit={handleSavePromo} className="p-6 space-y-5 max-h-[80vh] overflow-y-auto">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Nama Promo</label>
+              <label htmlFor="promo-name-input" className="block text-xs font-semibold text-stone-700 mb-1">
+                Nama Promo
+              </label>
               <input
+                id="promo-name-input"
                 type="text"
                 required
-                placeholder="Diskon Akhir Pekan"
+                placeholder="Misal: Diskon Buah Sore / Promo Purnama"
                 value={promoName}
                 onChange={(e) => setPromoName(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg focus:outline-none focus:border-emerald-600"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Kode Promo</label>
+              <label htmlFor="promo-code-input" className="block text-xs font-semibold text-stone-700 mb-1">
+                Kode Promo
+              </label>
               <input
+                id="promo-code-input"
                 type="text"
                 required
-                placeholder="HEMAT10"
+                placeholder="Misal: BUAH15 / PURNAMA10"
                 value={promoCode}
                 onChange={(e) => setPromoCode(e.target.value)}
-                className="w-full px-3 py-2 text-sm font-mono uppercase border border-slate-300 rounded-lg"
+                className="w-full px-3 py-2 text-sm font-mono uppercase border border-stone-300 rounded-lg focus:outline-none focus:border-emerald-600"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Tipe Promo</label>
+              <label htmlFor="promo-type-select" className="block text-xs font-semibold text-stone-700 mb-1">
+                Jenis Potongan
+              </label>
               <select
+                id="promo-type-select"
                 value={promoType}
                 onChange={(e) => setPromoType(e.target.value as Promotion['promoType'])}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg bg-white"
               >
                 <option value="PERCENT">Diskon Persen (%)</option>
                 <option value="FIXED">Potongan Nominal (Rp)</option>
-                <option value="BUY_X_GET_Y">Buy X Get Y</option>
-                <option value="COMBO">Paket Combo (Potongan Rp)</option>
+                <option value="BUY_X_GET_Y">Beli X Gratis Y</option>
+                <option value="COMBO">Paket Hemat (Potongan Rp)</option>
               </select>
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                {promoType === 'PERCENT' ? 'Nilai Persen (%)' : 'Nilai Potongan (Rp)'}
+              <label htmlFor="promo-value-input" className="block text-xs font-semibold text-stone-700 mb-1">
+                {promoType === 'PERCENT'
+                  ? 'Besar Diskon (%)'
+                  : promoType === 'BUY_X_GET_Y'
+                  ? 'Nilai Tambahan (Opsional)'
+                  : 'Besar Potongan (Rp)'}
               </label>
               <input
+                id="promo-value-input"
                 type="number"
                 min="0"
-                required
+                max={promoType === 'PERCENT' ? '100' : undefined}
+                required={promoType !== 'BUY_X_GET_Y'}
                 value={discountValue}
                 onChange={(e) => setDiscountValue(e.target.value)}
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
+                className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-stone-300 rounded-lg"
               />
             </div>
             {promoType === 'BUY_X_GET_Y' && (
               <>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Beli (X)</label>
+                  <label htmlFor="promo-buy-qty" className="block text-xs font-semibold text-stone-700 mb-1">
+                    Jumlah Beli (X)
+                  </label>
                   <input
+                    id="promo-buy-qty"
                     type="number"
                     min="1"
                     value={buyQty}
                     onChange={(e) => setBuyQty(e.target.value)}
-                    className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
+                    className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-stone-300 rounded-lg"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Gratis (Y)</label>
+                  <label htmlFor="promo-get-qty" className="block text-xs font-semibold text-stone-700 mb-1">
+                    Jumlah Gratis (Y)
+                  </label>
                   <input
+                    id="promo-get-qty"
                     type="number"
                     min="1"
                     value={getQty}
                     onChange={(e) => setGetQty(e.target.value)}
-                    className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
+                    className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-stone-300 rounded-lg"
                   />
                 </div>
               </>
             )}
             <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Minimal Pembelian (Rp)</label>
+              <label htmlFor="promo-min-purchase" className="block text-xs font-semibold text-stone-700 mb-1">
+                Minimal Belanja (Rp, isi 0 jika tanpa syarat minimal)
+              </label>
               <input
+                id="promo-min-purchase"
                 type="number"
                 min="0"
                 value={minPurchase}
                 onChange={(e) => setMinPurchase(e.target.value)}
-                className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
+                className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-stone-300 rounded-lg"
               />
             </div>
           </div>
-          <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
-            <button type="button" onClick={() => setPromoModalOpen(false)} className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 rounded-lg">Batal</button>
-            <button type="submit" className="px-4 py-2 text-xs font-semibold text-white bg-emerald-600 rounded-lg">Simpan Promo</button>
+
+          {/* Jangka Waktu Promo Terbatas */}
+          <div className="pt-4 border-t border-stone-200 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-stone-800">
+                Jangka Waktu Promo (Otomatis Berakhir)
+              </p>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  { label: 'Hari Ini', days: 0 },
+                  { label: '3 Hari', days: 3 },
+                  { label: '7 Hari', days: 7 },
+                  { label: '14 Hari', days: 14 },
+                ].map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => applyDurationPreset(preset.days)}
+                    className="px-2.5 py-1 text-[11px] font-medium text-stone-700 bg-stone-100 hover:bg-stone-200 rounded-md whitespace-nowrap"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="promo-start-date" className="block text-xs text-stone-600 mb-1">
+                  Tanggal Mulai
+                </label>
+                <input
+                  id="promo-start-date"
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)}
+                  className="w-full px-3 py-2 text-sm font-mono border border-stone-300 rounded-lg bg-white"
+                />
+              </div>
+              <div>
+                <label htmlFor="promo-end-date" className="block text-xs text-stone-600 mb-1">
+                  Tanggal Berakhir
+                </label>
+                <input
+                  id="promo-end-date"
+                  type="date"
+                  value={endDate}
+                  min={startDate || undefined}
+                  onChange={(e) => setEndDate(e.target.value)}
+                  className="w-full px-3 py-2 text-sm font-mono border border-stone-300 rounded-lg bg-white"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Target Barang / Layanan Tertentu */}
+          <div className="pt-4 border-t border-stone-200 space-y-3">
+            <p className="text-xs font-semibold text-stone-800">
+              Berlaku untuk Barang / Menu / Layanan
+            </p>
+            <div className="inline-flex items-center gap-1 p-1 bg-stone-100 rounded-lg">
+              <button
+                type="button"
+                onClick={() => setTargetScope('SPECIFIC')}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                  targetScope === 'SPECIFIC'
+                    ? 'bg-white text-stone-900 shadow-xs'
+                    : 'text-stone-600 hover:text-stone-900'
+                }`}
+              >
+                Pilih Barang Tertentu ({selectedProductIds.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setTargetScope('ALL')}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                  targetScope === 'ALL'
+                    ? 'bg-white text-stone-900 shadow-xs'
+                    : 'text-stone-600 hover:text-stone-900'
+                }`}
+              >
+                Semua Barang / Menu
+              </button>
+            </div>
+
+            {targetScope === 'SPECIFIC' && (
+              <div className="border border-stone-200 rounded-xl overflow-hidden bg-stone-50/50">
+                <div className="p-2.5 border-b border-stone-200 bg-white flex items-center gap-2">
+                  <Search className="w-3.5 h-3.5 text-stone-400 shrink-0" strokeWidth={1.75} />
+                  <input
+                    type="text"
+                    value={productSearch}
+                    onChange={(e) => setProductSearch(e.target.value)}
+                    placeholder="Cari nama barang, menu, atau layanan..."
+                    className="w-full text-xs focus:outline-none"
+                  />
+                  {selectedProductIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedProductIds([])}
+                      className="text-[11px] font-medium text-rose-600 hover:underline whitespace-nowrap"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+                <div className="max-h-44 overflow-y-auto divide-y divide-stone-100 bg-white">
+                  {filteredModalProducts.length === 0 ? (
+                    <p className="p-3 text-xs text-stone-500 text-center">
+                      Belum ada barang/layanan ditemukan.
+                    </p>
+                  ) : (
+                    filteredModalProducts.map((prod) => {
+                      const checked = selectedProductIds.includes(prod.id);
+                      return (
+                        <label
+                          key={prod.id}
+                          className="flex items-center justify-between gap-3 px-3 py-2 text-xs hover:bg-stone-50 cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2.5 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleSelectedProduct(prod.id)}
+                              className="w-4 h-4 rounded border-stone-300 text-emerald-600 focus:ring-emerald-600"
+                            />
+                            <span className="font-medium text-stone-900 truncate">{prod.name}</span>
+                          </span>
+                          <span className="font-mono tabular-nums text-stone-500 shrink-0">
+                            {formatRupiah(prod.sellingPrice)}/{prod.unit}
+                          </span>
+                        </label>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Auto-Apply di Kasir */}
+          <label className="flex items-start gap-2.5 p-3 bg-stone-50 border border-stone-200 rounded-lg cursor-pointer">
+            <input
+              type="checkbox"
+              checked={autoApply}
+              onChange={(e) => setAutoApply(e.target.checked)}
+              className="mt-0.5 w-4 h-4 rounded border-stone-300 text-emerald-600 focus:ring-emerald-600"
+            />
+            <span className="text-xs text-stone-700 leading-relaxed">
+              <strong className="text-stone-900 block">Terapkan otomatis di Kasir</strong>
+              Diskon langsung aktif begitu kasir memasukkan barang promo ke keranjang selama periode masih berlaku.
+            </span>
+          </label>
+
+          {promoModalError && (
+            <div
+              role="alert"
+              data-testid="promo-modal-error"
+              className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-800"
+            >
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" strokeWidth={1.75} />
+              <span>{promoModalError}</span>
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-3 border-t border-stone-100">
+            <button
+              type="button"
+              onClick={() => setPromoModalOpen(false)}
+              className="px-4 py-2 text-xs font-semibold text-stone-700 bg-stone-100 hover:bg-stone-200 rounded-lg"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              data-testid="promo-save-submit-btn"
+              className="px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg"
+            >
+              {editingPromoId ? 'Simpan Perubahan' : 'Simpan Promo'}
+            </button>
           </div>
         </form>
       </ModalShell>
 
+      {/* Modal Harga Grosir Bertingkat */}
       <ModalShell
         open={tierModalOpen}
         onClose={() => setTierModalOpen(false)}
@@ -712,7 +1353,13 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
               <label className="block text-xs font-semibold text-stone-700 mb-1">Label Tier</label>
-              <input type="text" required value={tierLabel} onChange={(e) => setTierLabel(e.target.value)} className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg" />
+              <input
+                type="text"
+                required
+                value={tierLabel}
+                onChange={(e) => setTierLabel(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg"
+              />
             </div>
             <div>
               <label className="block text-xs font-semibold text-stone-700 mb-1">Minimal Qty</label>
@@ -738,7 +1385,14 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
             </div>
             <div>
               <label className="block text-xs font-semibold text-stone-700 mb-1">Harga Grosir (Rp)</label>
-              <input type="number" min="1" required value={tierPrice} onChange={(e) => setTierPrice(e.target.value)} className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-stone-300 rounded-lg" />
+              <input
+                type="number"
+                min="1"
+                required
+                value={tierPrice}
+                onChange={(e) => setTierPrice(e.target.value)}
+                className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-stone-300 rounded-lg"
+              />
             </div>
           </div>
           {(tierEval.status === 'BELOW_OR_EQUAL_COST' || tierEval.status === 'ABOVE_OR_EQUAL_RETAIL') && (
@@ -753,12 +1407,24 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
             </p>
           )}
           <div className="flex justify-end gap-2 pt-3 border-t border-stone-100">
-            <button type="button" onClick={() => setTierModalOpen(false)} className="px-4 py-2 text-xs font-semibold text-stone-700 bg-stone-100 rounded-lg">Batal</button>
-            <button type="submit" className="px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg">Simpan Harga Grosir</button>
+            <button
+              type="button"
+              onClick={() => setTierModalOpen(false)}
+              className="px-4 py-2 text-xs font-semibold text-stone-700 bg-stone-100 rounded-lg"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              className="px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg"
+            >
+              Simpan Harga Grosir
+            </button>
           </div>
         </form>
       </ModalShell>
 
+      {/* Modal Tambah Pelanggan CRM */}
       <ModalShell
         open={crmModalOpen}
         onClose={() => setCrmModalOpen(false)}
@@ -768,56 +1434,223 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
         <form onSubmit={handleAddCustomer} className="p-6 space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Nama Pelanggan</label>
-              <input type="text" required value={custName} onChange={(e) => setCustName(e.target.value)} className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
+              <label className="block text-xs font-semibold text-stone-700 mb-1">Nama Pelanggan</label>
+              <input
+                type="text"
+                required
+                value={custName}
+                onChange={(e) => setCustName(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Nomor WhatsApp</label>
-              <input type="tel" value={custPhone} onChange={(e) => setCustPhone(e.target.value)} placeholder="0812..." className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg" />
+              <label className="block text-xs font-semibold text-stone-700 mb-1">Nomor WhatsApp</label>
+              <input
+                type="tel"
+                value={custPhone}
+                onChange={(e) => setCustPhone(e.target.value)}
+                placeholder="0812..."
+                className="w-full px-3 py-2 text-sm font-mono border border-stone-300 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Saldo Awal Piutang / Bon (Rp)</label>
-              <input type="number" min="0" value={custReceivable} onChange={(e) => setCustReceivable(e.target.value)} className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg" />
+              <label className="block text-xs font-semibold text-stone-700 mb-1">Saldo Awal Piutang / Bon (Rp)</label>
+              <input
+                type="number"
+                min="0"
+                value={custReceivable}
+                onChange={(e) => setCustReceivable(e.target.value)}
+                className="w-full px-3 py-2 text-sm font-mono border border-stone-300 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Catatan</label>
-              <input type="text" value={custNotes} onChange={(e) => setCustNotes(e.target.value)} placeholder="Langganan grosir mingguan" className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
+              <label className="block text-xs font-semibold text-stone-700 mb-1">Catatan</label>
+              <input
+                type="text"
+                value={custNotes}
+                onChange={(e) => setCustNotes(e.target.value)}
+                placeholder="Langganan grosir mingguan"
+                className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg"
+              />
             </div>
           </div>
-          <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
-            <button type="button" onClick={() => setCrmModalOpen(false)} className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 rounded-lg">Batal</button>
-            <button type="submit" className="px-4 py-2 text-xs font-semibold text-white bg-emerald-600 rounded-lg">Simpan Pelanggan</button>
+          <div className="flex justify-end gap-2 pt-3 border-t border-stone-100">
+            <button
+              type="button"
+              onClick={() => setCrmModalOpen(false)}
+              className="px-4 py-2 text-xs font-semibold text-stone-700 bg-stone-100 rounded-lg"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              className="px-4 py-2 text-xs font-semibold text-white bg-emerald-600 rounded-lg"
+            >
+              Simpan Pelanggan
+            </button>
           </div>
         </form>
       </ModalShell>
 
+      {/* Modal Pembayaran / Cicilan Kasbon + Kuitansi WA */}
       <ModalShell
         open={Boolean(payCust)}
         onClose={() => setPayCust(null)}
         headerId="pay-receivable-modal-title"
-        title={`Pelunasan Piutang — ${payCust?.name ?? ''}`}
-        subtitle="Jurnal otomatis: Debit Kas/Bank & Kredit Piutang Usaha (1104)."
+        title={`Bayar / Cicil Kasbon · ${payCust?.name ?? ''}`}
+        subtitle="Bisa dibayar sebagian (cicilan) atau langsung lunas. Jurnal otomatis & kuitansi WA (PDF/Excel) langsung siap dikirim."
       >
         <form onSubmit={handlePayReceivable} className="p-6 space-y-4">
+          {payCust && (() => {
+            const curBal = new Decimal(payCust.receivableBalance || '0');
+            let payDec = new Decimal(0);
+            try {
+              payDec = new Decimal(payAmount || '0');
+            } catch {
+              payDec = new Decimal(0);
+            }
+            const nextBal = Decimal.max(new Decimal(0), curBal.minus(payDec.gt(0) ? payDec : 0));
+            return (
+              <div className="rounded-lg border border-stone-200 bg-stone-50 p-3.5 space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-stone-600">Saldo Bon Saat Ini</span>
+                  <span className="font-mono font-bold tabular-nums text-rose-700">
+                    {formatRupiah(curBal.toFixed(4))}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-stone-600">Estimasi Sisa Setelah Bayar</span>
+                  <span
+                    data-testid="kasbon-remaining-preview"
+                    className={`font-mono font-bold tabular-nums ${
+                      nextBal.lte(0) ? 'text-emerald-700' : 'text-amber-700'
+                    }`}
+                  >
+                    {nextBal.lte(0) ? 'LUNAS (Rp0)' : formatRupiah(nextBal.toFixed(4))}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  <button
+                    type="button"
+                    data-testid="kasbon-quick-half-btn"
+                    onClick={() =>
+                      setPayAmount(curBal.div(2).toDecimalPlaces(0, Decimal.ROUND_HALF_UP).toString())
+                    }
+                    className="px-2.5 py-1 text-[11px] font-semibold text-stone-700 bg-white border border-stone-200 hover:bg-stone-100 rounded-md"
+                  >
+                    Cicil 50%
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="kasbon-quick-full-btn"
+                    onClick={() => setPayAmount(curBal.toDecimalPlaces(0).toString())}
+                    className="px-2.5 py-1 text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-md"
+                  >
+                    Bayar Lunas
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Nominal Bayar (Rp)</label>
-              <input type="number" min="1" required value={payAmount} onChange={(e) => setPayAmount(e.target.value)} className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg" />
+              <label className="block text-xs font-semibold text-stone-700 mb-1">Nominal Bayar (Rp)</label>
+              <input
+                type="number"
+                min="1"
+                required
+                data-testid="kasbon-pay-amount-input"
+                value={payAmount}
+                onChange={(e) => setPayAmount(e.target.value)}
+                className="w-full px-3 py-2 text-sm font-mono border border-stone-300 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Masuk ke Akun</label>
-              <select value={payAccount} onChange={(e) => setPayAccount(e.target.value as '1101' | '1102')} className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg">
+              <label className="block text-xs font-semibold text-stone-700 mb-1">Masuk ke Akun</label>
+              <select
+                value={payAccount}
+                onChange={(e) => setPayAccount(e.target.value as '1101' | '1102')}
+                className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg bg-white"
+              >
                 <option value="1101">Kas Tunai (1101)</option>
-                <option value="1102">Bank / Transfer (1102)</option>
+                <option value="1102">Bank / Transfer / QRIS (1102)</option>
               </select>
             </div>
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-semibold text-stone-700 mb-1">Catatan Cicilan (Opsional)</label>
+              <input
+                type="text"
+                value={payNotes}
+                onChange={(e) => setPayNotes(e.target.value)}
+                placeholder="Contoh: Cicilan tahap 1 via transfer BCA"
+                className="w-full px-3 py-2 text-xs border border-stone-300 rounded-lg"
+              />
+            </div>
           </div>
-          <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
-            <button type="button" onClick={() => setPayCust(null)} className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 rounded-lg">Batal</button>
-            <button type="submit" className="px-4 py-2 text-xs font-semibold text-white bg-emerald-600 rounded-lg">Catat Pelunasan</button>
+
+          {payCust && (payCust.kasbonPayments?.length ?? 0) > 0 && (
+            <div className="border-t border-stone-100 pt-3 space-y-1.5">
+              <p className="text-[11px] font-semibold text-stone-600 uppercase tracking-wider">
+                Riwayat Cicilan Sebelumnya
+              </p>
+              <div className="max-h-28 overflow-y-auto divide-y divide-stone-100 text-xs">
+                {payCust.kasbonPayments!.slice(0, 5).map((kp) => (
+                  <div key={kp.id} className="py-1.5 flex items-center justify-between gap-2">
+                    <span className="font-mono text-[11px] text-stone-600">
+                      {kp.paidAt.slice(0, 10)} · {kp.receiptNumber}
+                    </span>
+                    <span className="font-mono font-semibold tabular-nums text-emerald-700">
+                      {formatRupiah(kp.amount)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-3 border-t border-stone-100">
+            <button
+              type="button"
+              onClick={() => setPayCust(null)}
+              className="px-4 py-2 text-xs font-semibold text-stone-700 bg-stone-100 rounded-lg"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              data-testid="kasbon-pay-submit-btn"
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg"
+            >
+              <MessageCircle className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <span>Simpan &amp; Siapkan Kuitansi WA</span>
+            </button>
           </div>
         </form>
       </ModalShell>
+
+      {/* Zero-API WhatsApp Share Modal for Kasbon Receipt */}
+      <WaDocShareModal
+        open={Boolean(waKasbonReceipt)}
+        onClose={() => setWaKasbonReceipt(null)}
+        title={`Kirim Kuitansi ${waKasbonReceipt?.receiptNumber ?? ''} ke WhatsApp`}
+        recipientLabel="Nomor WhatsApp Pelanggan"
+        defaultPhoneWa={waKasbonReceipt?.customerPhoneWa || ''}
+        payload={waKasbonReceipt?.payload || null}
+        buildMessage={(shareUrl) =>
+          waKasbonReceipt
+            ? formatKasbonReceiptWaMessage({
+                tenantName: activeWorkspace.tenant.name,
+                customerName: waKasbonReceipt.customerName,
+                receiptNumber: waKasbonReceipt.receiptNumber,
+                paidNow: waKasbonReceipt.paidNow,
+                remainingBalance: waKasbonReceipt.remainingBalance,
+                paymentMethodLabel: waKasbonReceipt.paymentMethodLabel,
+                shareUrl,
+              })
+            : ''
+        }
+      />
     </AppShell>
   );
 }

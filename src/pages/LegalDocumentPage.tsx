@@ -20,7 +20,7 @@ const TERMS_SECTIONS: LegalSection[] = [
     number: '01',
     title: 'Ruang Lingkup Layanan',
     paragraphs: [
-      'KasirAkun UMKM menyediakan layanan perangkat lunak berbasis awan (Software-as-a-Service / SaaS) untuk pencatatan kasir (POS), pengelolaan stok dan pembelian, manajemen operasional 22 jenis usaha UMKM, pembukuan keuangan, serta alat bantu perhitungan kepatuhan pajak Indonesia.',
+      'KasirAkun UMKM menyediakan layanan perangkat lunak berbasis awan (Software-as-a-Service / SaaS) untuk pencatatan kasir (POS), pengelolaan stok dan pembelian, manajemen operasional 25 jenis usaha UMKM, pembukuan keuangan, serta alat bantu perhitungan kepatuhan pajak Indonesia.',
       'Dengan mendaftar, mengakses, atau menggunakan layanan KasirAkun UMKM, Anda (selanjutnya disebut "Pengguna" atau "Pemilik Usaha") menyetujui seluruh ketentuan dalam dokumen ini sebagai perjanjian yang sah dan mengikat secara hukum sesuai peraturan perundang-undangan Republik Indonesia.',
     ],
   },
@@ -60,7 +60,7 @@ const TERMS_SECTIONS: LegalSection[] = [
       'Keseimbangan hak dan kewajiban antara Pengguna dan KasirAkun UMKM diatur secara transparan agar kerja sama operasional berjalan aman dan adil.',
     ],
     bullets: [
-      'Hak Pengguna: Mendapatkan akses fitur sesuai paket dan add-on aktif, memiliki hak penuh atas seluruh data transaksi/pelanggan/produk miliknya, mengekspor laporan dalam format PDF/CSV, serta mengubah paket atau membatalkan langganan kapan saja.',
+      'Hak Pengguna: Mendapatkan akses fitur sesuai paket dan add-on aktif, memiliki hak penuh atas seluruh data transaksi/pelanggan/produk miliknya, mengekspor laporan dalam format PDF/Excel, serta mengubah paket atau membatalkan langganan kapan saja.',
       'Kewajiban Pengguna: Memasukkan data usaha, harga, stok, dan profil pajak secara akurat, melunasi biaya langganan tepat waktu, serta menjaga kepatuhan izin usaha dan perpajakan masing-masing.',
       'Hak Penyedia Layanan: Memperbarui antarmuka dan fitur untuk peningkatan kualitas, menonaktifkan sementara akses jika terjadi pelanggaran serius atau penyalahgunaan sistem, serta menyesuaikan tarif paket dengan pemberitahuan minimal 30 hari sebelumnya.',
       'Kewajiban Penyedia Layanan: Menjaga isolasi data antar-usaha (multi-tenant), mengamankan kredensial sensitif dengan enkripsi standar industri, dan menyediakan dukungan teknis yang responsif pada jam operasional.',
@@ -71,7 +71,7 @@ const TERMS_SECTIONS: LegalSection[] = [
     number: '05',
     title: 'Paket Langganan, Add-On & Pembatalan',
     paragraphs: [
-      'Layanan tersedia dalam pilihan paket bulanan, tahunan (gratis 2 bulan), maupun Lifetime 1x bayar (LITE mulai Rp39.000/bulan, BASIC Rp79.000/bulan, PRO Rp149.000/bulan, dan EXPERT Rp229.000/bulan) beserta Add-On modular yang dapat diaktifkan sesuai kebutuhan. Add-on berbasis kuota server cloud (seperti WhatsApp Gateway Fonnte dan Asisten AI) mengikuti siklus bulanan atau tahunan. Harga belum termasuk PPN sesuai ketentuan perpajakan yang berlaku (PMK 131/2024).',
+      'Layanan tersedia dalam 2 paket utama, yaitu Paket Basic (Rp49.000/bulan atau Rp490.000/tahun) dan Paket Pro (Rp99.000/bulan atau Rp990.000/tahun) dengan opsi pembayaran tahunan lebih hemat (gratis 2 bulan) maupun Add-On modular sesuai kebutuhan usaha (seperti Tambah Gudang, Tambah Cabang, Tambah Pegawai, QR Meja & Dapur, Tambah Landing Page, QRIS Dinamis, atau WhatsApp Otomatis). Harga belum termasuk PPN sesuai ketentuan perpajakan yang berlaku (PMK 131/2024).',
     ],
     bullets: [
       'Aktivasi Otomatis: Paket dan add-on aktif seketika setelah pembayaran QRIS Dinamis terverifikasi lunas oleh sistem.',

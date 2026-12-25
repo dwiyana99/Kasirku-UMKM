@@ -217,8 +217,8 @@ test('getNextScheduledBackupLabel and estimateNeonCuSavings report clear 00:00 W
   assert.equal(savings.estimatedDailyWakeups, 2);
 });
 
-test('getSmartDefaultSyncPolicy defaults Web, PWA, and APK (including F&B QR/KDS) to DAILY_SCHEDULED 00:00 WITA, and maps all 22 verticals', () => {
-  assert.equal(ACTIVE_VERTICAL_DEFINITIONS.length, 22);
+test('getSmartDefaultSyncPolicy defaults Web, PWA, and APK (including F&B QR/KDS) to DAILY_SCHEDULED 00:00 WITA, and maps all 25 verticals', () => {
+  assert.equal(ACTIVE_VERTICAL_DEFINITIONS.length, 25);
   for (const v of ACTIVE_VERTICAL_DEFINITIONS) {
     const info = getVerticalOfflineClassification(v.id);
     assert.ok(info.label.length > 0 && info.reason.length > 0);

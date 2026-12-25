@@ -27,6 +27,8 @@ export function getDefaultReceiptDesign(tenant?: Pick<Tenant, 'slug' | 'vertical
     feedbackQrUrl: `https://kasirakun.id/feedback/${slug}`,
     feedbackQrLabel: 'Scan untuk Kritik & Saran',
     showFooter: true,
+    showWhatsappFooter: true,
+    whatsappFooterNote: '',
     showPoweredBy: true,
   };
 }
@@ -44,14 +46,14 @@ export function getEffectiveReceiptDesign(tenant: Tenant): ReceiptDesignConfig {
 export function getDividerBorderClass(style: ReceiptDesignConfig['dividerStyle']): string {
   switch (style) {
     case 'dotted':
-      return 'border-dotted border-slate-400';
+      return 'border-dotted border-stone-400';
     case 'solid':
-      return 'border-solid border-slate-300';
+      return 'border-solid border-stone-300';
     case 'double':
-      return 'border-double border-t-4 border-slate-400';
+      return 'border-double border-t-4 border-stone-400';
     case 'dashed':
     default:
-      return 'border-dashed border-slate-300';
+      return 'border-dashed border-stone-300';
   }
 }
 

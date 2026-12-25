@@ -7,7 +7,7 @@ Dokumen ini merupakan panduan resmi dan arsip lengkap **KasirAkun UMKM** untuk p
 ## Daftar Isi
 
 1. [Master Prompt Lengkap (Dari Awal Hingga Akhir Program Dibuat)](#1-master-prompt-lengkap-dari-awal-hingga-akhir-program-dibuat)
-2. [Arsitektur Teknologi & Matriks 22 Jenis UMKM](#2-arsitektur-teknologi--matriks-22-jenis-umkm)
+2. [Arsitektur Teknologi & Matriks 25 Jenis UMKM](#2-arsitektur-teknologi--matriks-25-jenis-umkm)
 3. [Konektivitas, Mode Online/Offline, Mode Hemat Neon & Backup](#3-konektivitas-mode-onlineoffline-mode-hemat-neon--backup)
 4. [Daftar Lengkap 22 API Keys & Cara Mendapatkan Valuenya](#4-daftar-lengkap-22-api-keys--cara-mendapatkan-valuenya)
 5. [Panduan Setting Otomatis & Langkah-Langkah Konfigurasi](#5-panduan-setting-otomatis--langkah-langkah-konfigurasi)
@@ -29,10 +29,13 @@ Bangun platform SaaS multi-tenant "KasirAkun UMKM" berbasis React + Vite + TypeS
 - Keamanan & Multi-Tenant:
   * Isolasi ketat per tenantId, RBAC Staff (OWNER, MANAGER, CASHIER, KITCHEN, ACCOUNTANT), HMAC-SHA256 signed session cookie, WebAuthn Passkey + Biometrik Native Android, Anti-Bot CAPTCHA bawaan / Cloudflare Turnstile, serta enkripsi AES-256-GCM untuk kredensial payment gateway & Master Vault API Keys.
 
-[FASE 2 — 22 VERTIKAL UMKM, POS, QR MEJA, KDS & OPERASIONAL KHUSUS]
-Dukung 22 jenis usaha UMKM Indonesia secara native dalam registry terpadu (`ACTIVE_VERTICAL_DEFINITIONS`):
+[FASE 2 — 25 VERTIKAL UMKM, POS TIMBANG 3-MODE, MIX BARCODE FROZEN FOOD & PROMO TERBATAS, QR MEJA, KDS & OPERASIONAL KHUSUS]
+Dukung 25 jenis usaha UMKM Indonesia secara native dalam registry terpadu (`ACTIVE_VERTICAL_DEFINITIONS`), termasuk dukungan penuh 3 alur kerja penimbangan Toko Buah & Sayuran (stiker timbangan barcode EAN-13 prefiks 20/22/28/29, timbang tradisional di kasir, serta barcode rak + timbang di kasir), alur campuran barcode pabrik & repack/homemade tanpa barcode untuk Toko Frozen Food, serta modul mandiri **Promo & Diskon** berbasis produk tertentu & jangka waktu terbatas yang aktif di semua paket (`LITE`, `BASIC`, `PRO`, `EXPERT`):
 1. Warung Sembako / Kelontong (Barcode + Harga Grosir/Eceran + Hutang Pelanggan)
-2. Toko Retail / Minimarket (Multi-varian, Barcode, Master Katalog Global)
+2. Toko Buah & Sayuran Segar (3 Mode Timbang: Stiker Timbangan Barcode EAN-13, Timbang Tradisional di Kasir, Barcode Rak + Timbang Kasir; Cetak Label Rak & Stiker; Bebas PPN; Promo Harian)
+3. Toko Frozen Food & Daging Beku (Campuran Barcode Pabrik untuk Nugget/Sosis/Saos & Tanpa Barcode/Timbang Curah untuk Dimsum/Daging Repack Mandiri; Promo Terbatas)
+4. Toko Dupa & Alat Persembahyangan (Non-Barcode per Kategori, Paket Hari Raya Purnama/Tilem/Galungan, Promo Terbatas)
+5. Toko Retail / Minimarket (Multi-varian, Barcode, Master Katalog Global)
 3. Peternakan & Pertanian (Modul Agro `/agro`: Siklus Panen/Ternak, HPP Pakan/Bibit)
 4. Kedai Makan / Warung Nasi / Cafe (POS Cepat, PB1 10%, Resep & HPP)
 5. Restoran & Fine Dining (Denah Meja, QR Self-Order, Kitchen Display System / KDS, Split Bill)
@@ -56,7 +59,7 @@ Dukung 22 jenis usaha UMKM Indonesia secara native dalam registry terpadu (`ACTI
 
 [FASE 3 — AKUNTANSI SAK EMKM & PERPAJAKAN DJP / CORETAX 2026]
 - Semua nominal uang wajib memakai `decimal.js` (`NUMERIC(19, 4)`), dilarang memakai floating-point JS untuk perhitungan akuntansi.
-- Jurnal ganda permanen (immutable double-entry `SUM(debit) === SUM(credit)`) otomatis tercatat pada setiap penjualan POS, HPP/COGS, pembelian stok, biaya operasional, penyusutan aset, pembayaran utang/piutang, dan penyesuaian stok.
+- Jurnal ganda permanen (immutable double-entry `SUM(debit) === SUM(credit)`) otomatis tercatat pada setiap penjualan POS, HPP/COGS, pembelian stok/kulakan (Dr `1105` Persediaan, Cr `1101` Kas / `1102` Bank / `2101` Utang Usaha — terrekonsiliasi otomatis ke Neraca, Arus Kas `Pembelian Stok, Kulakan & Utang`, dan Riwayat Pembelian `IN_PURCHASE`), biaya operasional, penyusutan aset, pembayaran utang/piutang, dan penyesuaian stok.
 - Laporan keuangan lengkap: Jurnal Umum, Buku Besar, Neraca Saldo, Laba Rugi, Neraca (Balance Sheet), dan Arus Kas.
 - Kepatuhan Pajak Indonesia 2026:
   * Tracker Omzet Bebas Pajak WP OP UMKM Rp500 juta/tahun (PP 20/2026 & PP 55/2022) + tarif PPh Final 0,5% setelah melewati ambang batas.
@@ -64,12 +67,12 @@ Dukung 22 jenis usaha UMKM Indonesia secara native dalam registry terpadu (`ACTI
   * PPN 11% Efektif menggunakan skema DPP Nilai Lain 11/12 x 12% untuk PKP.
   * Pemotongan PPh Jasa / Freelance (Pasal 21 / 56).
 
-[FASE 4 — PAKET HYBRID SAAS, ADD-ON, PEMBAYARAN DOKU QRIS & WHATSAPP FONNTE]
-- Model harga Hybrid 4 Paket (`LITE`, `BASIC`, `PRO`, `EXPERT`) dengan 3 siklus (`MONTHLY`, `ANNUAL` diskon 15%, `LIFETIME`) serta 13 Add-On modular (POS & Kasir Pro, QRIS Dinamis DOKU, QR Self-Order + KDS, WhatsApp Fonnte, Akuntansi & Pajak, Resep & HPP, Multi-Cabang, Payroll & Absensi, Kost, Agro, Operasional Khusus, Web Profil UMKM, Custom Domain).
-- Integrasi DOKU QRIS Dinamis (Sandbox & Production) untuk:
-  (a) Pembayaran langganan SaaS akun Master (server-side payment gate sebelum akun Real diaktifkan), dan
-  (b) QRIS Dinamis di kasir tiap tenant (kredensial terenkripsi AES-256-GCM per tenant atau bantuan setting oleh Master Admin).
-- Integrasi WhatsApp Fonnte untuk struk digital, tagihan kost/membership/invoice, dan fitur relay numpang device Master dengan kuota harian per tenant.
+[FASE 4 — PENYEDERHANAAN 2 PAKET SAAS (BASIC & PRO), ADD-ON MODULAR, QRIS INSTAN & WHATSAPP FONNTE]
+- Model harga disederhanakan menjadi 2 paket inti yang mudah dipahami (`BASIC` Rp49.000/bln atau Rp490.000/thn · maks 2 pegawai termasuk pemilik; `PRO` Rp99.000/bln atau Rp990.000/thn · maks 4 pegawai termasuk pemilik).
+- Fitur yang semula terpisah kini **termasuk di semua paket (`BASIC` & `PRO`)**: Cetak Struk (58mm/80mm + PDF/WA), Simulasi Harga Jual, Promo & Pelanggan, serta Pajak UMKM Sederhana (PP 20/2026 Rp500jt & 0,5%).
+- Fitur tambahan eksklusif **Paket Pro** (juga bisa dibeli terpisah sebagai Add-On bagi pengguna Basic): **Perhitungan Stok Opname**, **Sistem Pergudangan Pro** (Sisa Stok Gudang, Stok di Rak, Stok Opname, dan klasifikasi **FMI, SMI, DMI**), **Perhitungan Pajak Pro** (PPN 11% DPP Nilai Lain, PB1/PBJT, PPh, Coretax), dan **Perhitungan Pembukuan Pro** (SAK EMKM lengkap: Neraca, Arus Kas, Buku Besar, Jurnal, Aset & Penyusutan).
+- Sisa modul menjadi **Add-On Modular**: Tambah Gudang (`ADDON_EXTRA_WAREHOUSE`), Tambah Cabang (`ADDON_EXTRA_BRANCH`), Tambah Landing Page (`ADDON_LANDING_PAGE`), Tambah Pegawai (`ADDON_EXTRA_STAFF`), Tambah QR Meja & Dapur (`ADDON_RESTO_QR_KDS`), serta QRIS Dinamis DOKU & WhatsApp Otomatis opsional.
+- Kasir mendukung **Bayar Tunai** dan **QRIS Instan** (QRIS Statis milik merchant dengan verifikasi manual kasir sebelum transaksi disahkan & dijurnal ke akun Bank `1102`) saat QRIS Dinamis DOKU tidak aktif.
 
 [FASE 5 — OFFLINE-FIRST, MODE HEMAT DATABASE NEON & REALTIME TANPA QUERY DB]
 - Arsitektur Local-First menggunakan IndexedDB (`offline_transactions`, `pending_workspaces`, `master_catalog_cache`, `workspace_cache`).
@@ -94,11 +97,36 @@ Dukung 22 jenis usaha UMKM Indonesia secara native dalam registry terpadu (`ACTI
 - Tutup Shift & Backup 1-Klik: modal `DailyClosingModal` dilengkapi tombol langsung **"Tutup Shift & Backup"** / **"Backup Sekarang"** ke Neon PostgreSQL sekaligus rekap Tunai vs QRIS, selisih laci, PDF, dan kirim WA Pemilik.
 - Kebijakan Ringkas Teks & Notifikasi (Zero Noise): sembunyikan indikator mengambang saat mode hemat database berjalan normal di siang hari, simpan dismiss banner Passkey secara permanen di `localStorage` (dan tidak tampil di `/pos` maupun `/kitchen`), tampilkan lonceng notifikasi hanya bila ada alert aktif, serta sembunyikan kartu teknis build `.AAB` dari Pengaturan tenant reguler.
 - Pengaturan Per-User di Konsol Master Admin (Bagian 3c): Master Admin dapat menyetel Mode Database (`Hemat Neon` / `Real-Time`), Jam Backup & Zona Waktu (`WITA`/`WIB`/`WIT`), Impor Katalog Saat Login, Shift Kasir, Mode Malam Default, dan Reset PIN Kunci Layar untuk setiap akun pelanggan secara terpusat.
+
+[FASE 14 — KELANCARAN KASIR HARIAN, STRUK BLUETOOTH THERMAL & KENDALI PEMILIK]
+- Pembayaran Campur (Split Payment Tunai + QRIS Instan dalam 1 struk), Tahan Nota Sementara (Hold/Resume Cart), Struk Kustom dengan logo toko & catatan footer WhatsApp, serta cetak struk langsung via Bluetooth Thermal 58mm/80mm (Web Bluetooth & Android).
+- Kendali pemilik usaha di Ringkasan & Stok: deteksi barang mendekati kedaluwarsa, pemantauan margin produk terendah, peringatan anomali kasir (diskon/retur tidak wajar), dan target omzet harian/bulanan dengan progres otomatis.
+
+[FASE 15 — STANDAR POS RETAIL MODERN, KARTU STOK, MATRIKS VARIAN, ANALITIK, IMPOR EXCEL, MARKETPLACE & ANDROID 12+ BLUETOOTH]
+- Kartu Stok Kronologis (`/inventory` tab Kartu Stok) lengkap dengan filter produk/rentang tanggal, saldo berjalan (Masuk/Keluar/Sisa), dan ekspor Excel (.xls) & PDF.
+- Metode bayar kasir diperluas: Tunai, QRIS Instan/Dinamis, Pembayaran Campur, **Kartu Debit/Kredit (EDC)**, dan **Transfer Bank** (dengan nomor referensi/approval dan jurnal otomatis ke Bank `1102`), ditambah **Mode Layar Penuh (Fullscreen POS)** dan **Pintasan Keyboard Kasir** (`F2` cari/scan, `F4` tahan nota, `F8` bayar, `Esc` tutup).
+- Katalog & Stok modern: **Matriks Varian Produk** (misal Ukuran x Warna dengan SKU, harga, dan stok per kombinasi), **Impor Produk dari Excel (`.xlsx`/`.xls`)** lengkap template siap unduh, **Ubah Harga Massal** (persentase/nominal), dan **Tambah Stok Cepat (+1/+5/+10)** langsung 1-klik di tabel Katalog.
+- **Analitik Penjualan & Prediksi Stok** (`/analytics` / Ringkasan): jam tersibuk (heatmap per jam), Top 10 produk terlaris & margin tertinggi, perbandingan omzet minggu/bulan lalu, dan prediksi estimasi hari habis stok otomatis.
+- **Pencatatan Penjualan Marketplace/Online** (Shopee, Tokopedia, TikTok Shop, GoFood/GrabFood) termasuk potongan komisi platform yang langsung dijurnal rapi ke Beban Komisi Marketplace (`6107`) & Kas/Bank.
+- **Biaya Rutin Bulanan 1-Klik** (sewa, listrik, internet, gaji) dan **Kunci Periode Akuntansi Bulanan** (`closedAccountingPeriods`) untuk mencegah perubahan jurnal/transaksi bulan yang sudah ditutup buku.
+- Penyederhanaan otomatis usaha 1 lokasi (menyembunyikan pemilih cabang/gudang kosong), seluruh field baru terangkum otomatis dalam snapshot `Tenant.settings` JSONB pada **Mode Hemat Database Neon (`DAILY_SCHEDULED`, 00:00 WITA)** tanpa query tambahan, serta pembaruan workflow Android APK/AAB dengan izin **Bluetooth Thermal Android 12+** (`BLUETOOTH_CONNECT`, `BLUETOOTH_SCAN` `neverForLocation`, legacy `maxSdkVersion="30"`, dan hardware feature `required="false"`).
+
+[FASE 16 — LIVE DELTA MULTI-PERANGKAT ZERO-NEON (TRANSAKSI + LAPORAN + STOK), CATCH-UP HARIAN 26 JAM, ADAPTIVE UPSTASH POLLER & INDIKATOR STATUS KONEKSI]
+- Sinkronisasi Live Delta (`WORKSPACE_LIVE_DELTA` lewat SSE + Upstash Redis REST, 0 query Neon DB): transaksi POS, pelunasan open bill/QR, biaya operasional, retur penjualan, void nota, dan penyesuaian/restock stok langsung memperbarui daftar transaksi, sisa stok, Kartu Stok, Laba Rugi, Neraca, Arus Kas, dan Kitchen (KDS) di seluruh perangkat lintas jaringan (Owner, Kasir 1, Pegawai Konfirmasi, Kitchen) secara realtime.
+- Dukungan 1 Perangkat & Owner Ikut Transaksi (`originDeviceId`): setiap perangkat memiliki ID unik; perangkat pembuat transaksi menyimpan ke antrean backup lokalnya lalu menyiarkan delta, sedangkan perangkat penerima memperbarui tampilan tanpa menggandakan antrean backup.
+- Catch-Up Harian 26 Jam (`GET /api/realtime/daily-catchup` di Upstash Redis, 0 query Neon): jika HP Owner atau Kitchen baru dibuka sore hari / habis mati sinyal, seluruh delta transaksi, stok, dan jurnal sejak pagi otomatis tertarik lengkap saat tersambung kembali (termasuk Android APK/AAB via `resolveMobileRealtimeUrl` dan Capacitor `appStateChange`).
+- Optimasi Kuota Upstash Redis (Shared Per-Channel Adaptive Poller): menggabungkan polling per channel (4 perangkat = 1 poller), melambat otomatis saat sepi (`2,5 dtk` aktif -> `6 dtk` hangat -> `15 dtk` sepi; `25 dtk` untuk channel `user:`), menghemat 80-90% perintah Redis untuk skala 50+ UMKM.
+- Indikator Status Koneksi & Live Sync di Navbar (`ConnectionSyncBadge`): menampilkan secara jelas status **`Hemat DB · Live`** (tombol biru), **`Hemat DB · 1 Perangkat`** (biru, Ably tidur), **`Hemat DB · Menyambung`**, **`Offline · Lokal`**, atau **`Real-Time · Live`** (hijau) lengkap dengan popover detail mode DB, status Ably/SSE, perangkat online, antrean lokal, tombol **Tarik Live** (0 query Neon), dan tombol **Backup DB**.
+
+[FASE 17 — MIGRASI KE ABLY FREE PUSH (6 JUTA PESAN/BLN & 200 KONEKSI), ATURAN AKTIVASI OTOMATIS >= 2 PERANGKAT & MONITOR ABLY MASTER ADMIN]
+- Jalur Realtime Utama Ably Push (`src/server/ably-realtime.ts` + `ABLY_API_KEY`): menggantikan polling Upstash dengan Ably Push SSE langsung (`https://main.realtime.ably.net/sse`) menggunakan HS256 Ably JWT berumur 50 menit (hak baca `subscribe` khusus `kasirakun:tenant:<tenantId>`, kunci `ABLY_API_KEY` tetap 100% di server). Fallback otomatis ke SSE Server Langsung jika `ABLY_API_KEY` belum diisi.
+- Smart 2-Device Activation Gate (`POST /api/realtime/presence`): Ably otomatis **tidur** (0 koneksi & 0 pesan Ably) bila UMKM hanya membuka 1 perangkat (data aman di lokal + backup harian), dan otomatis **aktif** begitu minimal 2 perangkat online dengan `tenantId` yang sama (misal Kasir + HP Owner atau Kasir + Dapur).
+- Menu Master Admin **Monitor Ably & Perangkat** (`RealtimeAblyMonitorPanel` + `GET/PATCH/POST /api/master/realtime-monitor*`): memantau konektivitas Ably live, sisa kuota 6.000.000 pesan/bulan & puncak 200 koneksi dari Ably `/stats` API, total perangkat online per UMKM, jumlah slot koneksi yang dihemat oleh mode 1 perangkat, pengatur aturan minimal perangkat (2–5), serta panduan setup Ably Free 5 langkah.
 ```
 
 ---
 
-## 2. Arsitektur Teknologi & Matriks 22 Jenis UMKM
+## 2. Arsitektur Teknologi & Matriks 25 Jenis UMKM
 
 ### Stack Teknologi
 | Lapisan | Teknologi Utama | Peran |
@@ -107,40 +135,43 @@ Dukung 22 jenis usaha UMKM Indonesia secara native dalam registry terpadu (`ACTI
 | Mobile Android | Capacitor (`capacitor.config.json`), `CapacitorHttp`, Native Biometric Bridge, GitHub Actions AAB | Aplikasi Android APK & Google Play Store AAB |
 | Backend API | Express (`server.ts`) dibungkus Vercel Serverless (`api/index.ts`) | REST API, SSE Realtime, Webhook DOKU, Auth, Sync |
 | Database Utama | Neon PostgreSQL + Prisma ORM (`@prisma/adapter-pg`) | Penyimpanan multi-tenant, jurnal akuntansi, auth, vault |
-| Object Storage | Neon Object Storage (S3-compatible via `@aws-sdk/client-s3`) | Foto produk, logo UMKM, bukti transfer, aset web profil |
+| Object Storage | Neon Object Storage (S3-compatible via `@aws-sdk/client-s3`) | Foto produk, logo UMKM, bukti transfer, aset web profil (folder terisolasi per `tenantId`) |
 | Autentikasi | Better Auth + Google OAuth 2.0 + HMAC Cookie + WebAuthn Passkey + Turnstile | Login Master, Owner, Staff, Demo & Biometrik |
-| Realtime Zero-DB | Server-Sent Events (SSE) + Upstash Redis REST (`realtime-bus.ts`) | Sinkronisasi Kasir <-> Layar Pelanggan <-> KDS <-> QR Meja tanpa membangunkan Neon |
+| Realtime Zero-DB | Ably Free Push SSE (`ably-realtime.ts`) + Fallback Server SSE (`realtime-bus.ts`) | Sinkronisasi multi-perangkat (Owner, Kasir, KDS, Layar Pelanggan, QR Meja) tanpa membangunkan Neon; aktif otomatis saat >=2 perangkat per UMKM |
 | Penyimpanan Lokal | IndexedDB (`offline-store.ts`) + Delta/Gzip Engine (`workspace-delta-sync.ts`) | Operasional offline penuh & Mode Hemat Neon |
 | Pembayaran & Notifikasi | DOKU QRIS Dinamis + Fonnte WhatsApp Gateway | Checkout langganan, QRIS kasir, struk & tagihan WA |
-| Mesin Hitung | `decimal.js` (`NUMERIC(19, 4)`) + Zod Validation | Nol kesalahan pembulatan akuntansi & pajak |
+| Mesin Hitung | `decimal.js` (`NUMERIC(19, 4)`) + Zod Validation | Nol kesalahan pembulatan akuntansi, promo & pajak |
 
-### Matriks Kesesuaian 22 Jenis UMKM
-Seluruh 22 vertikal sudah terverifikasi kesesuaian nama usaha, katalog produk/jasa, jenis transaksi, modul operasional, perlakuan pajak, paket rekomendasi komersial, dan add-on yang disarankan:
+### Matriks Kesesuaian 25 Jenis UMKM
+Seluruh 25 vertikal sudah terverifikasi kesesuaian nama usaha, katalog produk/jasa, jenis transaksi, modul operasional, perlakuan pajak, paket rekomendasi komersial, menu mandiri **Promo & Diskon** (aktif mulai paket `LITE`/`BASIC` untuk promo barang tertentu berjangka waktu terbatas), dan add-on yang disarankan:
 
 | No | Kode Vertikal | Nama Usaha Demo | Modul Khusus / Route | Paket Rekomendasi | Add-On Rekomendasi Utama |
 |---:|---|---|---|---|---|
-| 1 | `WARUNG_SEMBAKO` | Warung Sembako Berkah | POS Barcode + Harga Grosir + Hutang | `LITE` | QRIS Dinamis, WA Fonnte |
-| 2 | `TOKO_RETAIL` | Toko Retail & Elektronik Maju | POS Barcode + Multi-Varian | `BASIC` | QRIS Dinamis, Multi-Cabang |
-| 3 | `PETERNAKAN_PERTANIAN` | Agro Ternak & Tani Makmur | `/agro` (Siklus Panen/Ternak & HPP) | `BASIC` | Modul Agro, Akuntansi & Pajak |
-| 4 | `KEDAI_MAKAN` | Kedai Kopi & Nasi Nusantara | POS F&B + PB1 10% + Resep/HPP | `BASIC` | QR Self-Order & KDS, Resep & HPP |
-| 5 | `RESTORAN` | Resto Nusantara & Grill | Denah Meja + `/qr` + `/kds` + Split Bill | `PRO` | QR Self-Order & KDS, Resep & HPP |
-| 6 | `FREELANCE` | Studio Kreatif & Jasa Digital | Invoice Proyek + Kontrak + PPh Ps. 56 | `LITE` | Web Profil UMKM, Akuntansi & Pajak |
-| 7 | `KOST_KONTRAKAN` | Kost Eksekutif Harmoni | `/kost` (Kamar, Tagihan Bulanan, Deposit) | `BASIC` | Modul Kost, WA Fonnte |
-| 8 | `MANUFAKTUR_KECIL` | Konveksi & Butik Jahit Nusantara | `/operations` (SPK Produksi) + `/catalog/recipes` (5 BOM) | `PRO` | Modul Operasional, Resep & HPP |
-| 9 | `LAUNDRY` | Laundry Express Bersih Wangi | `/operations` (Antrean Cuci/Setrika/Ambil) | `LITE` | Modul Operasional, WA Fonnte |
-| 10 | `CUCI_KENDARAAN` | Steam & Detailing Kilap Jaya | `/operations` (Antrean Bay + Plat Nomor) | `LITE` | Modul Operasional, QRIS Dinamis |
-| 11 | `BARBERSHOP` | Barbershop Klimis & Cut | `/operations` (Jadwal Kapster & Komisi) | `LITE` | Modul Operasional, Payroll & Absensi |
-| 12 | `SALON_SPA` | Salon Cantik & Reflexology | `/operations` (Booking Terapis & Treatment) | `BASIC` | Modul Operasional, Web Profil UMKM |
-| 13 | `KLINIK_APOTEK` | Apotek & Klinik Sehat Mandiri | `/operations` (Antrean + Batch/Expired) | `PRO` | Modul Operasional, Akuntansi & Pajak |
-| 14 | `TOKO_BANGUNAN` | TB Sinar Jaya Material | `/operations` (Pengiriman Armada + Grosir) | `BASIC` | Modul Operasional, Multi-Cabang |
-| 15 | `BAKERY` | Bakery & Cake Artisan Rasa | `/operations` (Pre-Order Kue) + Resep/HPP | `BASIC` | Modul Operasional, Resep & HPP |
-| 16 | `RENTAL_KENDARAAN` | Trans Rent Car & Motor | `/operations` (Armada & Kontrak Sewa) | `BASIC` | Modul Operasional, Web Profil UMKM |
-| 17 | `SEWA_LAPANGAN` | Arena Sport Futsal & Badminton | `/operations` (Slot Lapangan & Booking) | `BASIC` | Modul Operasional, QRIS Dinamis |
-| 18 | `PET_SHOP` | PawCare Pet Shop & Grooming | `/operations` (Jadwal Grooming + Retail) | `BASIC` | Modul Operasional, WA Fonnte |
-| 19 | `GYM_FITNESS` | FitZone Gym & Studio | `/operations` (Member, Absensi, Tagihan) | `BASIC` | Modul Operasional, WA Fonnte |
-| 20 | `BIMBEL_KURSUS` | LBB Cerdas Mandiri | `/operations` (Siswa, SPP, Sesi Tutor) | `BASIC` | Modul Operasional, WA Fonnte |
-| 21 | `HOMESTAY_VILLA` | Villa & Homestay Teduh | `/operations` (Unit, Check-in/out, Tarif) | `PRO` | Modul Operasional, Web Profil UMKM |
-| 22 | `BENGKEL` | Bengkel Motor & Mobil Prima | `/operations` (Pit Servis + Suku Cadang) | `BASIC` | Modul Operasional, Resep & HPP |
+| 1 | `WARUNG_SEMBAKO` | Warung Makmur Jaya | POS Barcode + Harga Grosir + Promo Terbatas + Hutang | `LITE` | QRIS Dinamis, WA Fonnte |
+| 2 | `TOKO_BUAH_SAYUR` | Toko Buah & Sayur Segar Harmoni | POS 3 Mode Timbang (Stiker Barcode EAN-13, Timbang Kasir, Barcode Rak) + Cetak Label + Promo Terbatas | `LITE` | QRIS Dinamis, WA Fonnte |
+| 3 | `TOKO_FROZEN_FOOD` | Berkah Frozen Food & Daging Segar | POS Campuran Barcode Pabrik + Tanpa Barcode / Timbang Curah + Cetak Label + Promo Terbatas | `LITE` | QRIS Dinamis, WA Fonnte |
+| 4 | `TOKO_DUPA_SEMBAHYANG` | Toko Dupa & Sarana Sembahyang Shanti | POS Non-Barcode per Kategori + Paket Hari Raya + Promo Terbatas | `LITE` | QRIS Dinamis, WA Fonnte |
+| 5 | `TOKO_RETAIL` | Toko Retail & Elektronik Maju | POS Barcode + Multi-Varian + Promo Terbatas | `BASIC` | QRIS Dinamis, Multi-Cabang |
+| 5 | `TOKO_FASHION` | Butik & Fashion Nusantara | POS Varian Ukuran/Warna + Katalog + Promo Terbatas | `BASIC` | QRIS Dinamis, Web Profil UMKM |
+| 6 | `TOKO_BANGUNAN` | TB Sinar Jaya Material | `/operations` (Surat Jalan Armada + Grosir + Promo) | `BASIC` | Modul Operasional, Multi-Cabang |
+| 7 | `MANUFAKTUR_KECIL` | Konveksi & Butik Jahit Nusantara | `/operations` (SPK Produksi) + `/catalog/recipes` (BOM) | `PRO` | Modul Operasional, Resep & HPP |
+| 8 | `PETERNAKAN_PERTANIAN` | Agro Ternak & Tani Makmur | `/agro` (Siklus Panen/Ternak & HPP) | `BASIC` | Modul Agro, Akuntansi & Pajak |
+| 9 | `KEDAI_MAKAN` | Kedai Nusantara | POS F&B + PB1 10% + Promo Terbatas + Resep/HPP | `BASIC` | QR Self-Order & KDS, Resep & HPP |
+| 10 | `RESTORAN` | Resto Nusantara & Grill | Denah Meja + `/qr` + `/kitchen` + Split Bill + Promo Terbatas | `PRO` | QR Self-Order & KDS, Resep & HPP |
+| 11 | `BAKERY_CATERING` | Bakery & Catering Artisan Rasa | `/operations` (Pre-Order Kue/Catering) + Promo Terbatas + Resep/HPP | `BASIC` | Modul Operasional, Resep & HPP |
+| 12 | `LAUNDRY` | Laundry Express Bersih Wangi | `/operations` (Antrean Cuci/Setrika/Siap Ambil) + Promo Terbatas | `LITE` | Modul Operasional, WA Fonnte |
+| 13 | `CUCI_KENDARAAN` | Steam & Detailing Kilap Jaya | `/operations` (Antrean Cuci + Plat Nomor) + Promo Terbatas | `LITE` | Modul Operasional, QRIS Dinamis |
+| 14 | `BARBERSHOP` | Barbershop Klimis & Cut | `/operations` (Antrean Kapster & Komisi) + Promo Terbatas | `LITE` | Modul Operasional, Payroll & Absensi |
+| 15 | `SALON_KECANTIKAN` | Salon Cantik Elegan | `/operations` (Reservasi Stylist & Perawatan) + Promo Terbatas | `BASIC` | Modul Operasional, Web Profil UMKM |
+| 16 | `SPA_WELLNESS` | Teduh SPA & Refleksi | `/operations` (Reservasi Terapis & Ruang Sesi) + Promo Terbatas | `BASIC` | Modul Operasional, Web Profil UMKM |
+| 17 | `PET_SHOP` | PawCare Pet Shop & Grooming | `/operations` (Jadwal Grooming & Penitipan + Retail + Promo) | `BASIC` | Modul Operasional, WA Fonnte |
+| 18 | `BIMBEL_KURSUS_GYM` | Cerdas Bimbel, Daycare & Gym | `/operations` (Peserta/Member, Absensi & Tagihan) | `BASIC` | Modul Operasional, WA Fonnte |
+| 19 | `FREELANCE` | Studio Kreatif & Jasa Digital | Invoice Proyek + Kontrak + PPh Ps. 56 | `LITE` | Web Profil UMKM, Akuntansi & Pajak |
+| 20 | `RENTAL_KENDARAAN` | Trans Rent Car & Motor | `/operations` (Armada & Kontrak Sewa) | `BASIC` | Modul Operasional, Web Profil UMKM |
+| 21 | `SEWA_LAPANGAN` | Arena Sport Futsal & Badminton | `/operations` (Slot Lapangan & Jadwal + Promo) | `BASIC` | Modul Operasional, QRIS Dinamis |
+| 22 | `HOMESTAY_VILLA` | Villa & Homestay Teduh | `/operations` (Unit, Check-in/out, Tarif Malam) | `PRO` | Modul Operasional, Web Profil UMKM |
+| 23 | `KOST_KONTRAKAN` | Kost Eksekutif Harmoni | `/kost` (Kamar, Tagihan Bulanan, Deposit Opsional) | `BASIC` | Modul Kost, WA Fonnte |
+| 24 | `SEWA_GARASI` | Garasi Aman Sentosa | `/operations` (Slot Parkir & Tagihan Bulanan) | `LITE` | Modul Operasional, WA Fonnte |
 
 ---
 
@@ -166,6 +197,24 @@ Default kebijakan sinkronisasi di Web, PWA, Android APK, dan Play Store AAB adal
 - **Web & PWA**: Menggunakan `POST /api/db/workspace/:id/delta` (hanya mengirim dokumen baru/berubah) + kompresi `Content-Encoding: gzip` (`CompressionStream`), memangkas ukuran payload hingga **>82%** (misal 3,5 MB -> ~350 KB, jauh di bawah batas 4,5 MB Vercel).
 - **Android APK & AAB (`CapacitorHttp`)**: Karena bridge Java `CapacitorHttp` merusak biner mentah `Uint8Array`, sistem secara otomatis mengaktifkan mode **`base64_envelope`** (`{"__gzipBase64":"..."}`), menjaga penghematan ~72% tanpa korupsi biner, dan otomatis jatuh ke JSON polos jika terjadi error dekompresi.
 - **Backup File JSON Lokal**: Pengguna dapat mengekspor seluruh data tenant ke file `.json` kapan saja dari menu Pengaturan -> Sinkronisasi & Backup, dan memulihkannya (Restore) dengan validasi skema ketat dan isolasi `tenantId`.
+
+### Arsitektur File Bukti Transaksi, Foto Menu & Object Storage (Kompresi <=200 KB, PDF, Antrean Lokal & Portabilitas VPS)
+1. **Isolasi Folder Unik per Akun & Auto-Rename Sistem**:
+   - Seluruh unggahan file melalui `POST /api/upload` ditempatkan otomatis pada folder terisolasi per usaha dengan pola `{tenantId}/{folder}/{timestamp}-{randomHex}.{ext}` (misal `tenant-resto-nusantara/products/1766...-a9f3b1.jpg` atau `tenant-warung-makmur/receipts/1766...-c8d2e1.pdf`).
+   - Folder diizinkan: `products`, `receipts`, `proofs`, `logos`, `landing`. Nama file asli user tidak pernah dipakai sebagai path sehingga aman dari bentrok nama dan serangan *path traversal*.
+2. **Kompresi Otomatis <=200 KB & Dukungan JPG/PNG/WebP/PDF**:
+   - Semua gambar (**JPEG, PNG, WebP**) otomatis dikompres bertahap di perangkat pengguna hingga berukuran **<= 200 KB** sebelum diunggah ke Object Storage maupun ditahan di antrean lokal.
+   - Dokumen **PDF** (`application/pdf`, maksimal 2 MB) didukung untuk bukti nota/transaksi, diverifikasi *magic bytes* (`%PDF-`) di server, dan dapat dilihat/diunduh langsung dari `ReceiptPreviewModal`.
+3. **Nol Bangun Database Neon Saat Upload & Antrean Lokal-Pertama (`pending_media_uploads`)**:
+   - Endpoint `POST /api/upload` memverifikasi token sesi HMAC-SHA256 di memori lalu langsung mengirim ke S3 (`PutObjectCommand`) dengan **0 query ke Neon PostgreSQL** (tidak membangunkan compute database).
+   - Pada **Mode Hemat Neon (`DAILY_SCHEDULED`, default)** atau saat offline, file yang sudah dikompres <=200 KB ditahan di **IndexedDB perangkat (`pending_media_uploads`)**. Saat jadwal backup harian (**00:00 WITA**) atau tombol **Backup Sekarang** dijalankan, mesin sinkronisasi mengunggah antrean file ke Object Storage terlebih dahulu, menukar referensi lokal menjadi URL permanen `https://...`, lalu mengirim delta JSON ringkas ke Neon PostgreSQL dalam 1 kali kirim.
+   - **Tanpa Perubahan Skema Prisma**: Kolom URL media (`logoUrl`, `imageUrl`, `receiptImageUrl`, dan `Tenant.settings` JSONB) sudah bertipe string/URL sehingga menahan file di IndexedDB tidak memerlukan perubahan struktur tabel PostgreSQL maupun skema Prisma.
+4. **Mekanisme Penyimpanan Lokal di Browser Web vs PWA vs Android APK/AAB**:
+   - **Browser Web & PWA**: Menggunakan **IndexedDB** (`kasirakun_offline_db_v1` v4) — bukan sekadar HTTP Cache biasa — dilengkapi permintaan `navigator.storage.persist()` agar tidak mudah dihapus otomatis oleh browser. PWA menambahkan Service Worker Cache untuk aset tampilan offline. *(Catatan: mode Incognito/Clear Site Data menghapus IndexedDB; gunakan Backup Sekarang atau simpan di PWA/APK).*
+   - **Android APK / AAB (Capacitor)**: Menggunakan IndexedDB terisolasi di dalam WebView privat aplikasi Android (terpisah dari Chrome, tidak ikut terhapus saat user membersihkan cache browser) + dukungan transport JSON base64 agar aman menembus `CapacitorHttp`.
+5. **Portabilitas Pindah ke VPS Sendiri (MinIO) atau Object Storage Lain (R2 / Biznet NEO / AWS S3)**:
+   - Adaptor `s3-client.ts` menggunakan standar universal `@aws-sdk/client-s3` berbasis environment dinamis (`AWS_ENDPOINT_URL_S3`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `S3_BUCKET`, `S3_PUBLIC_URL`).
+   - Untuk pindah dari Neon Object Storage ke **MinIO di VPS sendiri** / Cloudflare R2 / Biznet Gio NEO: cukup salin isi bucket dengan `rclone sync` atau `mc mirror`, lalu ganti 5 kunci S3 di **Master Admin -> API, Secret & Diagnostik** (skrip lengkap siap salin tersedia di **Master Admin -> Migrasi DB, Storage & Sync**).
 
 ---
 
@@ -259,13 +308,13 @@ Agar Anda **tidak perlu memasukkan ulang 22 key berulang-ulang** saat berpindah 
 5. Simpan `GOOGLE_CLIENT_ID` dan `GOOGLE_CLIENT_SECRET` di Vercel / Master Vault -> Redeploy.
 
 ### E. Build Otomatis Android APK & Play Store AAB (Via GitHub Actions)
-Proyek ini sudah dilengkapi workflow `.github/workflows/android-playstore-aab.yml` dan konfigurasi `capacitor.config.json`:
+Proyek ini sudah dilengkapi workflow `.github/workflows/android-playstore-aab.yml` dan konfigurasi `capacitor.config.json`, termasuk penyuntikan otomatis izin **Kamera**, **Biometrik**, serta **Printer Bluetooth Thermal Android 12+** (`BLUETOOTH_CONNECT`, `BLUETOOTH_SCAN` dengan `usesPermissionFlags="neverForLocation"`, kompatibilitas Android <=11 `maxSdkVersion="30"`, dan `<uses-feature>` Bluetooth `required="false"` agar tetap kompatibel di Google Play Store tanpa izin Lokasi):
 1. Di repositori GitHub Anda, buka **Settings -> Secrets and variables -> Actions** lalu tambahkan:
    - `VITE_API_BASE_URL` = `https://DOMAIN-VERCEL-ANDA` (tanpa `/` akhir)
    - `ANDROID_KEYSTORE_BASE64` = file `.jks` signing key dalam bentuk base64 (untuk rilis Play Store AAB)
    - `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`
-2. Buka tab **Actions** di GitHub -> pilih workflow **Build Android APK & Play Store AAB** -> klik **Run workflow**.
-3. Setelah selesai (~4-6 menit), unduh artefak **`app-release.aab`** (siap unggah ke Google Play Console) dan **`app-release.apk`** (siap pasang langsung di perangkat Android).
+2. Buka tab **Actions** di GitHub -> pilih workflow **Build Android APK Uji Coba & Play Store AAB** -> klik **Run workflow** (naikkan `version_name` dan `version_code` setiap kali merilis pembaruan fitur ke Play Store).
+3. Setelah selesai (~4-6 menit), unduh artefak **`app-release.aab`** (siap unggah ke Google Play Console) dan **`app-debug.apk`** (siap pasang langsung di perangkat Android untuk uji coba termasuk cetak Bluetooth Thermal).
 
 ### F. Cara Mengecek Status Environment Variables & Koneksi SSE/Upstash di Vercel
 1. **Wajib Redeploy setelah isi Env di Vercel**: Setelah menambah atau mengubah variabel di **Vercel -> Settings -> Environment Variables**, tekan **Deployments -> Redeploy** agar server membaca nilai terbaru.
@@ -349,3 +398,47 @@ KasirAkun UMKM menyediakan skrip siap pakai di **`/docs/GOOGLE_APPS_SCRIPT_BACKU
    - **Penyederhanaan Metode Login & Perlindungan 1 Perangkat Aktif**: Menghapus metode **Kode 1x Pakai (OTP)** dan **QR Perangkat** dari halaman Login & Kelola Akun (hanya menyisakan **Username/Email & Sandi**, **Google**, dan **Sidik Jari/Passkey**). Menambahkan `SingleSessionGuardStore` + `SessionRevokedGuard` (via SSE zero-DB): saat akun yang sama mencoba login di perangkat baru, muncul dialog pilihan **Tetap Aktif di Perangkat Sebelumnya** atau **Pindah ke Perangkat Ini** (otomatis mengeluarkan perangkat lama secara real-time).
    - **Validasi Ketat Pendaftaran & Penguncian Akun Demo**: Memperkuat validasi pendaftaran akun demo (keunikan email, username, dan nomor WhatsApp 10–15 digit, memblokir nomor WA/email yang masa demonya sudah habis), mengunci penyimpanan server saat masa demo berakhir (`402 DEMO_EXPIRED`), dan menampilkan paywall langsung menuju pembelian paket.
    - **Lifetime Eksklusif Master Admin & Menu Layanan Maintenance (20rb / 100rb / 175rb)**: Menghapus pilihan paket **Lifetime** dari Landing Page, Onboarding, Paket & Fitur, dan Trial Banner serta memblokirnya pada checkout publik. Hanya Master Admin yang dapat mengaktifkan status Lifetime lewat tab **`Lifetime & Maintenance`**. Akun berstatus Lifetime otomatis mendapatkan menu eksklusif **`Layanan Maintenance`** dengan pilihan **Bulanan Rp20.000**, **Per Semester Rp100.000**, dan **Per Tahun Rp175.000** (konsultasi, backup bulanan, pembaruan berkala, cek kesehatan data, serta permintaan & penggunaan **menu kustom unik yang terisolasi per akun Lifetime**).
+10. **[FASE 10 — AUDIT MENYELURUH, PENYEMPURNAAN SANDI KUAT, PENGELOMPOKAN AKUN MASTER & PIPELINE MEDIA <=200 KB + PDF + LOCAL-FIRST]**:
+    - **Pengelompokan Ulang Akun Login & Simulasi Master Admin**: Memisahkan akun berdasarkan asal pembuatannya (**Daftar Mandiri User**, **Dibuat Master Admin**, dan **Bawaan Sistem / Uji Master Admin**) di seluruh kategori (`REAL`, `SIMULATION`, `DEMO`, `MASTER`) dengan sub-filter sumber dan pemilih massal khusus demo user.
+    - **Kebijakan Kata Sandi Kuat + Konfirmasi + Tombol Mata**: Diterapkan seragam di seluruh alur pendaftaran, onboarding, demo, tambah pegawai, dan edit/reset sandi Master Admin (min. 8 karakter, huruf besar, huruf kecil, angka, min. 1 simbol, checklist langsung, validasi klien & server).
+    - **Audit Menu, Sub-Menu & Penghapusan Tombol Ganda di 22 UMKM**: Menyatukan menu pajak ke dropdown **Pajak & Kepatuhan**, memisahkan arsip operasional dari riwayat nota pembayaran, membersihkan istilah Inggris campur, serta menghapus duplikasi tombol tujuan ganda pada kartu bawah **Ringkasan Usaha** (`DashboardPage`) sehingga seluruh tombol memiliki fungsi unik yang jelas.
+    - **Pipeline File Bukti & Foto Menu <=200 KB + PDF + Antrean Lokal IndexedDB v4**: Mengompres otomatis semua gambar ke <=200 KB sebelum diunggah atau ditahan di perangkat, menambahkan dukungan dokumen **PDF** (validasi *magic bytes* `%PDF-` + pratinjau/unduh PDF di `ReceiptPreviewModal`), mengintegrasikan antrean `pending_media_uploads` pada backup terjadwal 00:00 WITA tanpa mengubah struktur tabel Prisma, menyeragamkan seluruh komponen upload stok/PO/bahan baku, dan menyediakan skrip migrasi Object Storage ke VPS MinIO/R2/Biznet NEO di **Migrasi DB, Storage & Sync**.
+    - **Perbaikan Anomali Tersembunyi**: Menyambungkan lupa sandi WA OTP agar juga otomatis membaca token Fonnte yang disimpan di brankas **WA Fonnte & Relay** Master Admin, menyelaraskan daftar matriks 25 vertikal UMKM pada dokumentasi master dengan registry kode aktual, serta menambahkan permintaan `navigator.storage.persist()` untuk melindungi penyimpanan lokal Browser/PWA.
+11. **[FASE 11 — PENYEDERHANAAN 2 PAKET (BASIC & PRO), PERGUDANGAN PRO (GUDANG/RAK & FMI/SMI/DMI), QRIS INSTAN & AUDIT UI MENYELURUH]**:
+    - **Penyederhanaan Paket Menjadi Basic (Rp49.000/bln) & Pro (Rp99.000/bln)**: Seluruh halaman publik (Landing Page `/`, Demo Hub `/demo`, Onboarding `/onboarding`, Kelola Paket `/settings/plans`), Master Admin, seed 25 UMKM, dan rute server dinormalisasi ke hanya 2 paket aktif (`BASIC` maks 2 pegawai termasuk pemilik, `PRO` maks 4 pegawai termasuk pemilik; pembayaran tahunan lebih hemat gratis 2 bulan) dengan tetap mempertahankan normalisasi mundur (`LITE -> BASIC`, `EXPERT -> PRO`) bagi data lama.
+    - **Fitur Dasar Termasuk di Semua Paket**: Cetak Struk, Simulasi Harga Jual, Promo & Pelanggan, serta Pajak UMKM Sederhana kini otomatis aktif di `BASIC` dan `PRO`.
+    - **Sistem Pergudangan Pro & Perhitungan FMI/SMI/DMI**: Menambahkan kolom `warehouseQty` (Sisa Stok Gudang) dan `shelfQty` (Stok di Rak) pada skema Prisma (`Product`) dan state workspace, fitur transfer cepat Gudang <-> Rak, pemotongan stok kasir prioritas dari Rak (lanjut ke Gudang bila kurang), tab analisis **Barang FMI (Cepat Laku), SMI (Sedang), & DMI (Kurang Laku / Mengendap)**, serta tab **Stok Opname** di `/opname`.
+    - **Kasir QRIS Instan (Statis dengan Verifikasi Manual)**: Saat QRIS Dinamis DOKU nonaktif, Kasir otomatis menampilkan 2 pilihan pembayaran: **Bayar Tunai** dan **QRIS Instan**. Pemilik usaha cukup mengunggah gambar QRIS statis di Pengaturan -> Profil Usaha; saat pelanggan memindai, kasir memeriksa mutasi/bukti masuk lalu menekan konfirmasi agar transaksi lunas dan jurnal ganda langsung tercatat ke akun Bank (`1102`).
+    - **Komponen `SearchableSelect` untuk Field Opsional**: Mengganti dropdown opsional panjang (Pelanggan, Promo/Voucher, Kategori Produk, Akun Biaya/PPh, Pemasok PO, Filter Akun Jurnal) menjadi dropdown yang dapat dicari dengan ketikan.
+    - **Perbaikan Audit UI Overflow & Posisi Tombol**: Memperbaiki tombol tab/mode yang sebelumnya melewati lebar layar pada Simulasi Harga Jual (`SellingPriceSimulator`), Laporan Keuangan Sederhana (`Tier1SimpleFinancialReport`), Pembukuan (`AccountingPage`), dan Pajak (`TaxPage`); memindahkan tombol **`+ Catat Biaya Baru`** dan **`+ Tambah Aset Tetap`** ke bagian atas sebelum tabel rincian dalam modal bersih; serta menyederhanakan istilah teknis di seluruh modul perhitungan menjadi bahasa Indonesia sehari-hari yang mudah dipahami.
+12. **[FASE 12 — PENGELOLAAN PEGAWAI KONDISIONAL: ABSENSI WAJAH & SIDIK JARI, LEMBUR, STATUS SAH BPJS & CETAK KITIR GAJI]**:
+    - **Menu Khusus Muncul Hanya Jika Pemilik Menambahkan Pegawai**: Grup sidebar **`Kelola Pegawai`** (`/hr/attendance` **Absensi & Lembur** dan `/hr/payroll` **Gaji, BPJS & Kitir Gaji**) disembunyikan otomatis saat usaha belum memiliki pegawai (`staffCount === 0`) agar menu pemilik tunggal tetap ringkas, dan otomatis tampil begitu minimal 1 pegawai ditambahkan di **Kelola Akun Pegawai** (atau saat pegawai login untuk akses mandiri absensi & kitir gaji sendiri).
+    - **Check-In & Check-Out via Pengenalan Wajah, Sidik Jari Perangkat & Auto Check-In Saat Login**:
+      - **Pengenalan Wajah**: Wajib **Pendaftaran Wajah** terlebih dahulu (2 sampel foto kamera langsung via `getUserMedia` atau unggah foto potret -> diekstrak menjadi vektor luminansi 64-dimensi ternormalisasi & thumbnail <=35 KB di perangkat, tanpa membangunkan DB Neon). Check-In/Check-Out memverifikasi kemiripan vektor terhadap ambang batas yang dapat diatur.
+      - **Sidik Jari / Biometrik Perangkat (WebAuthn)**: Mendeteksi otomatis kapabilitas sensor biometrik perangkat (`PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()`), mendukung pendaftaran & verifikasi sidik jari/FaceID langsung untuk absen, serta **Check-In otomatis (`FINGERPRINT_LOGIN`)** saat pegawai login memakai Sidik Jari/Passkey bila opsi aktif. Bila perangkat tidak mendukung sensor biometrik, sistem menampilkan keterangan lugas dan fallback aman **Absen via Aplikasi**.
+      - **Daftar Hadir & Lembur**: Menghitung otomatis menit keterlambatan (sesuai jam kerja & toleransi), durasi kerja, dan menit lembur saat Check-Out, plus catat manual Izin/Sakit/Alpa/Lembur dan tombol persetujuan lembur oleh pemilik.
+    - **Penetapan Gaji, Lembur, Potongan & Penjaga Kepatuhan Sah BPJS**:
+      - Mendukung skema gaji **Bulanan** maupun **Harian**, tunjangan makan/transport/jabatan, tarif lembur per jam, potongan telat/alpa/kasbon/lainnya, dan PPh 21 opsional (`Decimal.js` / Prisma `NUMERIC(19, 4)` pada model `StaffBiometric`, `StaffAttendance`, `StaffCompensation`, `PayrollSlip`).
+      - **Status Sah BPJS Kesehatan & BPJS Ketenagakerjaan (`BELUM_TERDAFTAR` vs `TERDAFTAR_AKTIF`)**: Sesuai kepatuhan ketenagakerjaan Indonesia, bila status masih **`BELUM_TERDAFTAR`**, potongan BPJS pegawai dan iuran perusahaan **dikunci mutlak ke `Rp0`** agar tidak terjadi pemotongan gaji tanpa kepesertaan sah. Saat berstatus **`TERDAFTAR_AKTIF`**, sistem menghitung otomatis **BPJS Kesehatan** (Perpres 64/2020: 1% pegawai / 4% perusahaan, batas upah Rp12 juta) dan **BPJS Ketenagakerjaan** (JHT 2%/3,7%, opsi JP 1%/2% batas upah Rp10.547.400, serta JKK 0,24% & JKM 0,30% tanggungan perusahaan).
+    - **Cetak Kitir Gaji (A4 & Struk 80mm) + Jurnal Pembukuan Ganda**: Setiap kitir gaji menampilkan rincian penghasilan, lembur, potongan, status kepesertaan BPJS, dan **Gaji Bersih Diterima (Take-Home Pay)** yang dapat diunduh sebagai **PDF A4**, **PDF Struk 80mm**, atau disalin ke **WhatsApp**. Menandai kitir gaji sebagai **Dibayar** otomatis mencatat pengeluaran operasional dan **Jurnal Akuntansi Ganda Seimbang (`SUM(debit) === SUM(credit)`)** ke Beban Gaji (`6101`), Kas/Bank (`1101`/`1102`), dan Utang BPJS/PPh (`2103`).
+13. **[FASE 13 — WHATSAPP GRATIS 30 HARI (PDF/EXCEL), EKSPOR PDF/EXCEL & HARDENING KEAMANAN/NEON]**:
+    - **WhatsApp Gratis Tanpa API (`wa.me`) + Tautan Dokumen 30 Hari**: Mengirim PO supplier, retur barang, struk pelanggan, dan ringkasan laporan langsung lewat WhatsApp tanpa biaya gateway, lengkap halaman publik `/dokumen/:token` aktif 30 hari dengan tombol unduh PDF & Excel (`.xls`).
+    - **Penutupan Upload Bukti Pengiriman & Hardening API**: Menolak folder `receipts`/`proofs` di `/api/upload` (`HTTP 403`), mewajibkan sesi Master Admin pada onboarding `SIMULATION`, menambah auto-reconnect SSE saat perangkat bangun dari sleep, dan melindungi penulisan log dengan `isNeonWarm()` + jadwal 00:00 WITA.
+14. **[FASE 14 — KELANCARAN KASIR HARIAN, STRUK BLUETOOTH THERMAL & KENDALI PEMILIK]**:
+    - **Bayar Campur, Tahan Nota & Struk Bluetooth Thermal**: Menambahkan pembayaran campur (Tunai + QRIS Instan dalam 1 struk), tahan/panggil ulang nota sementara, pengaturan struk kustom (logo toko & footer WA), serta cetak langsung ke printer Bluetooth Thermal 58mm/80mm.
+    - **Kendali Pemilik di Ringkasan**: Menambahkan deteksi kedaluwarsa mendekat, margin produk terendah, peringatan anomali kasir (diskon/retur tidak wajar), dan target omzet harian/bulanan dengan progres otomatis.
+15. **[FASE 15 — STANDAR POS RETAIL MODERN, KARTU STOK, VARIAN, ANALITIK, IMPOR EXCEL, MARKETPLACE & ANDROID 12+ BLUETOOTH]**:
+    - **Kasir Retail Modern**: Menambahkan metode bayar **Kartu Debit/Kredit (EDC)** dan **Transfer Bank** (dengan referensi/approval ke akun Bank `1102`), **Mode Layar Penuh (Fullscreen POS)**, serta **Pintasan Keyboard** (`F2` cari/scan, `F4` tahan nota, `F8` bayar, `Esc` tutup).
+    - **Kartu Stok, Matriks Varian, Impor Excel & Ubah Harga Massal**: Menambahkan tab **Kartu Stok** kronologis dengan saldo berjalan dan ekspor Excel/PDF, **Matriks Varian** (SKU/harga/stok per kombinasi), **Impor Produk `.xlsx`/`.xls`** + template unduhan, **Ubah Harga Massal**, serta tombol **Stok Cepat (+1/+5/+10)** 1-klik di Katalog.
+    - **Analitik Penjualan, Marketplace, Biaya Rutin & Kunci Periode**: Menambahkan analitik jam ramai, Top 10 produk, perbandingan omzet periode lalu, dan prediksi estimasi hari habis stok; pencatatan penjualan **Marketplace/Online** dengan potongan komisi terjurnal otomatis (`6107`); **Biaya Rutin 1-Klik**; serta **Kunci Periode Akuntansi Bulanan** (`closedAccountingPeriods`).
+    - **Penyederhanaan UX, Mode Hemat Neon & Android 12+ APK/AAB**: Menyembunyikan pemilih cabang/gudang kosong bagi usaha 1 lokasi agar tampilan lebih bersih, memastikan seluruh data baru tetap berjalan 100% lokal & tersinkron 1x/hari pukul **00:00 WITA** di snapshot `Tenant.settings` JSONB tanpa query Neon tambahan, serta memperbarui workflow `.github/workflows/android-playstore-aab.yml` dengan izin **Bluetooth Thermal Android 12+** (`BLUETOOTH_CONNECT`, `BLUETOOTH_SCAN` `neverForLocation`, legacy `maxSdkVersion="30"`, dan `<uses-feature>` `required="false"`).
+16. **[FASE 16 — LIVE DELTA MULTI-PERANGKAT ZERO-NEON (OWNER + KASIR + KITCHEN LINTAS JARINGAN), CATCH-UP 26 JAM, ADAPTIVE UPSTASH POLLER & INDIKATOR STATUS NAVBAR]**:
+    - **Pantauan Transaksi, Stok & Laporan Keuangan Realtime Tanpa Bangunkan Neon**: Memperluas jalur SSE dengan event `WORKSPACE_LIVE_DELTA` (transaksi POS, pelunasan nota, biaya operasional, retur, void, restock/opname stok) lengkap dengan `orders`, `journalEntries`, `inventoryMovements`, `stockUpdates`, dan `expenses`.
+    - **Catch-Up Harian 26 Jam (`GET /api/realtime/daily-catchup`) & Dukungan 1 Perangkat / Owner Ikut Transaksi**: Menyimpan ringkasan delta harian di Upstash Redis selama 26 jam (0 query Neon) agar perangkat yang baru dibuka sore hari langsung mengejar seluruh data pagi; pengenal `originDeviceId` mencegah gema/duplikasi antrean backup saat Owner ikut bertransaksi.
+    - **Optimasi Kuota Upstash Redis (Skala 50+ UMKM)**: Mengubah poller per-koneksi menjadi **Shared Per-Channel Adaptive Poller** (`2,5s` aktif -> `6s` hangat -> `15s` idle; `25s` untuk `user:`), menghemat 80-90% perintah Redis.
+    - **Indikator Status Koneksi di Navbar & Fix SSE APK/AAB**: Menambahkan `ConnectionSyncBadge` di Navbar untuk membedakan secara jelas **`Hemat DB · Live`** (biru), **`Hemat DB · 1 Perangkat`** (biru), **`Offline · Lokal`**, **`Hemat DB · Menyambung`**, dan **`Real-Time · Live`** (hijau) beserta tombol **Tarik Live** & **Backup DB**, serta melengkapi `resolveMobileRealtimeUrl` pada `SessionRevokedGuard` + listener `appStateChange` Capacitor untuk Android APK/AAB.
+17. **[FASE 17 — ABLY FREE PUSH (6 JUTA PESAN/BLN), SMART 2-DEVICE AUTO-ACTIVATION GATE & MONITOR ABLY MASTER ADMIN]**:
+    - **Migrasi Jalur Realtime Utama ke Ably Free (`ABLY_API_KEY`)**: Menggunakan penerbitan HS256 JWT read-only lokal di server (0 ketergantungan SDK berat) + streaming langsung `https://main.realtime.ably.net/sse` dan publikasi via `https://rest.ably.io` (Push murni tanpa polling, cocok untuk 50+ UMKM aktif gratis).
+    - **Aturan Otomatis >= 2 Perangkat (`POST /api/realtime/presence`)**: UMKM dengan hanya 1 perangkat aktif tetap berjalan lokal + backup harian dengan **0 koneksi & 0 pesan Ably**; Ably langsung menyala otomatis saat perangkat ke-2 pada `tenantId` yang sama ikut online, lalu tidur kembali saat turun ke 1 perangkat.
+    - **Menu Master Admin `Monitor Ably & Perangkat`**: Menampilkan uji konektivitas live ke Ably, sisa kuota bulanan dari 6.000.000 pesan, koneksi simultan vs batas 200, daftar perangkat online per UMKM (beserta penghematan slot), pengaturan ambang minimal perangkat, dan panduan setup akun Ably Free (`/docs/ABLY_REALTIME_SETUP_GUIDE.md`).
+

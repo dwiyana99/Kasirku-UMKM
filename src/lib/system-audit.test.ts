@@ -225,8 +225,8 @@ test('PasswordRecoveryManager enforces 6-digit codes, cooldown, expiry, max 5 at
   assert.equal(locked.ok, false);
 });
 
-test('Full 22 UMKM Verticals Audit: every vertical builds a valid workspace, balanced opening journal, and non-empty sidebar', () => {
-  assert.equal(ACTIVE_VERTICAL_DEFINITIONS.length, 22);
+test('Full 25 UMKM Verticals Audit: every vertical builds a valid workspace, balanced opening journal, and non-empty sidebar', () => {
+  assert.equal(ACTIVE_VERTICAL_DEFINITIONS.length, 25);
 
   for (const def of ACTIVE_VERTICAL_DEFINITIONS) {
     const { customer, workspace } = buildMasterProvisionedAccountAndWorkspace({

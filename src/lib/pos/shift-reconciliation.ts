@@ -154,6 +154,19 @@ export function computeLiveShiftReconciliation(params: {
       if (method === 'CASH') {
         cashOrderCount += 1;
         cashSales = cashSales.plus(grand);
+      } else if (method === 'SPLIT_CASH_QRIS') {
+        const cashPart = new Decimal(o.payment?.cashPortion || '0');
+        const nonCashPart = o.payment?.nonCashPortion
+          ? new Decimal(o.payment.nonCashPortion)
+          : Decimal.max(new Decimal(0), grand.minus(cashPart));
+        if (cashPart.gt(0)) {
+          cashOrderCount += 1;
+          cashSales = cashSales.plus(cashPart);
+        }
+        if (nonCashPart.gt(0)) {
+          otherNonCashOrderCount += 1;
+          otherNonCashSales = otherNonCashSales.plus(nonCashPart);
+        }
       } else if (method === 'QRIS_DYNAMIC') {
         qrisOrderCount += 1;
         qrisSales = qrisSales.plus(grand);
@@ -223,6 +236,19 @@ export function computeLiveShiftReconciliation(params: {
       if (method === 'CASH') {
         cashOrderCount += 1;
         cashSales = cashSales.plus(grand);
+      } else if (method === 'SPLIT_CASH_QRIS') {
+        const cashPart = new Decimal(o.payment?.cashPortion || '0');
+        const nonCashPart = o.payment?.nonCashPortion
+          ? new Decimal(o.payment.nonCashPortion)
+          : Decimal.max(new Decimal(0), grand.minus(cashPart));
+        if (cashPart.gt(0)) {
+          cashOrderCount += 1;
+          cashSales = cashSales.plus(cashPart);
+        }
+        if (nonCashPart.gt(0)) {
+          otherNonCashOrderCount += 1;
+          otherNonCashSales = otherNonCashSales.plus(nonCashPart);
+        }
       } else if (method === 'QRIS_DYNAMIC') {
         qrisOrderCount += 1;
         qrisSales = qrisSales.plus(grand);

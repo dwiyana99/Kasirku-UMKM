@@ -12,12 +12,13 @@ import { AppShell } from '../components/AppShell';
 import { useApp } from '../context/AppContext';
 import { formatRupiah } from '../lib/pos/checkout-service';
 
-type ActivityCategory = 'ALL' | 'SALES' | 'STOCK' | 'EXPENSE' | 'SYSTEM';
+type ActivityCategory = 'ALL' | 'AUDIT' | 'SALES' | 'STOCK' | 'EXPENSE' | 'SYSTEM';
 
 interface UnifiedActivityRow {
   id: string;
-  category: Exclude<ActivityCategory, 'ALL'>;
+  category: Exclude<ActivityCategory, 'ALL' | 'AUDIT'>;
   categoryLabel: string;
+  isSensitiveAudit?: boolean;
   actorName: string;
   summary: string;
   detail: string;
@@ -58,17 +59,22 @@ export function ActivityLogPage() {
           ? 'EXPENSE'
           : 'SYSTEM';
 
+      const isSensitive =
+        /\[Audit |diskon manual|retur|cicilan kasbon|terima po|void/i.test(log.summary);
+
       rows.push({
         id: `act-${log.id}`,
         category: cat,
-        categoryLabel:
-          cat === 'SALES'
-            ? 'Penjualan'
-            : cat === 'STOCK'
-            ? 'Stok & Belanja'
-            : cat === 'EXPENSE'
-            ? 'Biaya Usaha'
-            : 'Pengaturan & Akun',
+        categoryLabel: isSensitive
+          ? 'Audit Sensitif'
+          : cat === 'SALES'
+          ? 'Penjualan'
+          : cat === 'STOCK'
+          ? 'Stok & Belanja'
+          : cat === 'EXPENSE'
+          ? 'Biaya Usaha'
+          : 'Pengaturan & Akun',
+        isSensitiveAudit: isSensitive,
         actorName: log.actorName || log.actorEmail,
         summary: log.summary,
         detail: `${log.actorRole} (${log.actorEmail})`,
@@ -76,16 +82,30 @@ export function ActivityLogPage() {
       });
     }
 
-    // 2. Sensitive Audit Logs (if any)
+    // 2. Sensitive Audit Logs & Sales Returns (transparent audit without PIN friction)
     for (const audit of activeWorkspace.auditLogs ?? []) {
       rows.push({
         id: `aud-${audit.id}`,
         category: 'SYSTEM',
         categoryLabel: 'Audit Sensitif',
+        isSensitiveAudit: true,
         actorName: audit.actorName || audit.actorEmail,
         summary: `${audit.actionType.replace(/_/g, ' ')} (${formatRupiah(audit.amount)})`,
         detail: audit.reason,
         createdAt: audit.createdAt,
+      });
+    }
+
+    for (const ret of activeWorkspace.salesReturns ?? []) {
+      rows.push({
+        id: `ret-${ret.id}`,
+        category: 'SALES',
+        categoryLabel: 'Audit Retur',
+        isSensitiveAudit: true,
+        actorName: ret.processedByName || 'Kasir / Pemilik',
+        summary: `Retur ${ret.returnNumber} (Ref ${ret.orderNumber}) · Refund ${formatRupiah(ret.totalRefundAmount)}`,
+        detail: `${ret.customerName} · ${ret.notes || ret.reason}`,
+        createdAt: ret.createdAt,
       });
     }
 
@@ -141,7 +161,11 @@ export function ActivityLogPage() {
   const filteredLogs = useMemo(() => {
     const q = search.trim().toLowerCase();
     return unifiedLogs.filter((row) => {
-      if (categoryFilter !== 'ALL' && row.category !== categoryFilter) return false;
+      if (categoryFilter === 'AUDIT') {
+        if (!row.isSensitiveAudit) return false;
+      } else if (categoryFilter !== 'ALL' && row.category !== categoryFilter) {
+        return false;
+      }
       if (!q) return true;
       return (
         row.summary.toLowerCase().includes(q) ||
@@ -154,6 +178,7 @@ export function ActivityLogPage() {
   const counts = useMemo(() => {
     return {
       total: unifiedLogs.length,
+      audit: unifiedLogs.filter((l) => l.isSensitiveAudit).length,
       sales: unifiedLogs.filter((l) => l.category === 'SALES').length,
       stock: unifiedLogs.filter((l) => l.category === 'STOCK').length,
       expense: unifiedLogs.filter((l) => l.category === 'EXPENSE').length,
@@ -223,15 +248,17 @@ export function ActivityLogPage() {
               {(
                 [
                   { id: 'ALL', label: 'Semua' },
+                  { id: 'AUDIT', label: `Audit Sensitif (${counts.audit})` },
                   { id: 'SALES', label: 'Penjualan' },
                   { id: 'STOCK', label: 'Stok' },
                   { id: 'EXPENSE', label: 'Biaya' },
-                  { id: 'SYSTEM', label: 'Akun & Audit' },
+                  { id: 'SYSTEM', label: 'Akun' },
                 ] as const
               ).map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
+                  data-testid={`activity-filter-${tab.id.toLowerCase()}`}
                   onClick={() => setCategoryFilter(tab.id)}
                   className={`px-3 py-1.5 text-xs font-medium transition-colors ${
                     categoryFilter === tab.id

@@ -18,6 +18,7 @@ import { syncTenantWorkspaceOnlyToPostgres } from '../lib/auth/postgres-sync.ts'
 import {
   getUpstashJsonValue,
   hasRealtimeListeners,
+  isAblyRealtimeConfigured,
   isUpstashRealtimeConfigured,
   publishRealtimeEvent,
   setUpstashJsonValue,
@@ -447,7 +448,9 @@ export function mountPaymentAndWaRoutes(app: express.Express, deps: PaymentRoute
       const savedWs = tenantDb.saveWorkspace(wsRecord.scope, wsRecord.ownerAccountId, ws);
       const syncMode = savedWs.tenant.settings?.syncPolicy?.mode ?? 'DAILY_SCHEDULED';
       const hasLiveRealtimeConsumer =
-        hasRealtimeListeners(`tenant:${txn.tenantId}`) || isUpstashRealtimeConfigured();
+        hasRealtimeListeners(`tenant:${txn.tenantId}`) ||
+        isAblyRealtimeConfigured() ||
+        isUpstashRealtimeConfigured();
       // In Mode Hemat Neon (DAILY_SCHEDULED), when cashier tablet/APK or Upstash Redis is reachable
       // over live SSE, skip immediate Neon wakeup; cashier persists settled QRIS order to IndexedDB
       // and pushes at scheduled 22:00 daily backup. If no live consumer & no Upstash, persist to Neon safely.

@@ -7,10 +7,8 @@ import {
   simulateSellingPrice,
 } from './pricing-simulator';
 
-test('Pricing simulator plan gating: locked on LITE unless ADDON_PRICING_SIMULATOR active, unlocked on BASIC/PRO/EXPERT', () => {
-  assert.equal(canUsePricingSimulator('LITE'), false);
-  assert.equal(canUsePricingSimulator('LITE', []), false);
-  assert.equal(canUsePricingSimulator('LITE', ['ADDON_PRICING_SIMULATOR']), true);
+test('Pricing simulator is included in all active plans (BASIC & PRO, plus legacy LITE/EXPERT normalization)', () => {
+  assert.equal(canUsePricingSimulator('LITE'), true);
   assert.equal(canUsePricingSimulator('BASIC'), true);
   assert.equal(canUsePricingSimulator('PRO'), true);
   assert.equal(canUsePricingSimulator('EXPERT'), true);

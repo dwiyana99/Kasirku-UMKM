@@ -1,6 +1,6 @@
 # Panduan Deploy KasirAkun UMKM ke Vercel (100% Lewat Browser, Tanpa Terminal)
 
-Panduan ringkas ini dibuat untuk deploy langsung dari browser tanpa terminal. Untuk dokumentasi lengkap (termasuk Master Prompt awal–akhir, matriks 22 UMKM, setting otomatis 2-arah Master Vault, Google Apps Script, dan build Android Play Store AAB), lihat **`/docs/KASIRAKUN_MASTER_DOCUMENTATION.md`** atau buka menu **Konsol Master Admin -> Dokumentasi & Panduan**.
+Panduan ringkas ini dibuat untuk deploy langsung dari browser tanpa terminal. Untuk dokumentasi lengkap (termasuk Master Prompt awal-akhir, matriks 25 UMKM, setting otomatis 2-arah Master Vault, Google Apps Script, dan build Android Play Store AAB), lihat **`/docs/KASIRAKUN_MASTER_DOCUMENTATION.md`** atau buka menu **Konsol Master Admin -> Dokumentasi & Panduan**.
 
 > **Otomatisasi Skema Database**: Proses build di Vercel sudah **otomatis membuat seluruh tabel aplikasi, Better Auth, dan Master Vault di Neon PostgreSQL** (`prisma db push` berjalan otomatis saat Anda klik **Deploy** di Vercel).
 
@@ -64,8 +64,9 @@ Seluruh 22 variabel ini juga terdaftar lengkap di **Konsol Master Admin -> API, 
    - Salin **Client-Id** (`DOKU_CLIENT_ID`), **Secret Key** (`DOKU_SECRET_KEY`), dan isi `DOKU_ENVIRONMENT` (`SANDBOX` atau `PRODUCTION`).
 3. **WhatsApp Fonnte** ([md.fonnte.com](https://md.fonnte.com)):
    - **Device -> Add Device** -> hubungkan nomor WA via QR -> salin **Token** (`FONNTE_TOKEN`).
-4. **Upstash Redis REST** ([console.upstash.com](https://console.upstash.com)) *(Sangat disarankan agar Layar Pelanggan, KDS & QR Meja tetap real-time tanpa membangunkan Neon DB)*:
-   - **Create Database** (Free, region Singapore) -> tab **REST API** -> salin `UPSTASH_REDIS_REST_URL` dan `UPSTASH_REDIS_REST_TOKEN`.
+4. **Ably Free Realtime Push** ([ably.com/signup](https://ably.com/signup)) *(Sangat disarankan untuk 50+ UMKM agar Owner, Kasir, Layar Pelanggan, KDS & QR Meja tetap real-time tanpa membangunkan Neon DB — gratis 6 juta pesan/bulan & 200 koneksi simultan, otomatis aktif hanya saat ≥2 perangkat online per UMKM)*:
+   - **Create New App** (`kasirakun-umkm`) -> tab **API Keys** -> salin **Root API Key** (`appId.keyId:secretKey`) ke variabel `ABLY_API_KEY` di Vercel.
+   - Panduan lengkap ada di `docs/ABLY_REALTIME_SETUP_GUIDE.md` dan tab **Monitor Ably & Perangkat** di Konsol Master Admin. *(Upstash Redis REST opsional tidak lagi wajib bila `ABLY_API_KEY` sudah diisi.)*
 
 ---
 

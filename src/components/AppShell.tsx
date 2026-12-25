@@ -32,7 +32,10 @@ import {
   FileSignature,
   Globe,
   Menu,
+  Tag,
   Wrench,
+  UserCheck,
+  Banknote,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { AccountModal } from './AccountModal';
@@ -68,6 +71,7 @@ import {
 } from '../lib/rbac/staff-rbac';
 import { isCashierKioskFocusSession } from '../lib/messaging/whatsapp-policy';
 import { VERTICAL_LABELS_MAP } from '../lib/verticals/vertical-registry';
+import { normalizeSubscriptionPlanCode } from '../lib/saas/hybrid-pricing';
 import type { SubscriptionPlanCode } from '../types/domain';
 
 const VERTICAL_LABELS = VERTICAL_LABELS_MAP;
@@ -101,6 +105,9 @@ const SIDEBAR_ICON_MAP: Record<
   contracts: FileSignature,
   globe: Globe,
   wrench: Wrench,
+  tag: Tag,
+  attendance: UserCheck,
+  payroll: Banknote,
 };
 
 const MOBILE_BOTTOM_ICON_MAP: Record<
@@ -122,11 +129,13 @@ export function AppShell({
   title,
   subtitle,
   primaryAction,
+  focusMode = false,
   children,
 }: {
   title: string;
   subtitle?: string;
   primaryAction?: React.ReactNode;
+  focusMode?: boolean;
   children: React.ReactNode;
 }) {
   const {
@@ -228,8 +237,9 @@ export function AppShell({
   const isDemoWorkspace = activeWorkspace.tenant.accountScope === 'DEMO';
   const isSimulationWorkspace = activeWorkspace.tenant.accountScope === 'SIMULATION';
   const isAndroidMode = isAndroidAppMode();
-  const currentPlan: SubscriptionPlanCode =
-    activeWorkspace.tenant.subscriptionPlan ?? 'BASIC';
+  const currentPlan: SubscriptionPlanCode = normalizeSubscriptionPlanCode(
+    activeWorkspace.tenant.subscriptionPlan
+  );
   const demoTrialStatus = useMemo(
     () =>
       isDemoWorkspace && !isMaster
@@ -252,6 +262,9 @@ export function AppShell({
   const activeBillingCycle =
     activeCustomer?.billingCycle ?? activeWorkspace.tenant.billingCycle;
 
+  const staffCount = (activeWorkspace.staffAccounts ?? []).length;
+  const branchCount = Math.max(1, (activeWorkspace.branches ?? []).length);
+
   // Clean, vertical-adaptive & plan-aware sidebar navigation built via pure helper
   const navGroups = useMemo(
     () =>
@@ -262,8 +275,10 @@ export function AppShell({
         hasAddOn,
         session,
         notifBadgeCount,
+        staffCount,
+        branchCount,
       }),
-    [vertical, currentPlan, activeBillingCycle, hasAddOn, session, notifBadgeCount]
+    [vertical, currentPlan, activeBillingCycle, hasAddOn, session, notifBadgeCount, staffCount, branchCount]
   );
 
   const mobileBottomItems = useMemo(
@@ -319,7 +334,7 @@ export function AppShell({
               onClick={() => navigate('/demo')}
               className="w-full py-2.5 px-4 text-sm font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors"
             >
-              Coba Demo Gratis (22 Bidang UMKM)
+              Coba Demo Gratis (25 Bidang UMKM)
             </button>
             <button
               type="button"
@@ -343,6 +358,7 @@ export function AppShell({
       : null;
   const routeAllowedForStaff = canAccessRouteWithStaffPermissions(route, session);
   const isKioskFocus = isCashierKioskFocusSession(session, route);
+  const hideDesktopSidebar = isKioskFocus || focusMode;
 
   const handleLogout = () => {
     void logoutSession('/login');
@@ -394,14 +410,14 @@ export function AppShell({
                     }
                     className={`ka-press w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-[13px] font-medium transition-colors whitespace-nowrap ${
                       hasActiveChild
-                        ? 'text-emerald-900 bg-emerald-50/70 font-semibold'
-                        : 'text-stone-700 hover:bg-stone-100/80 hover:text-stone-950'
+                        ? 'text-emerald-900 dark:text-emerald-300 bg-emerald-50/70 dark:bg-emerald-950/60 font-semibold'
+                        : 'text-stone-700 dark:text-stone-200 hover:bg-stone-100/80 dark:hover:bg-stone-800 hover:text-stone-950 dark:hover:text-white'
                     }`}
                   >
                     <span className="flex items-center gap-2.5 min-w-0">
                       <Icon
                         className={`w-4 h-4 shrink-0 ${
-                          hasActiveChild ? 'text-emerald-700' : 'text-stone-400'
+                          hasActiveChild ? 'text-emerald-700 dark:text-emerald-400' : 'text-stone-400 dark:text-stone-400'
                         }`}
                         strokeWidth={1.75}
                       />
@@ -416,7 +432,7 @@ export function AppShell({
                   </button>
 
                   {isExpanded && (
-                    <div className="ka-accordion-enter ml-4 pl-3 border-l border-stone-200 space-y-0.5 py-0.5">
+                    <div className="ka-accordion-enter ml-4 pl-3 border-l border-stone-200 dark:border-stone-700 space-y-0.5 py-0.5">
                       {item.children.map((sub) => {
                         const subActive = isSubRouteActive(sub.path);
                         return (
@@ -430,8 +446,8 @@ export function AppShell({
                             }}
                             className={`ka-press w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
                               subActive
-                                ? 'bg-emerald-50 text-emerald-900 font-semibold'
-                                : 'text-stone-600 hover:bg-stone-100/80 hover:text-stone-950'
+                                ? 'bg-emerald-50 dark:bg-emerald-950/70 text-emerald-900 dark:text-emerald-300 font-semibold'
+                                : 'text-stone-600 dark:text-stone-300 hover:bg-stone-100/80 dark:hover:bg-stone-800 hover:text-stone-950 dark:hover:text-white'
                             }`}
                           >
                             <span className="truncate">{sub.label}</span>
@@ -458,14 +474,14 @@ export function AppShell({
                 }}
                 className={`ka-press w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-[13px] font-medium transition-colors whitespace-nowrap ${
                   active
-                    ? 'bg-emerald-50 text-emerald-900 font-semibold'
-                    : 'text-stone-700 hover:bg-stone-100/80 hover:text-stone-950'
+                    ? 'bg-emerald-50 dark:bg-emerald-950/70 text-emerald-900 dark:text-emerald-300 font-semibold'
+                    : 'text-stone-700 dark:text-stone-200 hover:bg-stone-100/80 dark:hover:bg-stone-800 hover:text-stone-950 dark:hover:text-white'
                 }`}
               >
                 <span className="flex items-center gap-2.5 min-w-0">
                   <Icon
                     className={`w-4 h-4 shrink-0 ${
-                      active ? 'text-emerald-700' : 'text-stone-400'
+                      active ? 'text-emerald-700 dark:text-emerald-400' : 'text-stone-400 dark:text-stone-400'
                     }`}
                     strokeWidth={1.75}
                   />
@@ -474,7 +490,7 @@ export function AppShell({
                 {typeof item.badgeCount === 'number' && item.badgeCount > 0 && (
                   <span
                     data-testid="sidebar-notif-badge"
-                    className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 text-[11px] font-mono font-bold tabular-nums rounded-md bg-rose-50 text-rose-700 border border-rose-200 shrink-0"
+                    className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 text-[11px] font-mono font-bold tabular-nums rounded-md bg-rose-50 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 shrink-0"
                   >
                     {item.badgeCount}
                   </span>
@@ -486,7 +502,7 @@ export function AppShell({
       ))}
 
       {firstTable && (
-        <div className="pt-3 border-t border-stone-200 space-y-0.5">
+        <div className="pt-3 border-t border-stone-200 dark:border-stone-800 space-y-0.5">
           <p className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-stone-400">
             Simulasi Pelanggan
           </p>
@@ -496,7 +512,7 @@ export function AppShell({
               navigate(`/order/${activeWorkspace.tenant.slug}/${firstTable.qrToken}`);
               onSelect?.();
             }}
-            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium text-stone-700 hover:bg-stone-100/80 hover:text-stone-950 transition-colors whitespace-nowrap"
+            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium text-stone-700 dark:text-stone-200 hover:bg-stone-100/80 dark:hover:bg-stone-800 hover:text-stone-950 dark:hover:text-white transition-colors whitespace-nowrap"
           >
             <QrCode className="w-4 h-4 text-stone-400 shrink-0" strokeWidth={1.75} />
             <span className="truncate">Menu QR Meja {firstTable.tableNumber}</span>
@@ -508,8 +524,8 @@ export function AppShell({
 
   return (
     <div className="min-h-screen bg-[#FAFAF9] dark:bg-[#141312] text-stone-900 dark:text-stone-100 flex overflow-x-hidden">
-      {/* Desktop Sidebar (Hidden in Cashier Kiosk Focus Mode so cashier gets full POS screen) */}
-      {!isKioskFocus && (
+      {/* Desktop Sidebar (Hidden in Cashier Kiosk Focus Mode or Fullscreen POS so cashier gets full POS screen) */}
+      {!hideDesktopSidebar && (
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-white dark:bg-[#1C1917] border-r border-stone-200 dark:border-stone-800 z-30">
         <div className="h-16 px-6 flex items-center justify-between border-b border-stone-200 dark:border-stone-800">
           <button
@@ -520,15 +536,15 @@ export function AppShell({
             KasirAkun
           </button>
           {isSimulationWorkspace && (
-            <span className="px-2 py-0.5 text-[10px] font-semibold rounded-md bg-amber-50 text-amber-900 border border-amber-200">
+            <span className="px-2 py-0.5 text-[10px] font-semibold rounded-md bg-amber-50 dark:bg-amber-950/60 text-amber-900 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
               Simulasi
             </span>
           )}
         </div>
 
         {/* Isolated Active Tenant Card */}
-        <div className="p-4 border-b border-stone-100 relative">
-          <p className="text-xs text-stone-500 mb-1.5">
+        <div className="p-4 border-b border-stone-100 dark:border-stone-800 relative">
+          <p className="text-xs text-stone-500 dark:text-stone-400 mb-1.5">
             {isMaster ? 'Usaha Sedang Diperiksa' : 'Usaha Aktif Anda'}
           </p>
           {canSwitchMultipleTenants ? (
@@ -538,13 +554,13 @@ export function AppShell({
                 onClick={() => setSwitcherOpen((o) => !o)}
                 aria-expanded={switcherOpen}
                 aria-label="Ganti Usaha UMKM"
-                className="ka-press w-full flex items-center justify-between gap-2 px-3 py-2.5 bg-stone-50 hover:bg-stone-100 border border-stone-200 rounded-lg text-left"
+                className="ka-press w-full flex items-center justify-between gap-2 px-3 py-2.5 bg-stone-50 dark:bg-stone-800 hover:bg-stone-100 dark:hover:bg-stone-700 border border-stone-200 dark:border-stone-700 rounded-lg text-left"
               >
                 <div className="min-w-0">
-                  <p className="text-sm font-semibold text-stone-900 truncate">
+                  <p className="text-sm font-semibold text-stone-900 dark:text-stone-100 truncate">
                     {activeWorkspace.tenant.name}
                   </p>
-                  <p className="text-xs text-stone-500 truncate">
+                  <p className="text-xs text-stone-500 dark:text-stone-400 truncate">
                     {VERTICAL_LABELS[activeWorkspace.tenant.vertical]} · {currentPlan}
                   </p>
                 </div>
@@ -559,7 +575,7 @@ export function AppShell({
               {switcherOpen && (
                 <div
                   role="menu"
-                  className="ka-menu-origin-t absolute left-4 right-4 top-[88px] bg-white border border-stone-200 rounded-xl shadow-lg py-1.5 z-50 max-h-72 overflow-y-auto"
+                  className="ka-menu-origin-t absolute left-4 right-4 top-[88px] bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-xl shadow-lg py-1.5 z-50 max-h-72 overflow-y-auto"
                 >
                   {visibleWorkspaces.map((ws, idx) => {
                     const isSelected = ws.tenant.id === activeWorkspace.tenant.id;
@@ -575,18 +591,18 @@ export function AppShell({
                         }}
                         className={`ka-stagger ka-press w-full px-3 py-2 text-left flex items-start justify-between gap-2 ${
                           isSelected
-                            ? 'bg-emerald-50 text-emerald-900'
-                            : 'hover:bg-stone-50 text-stone-700'
+                            ? 'bg-emerald-50 dark:bg-emerald-950/70 text-emerald-900 dark:text-emerald-300'
+                            : 'hover:bg-stone-50 dark:hover:bg-stone-800 text-stone-700 dark:text-stone-200'
                         }`}
                       >
                         <div className="min-w-0">
                           <p className="text-sm font-medium truncate">{ws.tenant.name}</p>
-                          <p className="text-xs text-stone-500">
+                          <p className="text-xs text-stone-500 dark:text-stone-400">
                             {VERTICAL_LABELS[ws.tenant.vertical]} · {ws.tenant.taxEntity}
                           </p>
                         </div>
                         {isSelected && (
-                          <span className="text-xs font-medium text-emerald-700 shrink-0 mt-0.5">
+                          <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5">
                             Aktif
                           </span>
                         )}
@@ -597,11 +613,11 @@ export function AppShell({
               )}
             </>
           ) : (
-            <div className="px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-lg">
-              <p className="text-sm font-semibold text-stone-900 truncate">
+            <div className="px-3 py-2.5 bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg">
+              <p className="text-sm font-semibold text-stone-900 dark:text-stone-100 truncate">
                 {activeWorkspace.tenant.name}
               </p>
-              <p className="text-xs text-stone-500 truncate">
+              <p className="text-xs text-stone-500 dark:text-stone-400 truncate">
                 {VERTICAL_LABELS[activeWorkspace.tenant.vertical]} · Paket {currentPlan}
               </p>
             </div>
@@ -612,25 +628,25 @@ export function AppShell({
         {renderSidebarNav()}
 
         {/* Account Management & Logout Footer */}
-        <div className="p-4 border-t border-stone-200 space-y-2">
+        <div className="p-4 border-t border-stone-200 dark:border-stone-800 space-y-2">
           <PWAInstallButton compact />
 
           <button
             type="button"
             onClick={() => setAccountModalOpen(true)}
-            className="ka-press w-full flex items-center gap-2.5 bg-stone-50 hover:bg-stone-100 border border-stone-200 rounded-lg px-3 py-2 text-left"
+            className="ka-press w-full flex items-center gap-2.5 bg-stone-50 dark:bg-stone-800 hover:bg-stone-100 dark:hover:bg-stone-700 border border-stone-200 dark:border-stone-700 rounded-lg px-3 py-2 text-left"
           >
-            <UserCog className="w-4 h-4 text-emerald-700 shrink-0" strokeWidth={1.75} />
+            <UserCog className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" strokeWidth={1.75} />
             <div className="min-w-0 flex-1">
-              <p className="text-xs font-semibold text-stone-900 truncate">{session.fullName}</p>
-              <p className="text-[11px] text-stone-500 truncate">Kelola Akun · {session.email}</p>
+              <p className="text-xs font-semibold text-stone-900 dark:text-stone-100 truncate">{session.fullName}</p>
+              <p className="text-[11px] text-stone-500 dark:text-stone-400 truncate">Kelola Akun · {session.email}</p>
             </div>
           </button>
 
           <button
             type="button"
             onClick={() => void handleLogout()}
-            className="ka-press w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg whitespace-nowrap"
+            className="ka-press w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 dark:hover:bg-rose-950 border border-rose-200 dark:border-rose-800 rounded-lg whitespace-nowrap"
           >
             <LogOut className="w-3.5 h-3.5" strokeWidth={1.75} />
             <span>Keluar</span>
@@ -640,7 +656,7 @@ export function AppShell({
       )}
 
       {/* Main Content Area */}
-      <div className={`flex-1 ${isKioskFocus ? '' : 'lg:pl-64'} flex flex-col min-w-0`}>
+      <div className={`flex-1 ${hideDesktopSidebar ? '' : 'lg:pl-64'} flex flex-col min-w-0`}>
         {/* Cashier Kiosk Focus Top Bar (Compact distraction-free header for cashier-only staff on /pos) */}
         {isKioskFocus && (
           <div
@@ -739,10 +755,8 @@ export function AppShell({
                 onChange={(e) => switchHybridPlan(e.target.value as SubscriptionPlanCode, [])}
                 className="px-2 py-1 rounded-md text-[11px] font-semibold bg-emerald-900 text-white border border-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-400"
               >
-                <option value="LITE">LITE (39rb)</option>
-                <option value="BASIC">BASIC (79rb)</option>
-                <option value="PRO">PRO (149rb)</option>
-                <option value="EXPERT">EXPERT (229rb)</option>
+                <option value="BASIC">BASIC (49rb)</option>
+                <option value="PRO">PRO (99rb)</option>
               </select>
               <button
                 type="button"
@@ -764,18 +778,11 @@ export function AppShell({
               </button>
             </div>
 
-            {/* Desktop / Tablet quick switch pills */}
+            {/* Desktop / Tablet quick switch pills (Basic & Pro only) */}
             <div className="hidden md:flex flex-wrap items-center gap-1.5">
-              {(['LITE', 'BASIC', 'PRO', 'EXPERT'] as SubscriptionPlanCode[]).map((planCode) => {
+              {(['BASIC', 'PRO'] as SubscriptionPlanCode[]).map((planCode) => {
                 const isSelected = currentPlan === planCode;
-                const priceShort =
-                  planCode === 'LITE'
-                    ? '39rb'
-                    : planCode === 'BASIC'
-                      ? '79rb'
-                      : planCode === 'PRO'
-                        ? '149rb'
-                        : '229rb';
+                const priceShort = planCode === 'BASIC' ? '49rb' : '99rb';
                 return (
                   <button
                     key={planCode}
@@ -846,13 +853,13 @@ export function AppShell({
 
         <main
           className={`flex-1 p-4 sm:p-6 lg:p-8 pb-[calc(5.75rem+env(safe-area-inset-bottom))] lg:pb-8 w-full mx-auto ${
-            isKioskFocus ? 'max-w-[1440px]' : 'max-w-[1320px]'
+            hideDesktopSidebar ? 'max-w-[1440px]' : 'max-w-[1320px]'
           }`}
         >
-          {!isKioskFocus && !isTrialBlockedHere && route !== '/pos' && route !== '/kitchen' && (
+          {!hideDesktopSidebar && !isTrialBlockedHere && route !== '/pos' && route !== '/kitchen' && (
             <PasskeySetupPromptBanner />
           )}
-          {isDemoWorkspace && !isMaster && demoTrialStatus.hasExpiry && !demoTrialStatus.isExpired && (
+          {isDemoWorkspace && !isMaster && route !== '/pos' && demoTrialStatus.hasExpiry && !demoTrialStatus.isExpired && (
             <DemoTrialBanner
               evaluation={demoTrialStatus}
               vertical={vertical}
@@ -968,22 +975,22 @@ export function AppShell({
             />
           <div
             data-testid="mobile-sidebar-drawer"
-            className="ka-drawer-slide-l relative w-72 max-w-[85vw] bg-white h-full flex flex-col shadow-xl"
+            className="ka-drawer-slide-l relative w-72 max-w-[85vw] bg-white dark:bg-[#1C1917] text-stone-900 dark:text-stone-100 h-full flex flex-col shadow-xl border-r border-stone-200 dark:border-stone-800"
           >
-            <div className="h-16 px-5 flex items-center justify-between border-b border-stone-200 shrink-0">
-              <span className="text-lg font-bold tracking-tight text-stone-900">KasirAkun</span>
+            <div className="h-16 px-5 flex items-center justify-between border-b border-stone-200 dark:border-stone-800 shrink-0">
+              <span className="text-lg font-bold tracking-tight text-stone-900 dark:text-stone-100">KasirAkun</span>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
                 aria-label="Tutup Menu"
-                className="ka-press p-2 text-stone-500 hover:text-stone-900 rounded-lg"
+                className="ka-press min-h-[40px] min-w-[40px] flex items-center justify-center text-stone-500 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
               >
                 <X className="w-5 h-5" strokeWidth={1.75} />
               </button>
             </div>
             {/* Active Business Info / Switcher inside Mobile Left Sidebar */}
-            <div className="px-4 py-3 border-b border-stone-100 bg-stone-50/70 shrink-0">
-              <p className="text-[11px] text-stone-500 mb-1">
+            <div className="px-4 py-3 border-b border-stone-100 dark:border-stone-800 bg-stone-50/70 dark:bg-stone-900/60 shrink-0">
+              <p className="text-[11px] text-stone-500 dark:text-stone-400 mb-1">
                 {isMaster ? 'Usaha Sedang Diperiksa' : 'Usaha Aktif Anda'}
               </p>
               {canSwitchMultipleTenants ? (
@@ -994,7 +1001,7 @@ export function AppShell({
                     switchTenant(e.target.value);
                     setMobileMenuOpen(false);
                   }}
-                  className="w-full px-2.5 py-2 text-xs font-semibold text-stone-900 bg-white border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600"
+                  className="w-full px-2.5 py-2 text-xs font-semibold text-stone-900 dark:text-stone-100 bg-white dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:border-emerald-600"
                 >
                   {visibleWorkspaces.map((ws) => (
                     <option key={ws.tenant.id} value={ws.tenant.id}>
@@ -1004,17 +1011,17 @@ export function AppShell({
                 </select>
               ) : (
                 <div>
-                  <p className="text-xs font-semibold text-stone-900 truncate">
+                  <p className="text-xs font-semibold text-stone-900 dark:text-stone-100 truncate">
                     {activeWorkspace.tenant.name}
                   </p>
-                  <p className="text-[11px] text-stone-500 truncate">
+                  <p className="text-[11px] text-stone-500 dark:text-stone-400 truncate">
                     {VERTICAL_LABELS[activeWorkspace.tenant.vertical]} · Paket {currentPlan}
                   </p>
                 </div>
               )}
             </div>
             {renderSidebarNav(() => setMobileMenuOpen(false))}
-            <div className="p-4 border-t border-stone-200 space-y-2 shrink-0">
+            <div className="p-4 border-t border-stone-200 dark:border-stone-800 space-y-2 shrink-0">
               <PWAInstallButton compact />
               <button
                 type="button"
@@ -1022,7 +1029,7 @@ export function AppShell({
                   setMobileMenuOpen(false);
                   setAccountModalOpen(true);
                 }}
-                className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-stone-700 bg-stone-50 border border-stone-200 rounded-lg"
+                className="w-full flex items-center justify-center gap-2 px-3 py-2.5 text-xs font-medium text-stone-700 dark:text-stone-200 bg-stone-50 dark:bg-stone-800 hover:bg-stone-100 dark:hover:bg-stone-700 border border-stone-200 dark:border-stone-700 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
               >
                 <UserCog className="w-3.5 h-3.5" strokeWidth={1.75} />
                 <span>Kelola Akun ({session.fullName})</span>
@@ -1033,7 +1040,7 @@ export function AppShell({
                   setMobileMenuOpen(false);
                   void handleLogout();
                 }}
-                className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg"
+                className="w-full flex items-center justify-center gap-2 px-3 py-2.5 text-xs font-semibold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 dark:hover:bg-rose-950 border border-rose-200 dark:border-rose-800 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-600"
               >
                 <LogOut className="w-3.5 h-3.5" strokeWidth={1.75} />
                 <span>Keluar</span>

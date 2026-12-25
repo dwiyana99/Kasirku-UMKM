@@ -12,13 +12,17 @@ import multer from 'multer';
 import { z } from 'zod';
 import {
   ALLOWED_UPLOAD_FOLDERS,
+  ALLOWED_UPLOAD_MIME_TYPES,
   MAX_S3_IMAGE_BYTES,
+  MAX_S3_PDF_BYTES,
+  TARGET_COMPRESSED_IMAGE_BYTES,
   isS3StorageConfigured,
   uploadFileToStorage,
   validateUploadFile,
 } from '../lib/storage/s3-client.ts';
 import { getCurrentSession } from '../lib/auth.ts';
 import type { SignedSessionPayload } from '../lib/db/tenant-db.ts';
+import { allowsDeliveryProofUpload } from '../lib/catalog/media-upload-policy.ts';
 
 const uploadMetaSchema = z.object({
   tenantId: z
@@ -58,8 +62,12 @@ export function mountUploadRoutes(
   app.get('/api/upload/status', (_req, res) => {
     return res.status(200).json({
       storageConfigured: isS3StorageConfigured(),
+      deliveryProofUploadEnabled: allowsDeliveryProofUpload(),
       maxFileSizeBytes: MAX_S3_IMAGE_BYTES,
-      allowedMimeTypes: ['image/jpeg', 'image/png', 'image/webp'],
+      maxPdfSizeBytes: MAX_S3_PDF_BYTES,
+      targetCompressedImageBytes: TARGET_COMPRESSED_IMAGE_BYTES,
+      allowedMimeTypes: [...ALLOWED_UPLOAD_MIME_TYPES],
+      wakesPostgresDb: false,
     });
   });
 
@@ -93,6 +101,13 @@ export function mountUploadRoutes(
 
         const { tenantId, folder } = metaParsed.data;
 
+        if ((folder === 'receipts' || folder === 'proofs') && !allowsDeliveryProofUpload()) {
+          return res.status(403).json({
+            error:
+              'Modul unggah berkas bukti pengiriman/nota sementara ditutup. Simpan berkas fisik secara manual.',
+          });
+        }
+
         // Anti-BOLA enforcement: ensure user owns or is assigned to tenantId (unless MASTER_ADMIN)
         const isAllowedTenant =
           session.role === 'MASTER_ADMIN' ||
@@ -107,7 +122,6 @@ export function mountUploadRoutes(
         const validation = validateUploadFile({
           buffer: filePayload.buffer,
           contentType: filePayload.contentType,
-          maxBytes: MAX_S3_IMAGE_BYTES,
         });
         if (!validation.valid) {
           return res.status(400).json({

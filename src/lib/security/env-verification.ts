@@ -95,10 +95,21 @@ interface EnvKeySpec {
 }
 
 export const ENV_CHECK_KEY_SPECS: EnvKeySpec[] = [
-  // 1. SSE & Upstash Redis (Real-Time Tanpa Bangunkan Neon)
+  // 1. Ably Free Push (Utama) & Upstash Redis (Opsional Fallback) — Real-Time Tanpa Bangunkan Neon
+  {
+    key: 'ABLY_API_KEY',
+    label: 'Ably API Key (Realtime Push 6 Juta Pesan/Bln)',
+    group: 'SSE_UPSTASH',
+    required: false,
+    isSecret: true,
+    validateValue: (v) =>
+      v.includes('.') && v.includes(':') && v.length >= 20
+        ? null
+        : 'Format harus appId.keyId:secretKey (salin dari Dashboard Ably -> API Keys).',
+  },
   {
     key: 'UPSTASH_REDIS_REST_URL',
-    label: 'URL REST Upstash Redis',
+    label: 'URL REST Upstash Redis (Cadangan Opsional)',
     group: 'SSE_UPSTASH',
     required: false,
     isSecret: false,
@@ -109,7 +120,7 @@ export const ENV_CHECK_KEY_SPECS: EnvKeySpec[] = [
   },
   {
     key: 'UPSTASH_REDIS_REST_TOKEN',
-    label: 'Token REST Upstash Redis',
+    label: 'Token REST Upstash Redis (Cadangan Opsional)',
     group: 'SSE_UPSTASH',
     required: false,
     isSecret: true,
@@ -217,12 +228,12 @@ const GROUP_META: Record<
   { title: string; description: string; wakesNeonDb: boolean; missingHint: string }
 > = {
   SSE_UPSTASH: {
-    title: 'Komunikasi Antar Perangkat (SSE & Upstash Redis)',
+    title: 'Komunikasi Antar Perangkat (Ably Free Push & SSE)',
     description:
-      'Menghubungkan Kasir, Layar Pelanggan, Layar Dapur, dan QR Meja secara real-time di Vercel tanpa membangunkan database Neon.',
+      'Menghubungkan Kasir, HP Owner, Layar Pelanggan, Layar Dapur (KDS), dan QR Meja secara real-time di Vercel tanpa membangunkan database Neon.',
     wakesNeonDb: false,
     missingHint:
-      'Isi UPSTASH_REDIS_REST_URL dan UPSTASH_REDIS_REST_TOKEN di Vercel Environment Variables lalu klik Redeploy agar SSE lintas perangkat aktif di semua instance Vercel.',
+      'Isi ABLY_API_KEY (gratis 6 juta pesan/bulan dari ably.com) di Vercel Environment Variables lalu klik Redeploy agar sinkronisasi real-time antarperangkat aktif penuh.',
   },
   NEON_DB: {
     title: 'Database Utama (Neon PostgreSQL)',
@@ -378,11 +389,19 @@ export function evaluateEnvVerification(params: {
     const requiredItems = items.filter((it) => it.required);
     const requiredReadyCount = requiredItems.filter((it) => it.state === 'ACTIVE').length;
 
+    const activeKeySet = new Set(items.filter((it) => it.state === 'ACTIVE').map((it) => it.key));
+    const isRealtimeProviderReady =
+      groupId === 'SSE_UPSTASH' &&
+      (activeKeySet.has('ABLY_API_KEY') ||
+        (activeKeySet.has('UPSTASH_REDIS_REST_URL') && activeKeySet.has('UPSTASH_REDIS_REST_TOKEN')));
+
     let status: EnvServiceCheckGroup['status'];
     let statusLabel: string;
-    if (readyCount === items.length) {
+    if (readyCount === items.length || isRealtimeProviderReady) {
       status = 'READY';
-      statusLabel = 'Aktif Lengkap';
+      statusLabel = activeKeySet.has('ABLY_API_KEY')
+        ? 'Aktif (Ably Free Push)'
+        : 'Aktif Lengkap';
     } else if (requiredItems.length > 0 && requiredReadyCount === requiredItems.length && readyCount > 0) {
       status = 'READY';
       statusLabel = 'Aktif (Inti Siap)';
@@ -445,7 +464,8 @@ export function evaluateEnvVerification(params: {
       requiredTotal: evaluatedItems.filter((it) => it.required).length,
       requiredActive: evaluatedItems.filter((it) => it.required && it.state === 'ACTIVE').length,
       sseUpstashConfigured:
-        activeByKey.has('UPSTASH_REDIS_REST_URL') && activeByKey.has('UPSTASH_REDIS_REST_TOKEN'),
+        activeByKey.has('ABLY_API_KEY') ||
+        (activeByKey.has('UPSTASH_REDIS_REST_URL') && activeByKey.has('UPSTASH_REDIS_REST_TOKEN')),
       neonDatabaseConfigured: activeByKey.has('DATABASE_URL'),
       objectStorageConfigured:
         activeByKey.has('AWS_ENDPOINT_URL_S3') &&

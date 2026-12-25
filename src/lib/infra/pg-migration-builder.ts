@@ -520,3 +520,46 @@ export function buildProductionEnvSnippet(config: InfraMigrationConfig): string 
     `UPSTASH_REDIS_REST_TOKEN=""`,
   ].join('\n');
 }
+
+/**
+ * Generates portable migration commands to move all tenant folders (`{tenantId}/{folder}/{file}`)
+ * from Neon Object Storage to a self-hosted VPS (MinIO) or another S3-compatible provider
+ * (Cloudflare R2, Biznet Gio NEO, AWS S3) with zero application code changes.
+ */
+export function buildObjectStorageMigrationScript(params: {
+  sourceEndpoint: string;
+  sourceBucket: string;
+  sourcePublicBaseUrl: string;
+  targetEndpoint?: string;
+  targetBucket?: string;
+  targetPublicBaseUrl?: string;
+}): string {
+  const srcBucket = (params.sourceBucket || 'kasirakun-assets').trim();
+  const dstBucket = (params.targetBucket || srcBucket).trim();
+  const srcUrl = (params.sourcePublicBaseUrl || `${params.sourceEndpoint}/${srcBucket}`).replace(/\/+$/, '');
+  const dstEndpoint = (params.targetEndpoint || 'https://s3.vps-anda.id').replace(/\/+$/, '');
+  const dstUrl = (params.targetPublicBaseUrl || `${dstEndpoint}/${dstBucket}`).replace(/\/+$/, '');
+
+  return [
+    `# 1. Salin seluruh folder tenant ({tenantId}/products, receipts, proofs, logos, landing)`,
+    `#    dari Neon Object Storage ke VPS MinIO / Cloudflare R2 / Biznet NEO via rclone:`,
+    `rclone sync neon_s3:${srcBucket} vps_s3:${dstBucket} --fast-list --transfers=8 --progress`,
+    ``,
+    `#    (Alternatif menggunakan MinIO Client 'mc'):`,
+    `mc alias set neon "${params.sourceEndpoint}" "<NEON_ACCESS_KEY>" "<NEON_SECRET_KEY>"`,
+    `mc alias set vps  "${dstEndpoint}" "<VPS_ACCESS_KEY>" "<VPS_SECRET_KEY>"`,
+    `mc mirror --overwrite neon/${srcBucket} vps/${dstBucket}`,
+    ``,
+    `# 2. Perbarui 5 variabel S3 di Master Admin > API, Secret & Diagnostik (atau Vercel .env):`,
+    `AWS_ENDPOINT_URL_S3="${dstEndpoint}"`,
+    `AWS_REGION="ap-southeast-1"`,
+    `AWS_ACCESS_KEY_ID="<VPS_ACCESS_KEY>"`,
+    `AWS_SECRET_ACCESS_KEY="<VPS_SECRET_KEY>"`,
+    `S3_BUCKET="${dstBucket}"`,
+    `S3_PUBLIC_URL="${dstUrl}"`,
+    ``,
+    `# 3. (Opsional jika tidak memakai Custom Domain CDN) Perbarui prefix URL lama di PostgreSQL:`,
+    `UPDATE tenants SET logo_url = REPLACE(logo_url, '${srcUrl}', '${dstUrl}') WHERE logo_url LIKE '${srcUrl}%';`,
+    `UPDATE tenants SET settings = REPLACE(settings::text, '${srcUrl}', '${dstUrl}')::jsonb WHERE settings::text LIKE '%${srcUrl}%';`,
+  ].join('\n');
+}

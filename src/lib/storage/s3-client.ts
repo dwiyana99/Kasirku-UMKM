@@ -14,9 +14,20 @@ export const ALLOWED_IMAGE_MIME_TYPES = [
   'image/webp',
 ] as const;
 
-export type AllowedImageMimeType = (typeof ALLOWED_IMAGE_MIME_TYPES)[number];
+export const ALLOWED_UPLOAD_MIME_TYPES = [
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'application/pdf',
+] as const;
 
-export const MAX_S3_IMAGE_BYTES = 3 * 1024 * 1024; // 3 MB strict cap
+export type AllowedImageMimeType = (typeof ALLOWED_IMAGE_MIME_TYPES)[number];
+export type AllowedUploadMimeType = (typeof ALLOWED_UPLOAD_MIME_TYPES)[number];
+export type AllowedUploadExtension = 'jpg' | 'png' | 'webp' | 'pdf';
+
+export const TARGET_COMPRESSED_IMAGE_BYTES = 200 * 1024; // 200 KB auto-compression target
+export const MAX_S3_IMAGE_BYTES = 3 * 1024 * 1024; // 3 MB strict raw upload cap
+export const MAX_S3_PDF_BYTES = 2 * 1024 * 1024; // 2 MB strict PDF proof cap
 
 export const ALLOWED_UPLOAD_FOLDERS = [
   'products',
@@ -58,14 +69,15 @@ export interface UploadFileResult {
 export interface FileValidationResult {
   valid: boolean;
   error?: string;
-  normalizedMime?: AllowedImageMimeType;
-  extension?: 'jpg' | 'png' | 'webp';
+  normalizedMime?: AllowedUploadMimeType;
+  extension?: AllowedUploadExtension;
 }
 
-const MIME_TO_EXT: Record<AllowedImageMimeType, 'jpg' | 'png' | 'webp'> = {
+const MIME_TO_EXT: Record<AllowedUploadMimeType, AllowedUploadExtension> = {
   'image/jpeg': 'jpg',
   'image/png': 'png',
   'image/webp': 'webp',
+  'application/pdf': 'pdf',
 };
 
 function sanitizeSegment(raw: string, fallback: string, maxLen = 64): string {
@@ -200,42 +212,78 @@ export function detectImageMimeFromMagicBytes(buffer: Buffer): AllowedImageMimeT
 }
 
 /**
- * Validates MIME type, binary magic bytes, and 3 MB maximum file size.
+ * Inspects binary magic bytes for supported uploads: JPEG, PNG, WebP, or PDF (`%PDF-`).
+ * Prevents disguised scripts or renamed executable uploads.
+ */
+export function detectUploadMimeFromMagicBytes(buffer: Buffer): AllowedUploadMimeType | null {
+  const imageMime = detectImageMimeFromMagicBytes(buffer);
+  if (imageMime) return imageMime;
+  if (!buffer || buffer.length < 5) return null;
+
+  // PDF: %PDF- (25 50 44 46 2D)
+  if (
+    buffer[0] === 0x25 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x44 &&
+    buffer[3] === 0x46 &&
+    buffer[4] === 0x2d
+  ) {
+    return 'application/pdf';
+  }
+
+  return null;
+}
+
+/**
+ * Validates MIME type, binary magic bytes, and size limits (JPG/PNG/WebP/PDF).
  */
 export function validateUploadFile(params: {
   buffer: Buffer;
   contentType: string;
   maxBytes?: number;
 }): FileValidationResult {
-  const maxBytes = params.maxBytes ?? MAX_S3_IMAGE_BYTES;
   if (!params.buffer || params.buffer.length === 0) {
-    return { valid: false, error: 'File gambar kosong atau tidak terbaca.' };
-  }
-
-  if (params.buffer.length > maxBytes) {
-    const maxMb = (maxBytes / (1024 * 1024)).toFixed(0);
-    return {
-      valid: false,
-      error: `Ukuran file melebihi batas maksimal ${maxMb} MB. Kompres gambar terlebih dahulu.`,
-    };
+    return { valid: false, error: 'File kosong atau tidak terbaca.' };
   }
 
   const normalizedDeclared = params.contentType.trim().toLowerCase().split(';')[0];
   const declared = normalizedDeclared === 'image/jpg' ? 'image/jpeg' : normalizedDeclared;
 
-  if (!ALLOWED_IMAGE_MIME_TYPES.includes(declared as AllowedImageMimeType)) {
+  if (!ALLOWED_UPLOAD_MIME_TYPES.includes(declared as AllowedUploadMimeType)) {
     return {
       valid: false,
-      error: 'Format file tidak didukung. Gunakan gambar JPG, PNG, atau WebP.',
+      error: 'Format file tidak didukung. Gunakan JPG, PNG, WebP, atau PDF.',
     };
   }
 
-  const detectedMime = detectImageMimeFromMagicBytes(params.buffer);
+  const defaultLimit = declared === 'application/pdf' ? MAX_S3_PDF_BYTES : MAX_S3_IMAGE_BYTES;
+  const maxBytes = params.maxBytes ?? defaultLimit;
+
+  if (params.buffer.length > maxBytes) {
+    const maxMb = (maxBytes / (1024 * 1024)).toFixed(0);
+    return {
+      valid: false,
+      error:
+        declared === 'application/pdf'
+          ? `Ukuran file PDF melebihi batas maksimal ${maxMb} MB.`
+          : `Ukuran file melebihi batas maksimal ${maxMb} MB. Kompres gambar terlebih dahulu.`,
+    };
+  }
+
+  const detectedMime = detectUploadMimeFromMagicBytes(params.buffer);
   if (!detectedMime) {
     return {
       valid: false,
-      error: 'Isi file bukan gambar JPG, PNG, atau WebP yang valid.',
+      error: 'Isi file bukan gambar JPG/PNG/WebP atau dokumen PDF yang valid.',
     };
+  }
+
+  // Prevent uploading a valid image disguised as PDF or vice versa
+  if (declared === 'application/pdf' && detectedMime !== 'application/pdf') {
+    return { valid: false, error: 'Isi file bukan dokumen PDF yang valid.' };
+  }
+  if (declared !== 'application/pdf' && detectedMime === 'application/pdf') {
+    return { valid: false, error: 'Isi file tidak cocok dengan format gambar yang dipilih.' };
   }
 
   return {
@@ -252,7 +300,7 @@ export function validateUploadFile(params: {
 export function buildTenantObjectKey(params: {
   tenantId: string;
   folder: string;
-  extension: 'jpg' | 'png' | 'webp';
+  extension: AllowedUploadExtension;
   nowMs?: number;
   randomHex?: string;
 }): string {

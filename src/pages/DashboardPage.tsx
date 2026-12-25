@@ -17,16 +17,23 @@ import {
   ClipboardCheck,
   ClipboardList,
   TrendingUp,
+  TrendingDown,
   Bell,
   History,
   FileSignature,
   LayoutDashboard,
   MessageCircle,
   Receipt,
+  CalendarClock,
+  ExternalLink,
+  UserCheck,
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
 import { ThermalReceiptModal } from '../components/ThermalReceiptModal';
 import { D3RevenueTrendChart } from '../components/dashboard/D3RevenueTrendChart';
+import { OwnerControlPanel } from '../components/dashboard/OwnerControlPanel';
+import { SalesIntelligencePanel } from '../components/dashboard/SalesIntelligencePanel';
+import { MarketplaceSalesModal } from '../components/pos/MarketplaceSalesModal';
 import { LowStockAlertWidget } from '../components/inventory/LowStockAlertWidget';
 import { StockForecastingPanel } from '../components/inventory/StockForecastingPanel';
 import { DailyClosingModal } from '../components/pos/DailyClosingModal';
@@ -43,6 +50,7 @@ import { detectAntiFraudAnomalies } from '../lib/pos/advanced-pos-engine';
 import { canUsePricingSimulator } from '../lib/catalog/pricing-simulator';
 import {
   computeDueReminders,
+  computeOwnerEveningBrief,
   computeProductPerformanceSummary,
 } from '../lib/analytics/owner-insights-engine';
 import { buildDailyRevenueSeries } from '../lib/analytics/dashboard-analytics';
@@ -85,12 +93,15 @@ export function DashboardPage() {
     activeBranchId,
     navigate,
     markReceiptPrinted,
+    updateTenantProfile,
+    completePosCheckout,
     session,
     hasAddOn,
     isQrisFrozen,
   } = useApp();
   const [receiptOrder, setReceiptOrder] = useState<Order | null>(null);
   const [closingModalOpen, setClosingModalOpen] = useState(false);
+  const [marketplaceModalOpen, setMarketplaceModalOpen] = useState(false);
   const [waReminderModalOpen, setWaReminderModalOpen] = useState(false);
   const [pdfDownloadNotice, setPdfDownloadNotice] = useState<string | null>(null);
   const [waQuotaStatus, setWaQuotaStatus] = useState<{
@@ -139,6 +150,7 @@ export function DashboardPage() {
 
   const dismissKey = `kasirakun_quickstart_dismissed_${activeWorkspace.tenant.id}`;
   const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(() => {
+    if (activeWorkspace.tenant.settings?.quickOnboardingDismissed) return true;
     try {
       return typeof window !== 'undefined' && window.localStorage.getItem(dismissKey) === '1';
     } catch {
@@ -147,6 +159,10 @@ export function DashboardPage() {
   });
 
   useEffect(() => {
+    if (activeWorkspace.tenant.settings?.quickOnboardingDismissed) {
+      setOnboardingDismissed(true);
+      return;
+    }
     try {
       setOnboardingDismissed(
         typeof window !== 'undefined' && window.localStorage.getItem(dismissKey) === '1'
@@ -154,10 +170,11 @@ export function DashboardPage() {
     } catch {
       setOnboardingDismissed(false);
     }
-  }, [dismissKey]);
+  }, [dismissKey, activeWorkspace.tenant.settings?.quickOnboardingDismissed]);
 
   const handleDismissOnboarding = () => {
     setOnboardingDismissed(true);
+    updateTenantProfile({ settings: { quickOnboardingDismissed: true } });
     try {
       if (typeof window !== 'undefined') {
         window.localStorage.setItem(dismissKey, '1');
@@ -167,7 +184,10 @@ export function DashboardPage() {
     }
   };
 
-  const branches = activeWorkspace.branches ?? [];
+  const branches = useMemo(
+    () => activeWorkspace.branches ?? [],
+    [activeWorkspace.branches]
+  );
   const activeBranch = branches.find((b) => b.id === activeBranchId) ?? null;
 
   const filteredOrders = useMemo(
@@ -307,6 +327,9 @@ export function DashboardPage() {
     activeWorkspace.tenant.vertical === 'TOKO_RETAIL' ||
     activeWorkspace.tenant.vertical === 'TOKO_FASHION' ||
     activeWorkspace.tenant.vertical === 'TOKO_BANGUNAN' ||
+    activeWorkspace.tenant.vertical === 'TOKO_BUAH_SAYUR' ||
+    activeWorkspace.tenant.vertical === 'TOKO_DUPA_SEMBAHYANG' ||
+    activeWorkspace.tenant.vertical === 'TOKO_FROZEN_FOOD' ||
     activeWorkspace.tenant.vertical === 'KEDAI_MAKAN' ||
     activeWorkspace.tenant.vertical === 'RESTORAN' ||
     activeWorkspace.tenant.vertical === 'BAKERY_CATERING' ||
@@ -328,6 +351,15 @@ export function DashboardPage() {
   const dueReminders = useMemo(
     () => computeDueReminders(activeWorkspace),
     [activeWorkspace]
+  );
+
+  const eveningBrief = useMemo(
+    () =>
+      computeOwnerEveningBrief({
+        workspace: activeWorkspace,
+        activeBranchId,
+      }),
+    [activeWorkspace, activeBranchId]
   );
 
   const currentPlan = activeWorkspace.tenant.subscriptionPlan ?? 'BASIC';
@@ -659,20 +691,20 @@ export function DashboardPage() {
         )}
 
         {/* Panduan 3 Langkah Pertama (Adaptif Paket & Jenis UMKM, hilang otomatis bila selesai atau ditutup) */}
-        {filteredOrders.length === 0 && !allQuickStartDone && !onboardingDismissed && (
+        {!allQuickStartDone && !onboardingDismissed && (
           <section
             data-testid="dashboard-onboarding-checklist"
             className="bg-white border border-stone-200 rounded-xl p-5 space-y-4"
           >
             <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
+              <div className="space-y-1">
                 <p className="text-xs font-semibold text-emerald-700">
                   Mulai Cepat · {quickStartDoneCount} dari {quickStartSteps.length} langkah selesai
                 </p>
-                <h2 className="text-base font-bold text-stone-900 mt-0.5">
+                <h2 className="text-base font-bold text-stone-900">
                   3 Langkah Siap Pakai untuk {activeWorkspace.tenant.name}
                 </h2>
-                <p className="text-xs text-stone-500 mt-0.5">
+                <p className="text-xs text-stone-500">
                   Ikuti urutan singkat ini agar operasional {friendlyVertical} dan laporan langsung berjalan rapi.
                 </p>
               </div>
@@ -684,6 +716,14 @@ export function DashboardPage() {
               >
                 Sembunyikan
               </button>
+            </div>
+            <div className="w-full h-1.5 bg-stone-100 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-emerald-600 rounded-full transition-all duration-200"
+                style={{
+                  width: `${Math.round((quickStartDoneCount / Math.max(1, quickStartSteps.length)) * 100)}%`,
+                }}
+              />
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -938,6 +978,220 @@ export function DashboardPage() {
             </div>
           </section>
 
+          {/* Evaluasi Harian Pemilik (Hari Ini vs Kemarin, Tagih Kasbon WA 1-Klik, Jadwal Pajak & Kehadiran Pegawai) */}
+          <section
+            data-testid="owner-evening-brief"
+            aria-label="Evaluasi Harian Pemilik"
+            className="bg-white border border-stone-200 rounded-xl grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-stone-200"
+          >
+            {/* 1. Hari Ini vs Kemarin */}
+            <div className="p-5 space-y-2.5 flex flex-col justify-between">
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-stone-900">
+                    Evaluasi Hari Ini vs Kemarin
+                  </p>
+                  <span className="text-[11px] font-mono text-stone-500">
+                    {eveningBrief.anchorDateYmd}
+                  </span>
+                </div>
+                <div className="flex items-baseline gap-2.5 pt-0.5">
+                  <p
+                    className={`text-xl font-bold font-mono tabular-nums ${
+                      new Decimal(eveningBrief.todayNetProfit).lt(0)
+                        ? 'text-rose-600'
+                        : 'text-emerald-700'
+                    }`}
+                  >
+                    {formatRupiah(eveningBrief.todayNetProfit)}
+                  </p>
+                  {eveningBrief.profitTrend === 'UP' && eveningBrief.profitDeltaPct !== null && (
+                    <span className="inline-flex items-center gap-0.5 text-xs font-mono font-semibold text-emerald-700">
+                      <TrendingUp className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      +{eveningBrief.profitDeltaPct}%
+                    </span>
+                  )}
+                  {eveningBrief.profitTrend === 'DOWN' && eveningBrief.profitDeltaPct !== null && (
+                    <span className="inline-flex items-center gap-0.5 text-xs font-mono font-semibold text-rose-600">
+                      <TrendingDown className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      {eveningBrief.profitDeltaPct}%
+                    </span>
+                  )}
+                  {eveningBrief.profitTrend === 'NEW' && (
+                    <span className="text-xs font-medium text-emerald-700">
+                      Aktif hari ini
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-stone-500 leading-relaxed">
+                  Omzet hari ini{' '}
+                  <span className="font-mono font-semibold tabular-nums text-stone-800">
+                    {formatRupiah(eveningBrief.todaySales)}
+                  </span>{' '}
+                  ({eveningBrief.todayOrderCount} nota) · Kemarin{' '}
+                  <span className="font-mono tabular-nums text-stone-700">
+                    {formatRupiah(eveningBrief.yesterdayNetProfit)}
+                  </span>
+                </p>
+              </div>
+              {activeVerticalMeta.supportsPos && (
+                <button
+                  type="button"
+                  onClick={() => setClosingModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 hover:text-emerald-800 hover:underline w-fit pt-1"
+                >
+                  <ClipboardCheck className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  <span>Tutup Kasir &amp; Hitung Uang Laci</span>
+                  <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </button>
+              )}
+            </div>
+
+            {/* 2. Kasbon Pelanggan & Tagih WA 1-Klik */}
+            <div className="p-5 space-y-2.5 flex flex-col justify-between">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-stone-900">
+                    Kasbon Pelanggan ({eveningBrief.kasbonDebtorCount})
+                  </p>
+                  {eveningBrief.kasbonDebtorCount > 0 && (
+                    <span className="text-xs font-mono font-bold tabular-nums text-amber-700">
+                      {formatRupiah(eveningBrief.totalKasbonOutstanding)}
+                    </span>
+                  )}
+                </div>
+
+                {eveningBrief.topKasbonDebtors.length === 0 ? (
+                  <p className="text-xs text-stone-500 leading-relaxed">
+                    Semua transaksi tercatat lunas. Belum ada kasbon pelanggan yang perlu ditagih.
+                  </p>
+                ) : (
+                  <ul className="space-y-1.5">
+                    {eveningBrief.topKasbonDebtors.slice(0, 3).map((debtor) => (
+                      <li
+                        key={debtor.customerId}
+                        className="flex items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-medium text-stone-800 truncate">{debtor.name}</p>
+                          <p className="text-[11px] font-mono tabular-nums text-amber-700">
+                            {formatRupiah(debtor.balance)}
+                          </p>
+                        </div>
+                        {debtor.waUrl ? (
+                          <a
+                            href={debtor.waUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            data-testid={`dashboard-kasbon-wa-${debtor.customerId}`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-md whitespace-nowrap shrink-0"
+                          >
+                            <MessageCircle className="w-3 h-3" strokeWidth={1.75} />
+                            <span>Tagih WA</span>
+                            <ExternalLink className="w-2.5 h-2.5" strokeWidth={1.75} />
+                          </a>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => navigate('/crm')}
+                            className="text-[11px] font-semibold text-stone-600 hover:text-stone-900 underline shrink-0"
+                          >
+                            Lengkapi WA
+                          </button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate('/crm')}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:text-emerald-800 hover:underline w-fit pt-1"
+              >
+                <span>Kelola Pelanggan &amp; Kasbon</span>
+                <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.75} />
+              </button>
+            </div>
+
+            {/* 3. Jadwal Setor Pajak + Ringkasan Pegawai Kondisional */}
+            <div className="p-5 space-y-3 flex flex-col justify-between">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-stone-900 inline-flex items-center gap-1.5">
+                    <CalendarClock className="w-3.5 h-3.5 text-emerald-700" strokeWidth={1.75} />
+                    <span>Jadwal Setor Pajak</span>
+                  </p>
+                  <span className="text-[11px] font-mono font-semibold text-stone-700">
+                    H-{eveningBrief.daysUntilTaxDue} · {eveningBrief.nextTaxDueLabel}
+                  </span>
+                </div>
+                <p className="text-xs text-stone-600 leading-relaxed">
+                  {new Decimal(taxSummary.estimatedTaxPayable || '0').eq(0)
+                    ? `Masih bebas PPh Final (sisa batas ${formatRupiah(taxSummary.exemptRemainingRp500M)} dari Rp500 juta).`
+                    : `Estimasi PPh setor masa ini ${formatRupiah(taxSummary.estimatedTaxPayable)} sebelum tanggal 15.`}
+                </p>
+              </div>
+
+              {eveningBrief.todayStaffPulse ? (
+                <div className="pt-3 border-t border-stone-200 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-stone-900 inline-flex items-center gap-1.5">
+                      <UserCheck className="w-3.5 h-3.5 text-emerald-700" strokeWidth={1.75} />
+                      <span>
+                        Pegawai Hari Ini: {eveningBrief.todayStaffPulse.presentCount}/
+                        {eveningBrief.todayStaffPulse.activeStaffCount} Hadir
+                      </span>
+                    </p>
+                    <p className="text-[11px] text-stone-500 mt-0.5">
+                      {eveningBrief.todayStaffPulse.notCheckedInCount > 0
+                        ? `${eveningBrief.todayStaffPulse.notCheckedInCount} belum absen`
+                        : 'Semua pegawai aktif sudah absen'}
+                      {eveningBrief.todayStaffPulse.approvedOvertimeMinutes > 0
+                        ? ` · Lembur ${(eveningBrief.todayStaffPulse.approvedOvertimeMinutes / 60).toFixed(1)} jam`
+                        : ''}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => navigate('/hr/attendance')}
+                    className="text-xs font-semibold text-emerald-700 hover:underline whitespace-nowrap shrink-0"
+                  >
+                    Absensi →
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => navigate('/tax')}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:text-emerald-800 hover:underline w-fit pt-1"
+                >
+                  <span>Buka Rekap Pajak &amp; Coretax</span>
+                  <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </button>
+              )}
+            </div>
+          </section>
+
+          {/* Target Omzet Harian & Bulanan + Stok Kedaluwarsa/Margin + Pantauan Kebocoran Kasir */}
+          <OwnerControlPanel
+            tenant={activeWorkspace.tenant}
+            orders={filteredOrders}
+            products={activeWorkspace.products}
+            salesReturns={activeWorkspace.salesReturns}
+            cashierShifts={activeWorkspace.cashierShifts}
+            auditLogs={activeWorkspace.auditLogs}
+            onSaveRevenueTargets={(targets) =>
+              updateTenantProfile({
+                settings: {
+                  dailyRevenueTarget: targets.dailyRevenueTarget,
+                  monthlyRevenueTarget: targets.monthlyRevenueTarget,
+                },
+              })
+            }
+            onNavigate={(path) => navigate(path)}
+          />
+
           {/* 0-Token Catatan Cepat Pemilik (Ringkas, Adaptif per Jenis UMKM) */}
           <section
             data-testid="owner-quick-insights"
@@ -1104,6 +1358,15 @@ export function DashboardPage() {
               </section>
             )}
 
+          {/* Analitik Penjualan, Jam Ramai, Channel Online & Prediksi Habis Stok (A4 + A6) */}
+          <SalesIntelligencePanel
+            orders={filteredOrders}
+            products={activeWorkspace.products}
+            categories={activeWorkspace.categories}
+            onOpenMarketplaceModal={() => setMarketplaceModalOpen(true)}
+            onNavigate={(path) => navigate(path)}
+          />
+
           {/* Daily Revenue Trend Chart + Print Report Button */}
           <D3RevenueTrendChart
             orders={filteredOrders}
@@ -1169,88 +1432,13 @@ export function DashboardPage() {
           </div>
 
           <div className="lg:col-span-5 bg-white border border-stone-200 rounded-xl p-6 space-y-4">
-            <h2 className="text-base font-semibold text-stone-900">Aksi Cepat</h2>
+            <div>
+              <h2 className="text-base font-semibold text-stone-900">Tugas Harian Lainnya</h2>
+              <p className="text-xs text-stone-500 mt-0.5">
+                Pintasan cepat di luar 3 menu utama di atas
+              </p>
+            </div>
             <div className="grid grid-cols-1 gap-2.5">
-              {activeWorkspace.tenant.vertical === 'KOST_KONTRAKAN' ? (
-                <button
-                  type="button"
-                  data-testid="dashboard-quick-primary-work"
-                  onClick={() => navigate('/kost')}
-                  className="flex items-center justify-between p-3 rounded-lg border border-stone-200 hover:bg-stone-50 transition-colors text-left"
-                >
-                  <div className="flex items-center gap-3">
-                    <BedDouble className="w-4 h-4 text-emerald-700" strokeWidth={1.75} />
-                    <div>
-                      <p className="text-sm font-medium text-stone-900">Kamar &amp; Tagihan Kost</p>
-                      <p className="text-xs text-stone-500">
-                        Kelola kamar, check-in penghuni, dan catat pembayaran sewa
-                      </p>
-                    </div>
-                  </div>
-                  <ArrowRight className="w-4 h-4 text-stone-400" strokeWidth={1.75} />
-                </button>
-              ) : activeWorkspace.tenant.vertical === 'PETERNAKAN_PERTANIAN' ? (
-                <button
-                  type="button"
-                  data-testid="dashboard-quick-primary-work"
-                  onClick={() => navigate('/agro')}
-                  className="flex items-center justify-between p-3 rounded-lg border border-stone-200 hover:bg-stone-50 transition-colors text-left"
-                >
-                  <div className="flex items-center gap-3">
-                    <Sprout className="w-4 h-4 text-emerald-700" strokeWidth={1.75} />
-                    <div>
-                      <p className="text-sm font-medium text-stone-900">Siklus Ternak &amp; Panen</p>
-                      <p className="text-xs text-stone-500">
-                        Catat pakan, bibit, biaya siklus, dan hasil panen per batch
-                      </p>
-                    </div>
-                  </div>
-                  <ArrowRight className="w-4 h-4 text-stone-400" strokeWidth={1.75} />
-                </button>
-              ) : !activeVerticalMeta.supportsPos ? (
-                <button
-                  type="button"
-                  data-testid="dashboard-quick-primary-work"
-                  onClick={() => navigate('/operations')}
-                  className="flex items-center justify-between p-3 rounded-lg border border-stone-200 hover:bg-stone-50 transition-colors text-left"
-                >
-                  <div className="flex items-center gap-3">
-                    <ClipboardList className="w-4 h-4 text-emerald-700" strokeWidth={1.75} />
-                    <div>
-                      <p className="text-sm font-medium text-stone-900">
-                        {activeVerticalMeta.dedicatedMenuLabel || 'Operasional Usaha'}
-                      </p>
-                      <p className="text-xs text-stone-500">
-                        Kelola jadwal, unit sewa, dan pembayaran harian pelanggan
-                      </p>
-                    </div>
-                  </div>
-                  <ArrowRight className="w-4 h-4 text-stone-400" strokeWidth={1.75} />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  data-testid="dashboard-quick-primary-work"
-                  onClick={() => navigate('/pos')}
-                  className="flex items-center justify-between p-3 rounded-lg border border-stone-200 hover:bg-stone-50 transition-colors text-left"
-                >
-                  <div className="flex items-center gap-3">
-                    <ShoppingBag className="w-4 h-4 text-emerald-700" strokeWidth={1.75} />
-                    <div>
-                      <p className="text-sm font-medium text-stone-900">
-                        {activeVerticalMeta.primarySalesLabel || 'Buka Kasir'}
-                      </p>
-                      <p className="text-xs text-stone-500">
-                        {activeWorkspace.tenant.vertical === 'WARUNG_SEMBAKO'
-                          ? 'Catat jualan harian dan cetak struk bila perlu'
-                          : 'Catat transaksi pelanggan dan potong stok otomatis'}
-                      </p>
-                    </div>
-                  </div>
-                  <ArrowRight className="w-4 h-4 text-stone-400" strokeWidth={1.75} />
-                </button>
-              )}
-
               {firstTable && (
                 <button
                   type="button"
@@ -1296,6 +1484,7 @@ export function DashboardPage() {
 
               <button
                 type="button"
+                data-testid="dashboard-quick-expenses"
                 onClick={() => navigate('/expenses')}
                 className="flex items-center justify-between p-3 rounded-lg border border-stone-200 hover:bg-stone-50 transition-colors text-left"
               >
@@ -1313,17 +1502,34 @@ export function DashboardPage() {
 
               <button
                 type="button"
-                onClick={() => navigate('/accounting')}
+                data-testid="dashboard-quick-transactions"
+                onClick={() => navigate('/transactions')}
                 className="flex items-center justify-between p-3 rounded-lg border border-stone-200 hover:bg-stone-50 transition-colors text-left"
               >
                 <div className="flex items-center gap-3">
-                  <BookOpen className="w-4 h-4 text-stone-700" strokeWidth={1.75} />
+                  <History className="w-4 h-4 text-stone-700" strokeWidth={1.75} />
                   <div>
-                    <p className="text-sm font-medium text-stone-900">
-                      Laporan Keuangan &amp; Laba Rugi
-                    </p>
+                    <p className="text-sm font-medium text-stone-900">Riwayat Transaksi &amp; Nota</p>
                     <p className="text-xs text-stone-500">
-                      Lihat untung rugi, arus uang, dan catatan biaya usaha
+                      Cek nota lama, cetak ulang struk, atau bagikan bukti PDF ke WA
+                    </p>
+                  </div>
+                </div>
+                <ArrowRight className="w-4 h-4 text-stone-400" strokeWidth={1.75} />
+              </button>
+
+              <button
+                type="button"
+                data-testid="dashboard-quick-tax"
+                onClick={() => navigate('/tax')}
+                className="flex items-center justify-between p-3 rounded-lg border border-stone-200 hover:bg-stone-50 transition-colors text-left"
+              >
+                <div className="flex items-center gap-3">
+                  <Calculator className="w-4 h-4 text-stone-700" strokeWidth={1.75} />
+                  <div>
+                    <p className="text-sm font-medium text-stone-900">Rekap Pajak PPh Final 0,5%</p>
+                    <p className="text-xs text-stone-500">
+                      Pantau batas omzet bebas pajak Rp500 juta &amp; estimasi setor DJP
                     </p>
                   </div>
                 </div>
@@ -1343,11 +1549,20 @@ export function DashboardPage() {
           'BIMBEL_KURSUS_GYM',
         ].includes(activeWorkspace.tenant.vertical) && <LowStockAlertWidget />}
 
-        {/* Zero-AI-Token Shopping Note (LITE/BASIC) or PO Generator (PRO/EXPERT) */}
-        {(activeWorkspace.tenant.vertical === 'WARUNG_SEMBAKO' ||
-          activeWorkspace.tenant.vertical === 'TOKO_RETAIL') && (
-          <StockForecastingPanel compact />
-        )}
+        {/* Zero-AI-Token Shopping Note (BASIC) or PO Generator (PRO) across all stock-bearing retail & F&B verticals */}
+        {[
+          'WARUNG_SEMBAKO',
+          'TOKO_RETAIL',
+          'TOKO_BUAH_SAYUR',
+          'TOKO_FROZEN_FOOD',
+          'TOKO_DUPA_SEMBAHYANG',
+          'TOKO_BANGUNAN',
+          'TOKO_FASHION',
+          'KEDAI_MAKAN',
+          'RESTORAN',
+          'BAKERY_CATERING',
+          'PET_SHOP',
+        ].includes(activeWorkspace.tenant.vertical) && <StockForecastingPanel compact />}
 
         {/* Recent Orders Table */}
         <section className="bg-white border border-stone-200 rounded-xl overflow-hidden">
@@ -1495,6 +1710,34 @@ export function DashboardPage() {
       <DailyClosingModal
         open={closingModalOpen}
         onClose={() => setClosingModalOpen(false)}
+      />
+
+      <MarketplaceSalesModal
+        open={marketplaceModalOpen}
+        onClose={() => setMarketplaceModalOpen(false)}
+        products={activeWorkspace.products}
+        onSubmitOrder={({
+          salesChannel,
+          customerName: mpCustomer,
+          orderRef,
+          channelCommissionFee,
+          items,
+        }) => {
+          const created = completePosCheckout({
+            cart: items.map((it) => ({ productId: it.productId, qty: it.qty })),
+            paymentMethod: 'BANK_TRANSFER',
+            gatewayRefId: orderRef,
+            paymentNote: `${salesChannel} · ${orderRef}`,
+            salesChannel,
+            channelCommissionFee,
+            customerName: mpCustomer,
+            discountAmount: '0.0000',
+          });
+          setPdfDownloadNotice(
+            `Order ${salesChannel} (${created.orderNumber}) tercatat. Stok terpotong & jurnal pembukuan masuk otomatis.`
+          );
+          window.setTimeout(() => setPdfDownloadNotice(null), 5000);
+        }}
       />
 
       <OwnerWaReminderModal

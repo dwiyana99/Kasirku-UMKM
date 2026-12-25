@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   getBufferedEventsAfter,
+  getDailyCatchupEvents,
   isValidRealtimeChannel,
   parseRealtimeChannel,
   publishRealtimeEvent,
@@ -51,4 +52,28 @@ test('publishRealtimeEvent delivers to active subscribers and buffers missed eve
   assert.equal(missedAfterE1.length, 2);
   assert.equal(missedAfterE1[0]?.id, e2.id);
   assert.equal(missedAfterE1[1]?.id, e3.id);
+});
+
+test('getDailyCatchupEvents returns tenant WORKSPACE_LIVE_DELTA history and supports sinceSeq cursor', async () => {
+  const tenantId = `tenant-catchup-${Date.now().toString(36)}`;
+  const d1 = publishRealtimeEvent(`tenant:${tenantId}`, 'WORKSPACE_LIVE_DELTA', {
+    tenantId,
+    originDeviceId: 'dev-cashier-a',
+    action: 'POS_SALE',
+  });
+  const d2 = publishRealtimeEvent(`tenant:${tenantId}`, 'WORKSPACE_LIVE_DELTA', {
+    tenantId,
+    originDeviceId: 'dev-cashier-a',
+    action: 'EXPENSE',
+  });
+  assert.ok(d1 && d2);
+
+  const all = await getDailyCatchupEvents(tenantId, 0);
+  assert.equal(all.events.length, 2);
+  assert.equal(all.events[0]?.id, d1.id);
+  assert.equal(all.events[1]?.id, d2.id);
+
+  const incremental = await getDailyCatchupEvents(tenantId, d1.seq);
+  assert.equal(incremental.events.length, 1);
+  assert.equal(incremental.events[0]?.id, d2.id);
 });

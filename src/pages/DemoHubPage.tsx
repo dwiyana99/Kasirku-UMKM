@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Apple,
   ArrowLeft,
   ArrowRight,
   BedDouble,
@@ -15,6 +16,7 @@ import {
   Coffee,
   Droplets,
   Factory,
+  Flame,
   GraduationCap,
   Hammer,
   Home,
@@ -29,6 +31,7 @@ import {
   Shirt,
   ShoppingBag,
   ShoppingCart,
+  Snowflake,
   Sparkles,
   Sprout,
   Store,
@@ -42,6 +45,7 @@ import {
   WA_FONNTE_QUOTA_TIERS,
   calculateHybridPricing,
   getHybridPlan,
+  normalizeSubscriptionPlanCode,
   resolveWaFonnteMonthlyPrice,
 } from '../lib/saas/hybrid-pricing';
 import {
@@ -94,6 +98,12 @@ function getDemoVerticalIcon(id: BusinessVertical) {
       return Shirt;
     case 'TOKO_BANGUNAN':
       return Hammer;
+    case 'TOKO_BUAH_SAYUR':
+      return Apple;
+    case 'TOKO_DUPA_SEMBAHYANG':
+      return Flame;
+    case 'TOKO_FROZEN_FOOD':
+      return Snowflake;
     case 'KEDAI_MAKAN':
       return Coffee;
     case 'RESTORAN':
@@ -209,7 +219,7 @@ export function DemoHubPage() {
   const [selectedVertical, setSelectedVertical] = useState<BusinessVertical>(
     visibleVerticals[0]?.id ?? 'WARUNG_SEMBAKO'
   );
-  const [selectedPlan, setSelectedPlan] = useState<SubscriptionPlanCode>('LITE');
+  const [selectedPlan, setSelectedPlan] = useState<SubscriptionPlanCode>('BASIC');
   const [selectedAddOns, setSelectedAddOns] = useState<AddOnModuleCode[]>([]);
   const [waFonnteQuotaTier, setWaFonnteQuotaTier] = useState<WaFonnteQuotaTier>('1000');
   const [launching, setLaunching] = useState(false);
@@ -329,9 +339,10 @@ export function DemoHubPage() {
 
   const handleSelectVertical = (card: DemoVerticalCard) => {
     setSelectedVertical(card.id);
-    setSelectedPlan(card.recommendedPlan);
+    const normalizedPlan = normalizeSubscriptionPlanCode(card.recommendedPlan);
+    setSelectedPlan(normalizedPlan);
     setSelectedAddOns(sanitizeSelectedAddOns(card.recommendedAddOns, frozenAddOnCodes));
-    const planIdx = visiblePlans.findIndex((p) => p.code === card.recommendedPlan);
+    const planIdx = visiblePlans.findIndex((p) => p.code === normalizedPlan);
     if (planIdx >= 0) {
       setPlanSlideIndex(Math.floor(planIdx / planCardsPerSlide));
     }
@@ -339,12 +350,13 @@ export function DemoHubPage() {
   };
 
   const handleSelectPlan = (planCode: SubscriptionPlanCode) => {
-    setSelectedPlan(planCode);
-    const planIdx = visiblePlans.findIndex((p) => p.code === planCode);
+    const normalizedPlan = normalizeSubscriptionPlanCode(planCode);
+    setSelectedPlan(normalizedPlan);
+    const planIdx = visiblePlans.findIndex((p) => p.code === normalizedPlan);
     if (planIdx >= 0) {
       setPlanSlideIndex(Math.floor(planIdx / planCardsPerSlide));
     }
-    if (planCode === 'LITE' || planCode === 'BASIC') {
+    if (normalizedPlan === 'BASIC') {
       setSelectedAddOns([]);
     }
     setLaunchError(null);

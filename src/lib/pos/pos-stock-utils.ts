@@ -59,7 +59,8 @@ export function filterPosProducts(params: {
     return (
       p.name.toLowerCase().includes(q) ||
       p.sku.toLowerCase().includes(q) ||
-      p.barcodeQr.toLowerCase().includes(q)
+      p.barcodeQr.toLowerCase().includes(q) ||
+      (p.pluCode ?? '').toLowerCase().includes(q)
     );
   });
 }

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
 import { ModalShell } from '../components/ui/ModalShell';
+import { MarketplaceSalesModal } from '../components/pos/MarketplaceSalesModal';
 import { DirectWaCustomerModal } from '../components/whatsapp/DirectWaCustomerModal';
 import { FonnteSendModal } from '../components/whatsapp/FonnteSendModal';
 import {
@@ -41,7 +42,10 @@ type PeriodFilter = 'ALL' | 'TODAY' | '7D' | '30D';
 
 const METHOD_LABELS: Record<PaymentMethod, string> = {
   CASH: 'Tunai',
-  QRIS_DYNAMIC: 'QRIS',
+  QRIS_STATIC: 'QRIS Instan',
+  SPLIT_CASH_QRIS: 'Campur (Tunai + QRIS)',
+  QRIS_DYNAMIC: 'QRIS Dinamis',
+  EDC_CARD: 'Kartu EDC',
   EWALLET_GOPAY: 'GoPay',
   EWALLET_DANA: 'DANA',
   EWALLET_OVO: 'OVO',
@@ -63,7 +67,7 @@ function formatDateTimeId(iso: string): string {
 }
 
 export function TransactionHistoryPage() {
-  const { activeWorkspace, navigate, session, hasAddOn, isQrisFrozen } = useApp();
+  const { activeWorkspace, navigate, session, hasAddOn, isQrisFrozen, completePosCheckout } = useApp();
   const hasThermalReceipt = hasAddOn('ADDON_THERMAL_RECEIPT');
   const hasNonCash = hasAddOn('ADDON_NON_CASH_PAYMENT');
   const hasWaFonnte = hasAddOn('ADDON_WA_FONNTE');
@@ -89,6 +93,7 @@ export function TransactionHistoryPage() {
   const [directWaOrder, setDirectWaOrder] = useState<Order | null>(null);
   const [fonnteOrder, setFonnteOrder] = useState<Order | null>(null);
   const [waReminderModalOpen, setWaReminderModalOpen] = useState(false);
+  const [marketplaceModalOpen, setMarketplaceModalOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -259,37 +264,47 @@ export function TransactionHistoryPage() {
       title="Riwayat Transaksi"
       subtitle="Daftar lengkap transaksi penjualan yang tercatat, rincian barang dibeli, dan metode pembayarannya."
       primaryAction={
-        <button
-          type="button"
-          onClick={() => {
-            const v = activeWorkspace.tenant.vertical;
-            if (v === 'KOST_KONTRAKAN') navigate('/kost');
-            else if (v === 'PETERNAKAN_PERTANIAN') navigate('/agro');
-            else if (
-              v === 'RENTAL_KENDARAAN' ||
-              v === 'HOMESTAY_VILLA' ||
-              v === 'SEWA_GARASI' ||
-              v === 'BIMBEL_KURSUS_GYM'
-            ) {
-              navigate('/operations');
-            } else {
-              navigate('/pos');
-            }
-          }}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors whitespace-nowrap"
-        >
-          <Receipt className="w-3.5 h-3.5" strokeWidth={1.75} />
-          <span>
-            {activeWorkspace.tenant.vertical === 'KOST_KONTRAKAN'
-              ? 'Kamar & Tagihan Kost'
-              : activeWorkspace.tenant.vertical === 'RENTAL_KENDARAAN' ||
-                activeWorkspace.tenant.vertical === 'HOMESTAY_VILLA' ||
-                activeWorkspace.tenant.vertical === 'SEWA_GARASI' ||
-                activeWorkspace.tenant.vertical === 'BIMBEL_KURSUS_GYM'
-              ? 'Buka Operasional'
-              : 'Transaksi Baru'}
-          </span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            data-testid="tx-open-marketplace-btn"
+            onClick={() => setMarketplaceModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg whitespace-nowrap"
+          >
+            <span>Catat Marketplace</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const v = activeWorkspace.tenant.vertical;
+              if (v === 'KOST_KONTRAKAN') navigate('/kost');
+              else if (v === 'PETERNAKAN_PERTANIAN') navigate('/agro');
+              else if (
+                v === 'RENTAL_KENDARAAN' ||
+                v === 'HOMESTAY_VILLA' ||
+                v === 'SEWA_GARASI' ||
+                v === 'BIMBEL_KURSUS_GYM'
+              ) {
+                navigate('/operations');
+              } else {
+                navigate('/pos');
+              }
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors whitespace-nowrap"
+          >
+            <Receipt className="w-3.5 h-3.5" strokeWidth={1.75} />
+            <span>
+              {activeWorkspace.tenant.vertical === 'KOST_KONTRAKAN'
+                ? 'Kamar & Tagihan Kost'
+                : activeWorkspace.tenant.vertical === 'RENTAL_KENDARAAN' ||
+                  activeWorkspace.tenant.vertical === 'HOMESTAY_VILLA' ||
+                  activeWorkspace.tenant.vertical === 'SEWA_GARASI' ||
+                  activeWorkspace.tenant.vertical === 'BIMBEL_KURSUS_GYM'
+                ? 'Buka Operasional'
+                : 'Transaksi Baru'}
+            </span>
+          </button>
+        </div>
       }
     >
       <div className="space-y-6" data-testid="transaction-history-page">
@@ -720,6 +735,33 @@ export function TransactionHistoryPage() {
         }
         documentType="RECEIPT"
         referenceNo={fonnteOrder?.orderNumber}
+      />
+
+      <MarketplaceSalesModal
+        open={marketplaceModalOpen}
+        onClose={() => setMarketplaceModalOpen(false)}
+        products={activeWorkspace.products}
+        onSubmitOrder={({
+          salesChannel,
+          customerName: mpCustomer,
+          orderRef,
+          channelCommissionFee,
+          items,
+        }) => {
+          const created = completePosCheckout({
+            cart: items.map((it) => ({ productId: it.productId, qty: it.qty })),
+            paymentMethod: 'BANK_TRANSFER',
+            gatewayRefId: orderRef,
+            paymentNote: `${salesChannel} · ${orderRef}`,
+            salesChannel,
+            channelCommissionFee,
+            customerName: mpCustomer,
+            discountAmount: '0.0000',
+          });
+          showNoticeMessage(
+            `Penjualan ${salesChannel} (${created.orderNumber}) berhasil dicatat. Stok terpotong otomatis.`
+          );
+        }}
       />
 
       <OwnerWaReminderModal

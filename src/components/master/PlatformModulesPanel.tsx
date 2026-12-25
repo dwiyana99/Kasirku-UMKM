@@ -104,7 +104,7 @@ export function PlatformModulesPanel() {
           </div>
         </div>
 
-        <div className="mt-4 flex flex-wrap items-center gap-6 border-t border-[#E7E5E4] pt-4 text-xs text-[#57534E]">
+        <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-[#E7E5E4] pt-4 text-xs text-[#57534E]">
           <span>
             Modul Aktif:{' '}
             <strong className="font-mono tabular-nums text-[#059669]">{activeCount}</strong>
@@ -117,10 +117,30 @@ export function PlatformModulesPanel() {
             Status Kasir &amp; QR Meja:{' '}
             <strong className="text-[#1C1917]">
               {draftFrozen.includes('ADDON_NON_CASH_PAYMENT')
-                ? 'Khusus Tunai (QRIS & DOKU Disembunyikan)'
-                : 'Tunai + QRIS Dinamis Aktif'}
+                ? 'Tunai & QRIS Instan Statis (Verifikasi Manual Kasir)'
+                : 'Tunai, QRIS Instan & QRIS Dinamis DOKU Aktif'}
             </strong>
           </span>
+        </div>
+
+        {/* Active Platform Policies Strip */}
+        <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 border-t border-[#E7E5E4] pt-3 text-[11px] text-[#57534E]">
+          <div className="rounded-lg bg-stone-50 border border-[#E7E5E4] px-3 py-2">
+            <p className="font-semibold text-[#1C1917]">WhatsApp Gratis (Default)</p>
+            <p className="mt-0.5">wa.me + Link Dokumen 30 hari (unduh PDF/Excel)</p>
+          </div>
+          <div className="rounded-lg bg-stone-50 border border-[#E7E5E4] px-3 py-2">
+            <p className="font-semibold text-[#1C1917]">Format Ekspor Laporan</p>
+            <p className="mt-0.5">PDF &amp; Excel (.xls) saja (tanpa CSV)</p>
+          </div>
+          <div className="rounded-lg bg-stone-50 border border-[#E7E5E4] px-3 py-2">
+            <p className="font-semibold text-[#1C1917]">Kebijakan Upload Media</p>
+            <p className="mt-0.5">Bukti kirim ditutup · Foto khusus usaha visual</p>
+          </div>
+          <div className="rounded-lg bg-stone-50 border border-[#E7E5E4] px-3 py-2">
+            <p className="font-semibold text-[#1C1917]">Mode Hemat Neon</p>
+            <p className="mt-0.5">Backup harian 00:00 WITA + susul otomatis</p>
+          </div>
         </div>
 
         {feedback && (

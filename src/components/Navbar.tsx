@@ -19,6 +19,7 @@ import { useApp } from '../context/AppContext';
 import { evaluateStockAlerts } from '../lib/inventory/stock-monitoring';
 import { computeDueReminders } from '../lib/analytics/owner-insights-engine';
 import { ModalShell } from './ui/ModalShell';
+import { ConnectionSyncBadge } from './ConnectionSyncBadge';
 
 export interface NavbarProps {
   title: string;
@@ -168,8 +169,9 @@ export function Navbar({
           </div>
         )}
 
-        {/* Right Zone: Night Mode + Quick PIN Lock + Notification Bell + Branch Selector */}
+        {/* Right Zone: Live Sync Status + Night Mode + Quick PIN Lock + Notification Bell + Branch Selector */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <ConnectionSyncBadge />
           {onToggleDarkMode && (
             <button
               type="button"
@@ -177,7 +179,7 @@ export function Navbar({
               data-testid="navbar-dark-mode-toggle"
               aria-label={isDarkMode ? 'Aktifkan Mode Terang' : 'Aktifkan Mode Malam'}
               title={isDarkMode ? 'Mode Terang' : 'Mode Malam'}
-              className="ka-press inline-flex items-center justify-center min-h-[38px] min-w-[38px] p-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 text-stone-600 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-700 shrink-0"
+              className="ka-press inline-flex items-center justify-center min-h-[42px] min-w-[42px] sm:min-h-[38px] sm:min-w-[38px] p-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 text-stone-600 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 shrink-0"
             >
               {isDarkMode ? (
                 <Sun className="w-4 h-4 text-amber-400" strokeWidth={1.75} />
@@ -194,7 +196,7 @@ export function Navbar({
               data-testid="navbar-quick-lock-btn"
               aria-label={hasQuickPin ? 'Kunci Layar Kasir (PIN)' : 'Atur PIN Kunci Layar'}
               title={hasQuickPin ? 'Kunci Layar (PIN)' : 'Atur PIN Cepat'}
-              className="ka-press inline-flex items-center justify-center min-h-[38px] min-w-[38px] p-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 text-stone-600 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-700 shrink-0"
+              className="ka-press inline-flex items-center justify-center min-h-[42px] min-w-[42px] sm:min-h-[38px] sm:min-w-[38px] p-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 text-stone-600 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 shrink-0"
             >
               <Lock className="w-4 h-4" strokeWidth={1.75} />
             </button>
@@ -212,7 +214,7 @@ export function Navbar({
               aria-expanded={notifModalOpen}
               aria-label={`Notifikasi usaha (${totalNotifCount})`}
               data-testid="navbar-stock-notifications-btn"
-              className="ka-press relative inline-flex items-center justify-center min-h-[38px] px-2.5 py-2 rounded-lg border shrink-0 bg-amber-50 dark:bg-amber-950/50 hover:bg-amber-100 dark:hover:bg-amber-950 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300"
+              className="ka-press relative inline-flex items-center justify-center min-h-[42px] sm:min-h-[38px] px-2.5 py-2 rounded-lg border shrink-0 bg-amber-50 dark:bg-amber-950/50 hover:bg-amber-100 dark:hover:bg-amber-950 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
             >
               <Bell className="w-4 h-4 shrink-0" strokeWidth={1.75} />
               <span

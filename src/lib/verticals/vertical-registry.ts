@@ -1,5 +1,5 @@
 /**
- * KasirAkun UMKM — Unified Single Source of Truth for All 22 Active UMKM Verticals
+ * KasirAkun UMKM — Unified Single Source of Truth for All 24 Active UMKM Verticals
  * (+ backward-compatible fallback for legacy 'BARBERSHOP_SALON').
  *
  * Every picker (LandingPage, DemoHubPage, OnboardingPage, LoginPage, MasterConsole, Sidebar, Dashboard)
@@ -80,7 +80,7 @@ export const ALL_VERTICAL_DEFINITIONS: VerticalDefinition[] = [
     keyBenefitTitle: 'Manfaat untuk Pemilik Warung',
     keyBenefits: [
       'Beli barang per dus lalu jual eceran per bungkus atau satuan, sisa stok tetap terhitung rapi.',
-      'Paket awal Rp39rb sudah cukup untuk jualan tunai harian tanpa perlu printer struk, lengkap dengan bukti PDF ke WhatsApp pembeli.',
+      'Paket Basic Rp49rb sudah cukup untuk jualan tunai & QRIS Instan harian tanpa perlu printer struk, lengkap dengan bukti PDF ke WhatsApp pembeli.',
       'Ada pengingat otomatis saat barang laris mulai hampir habis di rak.',
     ],
     features: [
@@ -88,7 +88,7 @@ export const ALL_VERTICAL_DEFINITIONS: VerticalDefinition[] = [
       { title: 'Harga Grosir & Buku Kasbon', detail: 'Harga turun otomatis untuk pembelian banyak, lengkap dengan catatan kasbon pelanggan tetap.' },
       { title: 'Aturan Pajak Barang Pokok', detail: 'Kebutuhan pokok seperti beras, telur, dan minyak goreng otomatis bebas PPN sesuai ketentuan yang berlaku.' },
     ],
-    recommendedPlan: 'LITE',
+    recommendedPlan: 'BASIC',
     recommendedAddOns: [],
     supportsPos: true,
     supportsCatalog: true,
@@ -199,6 +199,105 @@ export const ALL_VERTICAL_DEFINITIONS: VerticalDefinition[] = [
     dedicatedMenuLabel: 'Surat Jalan & Proyek',
     primarySalesLabel: 'Kasir Material & Grosir',
   },
+  {
+    id: 'TOKO_BUAH_SAYUR',
+    label: 'Toko Buah & Sayuran Segar',
+    shortLabel: 'Toko Buah & Sayur',
+    categoryGroup: 'RETAIL_DAGANG',
+    demoBusinessName: 'Toko Buah & Sayur Segar Alami',
+    demoOwnerName: 'Ibu Ni Wayan Sari',
+    demoEmail: 'demo.buahsayur@kasirakun.id',
+    demoRegionCode: 'ID-NONE',
+    headline: 'Dukung stiker barcode timbangan, label harga per 100g/kg di rak, dan kasir timbang cepat',
+    summary:
+      'Dirancang untuk toko buah dan sayur modern maupun kios tradisional: bisa scan stiker barcode hasil timbangan (otomatis baca jenis & berat), scan kode rak lalu timbang di kasir, atau pilih langsung per kategori.',
+    keyBenefitTitle: 'Manfaat untuk Toko Buah & Sayuran',
+    keyBenefits: [
+      'Mendukung 3 alur kerja nyata: scan stiker barcode timbangan (PLU + berat otomatis), label barcode rak dengan harga per 100g/kg + timbang di kasir, maupun mode tradisional ketuk layar.',
+      'Mendukung input berat gram atau desimal kg (mis. 350 g, 0,25 kg, 0,5 kg, 1,25 kg) lengkap dengan cetak label rak & stiker barcode timbangan.',
+      'Tersedia menu Promo & Diskon terpisah dengan tanggal mulai dan berakhir (sudah termasuk di Paket Basic dan Pro) untuk diskon buah tertentu di hari ramai atau sore hari.',
+    ],
+    features: [
+      { title: 'Scan Stiker Timbangan & Timbang di Kasir', detail: 'Otomatis membaca barcode timbangan EAN-13 (PLU + berat gram) atau cukup ketik/scan kode rak lalu input berat gram/kg di kasir.' },
+      { title: 'Cetak Label Harga Rak (Per 100g & Per Kg)', detail: 'Cetak kartu harga rak buah berisi nama produk, kode PLU, barcode rak, harga per 100 gram, dan harga per kg langsung dari katalog.' },
+      { title: 'Promo Produk Terbatas Waktu', detail: 'Atur diskon persen atau potongan Rp khusus untuk buah atau sayur tertentu dengan jadwal tanggal mulai dan berakhir otomatis.' },
+    ],
+    recommendedPlan: 'BASIC',
+    recommendedAddOns: [],
+    supportsPos: true,
+    supportsCatalog: true,
+    supportsRawMaterialsAndBom: false,
+    supportsStockProcurement: true,
+    supportsQrTablesAndKitchen: false,
+    supportsPromoMenu: true,
+    primarySalesLabel: 'Kasir Buah & Sayur',
+  },
+  {
+    id: 'TOKO_DUPA_SEMBAHYANG',
+    label: 'Toko Dupa & Alat Persembahyangan',
+    shortLabel: 'Toko Dupa & Sembahyang',
+    categoryGroup: 'RETAIL_DAGANG',
+    demoBusinessName: 'Toko Dupa & Sarana Bhakti Bali',
+    demoOwnerName: 'Pak I Made Suardana',
+    demoEmail: 'demo.dupa@kasirakun.id',
+    demoRegionCode: 'ID-BA-DPS',
+    headline: 'Jual dupa, canang, banten, dan perlengkapan altar tanpa barcode plus promo hari raya',
+    summary:
+      'Dibuat khusus untuk toko dupa, hio, bunga tabur, canang, sokasi, bokor, kain wastra, dan perlengkapan sembahyang yang mayoritas barangnya tanpa barcode serta memiliki lonjakan promo menjelang hari raya.',
+    keyBenefitTitle: 'Manfaat untuk Toko Dupa & Alat Persembahyangan',
+    keyBenefits: [
+      'Kasir langsung menampilkan kategori dupa, bunga/canang, wadah altar, dan paket hari raya agar transaksi cepat tanpa scan barcode.',
+      'Beli dupa per bal atau dus dari pengrajin lalu jual eceran per bungkus, ikat, atau kotak tanpa bingung menghitung sisa stok.',
+      'Atur Promo & Diskon berjangka waktu (sudah termasuk di Paket Basic dan Pro) khusus untuk produk tertentu saat Purnama, Tilem, Galungan, Imlek, atau hari raya lainnya.',
+    ],
+    features: [
+      { title: 'Kasir Kategori Cepat Tanpa Barcode', detail: 'Cari atau ketuk langsung jenis dupa, aroma, dan sarana sembahyang dari layar kasir tanpa perlu kode barcode kemasan.' },
+      { title: 'Promo Hari Raya Berbatas Waktu', detail: 'Buat diskon khusus barang tertentu dengan jadwal tanggal mulai dan selesai yang aktif serta berhenti otomatis.' },
+      { title: 'Satuan Eceran & Paket Upacara', detail: 'Mendukung penjualan per bungkus, ikat, pack, buah, set, hingga paket lengkap sarana sembahyang.' },
+    ],
+    recommendedPlan: 'BASIC',
+    recommendedAddOns: [],
+    supportsPos: true,
+    supportsCatalog: true,
+    supportsRawMaterialsAndBom: false,
+    supportsStockProcurement: true,
+    supportsQrTablesAndKitchen: false,
+    supportsPromoMenu: true,
+    primarySalesLabel: 'Kasir Dupa & Altar',
+  },
+  {
+    id: 'TOKO_FROZEN_FOOD',
+    label: 'Toko Frozen Food & Olahan Beku',
+    shortLabel: 'Toko Frozen Food',
+    categoryGroup: 'RETAIL_DAGANG',
+    demoBusinessName: 'Berkah Frozen Food & Daging Segar',
+    demoOwnerName: 'Ibu Ratna Dewi',
+    demoEmail: 'demo.frozen@kasirakun.id',
+    demoRegionCode: 'ID-NONE',
+    headline: 'Kasir campuran: scan barcode pabrikan sekaligus ketuk cepat & timbang dimsum atau daging repack',
+    summary:
+      'Dirancang khusus untuk agen dan toko frozen food yang menjual campuran produk pabrikan ber-barcode (nugget, sosis, saos, mayones) dan produk repack/curah tanpa barcode (dimsum homemade, daging slice, bakso curah).',
+    keyBenefitTitle: 'Manfaat untuk Toko Frozen Food',
+    keyBenefits: [
+      'Satu layar kasir fleksibel: scan barcode pabrik untuk nugget/sosis/saos sekaligus ketuk cepat atau input berat timbangan untuk dimsum homemade dan daging repack.',
+      'Mendukung harga grosir agen/reseller, pembelian per karton/dus yang dipecah ke pack, serta pencatatan stok freezer yang akurat.',
+      'Tersedia menu Promo & Diskon terbatas waktu di semua paket (termasuk Lite dan Basic) untuk promo akhir pekan atau cuci stok freezer.',
+    ],
+    features: [
+      { title: 'Mode Campuran Barcode & Non-Barcode', detail: 'Scan barcode kemasan pabrik langsung masuk keranjang, sementara daging repack, dimsum homemade, dan bakso curah cukup diketuk atau ditimbang.' },
+      { title: 'Cetak Label Repack & Timbangan', detail: 'Buat label kode rak atau stiker barcode timbangan untuk produk daging dan bakso yang di-packing mandiri di toko.' },
+      { title: 'Promo Akhir Pekan & Harga Reseller', detail: 'Atur diskon berbatas tanggal untuk produk tertentu dan harga grosir untuk pelanggan kafe, katering, atau reseller.' },
+    ],
+    recommendedPlan: 'BASIC',
+    recommendedAddOns: [],
+    supportsPos: true,
+    supportsCatalog: true,
+    supportsRawMaterialsAndBom: false,
+    supportsStockProcurement: true,
+    supportsQrTablesAndKitchen: false,
+    supportsPromoMenu: true,
+    primarySalesLabel: 'Kasir Frozen Food',
+  },
 
   // =========================================================================
   // 2. PRODUKSI, MANUFAKTUR & AGRO
@@ -261,7 +360,7 @@ export const ALL_VERTICAL_DEFINITIONS: VerticalDefinition[] = [
       { title: 'Stok Pakan & Pupuk', detail: 'Setiap pakan atau pupuk yang diambil dari gudang otomatis masuk ke biaya kandang atau lahan.' },
       { title: 'Penjualan Hasil Panen', detail: 'Catat berat timbangan panen, harga per kilogram, dan pembayaran dari pengepul.' },
     ],
-    recommendedPlan: 'LITE',
+    recommendedPlan: 'BASIC',
     recommendedAddOns: [],
     supportsPos: true,
     supportsCatalog: true,
@@ -405,7 +504,7 @@ export const ALL_VERTICAL_DEFINITIONS: VerticalDefinition[] = [
       { title: 'Kirim Nota lewat WhatsApp', detail: 'Langsung kirim nota dan pengingat pengambilan cucian ke nomor pelanggan dari aplikasi.' },
       { title: 'Catatan Belanja Deterjen & Parfum', detail: 'Pantau stok sabun, pewangi, dan plastik kemasan supaya tidak kehabisan di jam ramai.' },
     ],
-    recommendedPlan: 'LITE',
+    recommendedPlan: 'BASIC',
     recommendedAddOns: [],
     supportsPos: true,
     supportsCatalog: true,
@@ -440,7 +539,7 @@ export const ALL_VERTICAL_DEFINITIONS: VerticalDefinition[] = [
       { title: 'Rekap Komisi Petugas Cuci', detail: 'Hitung bagian tiap petugas secara otomatis tanpa perlu coret-coretan buku.' },
       { title: 'Jualan Tambahan di Ruang Tunggu', detail: 'Catat penjualan kopi, minuman dingin, atau parfum mobil langsung di kasir yang sama.' },
     ],
-    recommendedPlan: 'LITE',
+    recommendedPlan: 'BASIC',
     recommendedAddOns: [],
     supportsPos: true,
     supportsCatalog: true,
@@ -650,7 +749,7 @@ export const ALL_VERTICAL_DEFINITIONS: VerticalDefinition[] = [
       { title: 'Daftar Klien & Riwayat Kerja', detail: 'Simpan kontak klien dan pantau total nilai proyek yang sudah diselesaikan sepanjang tahun.' },
       { title: 'Catatan Biaya & Alat Kerja', detail: 'Catat pengeluaran internet, langganan aplikasi, hingga perawatan laptop atau kamera.' },
     ],
-    recommendedPlan: 'LITE',
+    recommendedPlan: 'BASIC',
     recommendedAddOns: [],
     supportsPos: true,
     supportsCatalog: true,
@@ -679,12 +778,12 @@ export const ALL_VERTICAL_DEFINITIONS: VerticalDefinition[] = [
     keyBenefitTitle: 'Manfaat untuk Usaha Rental Kendaraan',
     keyBenefits: [
       'Denda kelebihan jam sewa dan selisih bensin saat kembali langsung terhitung otomatis.',
-      'Simpan foto KTP, SIM, dan kondisi kendaraan saat serah terima langsung di dalam transaksi.',
+      'Catat nomor KTP, SIM, posisi kilometer, dan kondisi kendaraan saat serah terima di dalam transaksi.',
       'Surat perjanjian sewa kendaraan siap dicetak dan ditandatangani dalam sekali klik.',
     ],
     features: [
       { title: 'Jadwal Kendaraan, Kilometer & Bensin', detail: 'Catat posisi kilometer dan isi bensin saat kendaraan keluar maupun saat dikembalikan.' },
-      { title: 'Arsip KTP/SIM & Surat Kontrak', detail: 'Dokumen penyewa tersimpan aman dan surat kontrak sewa tidak perlu diketik ulang.' },
+      { title: 'Catatan Identitas & Surat Kontrak', detail: 'Data penyewa tercatat rapi dan surat kontrak sewa siap dicetak tanpa perlu diketik ulang.' },
       { title: 'Hitungan Lembur & Uang Jaminan', detail: 'Kelebihan jam sewa dan pengembalian uang jaminan terhitung jelas tanpa perdebatan.' },
     ],
     recommendedPlan: 'BASIC',
@@ -792,7 +891,7 @@ export const ALL_VERTICAL_DEFINITIONS: VerticalDefinition[] = [
       { title: 'Catatan Uang Jaminan Terpisah', detail: 'Uang jaminan mudah dikembalikan saat penghuni keluar tanpa mengacaukan laporan keuntungan.' },
       { title: 'Hitungan Pajak Sewa Bangunan', detail: 'Pajak sewa bangunan otomatis terhitung sesuai aturan sehingga laporan akhir bulan tetap rapi.' },
     ],
-    recommendedPlan: 'LITE',
+    recommendedPlan: 'BASIC',
     recommendedAddOns: [],
     supportsPos: false,
     supportsCatalog: false,
@@ -818,7 +917,7 @@ export const ALL_VERTICAL_DEFINITIONS: VerticalDefinition[] = [
       'Pas untuk usaha sewa garasi mobil bulanan atau harian di area perumahan agar petak kosong, data mobil, dan jadwal pembayaran selalu terpantau.',
     keyBenefitTitle: 'Manfaat untuk Usaha Sewa Garasi',
     keyBenefits: [
-      'Tampilan sangat ringkas dan cocok memakai paket termurah Rp39rb tanpa menu stok yang membingungkan.',
+      'Tampilan sangat ringkas dan cocok memakai Paket Basic Rp49rb tanpa menu stok yang membingungkan.',
       'Langsung tahu petak garasi mana yang masih kosong, terisi, atau sudah waktunya perpanjang sewa.',
       'Kirim pengingat bayar sewa bulanan langsung ke WhatsApp pemilik mobil.',
     ],
@@ -827,7 +926,7 @@ export const ALL_VERTICAL_DEFINITIONS: VerticalDefinition[] = [
       { title: 'Tagihan Bulanan & Pengingat WA', detail: 'Tandai mana yang sudah lunas atau jatuh tempo, lalu kirim pengingat langsung lewat WhatsApp.' },
       { title: 'Pengaturan Pajak yang Fleksibel', detail: 'Menyesuaikan jenis pajak sewa tempat atau parkir sesuai ketentuan di daerah Anda.' },
     ],
-    recommendedPlan: 'LITE',
+    recommendedPlan: 'BASIC',
     recommendedAddOns: [],
     supportsPos: false,
     supportsCatalog: false,
@@ -908,6 +1007,12 @@ function resolveDefaultCategoryAndItemType(
       return { defaultCategoryName: 'Pakaian & Sepatu', defaultItemType: 'RETAIL_GOODS' };
     case 'TOKO_BANGUNAN':
       return { defaultCategoryName: 'Material Bangunan', defaultItemType: 'RETAIL_GOODS' };
+    case 'TOKO_BUAH_SAYUR':
+      return { defaultCategoryName: 'Buah Segar & Sayuran', defaultItemType: 'RETAIL_GOODS' };
+    case 'TOKO_DUPA_SEMBAHYANG':
+      return { defaultCategoryName: 'Dupa & Sarana Sembahyang', defaultItemType: 'RETAIL_GOODS' };
+    case 'TOKO_FROZEN_FOOD':
+      return { defaultCategoryName: 'Nugget, Sosis & Frozen Food', defaultItemType: 'RETAIL_GOODS' };
     case 'KEDAI_MAKAN':
     case 'RESTORAN':
       return { defaultCategoryName: 'Menu Utama', defaultItemType: 'MENU_ITEM' };

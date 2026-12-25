@@ -10,6 +10,7 @@ import {
   calculateHybridPricing,
   deriveLegacyModulesFromHybrid,
   enforceWorkspacePlanEntitlements,
+  normalizeSubscriptionPlanCode,
 } from '../saas/hybrid-pricing.ts';
 import { provisionOnboardedCustomer } from '../saas/onboarding-service.ts';
 import type {
@@ -438,13 +439,11 @@ export function buildMasterProvisionedAccountAndWorkspace(
   const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   const emailNorm = input.email.trim().toLowerCase();
   const normalizedUsername = normalizeUsername(input.username) || suggestUsernameFromEmail(emailNorm);
-  const addOns: AddOnModuleCode[] =
-    input.planCode === 'EXPERT'
-      ? ['ADDON_EXTRA_BRANCH', 'ADDON_TAX_CORETAX', 'ADDON_ACCOUNTING_PRO']
-      : [];
-  const legacyModules = deriveLegacyModulesFromHybrid(input.planCode, addOns);
+  const normalizedPlan = normalizeSubscriptionPlanCode(input.planCode);
+  const addOns: AddOnModuleCode[] = [];
+  const legacyModules = deriveLegacyModulesFromHybrid(normalizedPlan, addOns);
   const pricing = calculateHybridPricing({
-    planCode: input.planCode,
+    planCode: normalizedPlan,
     selectedAddOns: addOns,
     billingCycle: input.billingCycle,
     extraBranchQty: 1,
@@ -469,7 +468,7 @@ export function buildMasterProvisionedAccountAndWorkspace(
           vertical: input.vertical,
           accountScope: 'DEMO',
           ownerAccountId: custId,
-          subscriptionPlan: input.planCode,
+          subscriptionPlan: normalizedPlan,
           activeAddOns: addOns,
           activeModules: legacyModules,
         },
@@ -480,7 +479,7 @@ export function buildMasterProvisionedAccountAndWorkspace(
         invoiceNumber: `DEMO-${suffix.toUpperCase()}`,
         customerEmail: emailNorm,
         billingCycle: input.billingCycle,
-        planCode: input.planCode,
+        planCode: normalizedPlan,
         selectedAddOns: addOns,
         selectedModules: legacyModules,
         subtotalAmount: '0.0000',
@@ -539,7 +538,7 @@ export function buildMasterProvisionedAccountAndWorkspace(
       role: 'OWNER',
       status: input.status || 'TRIAL',
       billingCycle: input.billingCycle,
-      subscriptionPlan: input.planCode,
+      subscriptionPlan: normalizedPlan,
       activeModules: legacyModules,
       activeAddOns: addOns,
       monthlyRecurringRevenue: '0.0000',
@@ -556,7 +555,7 @@ export function buildMasterProvisionedAccountAndWorkspace(
       lastPaidAt: nowIso,
       validUntil: expiresAt,
       adminNotes:
-        input.notes?.trim() || `Akun Demo dibuat Master Admin (${durationDays} hari · ${input.planCode})`,
+        input.notes?.trim() || `Akun Demo dibuat Master Admin (${durationDays} hari · ${normalizedPlan})`,
       idleTimeoutMinutes: normalizeIdleTimeoutMinutes(
         input.idleTimeoutMinutes,
         DEFAULT_USER_IDLE_TIMEOUT_MINUTES,
@@ -579,7 +578,7 @@ export function buildMasterProvisionedAccountAndWorkspace(
       invoiceNumber: `SIM-${nowIso.slice(0, 10).replace(/-/g, '')}-${suffix.slice(-4).toUpperCase()}`,
       customerEmail: emailNorm,
       billingCycle: input.billingCycle,
-      planCode: input.planCode,
+      planCode: normalizedPlan,
       selectedAddOns: addOns,
       selectedModules: legacyModules,
       subtotalAmount: '0.0000',
@@ -645,7 +644,7 @@ export function buildMasterProvisionedAccountAndWorkspace(
       role: 'OWNER',
       status: input.status || 'ACTIVE',
       billingCycle: input.billingCycle,
-      subscriptionPlan: input.planCode,
+      subscriptionPlan: normalizedPlan,
       activeModules: legacyModules,
       activeAddOns: addOns,
       monthlyRecurringRevenue: '0.0000',
@@ -662,7 +661,7 @@ export function buildMasterProvisionedAccountAndWorkspace(
       lastPaidAt: nowIso,
       validUntil,
       adminNotes:
-        input.notes?.trim() || `Akun Simulasi bersih dari awal (tanpa data dummy · ${input.planCode})`,
+        input.notes?.trim() || `Akun Simulasi bersih dari awal (tanpa data dummy · ${normalizedPlan})`,
       idleTimeoutMinutes: normalizeIdleTimeoutMinutes(
         input.idleTimeoutMinutes,
         DEFAULT_USER_IDLE_TIMEOUT_MINUTES,
@@ -679,7 +678,7 @@ export function buildMasterProvisionedAccountAndWorkspace(
     invoiceNumber: `ADM-${nowIso.slice(0, 10).replace(/-/g, '')}-${suffix.slice(-4).toUpperCase()}`,
     customerEmail: emailNorm,
     billingCycle: input.billingCycle,
-    planCode: input.planCode,
+    planCode: normalizedPlan,
     selectedAddOns: addOns,
     selectedModules: legacyModules,
     subtotalAmount: pricing.billingSubtotal,
@@ -731,7 +730,7 @@ export function buildMasterProvisionedAccountAndWorkspace(
       DEFAULT_USER_IDLE_TIMEOUT_MINUTES,
     ),
     adminNotes:
-      input.notes?.trim() || `Akun Usaha Asli dibuat via Master Admin (${input.planCode})`,
+      input.notes?.trim() || `Akun Usaha Asli dibuat via Master Admin (${normalizedPlan})`,
   };
 
   return { customer, workspace: provisioned.workspace };

@@ -3518,6 +3518,308 @@ export const VERTICAL_TAXONOMY_PRESETS: Record<BusinessVertical, VerticalTaxonom
       units: ['bulan', 'hari', 'slot', 'paket'],
     },
   },
+  TOKO_BUAH_SAYUR: {
+    commonCategories: [
+      'Buah Lokal & Musiman',
+      'Buah Impor & Premium',
+      'Sayuran Hijau & Daun',
+      'Umbi, Cabai & Bumbu Dapur',
+      'Paket Sayur & Parcel Buah',
+    ],
+    globalSizes: [
+      { label: '250 gram', measurementUnit: 'gram' },
+      { label: '500 gram', measurementUnit: 'gram' },
+      { label: '1 kg', measurementUnit: 'kg' },
+      { label: '1 ikat', measurementUnit: 'pcs' },
+      { label: '1 pack', measurementUnit: 'pcs' },
+      { label: '1 parcel', measurementUnit: 'pcs' },
+    ],
+    globalUnits: ['kg', 'ons', 'ikat', 'bungkus', 'buah', 'sisir', 'pack', 'parcel', 'keranjang'],
+    hierarchicalPresets: [
+      {
+        categoryName: 'Buah Lokal & Musiman',
+        types: [
+          {
+            name: 'Buah Segar Timbang (Mangga/Jeruk/Salak/Pepaya)',
+            brands: ['Lokal Pilihan', 'Grade A', 'Grade B', 'Organik'],
+            sizes: ['250 gram', '500 gram', '1 kg', '1 sisir', '1 buah'],
+            units: ['kg', 'ons', 'buah', 'sisir', 'keranjang'],
+            allowedMeasurementUnits: ['kg', 'gram', 'pcs'],
+          },
+          {
+            name: 'Buah Potong & Siap Santap',
+            brands: ['Segar Harian'],
+            sizes: ['Cup 250g', 'Mika 500g', 'Box 1 kg'],
+            units: ['cup', 'mika', 'box', 'pack'],
+            allowedMeasurementUnits: ['gram', 'pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Buah Impor & Premium',
+        types: [
+          {
+            name: 'Apel, Anggur, Pear & Jeruk Impor',
+            brands: ['Fuji Premium', 'Red Globe', 'Autumn Crisp', 'Sunkist', 'Impor Pilihan'],
+            sizes: ['250 gram', '500 gram', '1 kg', '1 pack', '1 dus'],
+            units: ['kg', 'pack', 'box', 'dus'],
+            allowedMeasurementUnits: ['kg', 'gram', 'pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Sayuran Hijau & Daun',
+        types: [
+          {
+            name: 'Sayur Ikat (Bayam/Kangkung/Sawi/Selada)',
+            brands: ['Segar Kebun', 'Hidroponik', 'Organik'],
+            sizes: ['1 ikat', '250 gram', '500 gram', '1 pack'],
+            units: ['ikat', 'kg', 'pack', 'bungkus'],
+            allowedMeasurementUnits: ['gram', 'kg', 'pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Umbi, Cabai & Bumbu Dapur',
+        types: [
+          {
+            name: 'Bawang, Cabai, Kentang, Wortel & Tomat',
+            brands: ['Lokal Segar', 'Super', 'Curah'],
+            sizes: ['1 ons', '250 gram', '500 gram', '1 kg', '1 bungkus'],
+            units: ['kg', 'ons', 'bungkus', 'pack'],
+            allowedMeasurementUnits: ['kg', 'gram', 'pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Paket Sayur & Parcel Buah',
+        types: [
+          {
+            name: 'Paket Sayur Siap Masak (Sop/Asem/Lodeh)',
+            brands: ['Racikan Toko'],
+            sizes: ['1 paket', 'Porsi Keluarga'],
+            units: ['paket', 'bungkus'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+          {
+            name: 'Parcel & Keranjang Buah Hadiah',
+            brands: ['Standar', 'Eksklusif', 'Custom'],
+            sizes: ['Kecil', 'Sedang', 'Besar'],
+            units: ['parcel', 'keranjang', 'box'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+    ],
+    defaultTaxonomy: {
+      presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
+      productTypes: [
+        'Buah Segar Timbang (Mangga/Jeruk/Salak/Pepaya)',
+        'Apel, Anggur, Pear & Jeruk Impor',
+        'Sayur Ikat (Bayam/Kangkung/Sawi/Selada)',
+        'Bawang, Cabai, Kentang, Wortel & Tomat',
+        'Paket Sayur Siap Masak (Sop/Asem/Lodeh)',
+        'Parcel & Keranjang Buah Hadiah',
+      ],
+      brands: ['Lokal Pilihan', 'Segar Kebun', 'Hidroponik', 'Organik', 'Grade A', 'Impor Pilihan'],
+      sizes: ['250 gram', '500 gram', '1 kg', '1 ikat', '1 pack', 'Sedang', 'Besar'],
+      units: ['kg', 'ons', 'ikat', 'bungkus', 'buah', 'sisir', 'pack', 'parcel', 'keranjang'],
+    },
+  },
+  TOKO_DUPA_SEMBAHYANG: {
+    commonCategories: [
+      'Dupa & Hio Aromaterapi',
+      'Canang, Banten & Bunga Sembahyang',
+      'Alat & Wadah Persembahyangan',
+      'Kain, Lilin, Minyak & Kertas Altar',
+      'Paket Hari Raya & Upacara',
+    ],
+    globalSizes: [
+      { label: 'Isi 35 stik', measurementUnit: 'pcs' },
+      { label: '500 gram', measurementUnit: 'gram' },
+      { label: '800 gram', measurementUnit: 'gram' },
+      { label: '1 kg', measurementUnit: 'kg' },
+      { label: 'Sedang', measurementUnit: 'pcs' },
+      { label: '1 paket', measurementUnit: 'pcs' },
+    ],
+    globalUnits: ['bungkus', 'ikat', 'pack', 'kg', 'buah', 'kotak', 'set', 'paket', 'bal'],
+    hierarchicalPresets: [
+      {
+        categoryName: 'Dupa & Hio Aromaterapi',
+        types: [
+          {
+            name: 'Dupa Stik Lokal & Herbal (Cendana/Gaharu/Melati)',
+            brands: ['Saraswati', 'Maharaja', 'Sri Kresna', 'Layana', 'Pengrajin Lokal'],
+            sizes: ['Isi 35 stik', 'Isi 100 stik', '500 gram', '800 gram', '1 kg'],
+            units: ['bungkus', 'pack', 'kg', 'ikat', 'bal'],
+            allowedMeasurementUnits: ['gram', 'kg', 'pcs'],
+          },
+          {
+            name: 'Dupa Kerucut / Cone & Hio Besar Altar',
+            brands: ['Cendana Asli', 'Gaharu Premium', 'Pengrajin Lokal'],
+            sizes: ['Isi 30 cone', 'Isi 50 cone', '3 batang besar', '1 kotak'],
+            units: ['kotak', 'pack', 'batang', 'set'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Canang, Banten & Bunga Sembahyang',
+        types: [
+          {
+            name: 'Canang Sari, Pejati, Kwangen & Bunga Tabur',
+            brands: ['Segar Harian', 'Pesanan Hari Raya'],
+            sizes: ['1 bungkus', 'Isi 10 pcs', 'Isi 25 pcs', '1 paket pejati'],
+            units: ['bungkus', 'ikat', 'paket', 'pcs'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Alat & Wadah Persembahyangan',
+        types: [
+          {
+            name: 'Bokor, Keben, Sokasi, Sangku & Tempat Dupa',
+            brands: ['Anyaman Bambu', 'Kuningan', 'Perak/Alpaka', 'Keramik', 'Fiberglass'],
+            sizes: ['Kecil', 'Sedang', 'Besar', 'Jumbo'],
+            units: ['buah', 'set', 'pasang'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Kain, Lilin, Minyak & Kertas Altar',
+        types: [
+          {
+            name: 'Kain Poleng / Wastra, Lilin Altar, Minyak Cendana & Kertas Sembahyang',
+            brands: ['Tenun Lokal', 'Aromaterapi Asli', 'Tradisional'],
+            sizes: ['1 meter', '1 lembar', 'Botol 30ml', '1 pack'],
+            units: ['lembar', 'botol', 'pack', 'ikat', 'pasang'],
+            allowedMeasurementUnits: ['ml', 'pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Paket Hari Raya & Upacara',
+        types: [
+          {
+            name: 'Paket Purnama, Tilem, Galungan & Sembahyang Lengkap',
+            brands: ['Paket Hemat', 'Paket Lengkap'],
+            sizes: ['Paket Kecil', 'Paket Standar', 'Paket Keluarga'],
+            units: ['paket', 'set'],
+            allowedMeasurementUnits: ['pcs'],
+          },
+        ],
+      },
+    ],
+    defaultTaxonomy: {
+      presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
+      productTypes: [
+        'Dupa Stik Lokal & Herbal (Cendana/Gaharu/Melati)',
+        'Dupa Kerucut / Cone & Hio Besar Altar',
+        'Canang Sari, Pejati, Kwangen & Bunga Tabur',
+        'Bokor, Keben, Sokasi, Sangku & Tempat Dupa',
+        'Kain Poleng / Wastra, Lilin Altar, Minyak Cendana & Kertas Sembahyang',
+        'Paket Purnama, Tilem, Galungan & Sembahyang Lengkap',
+      ],
+      brands: ['Pengrajin Lokal', 'Cendana Asli', 'Gaharu Premium', 'Segar Harian', 'Paket Hemat'],
+      sizes: ['Isi 35 stik', '500 gram', '1 kg', 'Kecil', 'Sedang', 'Besar', '1 paket'],
+      units: ['bungkus', 'ikat', 'pack', 'kg', 'buah', 'kotak', 'set', 'paket', 'bal'],
+    },
+  },
+  TOKO_FROZEN_FOOD: {
+    commonCategories: [
+      'Nugget & Sosis Pabrikan',
+      'Saos, Bumbu & Mayones',
+      'Dimsum & Camilan Repack',
+      'Daging, Seafood & Bakso Curah',
+      'Kentang, Roti & Es Krim Beku',
+    ],
+    globalSizes: [
+      { label: '250 gram', measurementUnit: 'gram' },
+      { label: '450 gram', measurementUnit: 'gram' },
+      { label: '500 gram', measurementUnit: 'gram' },
+      { label: '1 kg', measurementUnit: 'kg' },
+      { label: 'Isi 10 pcs', measurementUnit: 'pcs' },
+      { label: '1 pouch', measurementUnit: 'pcs' },
+    ],
+    globalUnits: ['pack', 'pouch', 'bungkus', 'kg', 'gram', 'box', 'dus', 'karton', 'pcs'],
+    hierarchicalPresets: [
+      {
+        categoryName: 'Nugget & Sosis Pabrikan',
+        types: [
+          {
+            name: 'Chicken Nugget, Sosis, Kornet & Karage (Ber-Barcode Pabrik)',
+            brands: ['Kanzler', 'Fiesta', 'So Good', 'Champ', 'Belfoods', 'Kimbo'],
+            sizes: ['250 gram', '450 gram', '500 gram', '1 kg'],
+            units: ['pack', 'bungkus', 'dus', 'karton'],
+            allowedMeasurementUnits: ['gram', 'kg', 'pcs'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Saos, Bumbu & Mayones',
+        types: [
+          {
+            name: 'Saos Sambal, Saos Tomat, Mayones & Bumbu Marinasi (Ber-Barcode)',
+            brands: ['ABC', 'Indofood', 'Del Monte', 'Maestro', 'McLewis', 'Kewpie'],
+            sizes: ['200 gram', '500 gram', '1 kg', 'Botol 335ml'],
+            units: ['pouch', 'botol', 'pack', 'dus'],
+            allowedMeasurementUnits: ['gram', 'kg', 'ml'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Dimsum & Camilan Repack',
+        types: [
+          {
+            name: 'Dimsum Homemade, Siomay, Gyoza, Kebab & Cireng (Repack / Tanpa Barcode)',
+            brands: ['Homemade Toko', 'UMKM Lokal', 'Repack Kemasan'],
+            sizes: ['Isi 10 pcs', 'Isi 20 pcs', 'Isi 50 pcs', '500 gram', '1 kg'],
+            units: ['pack', 'box', 'mika', 'bungkus'],
+            allowedMeasurementUnits: ['pcs', 'gram', 'kg'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Daging, Seafood & Bakso Curah',
+        types: [
+          {
+            name: 'Daging Slice Shortplate, Ayam Fillet, Ikan Dori & Bakso Curah (Timbang / Repack)',
+            brands: ['US Beef', 'Australian Beef', 'Lokal Segar', 'Repack Toko'],
+            sizes: ['250 gram', '500 gram', '1 kg'],
+            units: ['kg', 'pack', 'bungkus', 'ons'],
+            allowedMeasurementUnits: ['gram', 'kg'],
+          },
+        ],
+      },
+      {
+        categoryName: 'Kentang, Roti & Es Krim Beku',
+        types: [
+          {
+            name: 'French Fries Shoestring, Roti Maryam, Tortilla & Es Krim',
+            brands: ['Aviko', 'MyDibel', 'Aice', 'Campina', 'Homemade'],
+            sizes: ['500 gram', '1 kg', '2 kg', 'Isi 5 pcs'],
+            units: ['pack', 'bungkus', 'box', 'pcs'],
+            allowedMeasurementUnits: ['gram', 'kg', 'pcs'],
+          },
+        ],
+      },
+    ],
+    defaultTaxonomy: {
+      presetVersion: CURRENT_TAXONOMY_PRESET_VERSION,
+      productTypes: [
+        'Chicken Nugget, Sosis, Kornet & Karage (Ber-Barcode Pabrik)',
+        'Saos Sambal, Saos Tomat, Mayones & Bumbu Marinasi (Ber-Barcode)',
+        'Dimsum Homemade, Siomay, Gyoza, Kebab & Cireng (Repack / Tanpa Barcode)',
+        'Daging Slice Shortplate, Ayam Fillet, Ikan Dori & Bakso Curah (Timbang / Repack)',
+        'French Fries Shoestring, Roti Maryam, Tortilla & Es Krim',
+      ],
+      brands: ['Kanzler', 'Fiesta', 'Champ', 'ABC', 'Maestro', 'Homemade Toko', 'Repack Toko'],
+      sizes: ['250 gram', '450 gram', '500 gram', '1 kg', 'Isi 10 pcs', 'Isi 20 pcs'],
+      units: ['pack', 'pouch', 'bungkus', 'kg', 'box', 'dus', 'karton'],
+    },
+  },
 };
 
 export const RETAIL_PRESET_AUTO_HYDRATE_VERTICALS: ReadonlySet<BusinessVertical> = new Set([
@@ -3525,6 +3827,9 @@ export const RETAIL_PRESET_AUTO_HYDRATE_VERTICALS: ReadonlySet<BusinessVertical>
   'TOKO_RETAIL',
   'TOKO_FASHION',
   'TOKO_BANGUNAN',
+  'TOKO_BUAH_SAYUR',
+  'TOKO_DUPA_SEMBAHYANG',
+  'TOKO_FROZEN_FOOD',
   'PET_SHOP',
   'KEDAI_MAKAN',
   'RESTORAN',
@@ -4067,13 +4372,33 @@ export function mergePresetTaxonomyWithExisting(
 export function upgradeWorkspaceRetailPresetsIfNeeded(
   ws: TenantWorkspaceData
 ): TenantWorkspaceData {
-  const currentVersion = ws.taxonomy?.presetVersion ?? 1;
-  if (currentVersion >= CURRENT_TAXONOMY_PRESET_VERSION) {
-    return ws;
+  // Backfill deterministic PLU codes on legacy persisted Toko Buah & Sayur demo workspaces
+  // so PLU badges and scale-label barcodes work seamlessly without resetting saved state.
+  let baseWs = ws;
+  if (
+    ws.tenant.vertical === 'TOKO_BUAH_SAYUR' &&
+    ws.tenant.accountScope === 'DEMO' &&
+    ws.products.some((p) => p.itemType !== 'RAW_MATERIAL' && !p.pluCode)
+  ) {
+    let pluSeq = 101;
+    baseWs = {
+      ...ws,
+      products: ws.products.map((p) => {
+        if (p.itemType === 'RAW_MATERIAL') return p;
+        const assignedPlu = p.pluCode?.trim() || String(pluSeq);
+        pluSeq += 1;
+        return p.pluCode?.trim() ? p : { ...p, pluCode: assignedPlu };
+      }),
+    };
   }
 
-  const preset = VERTICAL_TAXONOMY_PRESETS[ws.tenant.vertical];
-  if (!preset) return ws;
+  const currentVersion = baseWs.taxonomy?.presetVersion ?? 1;
+  if (currentVersion >= CURRENT_TAXONOMY_PRESET_VERSION) {
+    return baseWs;
+  }
+
+  const preset = VERTICAL_TAXONOMY_PRESETS[baseWs.tenant.vertical];
+  if (!preset) return baseWs;
 
   let nextCategories = [...ws.categories];
   if (RETAIL_PRESET_AUTO_HYDRATE_VERTICALS.has(ws.tenant.vertical)) {
@@ -4107,7 +4432,7 @@ export function upgradeWorkspaceRetailPresetsIfNeeded(
   );
 
   return {
-    ...ws,
+    ...baseWs,
     categories: nextCategories,
     taxonomy: nextTaxonomy,
   };

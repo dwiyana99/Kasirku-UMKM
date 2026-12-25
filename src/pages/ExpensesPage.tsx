@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import Decimal from 'decimal.js';
 import {
+  AlertCircle,
   CheckCircle2,
   Pencil,
   Plus,
@@ -11,6 +12,8 @@ import {
   ArrowRight,
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
+import { RecurringExpensesPanel } from '../components/expenses/RecurringExpensesPanel';
+import { SearchableSelect } from '../components/ui/SearchableSelect';
 import { useApp } from '../context/AppContext';
 import { calculateWithholdingTax } from '../lib/tax/indonesia-tax-engine';
 import { formatRupiah } from '../lib/pos/checkout-service';
@@ -47,6 +50,7 @@ export function ExpensesPage() {
   const [expWhtType, setExpWhtType] = useState<WithholdingTaxType>('NONE');
   const [expCustomAttrs, setExpCustomAttrs] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Inline Edit Description State
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -78,8 +82,14 @@ export function ExpensesPage() {
   }, [activeWorkspace.expenses]);
 
   const flash = (msg: string) => {
+    setErrorMsg(null);
     setNotice(msg);
     window.setTimeout(() => setNotice(null), 5000);
+  };
+
+  const flashError = (msg: string) => {
+    setNotice(null);
+    setErrorMsg(msg);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -89,25 +99,31 @@ export function ExpensesPage() {
     const chosenPay = paymentAccounts.find((a) => a.id === payAccountId) ?? paymentAccounts[0];
     if (!chosenExp || !chosenPay) return;
 
-    recordOperationalExpense({
-      expenseAccountId: chosenExp.id,
-      paymentAccountId: chosenPay.id,
-      expenseDate: expDate,
-      description: expDesc,
-      amount: expAmount,
-      withholdingTaxType: effectiveWhtType,
-      customAttributes: expCustomAttrs,
-    });
+    try {
+      recordOperationalExpense({
+        expenseAccountId: chosenExp.id,
+        paymentAccountId: chosenPay.id,
+        expenseDate: expDate,
+        description: expDesc,
+        amount: expAmount,
+        withholdingTaxType: effectiveWhtType,
+        customAttributes: expCustomAttrs,
+      });
 
-    flash(
-      hasProAccountingOrTax
-        ? `Biaya operasional "${expDesc.trim()}" berhasil dicatat dan diposting ke Jurnal Umum.`
-        : `Biaya operasional "${expDesc.trim()}" berhasil dicatat dan langsung masuk ke Laporan Laba Rugi.`
-    );
-    setExpDesc('');
-    setExpAmount('');
-    setExpWhtType('NONE');
-    setExpCustomAttrs({});
+      flash(
+        hasProAccountingOrTax
+          ? `Biaya operasional "${expDesc.trim()}" berhasil dicatat dan diposting ke Jurnal Umum.`
+          : `Biaya operasional "${expDesc.trim()}" berhasil dicatat dan langsung masuk ke Laporan Laba Rugi.`
+      );
+      setExpDesc('');
+      setExpAmount('');
+      setExpWhtType('NONE');
+      setExpCustomAttrs({});
+    } catch (err) {
+      flashError(
+        err instanceof Error ? err.message : 'Gagal mencatat biaya. Periksa tanggal periode pembukuan.'
+      );
+    }
   };
 
   return (
@@ -140,6 +156,20 @@ export function ExpensesPage() {
             <span>{notice}</span>
           </div>
         )}
+
+        {errorMsg && (
+          <div
+            role="alert"
+            data-testid="expenses-error"
+            className="bg-rose-50 border border-rose-200 rounded-xl px-4 py-3 text-xs font-medium text-rose-900 flex items-center gap-2"
+          >
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" strokeWidth={1.75} />
+            <span>{errorMsg}</span>
+          </div>
+        )}
+
+        {/* Pengeluaran Rutin Bulanan 1-Klik (A7) */}
+        <RecurringExpensesPanel onNotify={flash} onError={flashError} />
 
         {/* KPI Strip — Simple 2-card for LITE/BASIC/PRO, 3-card with PPh for Accounting Pro / EXPERT */}
         <section
@@ -235,21 +265,23 @@ export function ExpensesPage() {
             </div>
 
             <div>
-              <label htmlFor="opex-acc" className="block text-xs font-medium text-stone-700 mb-1">
-                {hasProAccountingOrTax ? 'Akun Beban (CoA)' : 'Kategori Pengeluaran'}
-              </label>
-              <select
-                id="opex-acc"
+              <span className="block text-xs font-medium text-stone-700 mb-1">
+                {hasProAccountingOrTax ? 'Kategori Biaya / Akun Beban' : 'Kategori Pengeluaran'}
+              </span>
+              <SearchableSelect
                 value={expAccountId || expenseAccounts[0]?.id || ''}
-                onChange={(e) => setExpAccountId(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-stone-200 rounded-lg bg-white focus:outline-none focus:border-emerald-600"
-              >
-                {expenseAccounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {hasProAccountingOrTax ? `${a.code} · ${a.name}` : a.name}
-                  </option>
-                ))}
-              </select>
+                onChange={(val) => setExpAccountId(val || expenseAccounts[0]?.id || '')}
+                allowClear={false}
+                options={expenseAccounts.map((a) => ({
+                  value: a.id,
+                  label: a.name,
+                  sublabel: hasProAccountingOrTax ? `Kode akun ${a.code}` : undefined,
+                  keywords: a.code,
+                }))}
+                placeholder="Pilih kategori biaya..."
+                searchPlaceholder="Cari kategori pengeluaran..."
+                ariaLabel="Pilih kategori pengeluaran"
+              />
             </div>
 
             <div>
@@ -288,20 +320,23 @@ export function ExpensesPage() {
 
               {hasProAccountingOrTax && (
                 <div>
-                  <label htmlFor="opex-wht" className="block text-xs font-medium text-stone-700 mb-1">
+                  <span className="block text-xs font-medium text-stone-700 mb-1">
                     Potongan PPh (Opsional)
-                  </label>
-                  <select
-                    id="opex-wht"
-                    value={expWhtType}
-                    onChange={(e) => setExpWhtType(e.target.value as WithholdingTaxType)}
-                    className="w-full px-3 py-2 text-xs border border-stone-200 rounded-lg bg-white focus:outline-none focus:border-emerald-600"
-                  >
-                    <option value="NONE">Tanpa Potongan PPh</option>
-                    <option value="PPH_21_TER">PPh 21 TER Gaji (PP 58/2023)</option>
-                    <option value="PPH_23_2PCT">PPh 23 Jasa (2%)</option>
-                    <option value="PPH_4_2_SEWA_10PCT">PPh 4(2) Sewa Gedung/Ruko (10%)</option>
-                  </select>
+                  </span>
+                  <SearchableSelect
+                    value={expWhtType === 'NONE' ? '' : expWhtType}
+                    onChange={(val) =>
+                      setExpWhtType((val || 'NONE') as WithholdingTaxType)
+                    }
+                    options={[
+                      { value: 'PPH_21_TER', label: 'PPh 21 TER Gaji', sublabel: 'PP 58/2023' },
+                      { value: 'PPH_23_2PCT', label: 'PPh 23 Jasa (2%)', sublabel: 'Jasa perbaikan / konsultan' },
+                      { value: 'PPH_4_2_SEWA_10PCT', label: 'PPh 4(2) Sewa Gedung/Ruko (10%)', sublabel: 'Sewa tempat usaha' },
+                    ]}
+                    placeholder="Tanpa Potongan PPh"
+                    searchPlaceholder="Cari jenis PPh..."
+                    ariaLabel="Pilih potongan PPh opsional"
+                  />
                 </div>
               )}
             </div>
@@ -323,8 +358,8 @@ export function ExpensesPage() {
 
             {!hasProAccountingOrTax && (
               <div className="bg-stone-50 border border-stone-200 rounded-lg px-3 py-2.5 text-[11px] text-stone-600 leading-relaxed">
-                Mode Sederhana aktif: pengeluaran langsung terhitung di Laba Rugi &amp; Arus Kas harian.
-                Butuh pemotongan PPh 21/23/4(2), Buku Besar lengkap &amp; Neraca? Tersedia di Add-On Akuntansi Pro atau Paket EXPERT.
+                Mode Dasar aktif: pengeluaran langsung terhitung di Laporan Laba &amp; Kas harian.
+                Butuh pemotongan PPh 21/23/4(2), Buku Besar lengkap, &amp; Neraca? Tersedia di Paket Pro atau Add-On Pembukuan Pro.
               </div>
             )}
 

@@ -14,6 +14,7 @@ import type {
 import { canAccessRouteWithStaffPermissions } from '../rbac/staff-rbac.ts';
 import { getVerticalMeta } from '../verticals/vertical-registry.ts';
 import { verticalSupportsDigitalContracts } from '../contracts/digital-contract-engine.ts';
+import { normalizeSubscriptionPlanCode } from '../saas/hybrid-pricing.ts';
 
 export type QuickActionIconKey =
   | 'dashboard'
@@ -125,6 +126,33 @@ function resolvePrimarySalesTarget(vertical: BusinessVertical): {
       iconKey: 'pos',
     };
   }
+  if (vertical === 'TOKO_BUAH_SAYUR') {
+    return {
+      label: 'Buka Kasir Buah & Sayur',
+      shortLabel: 'Kasir',
+      description: 'Scan stiker barcode timbangan, label rak per 100g/kg, atau ketuk cepat timbang di kasir.',
+      path: '/pos',
+      iconKey: 'pos',
+    };
+  }
+  if (vertical === 'TOKO_DUPA_SEMBAHYANG') {
+    return {
+      label: 'Buka Kasir Dupa & Altar',
+      shortLabel: 'Kasir',
+      description: 'Pilih cepat dupa, canang & alat sembahyang tanpa barcode plus diskon hari raya.',
+      path: '/pos',
+      iconKey: 'pos',
+    };
+  }
+  if (vertical === 'TOKO_FROZEN_FOOD') {
+    return {
+      label: 'Buka Kasir Frozen Food',
+      shortLabel: 'Kasir',
+      description: 'Scan barcode produk pabrik sekaligus ketuk cepat & timbang dimsum atau daging repack.',
+      path: '/pos',
+      iconKey: 'pos',
+    };
+  }
   return {
     label: meta.primarySalesLabel || 'Buka Kasir POS',
     shortLabel: 'Kasir',
@@ -189,11 +217,12 @@ function resolvePrimaryCatalogTarget(
     vertical === 'RESTORAN' ||
     vertical === 'BAKERY_CATERING'
   ) {
+    const normalizedPlan = normalizeSubscriptionPlanCode(plan);
     return {
       label: 'Menu & Stok Bahan',
       shortLabel: 'Menu',
       description:
-        plan === 'LITE'
+        normalizedPlan === 'BASIC'
           ? 'Tambah daftar menu dan atur harga jual harian.'
           : 'Kelola menu, stok bahan baku, dan takaran resep.',
       path: '/catalog/products',
@@ -216,13 +245,41 @@ function resolvePrimaryCatalogTarget(
       iconKey: 'catalog',
     };
   }
+  if (vertical === 'TOKO_BUAH_SAYUR') {
+    return {
+      label: 'Katalog Buah & Sayur',
+      shortLabel: 'Katalog',
+      description: 'Atur harga per kg/ikat, tambah buah atau sayur baru tanpa perlu barcode.',
+      path: '/catalog/products',
+      iconKey: 'catalog',
+    };
+  }
+  if (vertical === 'TOKO_DUPA_SEMBAHYANG') {
+    return {
+      label: 'Katalog Dupa & Altar',
+      shortLabel: 'Katalog',
+      description: 'Kelola daftar dupa, canang, wadah altar, dan paket hari raya tanpa perlu barcode.',
+      path: '/catalog/products',
+      iconKey: 'catalog',
+    };
+  }
+  if (vertical === 'TOKO_FROZEN_FOOD') {
+    return {
+      label: 'Katalog Frozen Food',
+      shortLabel: 'Katalog',
+      description: 'Kelola produk pabrikan ber-barcode, saos, dimsum repack, dan daging curah timbang.',
+      path: '/catalog/products',
+      iconKey: 'catalog',
+    };
+  }
+  const normalizedPlan = normalizeSubscriptionPlanCode(plan);
   return {
     label: 'Stok & Katalog Barang',
     shortLabel: 'Stok',
     description:
-      plan === 'LITE'
-        ? 'Tambah barang jualan, harga jual, dan cek sisa stok.'
-        : 'Kelola stok barang, barcode, harga grosir, dan import CSV.',
+      normalizedPlan === 'BASIC'
+        ? 'Tambah barang jualan, simulasi harga jual, dan cek sisa stok.'
+        : 'Kelola stok gudang & rak, analisis FMI/SMI/DMI, dan stok opname.',
     path: '/catalog/products',
     iconKey: 'catalog',
   };
@@ -238,7 +295,8 @@ function resolvePrimaryReportTarget(
   path: string;
   iconKey: QuickActionIconKey;
 } {
-  if (plan === 'LITE' && !hasAccountingPro) {
+  const normalizedPlan = normalizeSubscriptionPlanCode(plan);
+  if (!hasAccountingPro && normalizedPlan === 'BASIC') {
     return {
       label: 'Laporan Laba & Kas',
       shortLabel: 'Laporan',
@@ -248,9 +306,9 @@ function resolvePrimaryReportTarget(
     };
   }
   return {
-    label: 'Laporan Keuangan',
+    label: 'Pembukuan & Laporan',
     shortLabel: 'Laporan',
-    description: 'Pantau Laba Rugi, Neraca, Arus Kas, dan Jurnal otomatis.',
+    description: 'Pantau Laba Rugi, Neraca, Arus Kas, dan catatan jurnal otomatis.',
     path: '/accounting',
     iconKey: 'accounting',
   };

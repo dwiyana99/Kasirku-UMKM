@@ -24,16 +24,33 @@ export interface PendingWorkspaceSnapshot {
   lastSyncError?: string | null;
 }
 
+export interface PendingMediaUploadRecord {
+  id: string;
+  tenantId: string;
+  folder: 'products' | 'receipts' | 'landing' | 'logos' | 'proofs';
+  fileName: string;
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp' | 'application/pdf';
+  byteLength: number;
+  dataUrl: string;
+  status: 'PENDING' | 'FAILED';
+  retries: number;
+  lastError?: string | null;
+  createdAt: string;
+}
+
 const DB_NAME = 'kasirakun_offline_db_v1';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 const WORKSPACE_STORE_NAME = 'pending_workspaces';
 const TX_STORE_NAME = 'offline_transactions';
 export const MASTER_CATALOG_CACHE_STORE = 'master_catalog_cache';
 export const PENDING_MASTER_CONTRIB_STORE = 'pending_master_contributions';
+export const PENDING_MEDIA_STORE = 'pending_media_uploads';
 const FALLBACK_KEY = 'kasirakun_pending_workspaces_fallback_v1';
 const TX_FALLBACK_KEY = 'kasirakun_offline_tx_records_fallback_v2';
+const MEDIA_FALLBACK_KEY = 'kasirakun_pending_media_uploads_fallback_v1';
 const SNAPSHOT_EVENT = 'kasirakun-offline-snapshots-updated';
 const TX_EVENT = 'kasirakun-offline-tx-updated';
+const MEDIA_EVENT = 'kasirakun-offline-media-updated';
 
 function emitSnapshotEvent(): void {
   if (
@@ -78,6 +95,10 @@ export function openOfflineDb(): Promise<IDBDatabase | null> {
         }
         if (!db.objectStoreNames.contains(PENDING_MASTER_CONTRIB_STORE)) {
           db.createObjectStore(PENDING_MASTER_CONTRIB_STORE, { keyPath: 'barcode' });
+        }
+        if (!db.objectStoreNames.contains(PENDING_MEDIA_STORE)) {
+          const mediaStore = db.createObjectStore(PENDING_MEDIA_STORE, { keyPath: 'id' });
+          mediaStore.createIndex('by_tenant', 'tenantId', { unique: false });
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -389,4 +410,146 @@ export function mergeServerWorkspacesWithPendingSnapshots(
     }
     return serverWs;
   });
+}
+
+// =========================================================================
+// 3. LOCAL-FIRST MEDIA UPLOAD QUEUE (`pending_media_uploads`) & PERSISTENCE
+// =========================================================================
+
+function emitMediaEvent(): void {
+  if (
+    typeof window !== 'undefined' &&
+    typeof window.dispatchEvent === 'function' &&
+    typeof CustomEvent === 'function'
+  ) {
+    window.dispatchEvent(new CustomEvent(MEDIA_EVENT));
+  }
+}
+
+function readMediaFallbackMap(): Record<string, PendingMediaUploadRecord> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(MEDIA_FALLBACK_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object'
+      ? (parsed as Record<string, PendingMediaUploadRecord>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeMediaFallbackMap(map: Record<string, PendingMediaUploadRecord>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(MEDIA_FALLBACK_KEY, JSON.stringify(map));
+  } catch {
+    // Quota exceeded on fallback — IndexedDB remains primary store
+  }
+}
+
+export async function savePendingMediaUpload(
+  record: PendingMediaUploadRecord
+): Promise<void> {
+  const db = await openOfflineDb();
+  if (db) {
+    await new Promise<void>((resolve) => {
+      try {
+        const tx = db.transaction(PENDING_MEDIA_STORE, 'readwrite');
+        tx.objectStore(PENDING_MEDIA_STORE).put(record);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch {
+        resolve();
+      }
+    });
+    db.close();
+  } else {
+    const map = readMediaFallbackMap();
+    map[record.id] = record;
+    writeMediaFallbackMap(map);
+  }
+  emitMediaEvent();
+}
+
+export async function listPendingMediaUploads(
+  tenantId?: string
+): Promise<PendingMediaUploadRecord[]> {
+  let all: PendingMediaUploadRecord[] = [];
+  const db = await openOfflineDb();
+  if (db) {
+    all = await new Promise<PendingMediaUploadRecord[]>((resolve) => {
+      try {
+        const tx = db.transaction(PENDING_MEDIA_STORE, 'readonly');
+        const req = tx.objectStore(PENDING_MEDIA_STORE).getAll();
+        req.onsuccess = () => resolve((req.result as PendingMediaUploadRecord[]) ?? []);
+        req.onerror = () => resolve([]);
+      } catch {
+        resolve([]);
+      }
+    });
+    db.close();
+  } else {
+    all = Object.values(readMediaFallbackMap());
+  }
+
+  return all
+    .filter((item) => (!tenantId ? true : item.tenantId === tenantId))
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
+export async function deletePendingMediaUpload(id: string): Promise<void> {
+  const db = await openOfflineDb();
+  if (db) {
+    await new Promise<void>((resolve) => {
+      try {
+        const tx = db.transaction(PENDING_MEDIA_STORE, 'readwrite');
+        tx.objectStore(PENDING_MEDIA_STORE).delete(id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch {
+        resolve();
+      }
+    });
+    db.close();
+  } else {
+    const map = readMediaFallbackMap();
+    if (map[id]) {
+      delete map[id];
+      writeMediaFallbackMap(map);
+    }
+  }
+  emitMediaEvent();
+}
+
+export function subscribePendingMediaUploads(callback: () => void): () => void {
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
+    return () => {};
+  }
+  window.addEventListener(MEDIA_EVENT, callback);
+  return () => {
+    if (typeof window.removeEventListener === 'function') {
+      window.removeEventListener(MEDIA_EVENT, callback);
+    }
+  };
+}
+
+/**
+ * Requests durable browser/PWA storage (`navigator.storage.persist()`) so IndexedDB
+ * snapshots, offline transactions, and pending media queues are protected from eviction.
+ */
+export async function requestPersistentBrowserStorage(): Promise<boolean> {
+  if (typeof navigator === 'undefined') return false;
+  try {
+    const storage = navigator.storage;
+    if (!storage || typeof storage.persist !== 'function') return false;
+    if (typeof storage.persisted === 'function') {
+      const already = await storage.persisted();
+      if (already) return true;
+    }
+    return await storage.persist();
+  } catch {
+    return false;
+  }
 }

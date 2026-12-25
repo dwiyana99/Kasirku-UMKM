@@ -30,13 +30,13 @@ import { formatRupiah } from '../lib/pos/checkout-service';
 import {
   buildAnnualPphFinalRecap,
   buildDailyTurnoverForMonth,
-  buildDjpPphFinalCsv,
   buildDjpPphFinalJson,
   DJP_KAP_PPH_FINAL,
   DJP_KJS_UMKM_SETOR_SENDIRI,
   INDONESIAN_MONTHS,
   type MonthlyPphFinalRow,
 } from '../lib/tax/pph-final-compliance';
+import { downloadExcelWorkbook } from '../lib/export/excel-spreadsheet';
 import {
   buildDjpPphFinalRecapPdfDoc,
   downloadDjpPphFinalRecapPdf,
@@ -165,27 +165,54 @@ export function TaxCompliancePage() {
     flashNotice(res.message);
   };
 
-  const handleDownloadCsv = (onlySelectedMonth: boolean) => {
-    const csv = buildDjpPphFinalCsv({
-      tenantName: tenant.name,
-      npwp16: tenant.npwp16,
-      nitku22: tenant.nitku22,
-      recap,
-      onlyMonthIndex: onlySelectedMonth ? selectedMonth.monthIndex : undefined,
-    });
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = onlySelectedMonth
-      ? `rekap-pph-final-djp-${tenant.slug}-${selectedMonth.monthKey}.csv`
-      : `rekap-pph-final-djp-${tenant.slug}-${selectedYear}-tahunan.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
+  const handleDownloadExcel = (onlySelectedMonth: boolean) => {
+    const targetMonths = onlySelectedMonth ? [selectedMonth] : recap.months;
+    const filename = onlySelectedMonth
+      ? `rekap-pph-final-djp-${tenant.slug}-${selectedMonth.monthKey}.xls`
+      : `rekap-pph-final-djp-${tenant.slug}-${selectedYear}-tahunan.xls`;
+
+    downloadExcelWorkbook(filename, [
+      {
+        name: onlySelectedMonth ? `PPh ${selectedMonth.monthLabel}` : `Rekap PPh ${selectedYear}`,
+        headers: [
+          'Masa Pajak',
+          'NPWP/NIK',
+          'Jumlah Transaksi',
+          'Omzet Bruto (Rp)',
+          'Omzet Kumulatif (Rp)',
+          'DPP Kena Pajak (Rp)',
+          'PPh Final 0,5% (Rp)',
+          'Jatuh Tempo Setor',
+          'Status',
+        ],
+        rows: targetMonths.map((m) => [
+          m.monthLabel,
+          tenant.npwp16 || '-',
+          m.orderCount,
+          Number(new Decimal(m.grossTurnover).toFixed(0)),
+          Number(new Decimal(m.cumulativeAfter).toFixed(0)),
+          Number(new Decimal(m.taxableTurnover).toFixed(0)),
+          Number(new Decimal(m.pphFinalPayable).toFixed(0)),
+          m.dueDateLabel,
+          m.statusLabel,
+        ]),
+      },
+      {
+        name: `Rincian Harian ${selectedMonth.monthLabel.slice(0, 12)}`,
+        headers: ['Tanggal', 'Jumlah Trx', 'Omzet Bruto (Rp)', 'Pajak Dipisahkan PB1/PPN (Rp)'],
+        rows: dailyRows.map((d) => [
+          d.dateLabel,
+          d.orderCount,
+          Number(new Decimal(d.grossTurnover).toFixed(0)),
+          Number(new Decimal(d.taxExcluded).toFixed(0)),
+        ]),
+      },
+    ]);
+
     flashNotice(
       onlySelectedMonth
-        ? `CSV DJP masa pajak ${selectedMonth.monthLabel} berhasil diunduh.`
-        : `CSV rekapitulasi tahunan ${selectedYear} siap kirim DJP berhasil diunduh.`
+        ? `Excel DJP masa pajak ${selectedMonth.monthLabel} berhasil diunduh.`
+        : `Excel rekapitulasi tahunan ${selectedYear} siap kirim DJP berhasil diunduh.`
     );
   };
 
@@ -328,12 +355,12 @@ export function TaxCompliancePage() {
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              data-testid="djp-export-csv-btn"
-              onClick={() => handleDownloadCsv(false)}
+              data-testid="djp-export-excel-btn"
+              onClick={() => handleDownloadExcel(false)}
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-stone-800 bg-white hover:bg-stone-50 border border-stone-300 rounded-lg transition-colors"
             >
               <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" strokeWidth={1.75} />
-              <span>Ekspor CSV DJP (12 Bln)</span>
+              <span>Ekspor Excel DJP (12 Bln)</span>
             </button>
             <button
               type="button"
@@ -661,10 +688,10 @@ export function TaxCompliancePage() {
               </div>
               <button
                 type="button"
-                onClick={() => handleDownloadCsv(true)}
+                onClick={() => handleDownloadExcel(true)}
                 className="text-xs font-semibold text-emerald-700 hover:underline"
               >
-                CSV Bulan Ini
+                Excel Bulan Ini
               </button>
             </div>
             {dailyRows.length === 0 ? (
@@ -747,7 +774,7 @@ export function TaxCompliancePage() {
 
             <ol className="space-y-2 text-xs text-stone-600 list-decimal pl-4 leading-relaxed">
               <li>
-                Unduh <strong>Rekap DJP (PDF)</strong> atau <strong>CSV DJP</strong> untuk arsip
+                Unduh <strong>Rekap DJP (PDF)</strong> atau <strong>Excel DJP</strong> untuk arsip
                 peredaran bruto bulanan Anda.
               </li>
               <li>
@@ -758,7 +785,7 @@ export function TaxCompliancePage() {
               </li>
               <li>
                 Jika omzet WP Orang Pribadi kumulatif masih di bawah Rp500 juta, tidak ada pajak yang
-                perlu disetor (tetap simpan file PDF/CSV rekapitulasi ini untuk lampiran SPT Tahunan).
+                perlu disetor (tetap simpan file PDF/Excel rekapitulasi ini untuk lampiran SPT Tahunan).
               </li>
             </ol>
 

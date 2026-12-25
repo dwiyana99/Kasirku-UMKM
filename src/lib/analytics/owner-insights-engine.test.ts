@@ -346,7 +346,10 @@ test('Due Reminders strictly respect plan add-ons (no PO or CRM reminders on LIT
     ],
   } as unknown as TenantWorkspaceData;
 
-  assert.equal(computeDueReminders(baseWorkspace).length, 0);
+  // BASIC (and legacy LITE) includes Promo & Pelanggan (CRM kasbon reminder) while hiding PO reminders
+  const basicReminders = computeDueReminders(baseWorkspace);
+  assert.equal(basicReminders.length, 1);
+  assert.equal(basicReminders[0].kind, 'KASBON');
 
   const proWorkspace = {
     ...baseWorkspace,

@@ -178,7 +178,7 @@ export function getOriginGroupHeading(
     }
     return {
       title: 'Akun Demo Bawaan Sistem (Uji Master Admin)',
-      subtitle: 'Akun contoh bawaan 22 bidang UMKM untuk pengujian fitur dan simulasi oleh Master Admin.',
+      subtitle: 'Akun contoh bawaan 25 bidang UMKM untuk pengujian fitur dan simulasi oleh Master Admin.',
     };
   }
 

@@ -41,6 +41,8 @@ export function sanitizeWhatsAppPhone(raw?: string | null): string {
 export function formatPaymentMethodLabelSimple(method?: string): string {
   const upper = String(method || 'CASH').toUpperCase();
   if (upper === 'CASH') return 'Tunai';
+  if (upper === 'QRIS_STATIC') return 'QRIS Instan';
+  if (upper === 'SPLIT_CASH_QRIS') return 'Campur (Tunai + QRIS Instan)';
   if (upper === 'QRIS_DYNAMIC' || upper === 'QRIS') return 'QRIS';
   if (upper === 'BANK_TRANSFER' || upper === 'TRANSFER') return 'Transfer Bank';
   if (upper === 'PAY_LATER' || upper === 'TEMPO') return 'Kasbon / Tempo';
@@ -194,6 +196,18 @@ export function buildTransactionReceiptPdfDoc(params: ReceiptPdfParams): jsPDF {
 
   const paymentMethodLabel = formatPaymentMethodLabelSimple(order.payment?.paymentMethod);
   summaryRows.push({ label: 'Metode Pembayaran', value: paymentMethodLabel });
+
+  if (
+    order.payment?.paymentMethod === 'SPLIT_CASH_QRIS' &&
+    order.payment.cashPortion &&
+    order.payment.nonCashPortion
+  ) {
+    summaryRows.push({ label: '  Bagian Tunai', value: formatRupiah(order.payment.cashPortion) });
+    summaryRows.push({
+      label: '  Bagian QRIS Instan',
+      value: formatRupiah(order.payment.nonCashPortion),
+    });
+  }
 
   if (order.payment?.amountPaid && new Decimal(order.payment.amountPaid).gt(0)) {
     summaryRows.push({ label: 'Dibayar', value: formatRupiah(order.payment.amountPaid) });

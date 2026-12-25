@@ -288,38 +288,19 @@ export function resolveEffectiveUnitPrice(params: {
   };
 }
 
-export function calculatePromotionDiscount(params: {
-  promo: Promotion | null;
-  subtotal: string;
-  items: Array<{ qty: string; unitPrice: string }>;
-}): string {
-  if (!params.promo || !params.promo.isActive) return '0.0000';
-  const sub = new Decimal(params.subtotal || '0');
-  const minBuy = new Decimal(params.promo.minPurchase || '0');
-  if (sub.lt(minBuy)) return '0.0000';
-
-  if (params.promo.promoType === 'PERCENT') {
-    const pct = Decimal.min(new Decimal(100), Decimal.max(new Decimal(0), new Decimal(params.promo.discountValue || '0')));
-    return sub.times(pct).div(100).toDecimalPlaces(0, Decimal.ROUND_HALF_UP).toFixed(4);
-  }
-  if (params.promo.promoType === 'FIXED' || params.promo.promoType === 'COMBO') {
-    return Decimal.min(sub, Decimal.max(new Decimal(0), new Decimal(params.promo.discountValue || '0'))).toFixed(4);
-  }
-  if (params.promo.promoType === 'BUY_X_GET_Y') {
-    const buyQty = Math.max(1, params.promo.buyQty ?? 2);
-    const getQty = Math.max(1, params.promo.getQty ?? 1);
-    const totalQty = params.items.reduce((s, i) => s.plus(new Decimal(i.qty || '0')), new Decimal(0));
-    const groupSize = buyQty + getQty;
-    const freeUnits = totalQty.div(groupSize).floor().times(getQty);
-    if (freeUnits.lte(0) || params.items.length === 0) return '0.0000';
-    const cheapestUnit = params.items.reduce(
-      (min, i) => Decimal.min(min, new Decimal(i.unitPrice || '0')),
-      new Decimal(params.items[0].unitPrice || '0')
-    );
-    return Decimal.min(sub, freeUnits.times(cheapestUnit)).toDecimalPlaces(0, Decimal.ROUND_HALF_UP).toFixed(4);
-  }
-  return '0.0000';
-}
+export {
+  calculatePromotionDiscount,
+  findBestAutoApplicablePromotion,
+  formatIndonesianShortDate,
+  formatPromotionPeriodLabel,
+  formatPromotionShortBadge,
+  getActiveTargetedPromotionsForProduct,
+  getPromotionScheduleStatus,
+  isProductEligibleForPromotion,
+  isPromotionValidNow,
+  type PromoCartItemInput,
+  type PromotionScheduleStatus,
+} from './promo-engine.ts';
 
 // =========================================================================
 // 5. WHATSAPP RECEIPT FORMATTER

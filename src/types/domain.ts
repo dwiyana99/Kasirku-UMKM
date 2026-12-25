@@ -9,6 +9,9 @@ export type BusinessVertical =
   | 'TOKO_RETAIL'
   | 'TOKO_FASHION'
   | 'TOKO_BANGUNAN'
+  | 'TOKO_BUAH_SAYUR'
+  | 'TOKO_DUPA_SEMBAHYANG'
+  | 'TOKO_FROZEN_FOOD'
   | 'MANUFAKTUR_KECIL'
   | 'BARBERSHOP'
   | 'SALON_KECANTIKAN'
@@ -52,15 +55,28 @@ export type PaymentStatus = 'UNPAID' | 'PENDING_QRIS' | 'PAID' | 'VOID';
 export type KitchenStatus = 'PENDING' | 'COOKING' | 'READY' | 'SERVED';
 export type PaymentMethod =
   | 'CASH'
+  | 'QRIS_STATIC'
+  | 'SPLIT_CASH_QRIS'
   | 'QRIS_DYNAMIC'
+  | 'EDC_CARD'
   | 'EWALLET_GOPAY'
   | 'EWALLET_DANA'
   | 'EWALLET_OVO'
   | 'EWALLET_SHOPEEPAY'
   | 'VIRTUAL_ACCOUNT'
   | 'BANK_TRANSFER';
+export type SalesChannelType =
+  | 'POS_STORE'
+  | 'QR_SELF_ORDER'
+  | 'SHOPEE'
+  | 'TOKOPEDIA'
+  | 'TIKTOK_SHOP'
+  | 'GOFOOD_GRABFOOD'
+  | 'WHATSAPP_ORDER';
 export type WithholdingTaxType = 'NONE' | 'PPH_21_TER' | 'PPH_23_2PCT' | 'PPH_4_2_SEWA_10PCT';
 
+export type ActiveSubscriptionPlanCode = 'BASIC' | 'PRO';
+/** Legacy codes 'LITE' and 'EXPERT' remain accepted for backward compatibility and normalize to 'BASIC' / 'PRO'. */
 export type SubscriptionPlanCode = 'LITE' | 'BASIC' | 'PRO' | 'EXPERT';
 
 export type AddOnModuleCode =
@@ -73,6 +89,7 @@ export type AddOnModuleCode =
   | 'ADDON_PROMO_CRM'
   | 'ADDON_ACCOUNTING_PRO'
   | 'ADDON_TAX_CORETAX'
+  | 'ADDON_EXTRA_WAREHOUSE'
   | 'ADDON_EXTRA_BRANCH'
   | 'ADDON_EXTRA_STAFF'
   | 'ADDON_WA_FONNTE'
@@ -137,6 +154,8 @@ export interface ReceiptDesignConfig {
   feedbackQrUrl: string;
   feedbackQrLabel: string;
   showFooter: boolean;
+  showWhatsappFooter?: boolean;
+  whatsappFooterNote?: string;
   showPoweredBy: boolean;
 }
 
@@ -251,6 +270,7 @@ export interface Tenant {
   billingCycle?: BillingCycle;
   subscriptionPlan?: SubscriptionPlanCode;
   activeAddOns?: AddOnModuleCode[];
+  extraWarehouseCount?: number;
   extraBranchCount?: number;
   extraStaffCount?: number;
   accountScope?: AccountScope; // 'DEMO' vs 'REAL' database isolation scope
@@ -260,10 +280,13 @@ export interface Tenant {
     autoPrintQrOrders: boolean;
     thermalPaperWidth: '58mm' | '80mm';
     qrisMdrRate: string; // Default '0.007' (0.7% standard QRIS MDR)
+    /** Static merchant QRIS image (base64/URL) for QRIS Instan manual verification when Dynamic QRIS is inactive */
+    staticQrisImageUrl?: string;
+    staticQrisMerchantName?: string;
     receiptDesign?: ReceiptDesignConfig;
     fonnteSenderLabel?: string;
     fonnteAutoSendReceipt?: boolean;
-    businessWhatsappNumber?: string; // User's own WhatsApp number for free wa.me direct sending (Lite+)
+    businessWhatsappNumber?: string; // User's own WhatsApp number for free wa.me direct sending (Basic+)
     whatsappChannelMode?: WhatsappChannelPreference; // User-selected channel: wa.me (free) vs Fonnte Master relay vs Own Fonnte (requires ADDON_WA_FONNTE)
     waFonnteQuotaTier?: WaFonnteQuotaTier; // '1000' (Rp35rb/bln) or '10000' (Rp70rb/bln)
     waFonnteMonthlyLimit?: number; // Active monthly WA Fonnte quota (1000, 10000, or custom Master Admin override)
@@ -273,6 +296,9 @@ export interface Tenant {
     syncPolicy?: WorkspaceSyncPolicy;
     nightModeDefault?: boolean; // Optional default Dark/Night mode for Cashier & KDS
     quickLockPinHash?: string | null; // Optional hashed 4-6 digit PIN for fast shift lock/unlock
+    dailyRevenueTarget?: string; // Optional NUMERIC(19,4) daily sales goal for Owner Dashboard
+    monthlyRevenueTarget?: string; // Optional NUMERIC(19,4) monthly sales goal for Owner Dashboard
+    quickOnboardingDismissed?: boolean; // Dismisses the 3-step quick start card on Dashboard
   };
   createdAt: string;
 }
@@ -587,6 +613,14 @@ export interface Promotion {
   minPurchase: string; // NUMERIC(19,4)
   buyQty?: number;
   getQty?: number;
+  /** Kosong/undefined = berlaku untuk semua barang/layanan; berisi ID produk = khusus barang tertentu */
+  applicableProductIds?: string[];
+  /** Tanggal mulai promo (YYYY-MM-DD, inklusif) */
+  startDate?: string;
+  /** Tanggal berakhir promo (YYYY-MM-DD, inklusif; otomatis nonaktif setelah lewat) */
+  endDate?: string;
+  /** Jika true, otomatis terpasang di Kasir POS saat produk promo masuk keranjang pada periode aktif */
+  autoApply?: boolean;
   isActive: boolean;
   createdAt: string;
 }
@@ -600,6 +634,18 @@ export interface PriceTier {
   label: string; // e.g., "Grosir >= 10 pcs" or "Harga 1 Dus (24 pcs)"
 }
 
+export interface KasbonPaymentRecord {
+  id: string;
+  receiptNumber: string;
+  amount: string; // NUMERIC(19,4)
+  remainingAfter: string; // NUMERIC(19,4)
+  paymentAccountCode: '1101' | '1102';
+  paymentLabel: string;
+  notes?: string;
+  paidAt: string;
+  actorName: string;
+}
+
 export interface CustomerCrm {
   id: string;
   tenantId: string;
@@ -610,6 +656,7 @@ export interface CustomerCrm {
   totalSpend?: string; // Alias NUMERIC(19,4)
   loyaltyPoints: number;
   receivableBalance?: string; // Buku Piutang Warung Sembako NUMERIC(19,4)
+  kasbonPayments?: KasbonPaymentRecord[];
   notes?: string;
   createdAt: string;
 }
@@ -691,6 +738,8 @@ export interface Product {
   categoryId: string | null;
   sku: string;
   barcodeQr: string;
+  /** Optional 1-5 digit PLU code for weighing scales (e.g. 101 -> EAN-13 scale barcode 2000101WWWWW C) */
+  pluCode?: string;
   name: string;
   description: string;
   imageUrl?: string;
@@ -708,12 +757,26 @@ export interface Product {
   secondaryUnitSellingPrice?: string; // NUMERIC(19,4) harga jual per satuan besar (opsional, default sellingPrice * ratio)
   sellingPrice: string; // NUMERIC(19,4)
   costPriceAvg: string; // NUMERIC(19,4)
-  stockQty: string; // NUMERIC(19,4)
+  stockQty: string; // NUMERIC(19,4) — total stok (warehouseQty + shelfQty)
+  warehouseQty?: string; // NUMERIC(19,4) — sisa stok di gudang penyimpanan
+  shelfQty?: string; // NUMERIC(19,4) — sisa stok di rak pajangan toko
   minStockAlert: string; // NUMERIC(19,4)
   isLuxuryGoods: boolean;
   isTaxExempt: boolean; // e.g., staple foods PP 49/2022
   isAvailable: boolean;
   showOnLanding?: boolean;
+  expiryDate?: string; // Optional YYYY-MM-DD expiration date for perishable / FMCG stock tracking
+  /** Optional multi-attribute variant matrix (e.g. Ukuran S/M/L x Warna Hitam/Putih) with per-variant SKU & stock */
+  variantMatrix?: Array<{
+    id: string;
+    name: string;
+    attributes: Record<string, string>;
+    sku: string;
+    barcodeQr?: string;
+    sellingPrice?: string;
+    costPriceAvg?: string;
+    stockQty: string;
+  }>;
   recipeTemplateId?: string | null;
   customAttributes: Record<string, string | number | boolean>;
   createdAt: string;
@@ -775,6 +838,8 @@ export interface InventoryMovement {
   receiptNumber?: string;
   supplierName?: string;
   actorName?: string;
+  variantId?: string;
+  variantName?: string;
   createdAt: string;
 }
 
@@ -796,6 +861,8 @@ export interface OrderItem {
   qty: string;
   unitPrice: string;
   unitCogs: string;
+  variantId?: string;
+  variantName?: string;
   notes?: string;
 }
 
@@ -805,8 +872,11 @@ export interface Payment {
   orderId: string;
   paymentMethod: PaymentMethod;
   amountPaid: string;
+  cashPortion?: string; // NUMERIC(19,4) — used by SPLIT_CASH_QRIS
+  nonCashPortion?: string; // NUMERIC(19,4) — used by SPLIT_CASH_QRIS
   mdrFee: string;
   gatewayRefId: string | null;
+  paymentNote?: string; // Optional bank / EDC approval code / card last-4 note
   paidAt: string | null;
 }
 
@@ -817,6 +887,8 @@ export interface Order {
   parentOrderId?: string | null; // For Split Bill tracking
   orderNumber: string;
   orderSource: OrderSource;
+  salesChannel?: SalesChannelType;
+  channelCommissionFee?: string; // NUMERIC(19,4) marketplace / platform commission deducted
   orderMode?: OrderMode; // DINE_IN, TAKEAWAY, DELIVERY
   tableId: string | null;
   tableNumber?: string;
@@ -1076,7 +1148,9 @@ export type ActivityActionType =
   | 'KOST_BILLING'
   | 'AGRO_HARVEST'
   | 'SALES_RETURN'
-  | 'CONTRACT_GENERATED';
+  | 'CONTRACT_GENERATED'
+  | 'HR_ATTENDANCE'
+  | 'HR_PAYROLL';
 
 export interface ActivityLogEntry {
   id: string;
@@ -1135,6 +1209,38 @@ export interface TenantWorkspaceData {
   salesReturns?: SalesReturnRecord[];
   contractTemplates?: DigitalContractTemplate[];
   digitalContracts?: DigitalContractRecord[];
+  // Employee Attendance (Face Recognition / Fingerprint) & Payroll / BPJS
+  hrSettings?: HrWorkspaceSettings;
+  staffBiometrics?: StaffBiometricProfile[];
+  staffAttendances?: StaffAttendanceRecord[];
+  staffCompensations?: StaffCompensationProfile[];
+  payrollSlips?: PayrollSlip[];
+  // Recurring Monthly Expenses & Accounting Period Locks
+  recurringExpenses?: RecurringExpenseTemplate[];
+  closedAccountingPeriods?: ClosedAccountingPeriod[];
+}
+
+export interface RecurringExpenseTemplate {
+  id: string;
+  tenantId: string;
+  name: string;
+  expenseAccountId: string;
+  paymentAccountId: string;
+  amount: string; // NUMERIC(19,4)
+  dueDayOfMonth: number; // 1..28
+  lastPaidMonth?: string | null; // YYYY-MM
+  isActive: boolean;
+  notes?: string;
+  createdAt: string;
+}
+
+export interface ClosedAccountingPeriod {
+  monthKey: string; // YYYY-MM
+  closedAt: string;
+  closedBy: string;
+  netProfitSnapshot: string;
+  totalRevenueSnapshot: string;
+  notes?: string;
 }
 
 export type CustomerAccountStatus =
@@ -2043,6 +2149,163 @@ export interface PublicTenantLandingPayload {
   availableRoomsCount: number;
   specializedAssets: PublicLandingAssetItem[];
 }
+
+// ============================================================================
+// HR: ABSENSI PEGAWAI (FACE RECOGNITION / SIDIK JARI), LEMBUR, BPJS & KITIR GAJI
+// ============================================================================
+
+export type AttendanceVerificationMethod =
+  | 'FACE_RECOGNITION'
+  | 'FINGERPRINT_LOGIN'
+  | 'FINGERPRINT_APP'
+  | 'APP_MANUAL';
+
+export type AttendanceStatus =
+  | 'HADIR'
+  | 'TERLAMBAT'
+  | 'LEMBUR'
+  | 'IZIN'
+  | 'SAKIT'
+  | 'ALPA';
+
+export type BpjsRegistrationStatus = 'BELUM_TERDAFTAR' | 'TERDAFTAR_AKTIF';
+
+export type SalaryBasis = 'MONTHLY' | 'DAILY';
+
+export interface HrWorkspaceSettings {
+  workStartTime: string; // HH:mm e.g. '08:00'
+  workEndTime: string; // HH:mm e.g. '17:00'
+  lateToleranceMinutes: number; // default 15
+  preferredAttendanceMethod: 'AUTO' | 'FACE_RECOGNITION' | 'FINGERPRINT';
+  allowAppFallbackWhenNoHardware: boolean;
+  autoCheckInOnFingerprintLogin: boolean;
+  faceMatchThresholdPct: number; // default 78
+}
+
+export interface StaffBiometricProfile {
+  staffId: string;
+  tenantId: string;
+  faceEnrolled: boolean;
+  /** Compact 64-dim normalized grayscale+gradient facial vector for on-device cosine similarity */
+  faceDescriptor?: number[];
+  /** Compressed thumbnail preview (< 40KB JPEG data URL) */
+  faceThumbnailUrl?: string | null;
+  faceEnrolledAt?: string | null;
+  fingerprintEnrolled: boolean;
+  fingerprintCredentialId?: string | null;
+  fingerprintDeviceLabel?: string | null;
+  fingerprintEnrolledAt?: string | null;
+  autoCheckInOnFingerprintLogin: boolean;
+  updatedAt: string;
+}
+
+export interface StaffAttendanceRecord {
+  id: string;
+  tenantId: string;
+  staffId: string;
+  staffName: string;
+  roleTitle: string;
+  workDate: string; // YYYY-MM-DD
+  checkInAt?: string | null;
+  checkOutAt?: string | null;
+  checkInMethod?: AttendanceVerificationMethod | null;
+  checkOutMethod?: AttendanceVerificationMethod | null;
+  faceMatchScorePct?: number | null;
+  checkInPhotoUrl?: string | null;
+  checkOutPhotoUrl?: string | null;
+  status: AttendanceStatus;
+  lateMinutes: number;
+  workMinutes: number;
+  overtimeMinutes: number;
+  overtimeApproved: boolean;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StaffCompensationProfile {
+  id: string;
+  tenantId: string;
+  staffId: string;
+  salaryBasis: SalaryBasis;
+  baseSalary: string; // NUMERIC(19,4)
+  mealAllowance: string; // NUMERIC(19,4)
+  transportAllowance: string; // NUMERIC(19,4)
+  positionAllowance: string; // NUMERIC(19,4)
+  overtimeHourlyRate: string; // NUMERIC(19,4)
+  latePenaltyPerIncident: string; // NUMERIC(19,4)
+  absentPenaltyPerDay: string; // NUMERIC(19,4)
+  otherDeductionLabel?: string;
+  otherDeductionDefault: string; // NUMERIC(19,4)
+  // BPJS Kesehatan (Perpres 64/2020) — deduction ONLY legal if status === 'TERDAFTAR_AKTIF'
+  bpjsKesehatanStatus: BpjsRegistrationStatus;
+  bpjsKesehatanNumber?: string;
+  bpjsKesehatanEmployeePct: string; // default '1.0000'
+  bpjsKesehatanEmployerPct: string; // default '4.0000'
+  // BPJS Ketenagakerjaan (PP 44/45/46 Tahun 2015) — deduction ONLY legal if status === 'TERDAFTAR_AKTIF'
+  bpjsKetenagakerjaanStatus: BpjsRegistrationStatus;
+  bpjsKetenagakerjaanNumber?: string;
+  bpjsJhtEmployeePct: string; // default '2.0000'
+  bpjsJhtEmployerPct: string; // default '3.7000'
+  bpjsJpEnrolled: boolean;
+  bpjsJpEmployeePct: string; // default '1.0000'
+  bpjsJpEmployerPct: string; // default '2.0000'
+  bpjsJkkEmployerPct: string; // default '0.2400'
+  bpjsJkmEmployerPct: string; // default '0.3000'
+  pph21MonthlyAmount: string; // NUMERIC(19,4)
+  bankAccountName?: string;
+  bankAccountNumber?: string;
+  updatedAt: string;
+}
+
+export interface PayrollSlip {
+  id: string;
+  tenantId: string;
+  slipNumber: string;
+  periodMonth: string; // YYYY-MM
+  staffId: string;
+  staffName: string;
+  roleTitle: string;
+  daysPresent: number;
+  daysLate: number;
+  daysAbsent: number;
+  daysLeaveOrSick: number;
+  totalOvertimeHours: string; // Decimal string e.g. '4.50'
+  // Earnings (NUMERIC(19,4))
+  baseSalary: string;
+  mealAllowance: string;
+  transportAllowance: string;
+  positionAllowance: string;
+  overtimePay: string;
+  bonusAmount: string;
+  grossEarnings: string;
+  // Legal BPJS & Deductions (NUMERIC(19,4))
+  bpjsKesehatanStatus: BpjsRegistrationStatus;
+  bpjsKesehatanNumber?: string;
+  bpjsKesehatanEmployee: string;
+  bpjsKesehatanEmployer: string;
+  bpjsKetenagakerjaanStatus: BpjsRegistrationStatus;
+  bpjsKetenagakerjaanNumber?: string;
+  bpjsJhtEmployee: string;
+  bpjsJpEmployee: string;
+  bpjsKetenagakerjaanEmployer: string;
+  lateDeduction: string;
+  absentDeduction: string;
+  cashAdvanceDeduction: string;
+  otherDeductionLabel?: string;
+  otherDeduction: string;
+  pph21Deduction: string;
+  totalDeductions: string;
+  netTakeHomePay: string;
+  totalEmployerObligations: string;
+  status: 'DRAFT' | 'APPROVED' | 'PAID';
+  paymentMethod?: 'CASH' | 'BANK_TRANSFER';
+  paidAt?: string | null;
+  journalEntryId?: string | null;
+  notes?: string;
+  createdAt: string;
+}
+
 
 
 

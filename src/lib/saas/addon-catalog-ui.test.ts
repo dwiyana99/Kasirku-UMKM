@@ -8,10 +8,10 @@ import {
 } from './addon-catalog-ui';
 import { ADDON_DEFINITIONS } from './hybrid-pricing';
 
-test('filterAddOnsByCategory returns all 13 add-ons with complete UI metadata for ALL', () => {
+test('filterAddOnsByCategory returns all add-ons with complete UI metadata for ALL', () => {
   const all = filterAddOnsByCategory('ALL');
   assert.equal(all.length, ADDON_DEFINITIONS.length);
-  assert.equal(all.length, 13);
+  assert.equal(all.length, 14);
 
   for (const item of all) {
     assert.ok(item.meta, `Missing UI metadata for ${item.code}`);
@@ -42,7 +42,7 @@ test('filterAddOnsByCategory respects excludeCodes filter', () => {
   const filtered = filterAddOnsByCategory('ALL', {
     excludeCodes: ['ADDON_EXTRA_STAFF', 'ADDON_EXTRA_BRANCH'],
   });
-  assert.equal(filtered.length, 11);
+  assert.equal(filtered.length, ADDON_DEFINITIONS.length - 2);
   assert.equal(filtered.some((i) => i.code === 'ADDON_EXTRA_STAFF'), false);
   assert.equal(filtered.some((i) => i.code === 'ADDON_EXTRA_BRANCH'), false);
 });

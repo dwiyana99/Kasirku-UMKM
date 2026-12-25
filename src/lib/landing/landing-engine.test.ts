@@ -25,8 +25,10 @@ import {
 } from '../../middleware';
 import type { BusinessVertical } from '../../types/domain';
 
-const ALL_22_ACTIVE_VERTICALS: BusinessVertical[] = [
+const ALL_24_ACTIVE_VERTICALS: BusinessVertical[] = [
   'WARUNG_SEMBAKO',
+  'TOKO_BUAH_SAYUR',
+  'TOKO_DUPA_SEMBAHYANG',
   'TOKO_RETAIL',
   'TOKO_FASHION',
   'TOKO_BANGUNAN',
@@ -132,9 +134,9 @@ test('WhatsApp normalization formats Indonesian numbers cleanly', () => {
   assert.equal(normalizeIndonesianWhatsapp('81234567890'), '6281234567890');
 });
 
-test('All 22 active UMKM verticals have tailored landing profiles, valid themes, and default builders', () => {
-  assert.equal(ALL_22_ACTIVE_VERTICALS.length, 22);
-  for (const vertical of ALL_22_ACTIVE_VERTICALS) {
+test('All 24 active UMKM verticals have tailored landing profiles, valid themes, and default builders', () => {
+  assert.equal(ALL_24_ACTIVE_VERTICALS.length, 24);
+  for (const vertical of ALL_24_ACTIVE_VERTICALS) {
     const profile = getVerticalLandingProfile(vertical);
     assert.equal(profile.vertical, vertical);
     assert.ok(profile.catalogSectionTitle.length > 5);

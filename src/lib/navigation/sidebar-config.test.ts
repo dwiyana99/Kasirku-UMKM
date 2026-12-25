@@ -64,7 +64,7 @@ test('Warung Sembako PRO places PO and Stock Opname strictly inside Gudang & Pem
   assert.ok(!allPaths.includes('/catalog/raw-materials'));
   assert.ok(!allPaths.includes('/kost'));
   assert.ok(!allPaths.includes('/agro'));
-  assert.ok(!allPaths.includes('/tax'), 'Unpurchased Tax Coretax add-on on PRO must stay hidden');
+  assert.ok(allPaths.includes('/tax'), 'PRO includes Pajak Pro & Coretax');
 });
 
 test('Warung Sembako LITE keeps sidebar ultra-simple: no PO, no Opname, no locked menus, and clean Notifikasi + Kontak Pelanggan placement', () => {
@@ -86,17 +86,79 @@ test('Warung Sembako LITE keeps sidebar ultra-simple: no PO, no Opname, no locke
   const transaksi = groups.find((g) => g.id === 'TRANSAKSI');
   assert.deepEqual(
     transaksi?.items.map((i) => i.path),
-    ['/pos', '/transactions', '/crm', '/returns']
+    ['/pos', '/transactions', '/promo-crm', '/crm', '/returns']
   );
 
   const allPaths = collectAllPaths(groups);
   assert.ok(allPaths.includes('/inventory/restock-monitor'), 'Stock-bearing LITE includes Monitor Stok & Restok');
+  assert.ok(allPaths.includes('/promo-crm'), 'LITE includes standalone Promo & Diskon menu');
   assert.ok(!allPaths.includes('/contracts'), 'Warung Sembako hides Kontrak Digital');
-  assert.ok(!allPaths.includes('/purchasing/po'), 'LITE must not show PO');
-  assert.ok(!allPaths.includes('/opname'), 'LITE must not show Stock Opname');
-  assert.ok(!allPaths.includes('/promo-crm'), 'LITE must not show Promo/CRM Pro');
-  assert.ok(!allPaths.includes('/settings/payments'), 'LITE cash-only hides Payment Settings');
-  assert.ok(!allPaths.includes('/staff'), 'LITE hides Staff RBAC');
+  assert.ok(!allPaths.includes('/purchasing/po'), 'BASIC must not show PO by default');
+  assert.ok(!allPaths.includes('/opname'), 'BASIC must not show Stock Opname by default');
+  assert.ok(!allPaths.includes('/settings/payments'), 'BASIC hides Dynamic QRIS Payment Settings when add-on inactive');
+  assert.ok(allPaths.includes('/staff'), 'BASIC includes Pegawai & Hak Akses (up to 2 staff incl. owner)');
+});
+
+test('Toko Buah & Sayuran and Toko Dupa & Alat Persembahyangan expose tailored non-barcode menus and standalone Promo & Diskon on LITE/BASIC', () => {
+  const buahLite = buildSidebarNavGroups({
+    vertical: 'TOKO_BUAH_SAYUR',
+    plan: 'LITE',
+    hasAddOn: makeHasAddOn('LITE'),
+    session: OWNER_SESSION,
+    notifBadgeCount: 0,
+  });
+  const buahPaths = collectAllPaths(buahLite);
+  assert.ok(buahPaths.includes('/pos'));
+  assert.ok(buahPaths.includes('/promo-crm'), 'Toko Buah & Sayur LITE must expose standalone Promo & Diskon');
+  assert.ok(buahPaths.includes('/catalog/products'));
+  const buahTransaksi = buahLite.find((g) => g.id === 'TRANSAKSI');
+  assert.equal(buahTransaksi?.items[0].label, 'Kasir Buah & Sayur');
+  assert.equal(
+    buahTransaksi?.items.find((i) => i.path === '/promo-crm')?.label,
+    'Promo & Diskon'
+  );
+  const buahStok = buahLite.find((g) => g.id === 'STOK_GUDANG');
+  assert.equal(buahStok?.items[0].label, 'Katalog Buah & Sayur');
+
+  const dupaBasic = buildSidebarNavGroups({
+    vertical: 'TOKO_DUPA_SEMBAHYANG',
+    plan: 'BASIC',
+    hasAddOn: makeHasAddOn('BASIC'),
+    session: OWNER_SESSION,
+    notifBadgeCount: 0,
+  });
+  const dupaPaths = collectAllPaths(dupaBasic);
+  assert.ok(dupaPaths.includes('/pos'));
+  assert.ok(dupaPaths.includes('/promo-crm'), 'Toko Dupa BASIC must expose standalone Promo & Diskon');
+  assert.ok(dupaPaths.includes('/catalog/taxonomy'));
+  const dupaTransaksi = dupaBasic.find((g) => g.id === 'TRANSAKSI');
+  assert.equal(dupaTransaksi?.items[0].label, 'Kasir Dupa & Altar');
+  const dupaStok = dupaBasic.find((g) => g.id === 'STOK_GUDANG');
+  assert.equal(dupaStok?.items[0].label, 'Katalog Dupa & Altar');
+
+  // Also verify similar UMKM verticals unlock Promo & Diskon on LITE/BASIC
+  for (const v of [
+    'TOKO_FROZEN_FOOD',
+    'BAKERY_CATERING',
+    'BARBERSHOP',
+    'SALON_KECANTIKAN',
+    'RESTORAN',
+    'KEDAI_MAKAN',
+  ] as BusinessVertical[]) {
+    for (const p of ['LITE', 'BASIC'] as SubscriptionPlanCode[]) {
+      const g = buildSidebarNavGroups({
+        vertical: v,
+        plan: p,
+        hasAddOn: makeHasAddOn(p),
+        session: OWNER_SESSION,
+        notifBadgeCount: 0,
+      });
+      assert.ok(
+        collectAllPaths(g).includes('/promo-crm'),
+        `${v} (${p}) must include standalone Promo & Diskon`
+      );
+    }
+  }
 });
 
 test('KOST_KONTRAKAN hides all inventory, POS, PO, Opname, and F&B items completely', () => {
@@ -160,7 +222,8 @@ test('RESTORAN with QR/KDS groups Meja QR & Layar Dapur cleanly and includes Bah
   assert.ok(allPaths.includes('/kitchen'));
   assert.ok(allPaths.includes('/catalog/raw-materials'));
   assert.ok(allPaths.includes('/catalog/recipes'));
-  assert.ok(allPaths.includes('dd-pelanggan-crm'));
+  assert.ok(allPaths.includes('/promo-crm'));
+  assert.ok(allPaths.includes('/crm'));
 });
 
 test('Specialized verticals expose exact tailored separated sub-menus and hide irrelevant modules', () => {
@@ -219,9 +282,11 @@ test('Specialized verticals expose exact tailored separated sub-menus and hide i
   assert.ok(mfgPaths.includes('/catalog/raw-materials'));
 });
 
-test('Every UMKM vertical (all 22 active + legacy) only exposes valid non-empty groups', () => {
+test('Every UMKM vertical (all 24 active + legacy) only exposes valid non-empty groups', () => {
   const verticals: BusinessVertical[] = [
     'WARUNG_SEMBAKO',
+    'TOKO_BUAH_SAYUR',
+    'TOKO_DUPA_SEMBAHYANG',
     'TOKO_RETAIL',
     'TOKO_FASHION',
     'TOKO_BANGUNAN',
@@ -261,9 +326,11 @@ test('Every UMKM vertical (all 22 active + legacy) only exposes valid non-empty 
   }
 });
 
-test('Audit across all 22 UMKM verticals x 4 plans: zero duplicate paths, zero duplicate labels in any group, and grouped tax dropdown on EXPERT', () => {
+test('Audit across all 24 UMKM verticals x 4 plans: zero duplicate paths, zero duplicate labels in any group, and grouped tax dropdown on EXPERT', () => {
   const verticals: BusinessVertical[] = [
     'WARUNG_SEMBAKO',
+    'TOKO_BUAH_SAYUR',
+    'TOKO_DUPA_SEMBAHYANG',
     'TOKO_RETAIL',
     'TOKO_FASHION',
     'TOKO_BANGUNAN',
@@ -334,20 +401,67 @@ test('Audit across all 22 UMKM verticals x 4 plans: zero duplicate paths, zero d
         }
       }
 
-      // EXPERT plan groups both tax pages cleanly inside dd-pajak dropdown (no two separate top-level tax menus)
+      // PRO (and legacy EXPERT) groups both tax pages cleanly inside dd-pajak dropdown
       const keuangan = groups.find((g) => g.id === 'KEUANGAN');
       assert.ok(keuangan);
-      if (plan === 'EXPERT') {
+      if (plan === 'PRO' || plan === 'EXPERT') {
         const taxDropdown = keuangan.items.find((i) => i.path === 'dd-pajak');
-        assert.ok(taxDropdown, `EXPERT must group tax menus in dd-pajak for ${vertical}`);
+        assert.ok(taxDropdown, `${plan} must group tax menus in dd-pajak for ${vertical}`);
         assert.equal(taxDropdown.children?.length, 2);
       } else {
         assert.ok(
           keuangan.items.some((i) => i.path === '/kepatuhan-pajak'),
-          `${plan} must show direct PPh Final 0,5% link for ${vertical}`,
+          `${plan} must show direct Pajak UMKM link for ${vertical}`,
         );
       }
     }
   }
 });
+
+test('Kelola Pegawai (Absensi & Gaji/BPJS) menu is hidden when staffCount=0 and appears once owner adds staff or STAFF logs in', () => {
+  const noStaffGroups = buildSidebarNavGroups({
+    vertical: 'WARUNG_SEMBAKO',
+    plan: 'BASIC',
+    hasAddOn: makeHasAddOn('BASIC'),
+    session: OWNER_SESSION,
+    notifBadgeCount: 0,
+    staffCount: 0,
+  });
+  assert.equal(
+    noStaffGroups.some((g) => g.id === 'PEGAWAI'),
+    false,
+    'Owner without staff must NOT see Kelola Pegawai attendance/payroll group'
+  );
+
+  const withStaffGroups = buildSidebarNavGroups({
+    vertical: 'WARUNG_SEMBAKO',
+    plan: 'BASIC',
+    hasAddOn: makeHasAddOn('BASIC'),
+    session: OWNER_SESSION,
+    notifBadgeCount: 0,
+    staffCount: 1,
+  });
+  const hrGroup = withStaffGroups.find((g) => g.id === 'PEGAWAI');
+  assert.ok(hrGroup, 'Owner with >= 1 staff must see Kelola Pegawai group');
+  assert.deepEqual(
+    hrGroup.items.map((i) => i.path),
+    ['/hr/attendance', '/hr/payroll']
+  );
+
+  const staffSessionGroups = buildSidebarNavGroups({
+    vertical: 'WARUNG_SEMBAKO',
+    plan: 'BASIC',
+    hasAddOn: makeHasAddOn('BASIC'),
+    session: { role: 'STAFF', staffPermissions: ['POS_CASHIER'] },
+    notifBadgeCount: 0,
+    staffCount: 1,
+  });
+  const staffHrGroup = staffSessionGroups.find((g) => g.id === 'PEGAWAI');
+  assert.ok(staffHrGroup, 'Logged-in STAFF must see their Attendance & Kitir Gaji menu');
+  assert.deepEqual(
+    staffHrGroup.items.map((i) => i.path),
+    ['/hr/attendance', '/hr/payroll']
+  );
+});
+
 

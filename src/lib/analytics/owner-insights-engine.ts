@@ -503,3 +503,255 @@ export function computeBulkRepricingPreview(
       };
     });
 }
+
+// ============================================================================
+// OWNER EVENING BRIEF ENGINE (0-TOKEN, PURE DECIMAL.JS)
+// ============================================================================
+
+export interface KasbonDebtorQuickItem {
+  customerId: string;
+  name: string;
+  phoneWa: string;
+  balance: string;
+  waUrl: string | null;
+}
+
+export interface OwnerEveningBrief {
+  anchorDateYmd: string;
+  todaySales: string;
+  todayOrderCount: number;
+  todayNetProfit: string;
+  yesterdaySales: string;
+  yesterdayNetProfit: string;
+  profitDeltaAmount: string;
+  profitDeltaPct: string | null;
+  profitTrend: 'UP' | 'DOWN' | 'FLAT' | 'NEW';
+  totalKasbonOutstanding: string;
+  kasbonDebtorCount: number;
+  topKasbonDebtors: KasbonDebtorQuickItem[];
+  nextTaxDueLabel: string;
+  daysUntilTaxDue: number;
+  todayStaffPulse: {
+    activeStaffCount: number;
+    presentCount: number;
+    lateCount: number;
+    notCheckedInCount: number;
+    approvedOvertimeMinutes: number;
+  } | null;
+}
+
+export function normalizeIndonesianWaDigits(rawPhone: string): string | null {
+  const digits = String(rawPhone || '').replace(/\D/g, '');
+  if (digits.length < 9) return null;
+  if (digits.startsWith('0')) return `62${digits.slice(1)}`;
+  if (digits.startsWith('62')) return digits;
+  if (digits.startsWith('8')) return `62${digits}`;
+  return digits;
+}
+
+export function buildKasbonWaReminderUrl(params: {
+  tenantName: string;
+  customerName: string;
+  phoneWa: string;
+  balance: string;
+}): string | null {
+  const intl = normalizeIndonesianWaDigits(params.phoneWa);
+  if (!intl) return null;
+  const formattedAmt = formatRpSimple(new Decimal(params.balance || '0'));
+  const text = [
+    `Halo Kak ${params.customerName},`,
+    `Izin mengingatkan catatan kasbon/tagihan di *${params.tenantName}* sebesar *${formattedAmt}*.`,
+    `Bila sudah berkenan melunasi atau mencicil, silakan balas pesan ini ya Kak. Terima kasih banyak.`,
+  ].join('\n');
+  return `https://wa.me/${intl}?text=${encodeURIComponent(text)}`;
+}
+
+export function computeNextTaxDeadline(now: Date = new Date()): {
+  nextTaxDueLabel: string;
+  daysUntilTaxDue: number;
+} {
+  const year = now.getFullYear();
+  const month = now.getMonth();
+  const day = now.getDate();
+
+  // PPh Final UMKM 0,5% disetor paling lambat tanggal 15 bulan berikutnya
+  const dueDate =
+    day <= 15
+      ? new Date(year, month, 15, 23, 59, 59)
+      : new Date(year, month + 1, 15, 23, 59, 59);
+
+  const todayUtc = Date.UTC(year, month, day);
+  const dueUtc = Date.UTC(dueDate.getFullYear(), dueDate.getMonth(), dueDate.getDate());
+  const daysUntilTaxDue = Math.max(0, Math.round((dueUtc - todayUtc) / 86_400_000));
+  const nextTaxDueLabel = dueDate.toLocaleDateString('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+  return { nextTaxDueLabel, daysUntilTaxDue };
+}
+
+function toLocalYmd(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function computeOwnerEveningBrief(params: {
+  workspace: TenantWorkspaceData;
+  activeBranchId?: string;
+  now?: Date;
+}): OwnerEveningBrief {
+  const { workspace, activeBranchId = 'ALL' } = params;
+  const now = params.now ?? new Date();
+  const orders =
+    activeBranchId === 'ALL'
+      ? workspace.orders
+      : workspace.orders.filter((o) => !o.branchId || o.branchId === activeBranchId);
+  const expenses =
+    activeBranchId === 'ALL'
+      ? workspace.expenses
+      : workspace.expenses.filter((e) => !e.branchId || e.branchId === activeBranchId);
+
+  const anchor = resolveReportAnchorDate(orders, expenses, now);
+  const anchorYmd = toLocalYmd(anchor);
+  const yesterday = new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate() - 1);
+  const yesterdayYmd = toLocalYmd(yesterday);
+
+  let todaySales = new Decimal(0);
+  let todayCogs = new Decimal(0);
+  let todayOrderCount = 0;
+  let yesterdaySales = new Decimal(0);
+  let yesterdayCogs = new Decimal(0);
+
+  for (const o of orders) {
+    if (o.paymentStatus !== 'PAID') continue;
+    const d = new Date(o.createdAt);
+    if (Number.isNaN(d.getTime())) continue;
+    const ymd = toLocalYmd(d);
+    if (ymd === anchorYmd) {
+      todayOrderCount += 1;
+      todaySales = todaySales.plus(new Decimal(o.grandTotal || '0'));
+      todayCogs = todayCogs.plus(new Decimal(o.totalCogs || '0'));
+    } else if (ymd === yesterdayYmd) {
+      yesterdaySales = yesterdaySales.plus(new Decimal(o.grandTotal || '0'));
+      yesterdayCogs = yesterdayCogs.plus(new Decimal(o.totalCogs || '0'));
+    }
+  }
+
+  let todayExp = new Decimal(0);
+  let yesterdayExp = new Decimal(0);
+  for (const e of expenses) {
+    const raw = (e.expenseDate || '').slice(0, 10);
+    if (raw === anchorYmd) {
+      todayExp = todayExp.plus(new Decimal(e.amount || '0'));
+    } else if (raw === yesterdayYmd) {
+      yesterdayExp = yesterdayExp.plus(new Decimal(e.amount || '0'));
+    }
+  }
+
+  const todayNetProfit = todaySales.minus(todayCogs).minus(todayExp);
+  const yesterdayNetProfit = yesterdaySales.minus(yesterdayCogs).minus(yesterdayExp);
+  const profitDeltaAmount = todayNetProfit.minus(yesterdayNetProfit);
+
+  let profitDeltaPct: string | null = null;
+  let profitTrend: 'UP' | 'DOWN' | 'FLAT' | 'NEW' = 'FLAT';
+
+  if (yesterdayNetProfit.eq(0)) {
+    if (todayNetProfit.gt(0)) {
+      profitTrend = 'NEW';
+    } else if (todayNetProfit.lt(0)) {
+      profitTrend = 'DOWN';
+    } else {
+      profitTrend = 'FLAT';
+    }
+  } else {
+    const pct = profitDeltaAmount.div(yesterdayNetProfit.abs()).times(100);
+    profitDeltaPct = pct.toFixed(1);
+    profitTrend = profitDeltaAmount.gt(0)
+      ? 'UP'
+      : profitDeltaAmount.lt(0)
+      ? 'DOWN'
+      : 'FLAT';
+  }
+
+  // Kasbon / Piutang customers with 1-click WA links
+  const debtors = (workspace.crmCustomers ?? [])
+    .filter((c) => new Decimal(c.receivableBalance || '0').gt(0))
+    .sort((a, b) =>
+      new Decimal(b.receivableBalance || '0').comparedTo(new Decimal(a.receivableBalance || '0'))
+    );
+
+  const totalKasbonOutstanding = debtors.reduce(
+    (sum, c) => sum.plus(new Decimal(c.receivableBalance || '0')),
+    new Decimal(0)
+  );
+
+  const topKasbonDebtors: KasbonDebtorQuickItem[] = debtors.slice(0, 4).map((c) => ({
+    customerId: c.id,
+    name: c.name,
+    phoneWa: c.phoneWa || '',
+    balance: new Decimal(c.receivableBalance || '0').toFixed(4),
+    waUrl: buildKasbonWaReminderUrl({
+      tenantName: workspace.tenant.name,
+      customerName: c.name,
+      phoneWa: c.phoneWa || '',
+      balance: c.receivableBalance || '0',
+    }),
+  }));
+
+  // Tax deadline (15th)
+  const { nextTaxDueLabel, daysUntilTaxDue } = computeNextTaxDeadline(now);
+
+  // Conditional Today Staff Pulse (only when owner has added active staff)
+  const activeStaff = (workspace.staffAccounts ?? []).filter((s) => s.isActive);
+  let todayStaffPulse: OwnerEveningBrief['todayStaffPulse'] = null;
+  if (activeStaff.length > 0) {
+    const todayYmd = toLocalYmd(now);
+    const todayRecs = (workspace.staffAttendances ?? []).filter(
+      (a) => a.workDate === todayYmd
+    );
+    const presentIds = new Set<string>();
+    let lateCount = 0;
+    let approvedOvertimeMinutes = 0;
+
+    for (const r of todayRecs) {
+      if (r.status === 'HADIR' || r.status === 'TERLAMBAT' || r.status === 'LEMBUR') {
+        presentIds.add(r.staffId);
+      }
+      if (r.status === 'TERLAMBAT' || (r.lateMinutes ?? 0) > 0) {
+        lateCount += 1;
+      }
+      if (r.overtimeApproved && (r.overtimeMinutes ?? 0) > 0) {
+        approvedOvertimeMinutes += r.overtimeMinutes;
+      }
+    }
+
+    todayStaffPulse = {
+      activeStaffCount: activeStaff.length,
+      presentCount: presentIds.size,
+      lateCount,
+      notCheckedInCount: Math.max(0, activeStaff.length - presentIds.size),
+      approvedOvertimeMinutes,
+    };
+  }
+
+  return {
+    anchorDateYmd: anchorYmd,
+    todaySales: todaySales.toFixed(4),
+    todayOrderCount,
+    todayNetProfit: todayNetProfit.toFixed(4),
+    yesterdaySales: yesterdaySales.toFixed(4),
+    yesterdayNetProfit: yesterdayNetProfit.toFixed(4),
+    profitDeltaAmount: profitDeltaAmount.toFixed(4),
+    profitDeltaPct,
+    profitTrend,
+    totalKasbonOutstanding: totalKasbonOutstanding.toFixed(4),
+    kasbonDebtorCount: debtors.length,
+    topKasbonDebtors,
+    nextTaxDueLabel,
+    daysUntilTaxDue,
+    todayStaffPulse,
+  };
+}

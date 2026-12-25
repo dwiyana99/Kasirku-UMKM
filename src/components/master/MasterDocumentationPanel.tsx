@@ -108,7 +108,7 @@ export function MasterDocumentationPanel({
     { id: 'API_KEYS', label: '22 API Keys & Sumber', icon: KeyRound },
     { id: 'AUTO_SETUP', label: 'Setting Otomatis', icon: Settings2 },
     { id: 'GOOGLE_SCRIPT', label: 'Google Apps Script', icon: FileCode2 },
-    { id: 'AUDIT_22_UMKM', label: 'Audit 22 UMKM & Neon', icon: ShieldCheck },
+    { id: 'AUDIT_22_UMKM', label: 'Audit 25 UMKM & Neon', icon: ShieldCheck },
   ];
 
   return (
@@ -212,7 +212,7 @@ export function MasterDocumentationPanel({
           <div className="px-5 py-4 border-b border-stone-200 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-bold text-stone-900">
-                Cetak Biru Prompt Lengkap (Fase 1 sampai Fase 8 — Terbaru)
+                Cetak Biru Prompt Lengkap (Fase 1 sampai Fase 13 · Terbaru)
               </h3>
               <p className="text-xs text-stone-500 mt-0.5">
                 Dokumentasi arsitektur dari awal inisiasi hingga audit akhir Web, PWA, Android APK, dan Play Store AAB.
@@ -397,7 +397,7 @@ export function MasterDocumentationPanel({
           <div className="px-5 py-4 border-b border-stone-200 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-bold text-stone-900">
-                Google Apps Script — Backup JSON Drive ke Google Sheets Otomatis
+                Google Apps Script: Backup JSON Drive ke Google Sheets Otomatis
               </h3>
               <p className="text-xs text-stone-500 mt-0.5">
                 Otomatis membaca file backup JSON terbaru dari folder Drive <span className="font-mono text-stone-700">KasirAkun-Backups</span> dan mengisi 5 tab laporan (Omzet, POS, Stok, Jurnal, Pajak PP 20/2026) tiap malam pukul 00:30 WITA.
@@ -539,7 +539,7 @@ export function MasterDocumentationPanel({
             <div className="px-5 py-4 border-b border-stone-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-bold text-stone-900">
-                  Matriks Terverifikasi 22 Vertikal UMKM ({ACTIVE_VERTICAL_DEFINITIONS.length} Aktif)
+                  Matriks Terverifikasi 25 Vertikal UMKM ({ACTIVE_VERTICAL_DEFINITIONS.length} Aktif)
                 </h3>
                 <p className="text-xs text-stone-500 mt-0.5">
                   Diambil langsung dari registry tunggal aplikasi (ACTIVE_VERTICAL_DEFINITIONS).

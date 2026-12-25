@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Apple,
   ArrowRight,
   BedDouble,
   Briefcase,
@@ -10,6 +11,7 @@ import {
   Coffee,
   Droplets,
   Factory,
+  Flame,
   GraduationCap,
   Hammer,
   Home,
@@ -18,6 +20,7 @@ import {
   Scissors,
   Shirt,
   ShoppingBag,
+  Snowflake,
   Sparkles,
   Sprout,
   Store,
@@ -54,6 +57,12 @@ function getVerticalIcon(id: BusinessVertical) {
       return Shirt;
     case 'TOKO_BANGUNAN':
       return Hammer;
+    case 'TOKO_BUAH_SAYUR':
+      return Apple;
+    case 'TOKO_DUPA_SEMBAHYANG':
+      return Flame;
+    case 'TOKO_FROZEN_FOOD':
+      return Snowflake;
     case 'KEDAI_MAKAN':
       return Coffee;
     case 'RESTORAN':
@@ -166,7 +175,7 @@ function buildAdvantages(qrisFrozen: boolean) {
       number: '05',
       title: 'Harga jelas & fitur tambahan fleksibel',
       detail:
-        'Mulai Rp39.000/bulan atau lebih hemat dengan paket Tahunan (Gratis 2 bulan). Kirim nota PDF ke WhatsApp pembeli gratis di semua paket.',
+        'Cukup pilih Paket Basic Rp49.000/bulan atau Pro Rp99.000/bulan, lebih hemat bayar tahunan (gratis 2 bulan). Cetak struk, promo, simulasi harga, dan pajak UMKM sudah termasuk.',
       span: 'lg:col-span-1',
     },
   ];
@@ -230,7 +239,6 @@ export function LandingPage() {
   const [activeGroup, setActiveGroup] = useState<'ALL' | VerticalCategoryGroup>('ALL');
   const [activeVertical, setActiveVertical] = useState<BusinessVertical>('WARUNG_SEMBAKO');
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('MONTHLY');
-  const [activePlanIndex, setActivePlanIndex] = useState<number>(2); // PRO spotlight
   const [showComparison, setShowComparison] = useState<boolean>(false);
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
 
@@ -284,21 +292,10 @@ export function LandingPage() {
     setActiveVertical(filteredVerticals[nextIdx].id);
   };
 
-  const handleStepPlan = (direction: -1 | 1) => {
-    setActivePlanIndex((prev) => Math.min(visiblePlans.length - 1, Math.max(0, prev + direction)));
-  };
-
   const verticalSwipe = useSwipeGesture({
     currentIndex: currentVerticalIndex,
     itemCount: filteredVerticals.length,
     onStep: handleStepVertical,
-    ignoreInteractiveElements: true,
-  });
-
-  const planSwipe = useSwipeGesture({
-    currentIndex: activePlanIndex,
-    itemCount: visiblePlans.length,
-    onStep: handleStepPlan,
     ignoreInteractiveElements: true,
   });
 
@@ -399,15 +396,17 @@ export function LandingPage() {
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 lg:py-20 grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
             <div className="lg:col-span-7 space-y-6">
               <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-stone-500">
-                <span className="text-emerald-700 font-semibold">Untuk 22 Jenis UMKM Indonesia</span>
+                <span className="text-emerald-700 font-semibold">
+                  Untuk {ACTIVE_VERTICAL_DEFINITIONS.length} Jenis UMKM Indonesia
+                </span>
                 <span aria-hidden="true">·</span>
-                <span>Mulai Rp39.000/bln</span>
+                <span>Mulai Rp49.000/bln</span>
                 <span aria-hidden="true">·</span>
                 <span>Bisa tanpa printer</span>
               </div>
 
               <h1 className="text-[clamp(2.15rem,3.8vw,3.35rem)] font-bold tracking-[-0.03em] text-stone-900 leading-[1.08] text-balance">
-                Kasir, Stok, dan Laporan Rapi untuk 22 Jenis UMKM
+                Kasir, Stok, dan Laporan Rapi untuk {ACTIVE_VERTICAL_DEFINITIONS.length} Jenis UMKM
               </h1>
 
               <p className="text-base text-stone-600 leading-relaxed max-w-[52ch]">
@@ -437,12 +436,14 @@ export function LandingPage() {
 
               <div className="pt-4 border-t border-stone-200 grid grid-cols-3 gap-4 text-xs">
                 <div>
-                  <p className="font-mono text-base font-bold tabular-nums text-stone-900">22</p>
+                  <p className="font-mono text-base font-bold tabular-nums text-stone-900">
+                    {ACTIVE_VERTICAL_DEFINITIONS.length}
+                  </p>
                   <p className="text-stone-500 mt-0.5">Jenis usaha siap pakai</p>
                 </div>
                 <div>
-                  <p className="font-mono text-base font-bold tabular-nums text-stone-900">Rp39rb</p>
-                  <p className="text-stone-500 mt-0.5">Paket mulai per bulan</p>
+                  <p className="font-mono text-base font-bold tabular-nums text-stone-900">Rp49rb</p>
+                  <p className="text-stone-500 mt-0.5">Paket Basic per bulan</p>
                 </div>
                 <div>
                   <p className="font-mono text-base font-bold tabular-nums text-stone-900">Tetap Jalan</p>
@@ -476,7 +477,7 @@ export function LandingPage() {
             <div className="max-w-2xl space-y-2">
               <p className="text-xs font-semibold text-emerald-700">Kenapa KasirAkun UMKM</p>
               <h2 className="text-2xl sm:text-3xl font-bold tracking-[-0.025em] text-stone-900">
-                Dibuat untuk rutinitas nyata di toko, bukan sekadar mencatat angka
+                Dibuat untuk rutinitas nyata di toko agar transaksi dan stok selalu cocok
               </h2>
               <p className="text-sm sm:text-base text-stone-600 leading-relaxed">
                 Bahasa menu mudah dimengerti pemilik usaha maupun kasir baru, jadi bisa langsung dipakai tanpa pelatihan panjang.
@@ -500,12 +501,12 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* 3. 22 Jenis Usaha — Smooth Text-Only Editorial Slider */}
+        {/* 3. 25 Jenis Usaha — Smooth Text-Only Editorial Slider */}
         <section id="umkm" className="py-16 bg-[#FAFAF9] border-b border-stone-200">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
             <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
               <div className="space-y-1.5">
-                <p className="text-xs font-semibold text-emerald-700">22 Jenis Usaha Siap Pakai</p>
+                <p className="text-xs font-semibold text-emerald-700">25 Jenis Usaha Siap Pakai</p>
                 <h2 className="text-2xl sm:text-3xl font-bold tracking-[-0.025em] text-stone-900">
                   Pilih Jenis Usaha Anda
                 </h2>
@@ -539,10 +540,10 @@ export function LandingPage() {
               ))}
             </div>
 
-            {/* Quick-Jump Selector Grid for all 22 Verticals */}
+            {/* Quick-Jump Selector Grid for all 24 Verticals */}
             <div
               role="tablist"
-              aria-label="Pilih 22 Jenis Usaha UMKM"
+              aria-label="Pilih 25 Jenis Usaha UMKM"
               className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2"
             >
               {filteredVerticals.map((item) => {
@@ -689,7 +690,7 @@ export function LandingPage() {
                   Pilihan Paket &amp; Harga
                 </h2>
                 <p className="text-sm text-stone-600 max-w-2xl">
-                  Mulai dari Rp39.000/bulan atau pilih Tahunan Gratis 2 Bulan. Setiap paket sudah disusun agar selalu lebih hemat dibanding membeli fitur tambahannya secara terpisah.
+                  Cukup 2 pilihan paket yang jelas: Paket Basic Rp49.000/bulan atau Paket Pro Rp99.000/bulan. Bayar tahunan lebih hemat (gratis 2 bulan), dan semua paket sudah termasuk cetak struk, simulasi harga jual, promo pelanggan, serta pajak UMKM sederhana.
                 </p>
               </div>
 
@@ -721,160 +722,125 @@ export function LandingPage() {
                       : 'text-stone-600 hover:text-stone-900'
                   }`}
                 >
-                  Tahunan · Gratis 2 Bln
+                  Tahunan · Hemat 2 Bln
                 </button>
               </div>
             </div>
 
-            {/* Single Unified Smooth Package Slider — Pure Explanation, Zero Checkout Buttons */}
+            {/* 2 Simplified Core Packages Side-by-Side (Basic & Pro) */}
             <div
               data-testid="landing-plan-hero-slider"
-              className="rounded-2xl border border-stone-200 bg-[#FAFAF9] overflow-hidden"
+              className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch"
             >
-              {/* Slider Selector Bar */}
-              <div className="px-5 py-3.5 bg-white border-b border-stone-200 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {visiblePlans.map((plan, idx) => {
-                    const selected = idx === activePlanIndex;
-                    const priceValue =
-                      billingCycle === 'ANNUAL'
-                        ? plan.annualMonthlyEquivalent
-                        : plan.monthlyPrice;
-                    return (
-                      <button
-                        key={plan.code}
-                        type="button"
-                        data-testid={`plan-slide-tab-${plan.code}`}
-                        onClick={() => setActivePlanIndex(idx)}
-                        className={`px-3.5 py-2 text-xs font-semibold rounded-lg border whitespace-nowrap transition-colors ${
-                          selected
-                            ? 'bg-stone-900 text-white border-stone-900'
-                            : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
-                        }`}
-                      >
-                        <span>{plan.name.replace('Paket ', '')}</span>
-                        <span className="mx-1.5 opacity-45">·</span>
-                        <span className="font-mono tabular-nums">{formatRupiah(priceValue)}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <span className="text-xs font-mono font-semibold text-stone-500 tabular-nums">
-                  0{activePlanIndex + 1} / 0{visiblePlans.length}
-                </span>
-              </div>
-
-              {/* Hand-Swipeable Horizontal Track for the 4 Packages */}
-              <div
-                {...planSwipe.bind}
-                className={`overflow-hidden touch-pan-y select-none ${
-                  planSwipe.isDragging ? 'cursor-grabbing' : 'cursor-grab'
-                }`}
-              >
-                <div
-                  className={`flex will-change-transform ${
-                    planSwipe.isDragging
-                      ? 'transition-none'
-                      : 'transition-transform duration-400 ease-[cubic-bezier(0.16,1,0.3,1)]'
-                  }`}
-                  style={{
-                    transform: `translate3d(calc(-${activePlanIndex * 100}% + ${planSwipe.dragOffsetPx}px), 0, 0)`,
-                  }}
-                >
-                  {visiblePlans.map((plan) => {
-                    const meta = PLAN_SPOTLIGHT_META[plan.code];
-                    const shownPrice =
-                      billingCycle === 'ANNUAL'
-                        ? plan.annualMonthlyEquivalent
-                        : plan.monthlyPrice;
-                    return (
-                      <div
-                        key={plan.code}
-                        data-testid={`landing-plan-slide-${plan.code}`}
-                        className="w-full shrink-0 p-6 sm:p-8 lg:p-10 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start"
-                      >
-                        <div className="lg:col-span-5 space-y-4">
-                          <div className="flex flex-wrap items-center gap-2 text-xs text-stone-500">
-                            <span className="font-semibold text-emerald-700">
-                              {plan.badge ?? plan.name}
-                            </span>
-                            <span aria-hidden="true">·</span>
-                            <span>
-                              {plan.maxBranches} Lokasi · Maks {plan.maxStaff} Akun
-                            </span>
-                          </div>
-
-                          <div>
-                            <h3 className="text-2xl sm:text-3xl font-bold tracking-[-0.02em] text-stone-900">
-                              {plan.name}
-                            </h3>
-                            <p className="text-sm text-stone-600 mt-1">{meta.audience}</p>
-                          </div>
-
-                          <div className="pt-2">
-                            <div className="flex items-baseline gap-1.5">
-                              <span className="text-3xl sm:text-4xl font-bold font-mono tabular-nums text-stone-900">
-                                {formatRupiah(shownPrice)}
-                              </span>
-                              <span className="text-sm text-stone-500">
-                                /bulan
-                              </span>
-                            </div>
-                            <p className="text-xs text-stone-500 mt-1 font-mono tabular-nums">
-                              {billingCycle === 'ANNUAL'
-                                ? `Hemat 2 bulan · Ditagih ${formatRupiah(plan.annualPrice)}/tahun`
-                                : `Lebih hemat tahunan: ${formatRupiah(plan.annualMonthlyEquivalent)}/bln (Gratis 2 bulan)`}
-                            </p>
-                          </div>
-
-                          <p className="text-xs font-medium text-emerald-800 pt-2 border-t border-stone-200 leading-relaxed">
-                            {meta.bundleSavingNote}
-                          </p>
-                        </div>
-
-                        <div className="lg:col-span-7 bg-white border border-stone-200 rounded-xl p-6 space-y-4">
-                          <p className="text-sm text-stone-700 leading-relaxed">{meta.summary}</p>
-                          <div className="border-t border-stone-200 pt-4">
-                            <p className="text-xs font-semibold text-stone-500 mb-3">
-                              Yang sudah termasuk di {plan.name}
-                            </p>
-                            <ul className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                              {getVisibleFeaturedModules(plan.code, meta.featuredModules, frozenAddOnCodes).map((mod) => (
-                                <li
-                                  key={mod}
-                                  className="flex items-start gap-2 text-xs sm:text-sm text-stone-800 leading-snug"
-                                >
-                                  <Check
-                                    className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5"
-                                    strokeWidth={2}
-                                  />
-                                  <span>{mod}</span>
-                                </li>
-                              ))}
-                            </ul>
-                          </div>
-                        </div>
+              {visiblePlans.map((plan) => {
+                const meta = PLAN_SPOTLIGHT_META[plan.code];
+                const isPro = plan.code === 'PRO';
+                const shownPrice =
+                  billingCycle === 'ANNUAL'
+                    ? plan.annualMonthlyEquivalent
+                    : plan.monthlyPrice;
+                const featuredModules = getVisibleFeaturedModules(
+                  plan.code,
+                  meta.featuredModules,
+                  frozenAddOnCodes
+                );
+                return (
+                  <div
+                    key={plan.code}
+                    data-testid={`landing-plan-slide-${plan.code}`}
+                    className={`rounded-2xl border p-6 sm:p-8 flex flex-col justify-between gap-6 ${
+                      isPro
+                        ? 'bg-[#FAFAF9] border-emerald-600 ring-1 ring-emerald-600/20'
+                        : 'bg-[#FAFAF9] border-stone-200'
+                    }`}
+                  >
+                    <div className="space-y-5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span
+                          className={`font-semibold ${
+                            isPro ? 'text-emerald-700' : 'text-stone-600'
+                          }`}
+                        >
+                          {plan.badge ?? plan.name}
+                        </span>
+                        <span className="font-mono text-stone-500 tabular-nums">
+                          {plan.maxBranches} Lokasi · Maks {plan.maxStaff} Pegawai (termasuk Pemilik)
+                        </span>
                       </div>
-                    );
-                  })}
-                </div>
-              </div>
 
-              {/* Subtle Swipe Indicator Bar */}
-              <div className="px-6 sm:px-8 py-3.5 bg-white border-t border-stone-200 flex items-center justify-between gap-4 text-xs text-stone-500">
-                <div className="flex items-center gap-1.5" aria-hidden="true">
-                  {visiblePlans.map((plan, idx) => (
-                    <span
-                      key={plan.code}
-                      className={`h-1.5 rounded-full transition-all duration-300 ${
-                        idx === activePlanIndex ? 'w-6 bg-emerald-600' : 'w-1.5 bg-stone-300'
-                      }`}
-                    />
-                  ))}
-                </div>
-                <span>Geser kiri / kanan untuk melihat paket lainnya</span>
-              </div>
+                      <div>
+                        <h3 className="text-2xl font-bold tracking-[-0.02em] text-stone-900">
+                          {plan.name}
+                        </h3>
+                        <p className="text-sm text-stone-600 mt-1">{meta.audience}</p>
+                      </div>
+
+                      <div className="pt-1 pb-4 border-b border-stone-200">
+                        <div className="flex items-baseline gap-1.5">
+                          <span className="text-3xl sm:text-4xl font-bold font-mono tabular-nums text-stone-900">
+                            {formatRupiah(shownPrice)}
+                          </span>
+                          <span className="text-sm text-stone-500">/bulan</span>
+                        </div>
+                        <p className="text-xs text-stone-600 mt-1.5 font-mono tabular-nums">
+                          {billingCycle === 'ANNUAL'
+                            ? `Lebih hemat tahunan · Ditagih ${formatRupiah(plan.annualPrice)}/tahun (gratis 2 bulan)`
+                            : `Bayar tahunan lebih murah: ${formatRupiah(plan.annualPrice)}/tahun (${formatRupiah(plan.annualMonthlyEquivalent)}/bln)`}
+                        </p>
+                      </div>
+
+                      <p className="text-sm text-stone-700 leading-relaxed">{meta.summary}</p>
+
+                      <div>
+                        <p className="text-xs font-semibold text-stone-500 mb-3">
+                          Sudah termasuk di {plan.name}:
+                        </p>
+                        <ul className="space-y-2.5">
+                          {featuredModules.map((mod) => (
+                            <li
+                              key={mod}
+                              className="flex items-start gap-2.5 text-xs sm:text-sm text-stone-800 leading-snug"
+                            >
+                              <Check
+                                className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5"
+                                strokeWidth={2}
+                              />
+                              <span>{mod}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+
+                    <div className="pt-4 border-t border-stone-200 space-y-3">
+                      <p className="text-xs font-medium text-emerald-800 leading-relaxed">
+                        {meta.bundleSavingNote}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/onboarding?mode=real&plan=${plan.code}`)}
+                          className={`inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold rounded-lg whitespace-nowrap transition-colors ${
+                            isPro
+                              ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                              : 'bg-stone-900 hover:bg-stone-800 text-white'
+                          }`}
+                        >
+                          <span>Pilih {plan.name}</span>
+                          <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => navigate('/demo')}
+                          className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-stone-700 bg-white hover:bg-stone-100 border border-stone-300 rounded-lg whitespace-nowrap transition-colors"
+                        >
+                          <span>Coba Demo</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
 
             {/* Hidden-by-Default Full Comparison Table Trigger */}
@@ -882,10 +848,10 @@ export function LandingPage() {
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-stone-200 bg-[#FAFAF9] px-5 py-4">
                 <div>
                   <h3 className="text-sm font-bold text-stone-900">
-                    Ingin membandingkan fitur LITE, BASIC, PRO, dan EXPERT secara berdampingan?
+                    Ingin membandingkan fitur Paket Basic dan Paket Pro secara berdampingan?
                   </h3>
                   <p className="text-xs text-stone-600 mt-0.5">
-                    Klik tombol di samping untuk membuka tabel perbandingan lengkap antar paket.
+                    Klik tombol di samping untuk melihat rincian fitur yang termasuk di Basic, Pro, atau sebagai fitur tambahan.
                   </p>
                 </div>
                 <button
@@ -914,10 +880,10 @@ export function LandingPage() {
                   data-testid="landing-comparison-table"
                   className="overflow-x-auto rounded-xl border border-stone-200 bg-white"
                 >
-                  <table className="w-full min-w-[740px] border-collapse text-left">
+                  <table className="w-full min-w-[600px] border-collapse text-left">
                     <thead>
                       <tr className="border-b border-stone-200 bg-[#FAFAF9]">
-                        <th className="w-[36%] px-4 py-3.5 text-xs font-semibold text-stone-600">
+                        <th className="w-[52%] px-4 py-3.5 text-xs font-semibold text-stone-600">
                           Fitur Utama
                         </th>
                         {visiblePlans.map((plan) => {
@@ -929,12 +895,12 @@ export function LandingPage() {
                           return (
                             <th
                               key={plan.code}
-                              className={`w-[16%] px-3 py-3.5 text-center align-top ${
+                              className={`w-[24%] px-3 py-3.5 text-center align-top ${
                                 isPopular ? 'bg-emerald-50/60' : ''
                               }`}
                             >
                               <div className="text-xs font-bold text-stone-900">
-                                {plan.name.replace('Paket ', '')}
+                                {plan.name}
                               </div>
                               <div className="mt-0.5 font-mono text-xs font-bold tabular-nums text-emerald-700">
                                 {formatRupiah(priceVal)}/bln
@@ -948,7 +914,7 @@ export function LandingPage() {
                       {comparisonCategories.map((cat) => (
                         <React.Fragment key={cat}>
                           <tr className="bg-stone-50/90">
-                            <td colSpan={5} className="px-4 py-2 text-xs font-bold text-stone-700">
+                            <td colSpan={3} className="px-4 py-2 text-xs font-bold text-stone-700">
                               {cat}
                             </td>
                           </tr>
@@ -963,16 +929,10 @@ export function LandingPage() {
                                 )}
                               </td>
                               <td className="px-3 py-3 text-center">
-                                {renderComparisonCell(row.lite)}
-                              </td>
-                              <td className="px-3 py-3 text-center">
                                 {renderComparisonCell(row.basic)}
                               </td>
                               <td className="bg-emerald-50/25 px-3 py-3 text-center">
                                 {renderComparisonCell(row.pro, true)}
-                              </td>
-                              <td className="px-3 py-3 text-center">
-                                {renderComparisonCell(row.expert)}
                               </td>
                             </tr>
                           ))}
@@ -1003,12 +963,9 @@ export function LandingPage() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
                   {visibleAddOns.map((addon) => {
-                  const includedLabel =
-                    addon.includedInPlans.length > 0
-                      ? `Sudah termasuk di ${addon.includedInPlans[0]}${
-                          addon.includedInPlans.length > 1 ? '+' : ''
-                        }`
-                      : 'Opsional di semua paket';
+                  const includedLabel = addon.includedInPlans.includes('PRO')
+                    ? 'Sudah termasuk di Paket Pro'
+                    : 'Tambahan opsional (Basic & Pro)';
                   return (
                     <div
                       key={addon.code}
@@ -1086,7 +1043,7 @@ export function LandingPage() {
                 KasirAkun <span className="text-emerald-400">UMKM</span>
               </div>
               <p className="text-xs text-stone-400 leading-relaxed">
-                Aplikasi kasir, pengelolaan stok, kontrak digital, pembukuan, dan kepatuhan pajak untuk 22 jenis usaha UMKM di Indonesia.
+                Aplikasi kasir, pengelolaan stok, kontrak digital, pembukuan, dan kepatuhan pajak untuk 25 jenis usaha UMKM di Indonesia.
               </p>
             </div>
 

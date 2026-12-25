@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import type { InfraMigrationConfig } from '../../types/domain';
+import { buildObjectStorageMigrationScript } from '../../lib/infra/pg-migration-builder';
 
 interface PreflightAuditSummary {
   totalCustomers: number;
@@ -73,6 +74,7 @@ export function InfraMigrationPanel() {
   const [cuttingOver, setCuttingOver] = useState(false);
   const [autoSyncing, setAutoSyncing] = useState(false);
   const [copiedEnv, setCopiedEnv] = useState(false);
+  const [copiedStorageScript, setCopiedStorageScript] = useState(false);
 
   const authHeaders: Record<string, string> = session.token
     ? { Authorization: `Bearer ${session.token}` }
@@ -742,6 +744,45 @@ export function InfraMigrationPanel() {
             </div>
             <pre className="text-[11px] font-mono text-emerald-300 bg-slate-950/80 border border-slate-800 rounded-xl p-3.5 overflow-x-auto leading-relaxed">
               {statusData?.envSnippet}
+            </pre>
+          </div>
+
+          {/* Portable Object Storage Migration to VPS MinIO / R2 / Biznet NEO */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-bold text-slate-900">
+                  Pindah Object Storage ke VPS Sendiri (MinIO / R2 / Biznet NEO)
+                </p>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Tanpa ubah kode aplikasi: salin bucket dengan rclone/mc lalu ganti 5 kunci S3.
+                </p>
+              </div>
+              <button
+                type="button"
+                data-testid="infra-copy-storage-migration-btn"
+                onClick={() => {
+                  const script = buildObjectStorageMigrationScript({
+                    sourceEndpoint: storageEndpoint,
+                    sourceBucket: storageBucket,
+                    sourcePublicBaseUrl: storagePublicUrl,
+                  });
+                  void navigator.clipboard.writeText(script);
+                  setCopiedStorageScript(true);
+                  setTimeout(() => setCopiedStorageScript(false), 2000);
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg shrink-0"
+              >
+                <Copy className="w-3 h-3" />
+                <span>{copiedStorageScript ? 'Tersalin!' : 'Salin Skrip'}</span>
+              </button>
+            </div>
+            <pre className="text-[11px] font-mono text-slate-700 bg-stone-50 border border-stone-200 rounded-xl p-3 overflow-x-auto leading-relaxed">
+              {buildObjectStorageMigrationScript({
+                sourceEndpoint: storageEndpoint,
+                sourceBucket: storageBucket,
+                sourcePublicBaseUrl: storagePublicUrl,
+              })}
             </pre>
           </div>
         </div>

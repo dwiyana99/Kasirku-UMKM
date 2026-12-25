@@ -12,13 +12,20 @@ import {
 import { computeTier1PeriodReport } from '../lib/accounting/tier1-period-report.ts';
 import { computePhysicalInventoryValuation, getDemoDateContext } from './demoRealismBuilder.ts';
 
-test('All 23 demo workspaces satisfy double-entry balance, cash reconciliation, inventory traceability, and non-empty period transactions', () => {
+test('All 25 demo workspaces satisfy double-entry balance, cash reconciliation, inventory traceability, and non-empty period transactions', () => {
   const workspaces = createInitialWorkspaces();
   const customers = createInitialCustomers();
   const dateCtx = getDemoDateContext();
 
-  assert.ok(workspaces.length >= 22, `Expected at least 22 demo workspaces, got ${workspaces.length}`);
-  assert.ok(customers.length >= 22, `Expected at least 22 demo customers, got ${customers.length}`);
+  assert.ok(workspaces.length >= 24, `Expected at least 24 demo workspaces, got ${workspaces.length}`);
+  assert.ok(customers.length >= 24, `Expected at least 24 demo customers, got ${customers.length}`);
+
+  const buahWs = workspaces.find((w) => w.tenant.vertical === 'TOKO_BUAH_SAYUR');
+  const dupaWs = workspaces.find((w) => w.tenant.vertical === 'TOKO_DUPA_SEMBAHYANG');
+  assert.ok(buahWs, 'TOKO_BUAH_SAYUR demo workspace must exist');
+  assert.ok(dupaWs, 'TOKO_DUPA_SEMBAHYANG demo workspace must exist');
+  assert.ok((buahWs.promotions ?? []).length >= 2, 'TOKO_BUAH_SAYUR demo must include time-limited promos');
+  assert.ok((dupaWs.promotions ?? []).length >= 2, 'TOKO_DUPA_SEMBAHYANG demo must include time-limited promos');
 
   for (const ws of workspaces) {
     const label = `${ws.tenant.name} (${ws.tenant.vertical} / ${ws.tenant.id})`;

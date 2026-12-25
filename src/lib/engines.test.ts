@@ -8,6 +8,7 @@ import {
   validateCoretaxIds,
 } from './tax/indonesia-tax-engine';
 import {
+  computeCashReconciliationBreakdown,
   createExpenseJournalEntry,
   createMonthlyDepreciationBatch,
   createReversingJournalEntry,
@@ -15,11 +16,12 @@ import {
   postPosOrderDoubleEntry,
   validateBalancedJournal,
 } from './accounting/journal-engine';
+import { createInventoryPurchaseJournalEntry } from './saas/subscription-lifecycle';
 import {
   buildEscPosReceiptCommands,
   processOrderCheckout,
 } from './pos/checkout-service';
-import type { Account, FixedAsset, Product, ProductRecipe, Tenant } from '../types/domain';
+import type { Account, FixedAsset, JournalEntry, Product, ProductRecipe, Tenant } from '../types/domain';
 import { DEFAULT_CHART_OF_ACCOUNTS } from '../../prisma/seed';
 
 const makeAccounts = (tenantId: string): Account[] =>
@@ -377,4 +379,92 @@ test('postPosOrderDoubleEntry: Automated POS Revenue, PPN/PB1 Tax Obligations & 
     '850000'
   );
 });
+
+test('Inventory Stock Purchase (Cash & Tempo) reflects accurately in Neraca (Persediaan/Kas/Utang) and Arus Kas Reconciliation', () => {
+  const tenantId = 't-purchase-audit';
+  const accounts = makeAccounts(tenantId);
+  const acc1101 = accounts.find((a) => a.code === '1101')!;
+  const acc3101 = accounts.find((a) => a.code === '3101')!;
+
+  const openingJournal: JournalEntry = {
+    id: 'je-open-purch',
+    tenantId,
+    entryNumber: 'JU-2026-0001',
+    entryDate: '2026-11-01',
+    description: 'Modal Awal Kas Tunai',
+    sourceModule: 'OPENING',
+    sourceId: null,
+    reversedEntryId: null,
+    status: 'POSTED',
+    createdAt: '2026-11-01T08:00:00.000Z',
+    lines: [
+      {
+        id: 'l-op-1',
+        journalEntryId: 'je-open-purch',
+        accountId: acc1101.id,
+        accountCodeSnapshot: '1101',
+        accountNameSnapshot: acc1101.name,
+        debit: '10000000.0000',
+        credit: '0.0000',
+      },
+      {
+        id: 'l-op-2',
+        journalEntryId: 'je-open-purch',
+        accountId: acc3101.id,
+        accountCodeSnapshot: '3101',
+        accountNameSnapshot: acc3101.name,
+        debit: '0.0000',
+        credit: '10000000.0000',
+      },
+    ],
+  };
+
+  // 1. Pembelian stok tunai Rp 2.500.000 (Dr 1105 Persediaan, Cr 1101 Kas Tunai)
+  const cashPurchaseJe = createInventoryPurchaseJournalEntry({
+    tenantId,
+    productName: 'Nugget & Daging Slice Frozen',
+    addedQty: '50',
+    unit: 'pack',
+    totalPurchaseValue: '2500000.0000',
+    paymentAccountCode: '1101',
+    accounts,
+    entrySeq: 2,
+    entryDate: '2026-11-05',
+  });
+
+  // 2. Pembelian stok tempo/utang Rp 1.500.000 (Dr 1105 Persediaan, Cr 2101 Utang Usaha)
+  const tempoPurchaseJe = createInventoryPurchaseJournalEntry({
+    tenantId,
+    productName: 'Apel Fuji Premium',
+    addedQty: '40',
+    unit: 'kg',
+    totalPurchaseValue: '1500000.0000',
+    paymentAccountCode: '2101',
+    accounts,
+    entrySeq: 3,
+    entryDate: '2026-11-06',
+  });
+
+  const journalEntries: JournalEntry[] = [openingJournal, cashPurchaseJe, tempoPurchaseJe];
+
+  // Verify Neraca (Balance Sheet): Persediaan 1105 = 4,000,000, Kas 1101 = 7,500,000, Utang 2101 = 1,500,000
+  const report = generateThreeTierFinancialReport(accounts, journalEntries, [], [], []);
+
+  assert.equal(report.tier2.isEquationBalanced, true);
+  assert.equal(new Decimal(report.tier2.equationDiff).toFixed(0), '0');
+  const invRow = report.tier2.assets.find((a) => a.code === '1105');
+  const kasRow = report.tier2.assets.find((a) => a.code === '1101');
+  const apRow = report.tier2.liabilities.find((l) => l.code === '2101');
+  assert.equal(new Decimal(invRow!.amount).toFixed(0), '4000000');
+  assert.equal(new Decimal(kasRow!.amount).toFixed(0), '7500000');
+  assert.equal(new Decimal(apRow!.amount).toFixed(0), '1500000');
+
+  // Verify Arus Kas Reconciliation: cash purchase Rp 2.500.000 lands cleanly in purchaseAndDebtCashOut (NOT otherCashIn)
+  const cashRecon = computeCashReconciliationBreakdown(journalEntries);
+  assert.equal(new Decimal(cashRecon.purchaseAndDebtCashOut).toFixed(0), '2500000');
+  assert.equal(new Decimal(cashRecon.otherCashIn).toFixed(0), '0');
+  assert.equal(new Decimal(cashRecon.endingCashTotal).toFixed(0), '7500000');
+  assert.equal(new Decimal(cashRecon.reconciledDiff).toFixed(0), '0');
+});
+
 

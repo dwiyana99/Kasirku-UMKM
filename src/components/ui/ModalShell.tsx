@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { ReceiptText, X } from 'lucide-react';
+import { Download, FileText, ReceiptText, X } from 'lucide-react';
+import { isPdfMediaSource } from '../../lib/catalog/image-upload';
 
 export function ViewportPortal({ children }: { children: React.ReactNode }) {
   if (typeof document === 'undefined' || !document.body) {
@@ -282,12 +283,47 @@ export function ReceiptPreviewModal({
     >
       {receipt && (
         <div className="p-5 bg-stone-100/70 flex items-center justify-center min-h-[260px]">
-          <img
-            src={receipt.imageUrl}
-            alt={`Bukti pembelian ${receipt.title}`}
-            referrerPolicy="no-referrer"
-            className="max-w-full max-h-[60vh] object-contain rounded-xl border border-stone-200 bg-white shadow-xs"
-          />
+          {isPdfMediaSource(receipt.imageUrl) ? (
+            <div className="w-full space-y-3">
+              <div className="rounded-xl border border-stone-200 bg-white overflow-hidden">
+                <object
+                  data={receipt.imageUrl}
+                  type="application/pdf"
+                  className="w-full h-[52vh]"
+                  aria-label={`Dokumen PDF ${receipt.title}`}
+                >
+                  <div className="p-8 text-center space-y-3">
+                    <div className="w-12 h-12 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center mx-auto">
+                      <FileText className="w-6 h-6" strokeWidth={1.75} />
+                    </div>
+                    <p className="text-sm font-semibold text-stone-900">
+                      Dokumen Bukti PDF Siap Diunduh
+                    </p>
+                    <p className="text-xs text-stone-500">
+                      Browser perangkat ini tidak menampilkan pratinjau PDF secara langsung.
+                    </p>
+                  </div>
+                </object>
+              </div>
+              <div className="flex justify-end">
+                <a
+                  href={receipt.imageUrl}
+                  download={`bukti-${(receipt.receiptNumber || receipt.title).replace(/[^a-zA-Z0-9_-]/g, '-')}.pdf`}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg"
+                >
+                  <Download className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  <span>Unduh Bukti PDF</span>
+                </a>
+              </div>
+            </div>
+          ) : (
+            <img
+              src={receipt.imageUrl}
+              alt={`Bukti pembelian ${receipt.title}`}
+              referrerPolicy="no-referrer"
+              className="max-w-full max-h-[60vh] object-contain rounded-xl border border-stone-200 bg-white shadow-xs"
+            />
+          )}
         </div>
       )}
     </ModalShell>

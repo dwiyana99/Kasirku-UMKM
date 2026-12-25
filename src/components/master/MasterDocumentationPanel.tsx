@@ -26,6 +26,7 @@ import {
   SETUP_AUTOMATION_SECTIONS,
 } from '../../data/masterDocumentationContent';
 import { ACTIVE_VERTICAL_DEFINITIONS, VERTICAL_GROUP_LABELS } from '../../lib/verticals/vertical-registry';
+import { useUrlSyncedTab } from '../../lib/navigation/url-tab-sync';
 
 type DocSubTab = 'PROMPT' | 'API_KEYS' | 'AUTO_SETUP' | 'GOOGLE_SCRIPT' | 'AUDIT_22_UMKM';
 
@@ -38,7 +39,11 @@ export function MasterDocumentationPanel({
   onOpenEnvSecrets,
   onOpenEnvChecker,
 }: MasterDocumentationPanelProps) {
-  const [activeTab, setActiveTab] = useState<DocSubTab>('PROMPT');
+  const [activeTab, setActiveTab] = useUrlSyncedTab<DocSubTab>({
+    allowedTabs: ['PROMPT', 'API_KEYS', 'AUTO_SETUP', 'GOOGLE_SCRIPT', 'AUDIT_22_UMKM'],
+    defaultTab: 'PROMPT',
+    paramKey: 'doc',
+  });
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [keyQuery, setKeyQuery] = useState('');
   const [verticalQuery, setVerticalQuery] = useState('');

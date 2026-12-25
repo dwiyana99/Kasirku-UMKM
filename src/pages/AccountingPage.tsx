@@ -45,9 +45,18 @@ import {
   formatFinancialReportWaMessage,
   type PublicShareDocumentPayload,
 } from '../lib/whatsapp/shareable-wa-doc';
+import { useUrlSyncedTab } from '../lib/navigation/url-tab-sync';
 import type { WithholdingTaxType } from '../types/domain';
 
 type AccountingTab = 'REPORTS' | 'RECON' | 'BRANCH_PNL' | 'JOURNALS' | 'EXPENSES' | 'ASSETS';
+const ACCOUNTING_TABS: readonly AccountingTab[] = [
+  'REPORTS',
+  'RECON',
+  'BRANCH_PNL',
+  'JOURNALS',
+  'EXPENSES',
+  'ASSETS',
+];
 type ReportTier = 'TIER_1' | 'TIER_2' | 'TIER_3';
 
 export function AccountingPage() {
@@ -65,7 +74,11 @@ export function AccountingPage() {
   const hasAccountingPro = hasAddOn('ADDON_ACCOUNTING_PRO');
   const hasMultipleBranches = (activeWorkspace.branches ?? []).length > 1;
 
-  const [tab, setTab] = useState<AccountingTab>('REPORTS');
+  const [tab, setTab] = useUrlSyncedTab<AccountingTab>({
+    allowedTabs: ACCOUNTING_TABS,
+    defaultTab: 'REPORTS',
+    paramKey: 'tab',
+  });
   const [tier, setTier] = useState<ReportTier>(hasAccountingPro ? 'TIER_2' : 'TIER_1');
   const [bannerMsg, setBannerMsg] = useState<string | null>(null);
   const [journalSearch, setJournalSearch] = useState('');

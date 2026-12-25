@@ -13,6 +13,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { useUrlSyncedTab } from '../../lib/navigation/url-tab-sync';
 import {
   findMatchingPresetGroup,
   getAllowedMeasurementUnitsForSelection,
@@ -66,7 +67,11 @@ export function TaxonomyManager({ categoryTabLabel, onNotify }: TaxonomyManagerP
     applyCommonCategoryPresets,
   } = useApp();
 
-  const [activeSection, setActiveSection] = useState<TaxonomySectionTab>('CATEGORIES');
+  const [activeSection, setActiveSection] = useUrlSyncedTab<TaxonomySectionTab>({
+    allowedTabs: ['CATEGORIES', 'TYPES', 'BRANDS', 'SIZES', 'UNITS'],
+    defaultTab: 'CATEGORIES',
+    paramKey: 'tab',
+  });
   const [searchQuery, setSearchQuery] = useState('');
 
   // Form states for each hierarchical entity

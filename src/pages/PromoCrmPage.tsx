@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Decimal from 'decimal.js';
 import {
   AlertCircle,
@@ -23,6 +23,7 @@ import { DataTable, type DataTableColumn } from '../components/ui/DataTable';
 import { ModalShell } from '../components/ui/ModalShell';
 import { WaDocShareModal } from '../components/whatsapp/WaDocShareModal';
 import { useApp } from '../context/AppContext';
+import { useUrlSyncedTab } from '../lib/navigation/url-tab-sync';
 import { getCrmVerticalCopy } from '../lib/crm/customer-history-engine';
 import {
   computeWholesaleUnitSuggestion,
@@ -81,10 +82,18 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
     [activeWorkspace.tenant.vertical]
   );
 
-  const [activeTab, setActiveTab] = useState<PromoTab>(initialTab);
+  const [activeTab, setActiveTab] = useUrlSyncedTab<PromoTab>({
+    allowedTabs: ['PROMOS', 'TIERS', 'CRM'],
+    defaultTab: initialTab,
+    paramKey: 'tab',
+  });
+  const prevInitialTabRef = useRef<PromoTab>(initialTab);
   useEffect(() => {
-    setActiveTab(initialTab);
-  }, [initialTab]);
+    if (prevInitialTabRef.current !== initialTab) {
+      prevInitialTabRef.current = initialTab;
+      setActiveTab(initialTab);
+    }
+  }, [initialTab, setActiveTab]);
 
   const [promoStatusFilter, setPromoStatusFilter] = useState<PromoStatusFilter>('ALL');
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);

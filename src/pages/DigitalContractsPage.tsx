@@ -15,6 +15,7 @@ import { AppShell } from '../components/AppShell';
 import { OwnerWaReminderModal } from '../components/whatsapp/OwnerWaReminderModal';
 import { UnifiedWaActionButton } from '../components/whatsapp/UnifiedWaActionButton';
 import { useApp } from '../context/AppContext';
+import { useUrlSyncedTab } from '../lib/navigation/url-tab-sync';
 import {
   buildDigitalContractPrintHtml,
   CONTRACT_CATEGORY_LABELS,
@@ -73,7 +74,11 @@ export function DigitalContractsPage() {
     [tenant.settings.businessWhatsappNumber, tenant.settings.whatsappChannelMode, hasAddOn]
   );
 
-  const [activeTab, setActiveTab] = useState<'CREATE' | 'TEMPLATES' | 'ARCHIVE'>('CREATE');
+  const [activeTab, setActiveTab] = useUrlSyncedTab<'CREATE' | 'TEMPLATES' | 'ARCHIVE'>({
+    allowedTabs: ['CREATE', 'TEMPLATES', 'ARCHIVE'],
+    defaultTab: 'CREATE',
+    paramKey: 'tab',
+  });
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>(
     verticalTemplates[0]?.id ?? ''
   );

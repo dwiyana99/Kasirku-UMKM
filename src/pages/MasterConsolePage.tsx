@@ -62,6 +62,7 @@ import {
   normalizeWorkspaceSyncPolicy,
   parseBackupTimeInput,
 } from '../lib/offline/daily-backup-scheduler';
+import { useUrlSyncedTab } from '../lib/navigation/url-tab-sync';
 import type {
   BackupTimezoneId,
   BillingCycle,
@@ -113,7 +114,7 @@ export function MasterConsolePage() {
     logoutSession,
   } = useApp();
 
-  const [masterTab, setMasterTab] = useState<
+  const [masterTab, setMasterTab] = useUrlSyncedTab<
     | 'CUSTOMERS'
     | 'ACCOUNTS'
     | 'LIFETIME_MAINTENANCE'
@@ -132,7 +133,39 @@ export function MasterConsolePage() {
     | 'INFRA_MIGRATION'
     | 'SYSTEM_LOGS'
     | 'DOCS_GUIDE'
-  >('CUSTOMERS');
+  >({
+    allowedTabs: [
+      'CUSTOMERS',
+      'ACCOUNTS',
+      'LIFETIME_MAINTENANCE',
+      'PLATFORM_MODULES',
+      'MASTER_CATALOG',
+      'LANDING_PAGES',
+      'DEMO_CONTROL',
+      'REGIONAL_TAX',
+      'CONTRACT_TEMPLATES',
+      'PAYMENT_ASSIST',
+      'WA_FONNTE',
+      'WA_TEMPLATES',
+      'ABLY_REALTIME',
+      'ENV_SECRETS',
+      'ENV_CHECK',
+      'INFRA_MIGRATION',
+      'SYSTEM_LOGS',
+      'DOCS_GUIDE',
+    ],
+    defaultTab: 'CUSTOMERS',
+    paramKey: 'tab',
+    aliases: {
+      api: 'ENV_SECRETS',
+      secrets: 'ENV_SECRETS',
+      env: 'ENV_SECRETS',
+      ably: 'ABLY_REALTIME',
+      realtime: 'ABLY_REALTIME',
+      docs: 'DOCS_GUIDE',
+      logs: 'SYSTEM_LOGS',
+    },
+  });
   const [pendingLandingAssistCount, setPendingLandingAssistCount] = useState(0);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [statusFilter, setStatusFilter] = useState<'ALL' | CustomerAccountStatus>('ALL');

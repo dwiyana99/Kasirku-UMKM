@@ -25,6 +25,7 @@ import { ModalShell } from '../components/ui/ModalShell';
 import { SearchableSelect } from '../components/ui/SearchableSelect';
 import { WaDocShareModal } from '../components/whatsapp/WaDocShareModal';
 import { useApp } from '../context/AppContext';
+import { useUrlSyncedTab } from '../lib/navigation/url-tab-sync';
 import { computePartialPoReceivePlan } from '../lib/accounting/reconciliation-and-branch-pnl';
 import { ensureBranchStocksForTenant } from '../lib/inventory/multi-branch-engine';
 import {
@@ -138,7 +139,11 @@ export function MultiBranchInventoryPage({
   const [debtPayAccount, setDebtPayAccount] = useState<'1101' | '1102'>('1102');
 
   // Blind Stock Opname & Pergudangan Pro State
-  const [warehouseProSubTab, setWarehouseProSubTab] = useState<WarehouseProSubTab>('GUDANG_RAK');
+  const [warehouseProSubTab, setWarehouseProSubTab] = useUrlSyncedTab<WarehouseProSubTab>({
+    allowedTabs: ['GUDANG_RAK', 'FMI_SMI_DMI', 'OPNAME'],
+    defaultTab: 'GUDANG_RAK',
+    paramKey: 'tab',
+  });
   const [opnameBranchId, setOpnameBranchId] = useState('');
   const [blindModeToggle, setBlindModeToggle] = useState(true);
   const [activeOpnameId, setActiveOpnameId] = useState<string | null>(null);

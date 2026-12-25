@@ -57,5 +57,5 @@ KasirAkun UMKM menggunakan **Ably Free (Push SSE)** sebagai jalur sinkronisasi l
 - Endpoint token publik (`/api/realtime/public-token`) **hanya** mengizinkan channel `display:*` dan `order:*` (berlaku 20 menit, baca-saja) dan menolak `tenant:*` maupun `user:*` dengan `403 Forbidden`.
 - Antrean lokal (*Realtime Outbox*) **tidak pernah menyimpan token sesi/rahasia** di disk; pengiriman ulang selalu memakai token sesi aktif saat perangkat online kembali.
 - Semua pengiriman data (`POST /api/realtime/events`) tetap melewati validasi sesi dan isolasi tenant di server KasirAkun.
-
-
+- **Kepatuhan Ably MAU Pricing (`clientType=server`):** Seluruh request REST dari server (publish, history, dan cek kuota `/stats`) otomatis mengirim `?clientType=server` agar kompatibel dengan akun Ably MAU terbaru (mencegah error `HTTP 401 · kode 40169`) sekaligus tidak ikut dihitung ke kuota MAU.
+- **Rotasi Kunci:** Jika Root API Key pernah dibagikan atau terekspos di log/chat, segera buat key baru di **Ably Dashboard -> App -> API Keys**, revoke key lama, lalu perbarui `ABLY_API_KEY` di Vercel dan lakukan Redeploy.

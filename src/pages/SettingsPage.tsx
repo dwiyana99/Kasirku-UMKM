@@ -47,22 +47,30 @@ import type {
   ItemType,
 } from '../types/domain';
 
+import { useUrlSyncedTab } from '../lib/navigation/url-tab-sync';
+
 type CoreSettingsTab = 'PROFILE_RECEIPT' | 'PAYMENTS_WA' | 'PLAN_ADVANCED';
 type ProfileSubTab = 'PROFILE' | 'RECEIPT';
 type AdvancedSubTab = 'CUSTOM_FIELDS' | 'DYNAMIC_PRODUCTS' | 'QR_TABLES';
 
-function resolveTabFromUrl(): CoreSettingsTab {
-  if (typeof window === 'undefined') return 'PROFILE_RECEIPT';
-  const params = new URLSearchParams(window.location.search);
-  const tabParam = params.get('tab');
-  if (tabParam === 'payments_wa' || tabParam === 'wa' || tabParam === 'whatsapp') {
-    return 'PAYMENTS_WA';
-  }
-  if (tabParam === 'plan' || tabParam === 'advanced') {
-    return 'PLAN_ADVANCED';
-  }
-  return 'PROFILE_RECEIPT';
-}
+const CORE_SETTINGS_TABS: readonly CoreSettingsTab[] = [
+  'PROFILE_RECEIPT',
+  'PAYMENTS_WA',
+  'PLAN_ADVANCED',
+];
+const SETTINGS_TAB_ALIASES: Record<string, CoreSettingsTab> = {
+  payments_wa: 'PAYMENTS_WA',
+  wa: 'PAYMENTS_WA',
+  whatsapp: 'PAYMENTS_WA',
+  plan: 'PLAN_ADVANCED',
+  advanced: 'PLAN_ADVANCED',
+};
+const PROFILE_SUB_TABS: readonly ProfileSubTab[] = ['PROFILE', 'RECEIPT'];
+const ADVANCED_SUB_TABS: readonly AdvancedSubTab[] = [
+  'CUSTOM_FIELDS',
+  'DYNAMIC_PRODUCTS',
+  'QR_TABLES',
+];
 
 export function SettingsPage() {
   const {
@@ -81,10 +89,23 @@ export function SettingsPage() {
     isWaAutoFrozen,
   } = useApp();
 
-  const [tab, setTab] = useState<CoreSettingsTab>(() => resolveTabFromUrl());
-  const [profileSubTab, setProfileSubTab] = useState<ProfileSubTab>('PROFILE');
+  const [tab, setTab] = useUrlSyncedTab<CoreSettingsTab>({
+    allowedTabs: CORE_SETTINGS_TABS,
+    defaultTab: 'PROFILE_RECEIPT',
+    paramKey: 'tab',
+    aliases: SETTINGS_TAB_ALIASES,
+  });
+  const [profileSubTab, setProfileSubTab] = useUrlSyncedTab<ProfileSubTab>({
+    allowedTabs: PROFILE_SUB_TABS,
+    defaultTab: 'PROFILE',
+    paramKey: 'sub',
+  });
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  const [advancedSubTab, setAdvancedSubTab] = useState<AdvancedSubTab>('CUSTOM_FIELDS');
+  const [advancedSubTab, setAdvancedSubTab] = useUrlSyncedTab<AdvancedSubTab>({
+    allowedTabs: ADVANCED_SUB_TABS,
+    defaultTab: 'CUSTOM_FIELDS',
+    paramKey: 'adv',
+  });
   const [notice, setNotice] = useState<string | null>(null);
 
   // Quick Owner WhatsApp Number state inside "Pembayaran & WhatsApp"
@@ -113,11 +134,15 @@ export function SettingsPage() {
   ]);
 
   useEffect(() => {
-    const requested = resolveTabFromUrl();
-    if (requested !== 'PROFILE_RECEIPT') {
-      setTab(requested);
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const tabParam = params.get('tab');
+    if (tabParam === 'payments_wa' || tabParam === 'wa' || tabParam === 'whatsapp' || tabParam === 'payments-wa') {
+      setTab('PAYMENTS_WA');
+    } else if (tabParam === 'plan' || tabParam === 'advanced' || tabParam === 'plan-advanced') {
+      setTab('PLAN_ADVANCED');
     }
-  }, [route]);
+  }, [route, setTab]);
 
   const waPolicy = useMemo(
     () =>

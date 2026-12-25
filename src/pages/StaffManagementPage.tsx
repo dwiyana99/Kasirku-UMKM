@@ -19,6 +19,7 @@ import { DataTable, type DataTableColumn } from '../components/ui/DataTable';
 import { ModalShell } from '../components/ui/ModalShell';
 import { StrongPasswordFields } from '../components/auth/StrongPasswordFields';
 import { useApp } from '../context/AppContext';
+import { useUrlSyncedTab } from '../lib/navigation/url-tab-sync';
 import {
   validatePasswordConfirmation,
   validateStrongPassword,
@@ -82,7 +83,11 @@ export function StaffManagementPage() {
     [availablePermissions]
   );
 
-  const [activeTab, setActiveTab] = useState<'STAFF' | 'LOGS'>('STAFF');
+  const [activeTab, setActiveTab] = useUrlSyncedTab<'STAFF' | 'LOGS'>({
+    allowedTabs: ['STAFF', 'LOGS'],
+    defaultTab: 'STAFF',
+    paramKey: 'tab',
+  });
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 

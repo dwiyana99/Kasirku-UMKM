@@ -29,6 +29,7 @@ import {
 import { AppShell } from '../components/AppShell';
 import { ViewportPortal } from '../components/ui/ModalShell';
 import { uploadImageWithS3Fallback } from '../lib/catalog/image-upload';
+import { useUrlSyncedTab } from '../lib/navigation/url-tab-sync';
 import {
   LandingConfigFormFields,
   type CatalogVisibilityItem,
@@ -84,7 +85,11 @@ export function TenantLandingEditorPage() {
   const tenantId = activeWorkspace.tenant.id;
   const profile = getVerticalLandingProfile(activeWorkspace.tenant.vertical);
 
-  const [activeTab, setActiveTab] = useState<'SELF_SERVICE' | 'ASSISTANCE'>('SELF_SERVICE');
+  const [activeTab, setActiveTab] = useUrlSyncedTab<'SELF_SERVICE' | 'ASSISTANCE'>({
+    allowedTabs: ['SELF_SERVICE', 'ASSISTANCE'],
+    defaultTab: 'SELF_SERVICE',
+    paramKey: 'tab',
+  });
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [activating, setActivating] = useState(false);

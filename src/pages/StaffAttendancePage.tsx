@@ -21,6 +21,7 @@ import { AppShell } from '../components/AppShell';
 import { ModalShell } from '../components/ui/ModalShell';
 import { SearchableSelect } from '../components/ui/SearchableSelect';
 import { useApp } from '../context/AppContext';
+import { useUrlSyncedTab } from '../lib/navigation/url-tab-sync';
 import {
   detectAttendanceBiometricCapabilities,
   extractFaceDescriptorFromSource,
@@ -106,7 +107,11 @@ export function StaffAttendancePage() {
     [activeWorkspace.hrSettings]
   );
 
-  const [activeTab, setActiveTab] = useState<AttendanceTab>('CLOCK');
+  const [activeTab, setActiveTab] = useUrlSyncedTab<AttendanceTab>({
+    allowedTabs: ['CLOCK', 'HISTORY', 'BIOMETRICS'],
+    defaultTab: 'CLOCK',
+    paramKey: 'tab',
+  });
   const [selectedStaffId, setSelectedStaffId] = useState<string>(() => {
     if (session.role === 'STAFF' && session.staffId) return session.staffId;
     return activeStaffList[0]?.id ?? '';

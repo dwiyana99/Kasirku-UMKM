@@ -137,7 +137,12 @@ Dukung 25 jenis usaha UMKM Indonesia secara native dalam registry terpadu (ACTIV
 [FASE 17 - ABLY FREE PUSH (6 JUTA PESAN/BLN & 200 KONEKSI), AKTIVASI OTOMATIS >= 2 PERANGKAT & MONITOR ABLY MASTER ADMIN]
 - Jalur Realtime Utama Ably Push (ABLY_API_KEY): menerbitkan HS256 JWT baca-saja (50 menit, khusus channel kasirakun:tenant:<tenantId>) di server, streaming langsung lewat https://main.realtime.ably.net/sse tanpa polling sehingga hemat kuota untuk 50+ UMKM aktif gratis, dengan fallback otomatis ke SSE Server Langsung bila belum dikonfigurasi.
 - Smart 2-Device Gate (/api/realtime/presence): UMKM dengan 1 perangkat online otomatis menidurkan Ably (0 koneksi & 0 pesan Ably, simpan lokal + backup harian); begitu perangkat ke-2 dengan tenantId sama ikut online, Ably langsung aktif otomatis untuk UMKM tersebut.
-- Menu Master Admin Monitor Ably & Perangkat (/api/master/realtime-monitor): memantau konektivitas Ably live, sisa kuota 6 juta pesan/bln & 200 koneksi simultan dari Ably /stats API, jumlah perangkat aktif per UMKM, slot yang dihemat, pengaturan minimal perangkat (2-5), serta panduan setup akun Ably Free.`;
+- Menu Master Admin Monitor Ably & Perangkat (/api/master/realtime-monitor): memantau konektivitas Ably live, sisa kuota 6 juta pesan/bln & 200 koneksi simultan dari Ably /stats API, jumlah perangkat aktif per UMKM, slot yang dihemat, pengaturan minimal perangkat (2-5), serta panduan setup akun Ably Free.
+
+[FASE 18 - KEPATUHAN ABLY MAU (clientType=server), REALTIME PUBLIK 100% ABLY, OUTBOX PERSISTEN & PERSISTENSI REFRESH SEMUA MENU]
+- Kepatuhan Ably MAU (error 40169): seluruh panggilan REST server Ably (publish, history, /stats, probe) otomatis menyertakan clientType=server + X-Ably-Version 1.2 (bebas hitung MAU) dan sanitasi API key; JWT SSE perangkat selalu membawa x-ably-clientId unik.
+- Realtime Publik 100% Ably (GET /api/realtime/public-token) untuk Layar Pelanggan (display:*) & status pesanan QR Meja (order:*), serta Realtime Outbox Queue persisten (tahan putus >5 menit, tutup tab browser, dan restart PWA/APK/AAB dengan kirim ulang FIFO otomatis tanpa menyimpan token rahasia).
+- Persistensi URL & Sub-Tab Anti-Reset Saat Refresh (useUrlSyncedTab): seluruh 18 menu Master Admin (/master?tab=...) dan seluruh halaman & sub-tab 25 jenis UMKM (Pembukuan, Pengaturan, Kontrak, Pegawai, Absensi, Gaji, Promo/CRM, Gudang/Opname, Kategori, Profil Web, Kost, Agro, Operasional) tetap bertahan di halaman dan tab aktif saat browser/aplikasi di-refresh.`;
 
 export const API_KEY_DOCS: ApiKeyDocEntry[] = [
   {
@@ -825,6 +830,18 @@ export const AUDIT_FIXES_LOG = [
     scope: 'Live Delta Laporan & Stok Zero-Neon, Catch-Up 26 Jam, Adaptive Upstash Poller & Indikator Status Navbar',
     issue: 'Pada Mode Hemat Database Neon, perangkat Owner lintas jaringan baru menerima order POS saja (belum jurnal, stok, biaya, retur), belum ada catch-up 26 jam bila HP Owner dibuka sore hari, polling Upstash 1,8 detik per koneksi boros untuk 50+ UMKM, dan pengguna perlu indikator jelas status Hemat DB / Offline / SSE.',
     fix: 'Ditambahkan WORKSPACE_LIVE_DELTA + GET /api/realtime/daily-catchup (26 jam, 0 query Neon) dengan originDeviceId anti-duplikasi, Shared Adaptive Upstash Poller (hemat 80-90% perintah Redis), indikator ConnectionSyncBadge di Navbar dengan tombol Tarik Live & Backup DB, serta resolveMobileRealtimeUrl & Capacitor appStateChange untuk APK/AAB.',
+  },
+  {
+    severity: 'ABLY FREE & MAU',
+    scope: 'Migrasi Penuh Ably Free Push (6 Juta Pesan/Bln), Smart 2-Device Gate, Outbox Persisten & Fix Error 40169 MAU',
+    issue: 'Skala 50+ UMKM membutuhkan push realtime hemat kuota tanpa polling, layar publik QR/Customer Display perlu ikut Ably, pesan gagal kirim saat sinyal putus/tutup tab berisiko hilang, dan akun Ably MAU baru menolak request REST server tanpa clientType=server (HTTP 401 kode 40169).',
+    fix: 'Diterapkan Ably Free Push dengan aktivasi otomatis >= 2 perangkat per UMKM, menu Monitor Ably Master Admin, endpoint publik /api/realtime/public-token (display:* & order:*), RealtimeOutboxStore persisten FIFO lintas tutup tab/restart APK, serta parameter clientType=server di seluruh panggilan REST server Ably.',
+  },
+  {
+    severity: 'NAVIGASI & UX',
+    scope: 'Persistensi Halaman & Sub-Tab Anti-Reset Saat Refresh di Master Admin & Seluruh 25 UMKM',
+    issue: 'Saat halaman di-refresh pada sub-menu Master Admin (seperti API, Secret & Diagnostik atau Monitor Ably) maupun sub-tab halaman UMKM (Pengaturan, Pembukuan, Kontrak, HR, Gudang, Promo), tampilan kembali ke tab awal/dashboard karena state tab belum tersimpan di URL.',
+    fix: 'Ditambahkan hook useUrlSyncedTab untuk menyinkronkan 18 tab Master Admin (/master?tab=...) dan seluruh sub-tab halaman UMKM ke query URL (sekaligus mendukung tombol Back/Forward), sehingga refresh di Web, PWA, maupun APK selalu mempertahankan halaman & tab yang sedang dibuka.',
   },
 ];
 

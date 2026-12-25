@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { EnvironmentDiagnosticPanel } from './EnvironmentDiagnosticPanel';
+import { useUrlSyncedTab } from '../../lib/navigation/url-tab-sync';
 
 type EnvSecretCategory =
   | 'AUTH_SSO'
@@ -58,7 +59,7 @@ const CATEGORY_TABS: Array<{ id: 'ALL' | EnvSecretCategory; label: string }> = [
   { id: 'AUTH_SSO', label: 'Better Auth & Google OAuth' },
   { id: 'PAYMENT_GATEWAY', label: 'DOKU QRIS' },
   { id: 'WHATSAPP_AI', label: 'WhatsApp Fonnte' },
-  { id: 'SECURITY_CUSTOM', label: 'Upstash, Keamanan & Custom' },
+  { id: 'SECURITY_CUSTOM', label: 'Ably Realtime, Keamanan & Custom' },
 ];
 
 export function EnvSecretsPanel() {
@@ -73,7 +74,11 @@ export function EnvSecretsPanel() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState('');
-  const [viewMode, setViewMode] = useState<'KEYS' | 'DIAGNOSTIC'>('KEYS');
+  const [viewMode, setViewMode] = useUrlSyncedTab<'KEYS' | 'DIAGNOSTIC'>({
+    allowedTabs: ['KEYS', 'DIAGNOSTIC'],
+    defaultTab: 'KEYS',
+    paramKey: 'view',
+  });
   const [activeCategory, setActiveCategory] = useState<'ALL' | EnvSecretCategory>('ALL');
   const [expandedGuideKey, setExpandedGuideKey] = useState<string | null>('DATABASE_URL');
 
@@ -342,12 +347,12 @@ export function EnvSecretsPanel() {
               <span>Brankas AES-256-GCM &amp; Sinkronisasi Runtime Otomatis</span>
             </div>
             <h2 className="text-lg font-bold text-stone-900 tracking-[-0.02em]">
-              Peta API &amp; Environment Produksi (Vercel + Neon + Upstash + Google OAuth + DOKU + Fonnte)
+              Peta API &amp; Environment Produksi (Vercel + Neon + Ably Realtime + Google OAuth + DOKU + Fonnte)
             </h2>
             <p className="text-xs sm:text-sm text-stone-600 leading-relaxed">
-              Kelola {stats.totalKeys || 22} variabel produksi: Neon PostgreSQL, Neon Object Storage, Better Auth &amp; Master Admin di
+              Kelola {stats.totalKeys || 23} variabel produksi: Neon PostgreSQL, Neon Object Storage, Better Auth &amp; Master Admin di
               Neon, <strong>Google OAuth (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET &amp; MASTER_ADMIN_GOOGLE_EMAIL)</strong>,
-              DOKU QRIS, WhatsApp Fonnte, Turnstile, dan <strong>Upstash Redis REST</strong> untuk SSE hemat Neon DB.
+              DOKU QRIS, WhatsApp Fonnte, Turnstile, dan <strong>Ably Free Push (ABLY_API_KEY)</strong> untuk realtime hemat Neon DB.
             </p>
             {typeof window !== 'undefined' && (() => {
               const host = window.location.host;
@@ -566,7 +571,7 @@ export function EnvSecretsPanel() {
               Unduh Salinan Backup Environment Variables (.env)
             </p>
             <p className="text-xs text-stone-700 leading-relaxed">
-              File <code className="font-mono text-stone-900">.env</code> berisi seluruh nilai aktif yang tersimpan di Brankas Master Admin (termasuk Neon DB, Upstash Redis, DOKU, Google OAuth, dan sandi Master) agar mudah dipulihkan sewaktu-waktu. Simpan di password manager pribadi dan jangan unggah ke GitHub publik.
+              File <code className="font-mono text-stone-900">.env</code> berisi seluruh nilai aktif yang tersimpan di Brankas Master Admin (termasuk Neon DB, Ably Realtime, DOKU, Google OAuth, dan sandi Master) agar mudah dipulihkan sewaktu-waktu. Simpan di password manager pribadi dan jangan unggah ke GitHub publik.
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -719,7 +724,7 @@ export function EnvSecretsPanel() {
                   <option value="AUTH_SSO">Better Auth &amp; Google OAuth</option>
                   <option value="PAYMENT_GATEWAY">DOKU QRIS</option>
                   <option value="WHATSAPP_AI">WhatsApp Fonnte</option>
-                  <option value="SECURITY_CUSTOM">Upstash, Keamanan &amp; Custom</option>
+                  <option value="SECURITY_CUSTOM">Ably Realtime, Keamanan &amp; Custom</option>
                 </select>
               </div>
               <div>

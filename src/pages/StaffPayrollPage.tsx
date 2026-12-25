@@ -17,6 +17,7 @@ import { AppShell } from '../components/AppShell';
 import { ModalShell } from '../components/ui/ModalShell';
 import { SearchableSelect } from '../components/ui/SearchableSelect';
 import { useApp } from '../context/AppContext';
+import { useUrlSyncedTab } from '../lib/navigation/url-tab-sync';
 import {
   computeLegalBpjsContributions,
   createDefaultStaffCompensation,
@@ -65,7 +66,11 @@ export function StaffPayrollPage() {
     [activeWorkspace.payrollSlips]
   );
 
-  const [activeTab, setActiveTab] = useState<PayrollTab>('SLIPS');
+  const [activeTab, setActiveTab] = useUrlSyncedTab<PayrollTab>({
+    allowedTabs: ['SLIPS', 'COMPENSATION'],
+    defaultTab: 'SLIPS',
+    paramKey: 'tab',
+  });
   const [periodMonth, setPeriodMonth] = useState<string>(() => formatCurrentPeriodYm());
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 

@@ -295,6 +295,8 @@ interface AppContextValue {
     cart: CartLineInput[];
     paymentMethod: PaymentMethod;
     customerName: string;
+    customerId?: string;
+    customerPhoneWa?: string;
     tableId?: string | null;
     tableNumber?: string;
     discountAmount?: string;
@@ -4352,21 +4354,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       const discountDec = new Decimal(params.discountAmount || '0');
       const discountNote = discountDec.gt(0)
-        ? ` [Audit Diskon Manual Rp${discountDec.toFixed(0)}]`
+        ? ` [Diskon Rp${discountDec.toFixed(0)}]`
         : '';
+      const isPayLater = params.paymentMethod === 'PAY_LATER';
       const saleLog = makeActivityLog(
         ws.tenant.id,
         'POS_SALE',
-        `Transaksi POS #${result.order.orderNumber} (${params.customerName || 'Pelanggan Umum'}) · Total Rp${new Decimal(result.order.grandTotal).toFixed(0)} (${params.paymentMethod})${discountNote}`
+        `Transaksi POS #${result.order.orderNumber} (${params.customerName || 'Pelanggan Umum'}) · Total Rp${new Decimal(result.order.grandTotal).toFixed(0)} (${isPayLater ? 'Kasbon / Tempo' : params.paymentMethod})${discountNote}`
       );
 
-      const normalizedCustKey = (params.customerName || '').trim().toLowerCase();
+      const trimmedCustName = (params.customerName || '').trim();
+      const normalizedCustKey = trimmedCustName.toLowerCase();
       updateWorkspaceById(ws.tenant.id, (prev) => {
         const orderGrand = new Decimal(result.order.grandTotal || '0');
         const resolvedMethod = result.order.payment?.paymentMethod ?? params.paymentMethod;
         const updatedShifts = (prev.cashierShifts ?? []).map((sh) => {
           if (sh.status !== 'OPEN') return sh;
           if (sh.branchId && result.order.branchId && sh.branchId !== result.order.branchId) {
+            return sh;
+          }
+          // PAY_LATER (Kasbon / Tempo) has not brought cash or bank settlement into the shift drawer yet
+          if (resolvedMethod === 'PAY_LATER') {
             return sh;
           }
           if (resolvedMethod === 'CASH') {
@@ -4395,6 +4403,51 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             nonCashTotal: new Decimal(sh.nonCashTotal || '0').plus(orderGrand).toFixed(4),
           };
         });
+
+        const existingCustomers = prev.crmCustomers ?? [];
+        const matchedIdx = existingCustomers.findIndex(
+          (c) =>
+            (params.customerId && c.id === params.customerId) ||
+            (normalizedCustKey && c.name.trim().toLowerCase() === normalizedCustKey)
+        );
+        let nextCrmCustomers = existingCustomers;
+        if (matchedIdx >= 0) {
+          nextCrmCustomers = existingCustomers.map((c, idx) => {
+            if (idx !== matchedIdx) return c;
+            const nextSpend = new Decimal(c.totalSpent || c.totalSpend || '0')
+              .plus(orderGrand)
+              .toFixed(4);
+            const nextReceivable =
+              resolvedMethod === 'PAY_LATER'
+                ? new Decimal(c.receivableBalance || '0').plus(orderGrand).toFixed(4)
+                : c.receivableBalance || '0.0000';
+            return {
+              ...c,
+              phoneWa: c.phoneWa || params.customerPhoneWa?.trim() || '',
+              totalSpend: nextSpend,
+              totalSpent: nextSpend,
+              receivableBalance: nextReceivable,
+            };
+          });
+        } else if (resolvedMethod === 'PAY_LATER' && trimmedCustName) {
+          // Automatically register customer in Buku Kasbon when Kasir creates a Kasbon for a new customer
+          nextCrmCustomers = [
+            {
+              id: `crm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              tenantId: ws.tenant.id,
+              name: trimmedCustName,
+              phoneWa: params.customerPhoneWa?.trim() || '',
+              totalSpend: orderGrand.toFixed(4),
+              totalSpent: orderGrand.toFixed(4),
+              loyaltyPoints: 0,
+              receivableBalance: orderGrand.toFixed(4),
+              notes: `Kasbon otomatis dari POS #${result.order.orderNumber}`,
+              createdAt: new Date().toISOString(),
+            },
+            ...existingCustomers,
+          ];
+        }
+
         return {
           ...prev,
           products: result.updatedProducts,
@@ -4402,19 +4455,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           orders: [result.order, ...prev.orders],
           journalEntries: [...result.newJournalEntries, ...prev.journalEntries],
           cashierShifts: updatedShifts,
-          crmCustomers: normalizedCustKey
-            ? (prev.crmCustomers ?? []).map((c) => {
-                if (c.name.trim().toLowerCase() !== normalizedCustKey) return c;
-                const nextSpend = new Decimal(c.totalSpent || c.totalSpend || '0')
-                  .plus(new Decimal(result.order.grandTotal || '0'))
-                  .toFixed(4);
-                return {
-                  ...c,
-                  totalSpend: nextSpend,
-                  totalSpent: nextSpend,
-                };
-              })
-            : prev.crmCustomers,
+          crmCustomers: nextCrmCustomers,
           activityLogs: [saleLog, ...(prev.activityLogs ?? [])].slice(0, 300),
         };
       });

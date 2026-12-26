@@ -63,7 +63,7 @@ export default defineConfig(() => {
                 url.pathname === '/order',
               handler: 'NetworkFirst',
               options: {
-                cacheName: 'kasirakun-pos-qr-pages',
+                cacheName: 'kasirakun-pos-qr-pages-v1.2.0',
                 networkTimeoutSeconds: 4,
                 expiration: {
                   maxEntries: 30,
@@ -80,7 +80,7 @@ export default defineConfig(() => {
                 url.pathname.startsWith('/api/public/'),
               handler: 'NetworkFirst',
               options: {
-                cacheName: 'kasirakun-api-cache',
+                cacheName: 'kasirakun-api-cache-v1.2.0',
                 networkTimeoutSeconds: 5,
                 expiration: {
                   maxEntries: 60,

@@ -54,7 +54,8 @@ export type SidebarIconKey =
   | 'wrench'
   | 'tag'
   | 'attendance'
-  | 'payroll';
+  | 'payroll'
+  | 'reports';
 
 export interface SidebarSubItem {
   path: string;
@@ -70,7 +71,7 @@ export interface SidebarNavItem {
 }
 
 export interface SidebarNavGroup {
-  id: 'UTAMA' | 'TRANSAKSI' | 'STOK_GUDANG' | 'KEUANGAN' | 'PEGAWAI' | 'PENGATURAN';
+  id: 'UTAMA' | 'TRANSAKSI' | 'STOK_GUDANG' | 'LAPORAN' | 'KEUANGAN' | 'PEGAWAI' | 'PENGATURAN';
   title: string;
   items: SidebarNavItem[];
 }
@@ -655,14 +656,15 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
       ? 'Belanja Pakan & Catatan'
       : 'Kulakan & Catatan Belanja';
 
-    // Always place Monitor Stok, Kulakan & Catatan Belanja, PO, Stock Opname, and Multi-Branch inside 'Gudang & Pembelian'
+    // Always place Monitor Stok, Kulakan, Stok Opname (dedicated), PO, Gudang & Rak, and Multi-Branch inside 'Gudang & Pembelian'
     const gudangPembelianSubItems: SidebarSubItem[] = [
       { path: '/inventory/restock-monitor', label: 'Monitor Stok & Restok' },
       { path: '/purchasing/restock', label: restockLabel },
+      { path: '/stock-opname', label: 'Stok Opname' },
       ...(hasPurchaseOrder
-        ? [{ path: '/purchasing/po', label: 'Pesanan Supplier' }]
+        ? [{ path: '/purchasing/po', label: 'Pesanan Supplier (PO)' }]
         : []),
-      ...(hasInventoryPro ? [{ path: '/opname', label: 'Gudang, Rak & Opname' }] : []),
+      ...(hasInventoryPro ? [{ path: '/opname', label: 'Gudang & Rak' }] : []),
       ...(hasExtraBranch && (input.branchCount === undefined || input.branchCount > 1)
         ? [
             { path: '/branches/matrix', label: 'Stok per Cabang' },
@@ -687,7 +689,39 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
     );
   }
 
-  // 4. KEUANGAN — Active financial & tax tools only (no locked add-on noise or overlapping tax items)
+  // 3b. LAPORAN — Dedicated owner decision-making reports hub, cleanly tailored per vertical
+  const isNonStockVertical =
+    vertical === 'KOST_KONTRAKAN' ||
+    vertical === 'RENTAL_KENDARAAN' ||
+    vertical === 'HOMESTAY_VILLA' ||
+    vertical === 'SEWA_GARASI' ||
+    vertical === 'FREELANCE' ||
+    vertical === 'BIMBEL_KURSUS_GYM';
+
+  const laporanItems: SidebarNavItem[] = [
+    {
+      path: 'dd-laporan-bisnis',
+      label: 'Pusat Laporan',
+      iconKey: 'reports',
+      children: [
+        {
+          path: '/reports/sales',
+          label: isNonStockVertical ? 'Pendapatan & Transaksi' : 'Penjualan & Transaksi',
+        },
+        ...(!isNonStockVertical
+          ? [
+              { path: '/reports/stock-summary', label: 'Sisa Stok Hari Ini' },
+              { path: '/reports/stock-movement', label: 'Pergerakan Barang' },
+              { path: '/reports/fmi-smi-dmi', label: 'FMI, SMI & DMI' },
+              { path: '/reports/stock-opname', label: 'Laporan Stok Opname' },
+            ]
+          : []),
+        { path: '/reports/finance', label: 'Keuangan (Laba Rugi & Kas)' },
+      ],
+    },
+  ];
+
+  // 4. KEUANGAN — Active financial & tax tools only (clearly separated from Laporan)
   const taxNavItem: SidebarNavItem = hasTaxCoretax
     ? {
         path: 'dd-pajak',
@@ -704,7 +738,7 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
     { path: '/expenses', label: 'Biaya Operasional', iconKey: 'expenses' },
     {
       path: '/accounting',
-      label: hasAccountingPro ? 'Pembukuan Pro & Laporan' : 'Laporan Laba & Kas',
+      label: hasAccountingPro ? 'Pembukuan & Jurnal' : 'Buku Kas & Pembukuan',
       iconKey: 'accounting',
     },
     taxNavItem,
@@ -760,6 +794,7 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
     { id: 'UTAMA', title: 'Utama', items: filterAllowed(utamaItems) },
     { id: 'TRANSAKSI', title: 'Transaksi & Pelanggan', items: filterAllowed(transaksiItems) },
     { id: 'STOK_GUDANG', title: stokGudangTitle, items: filterAllowed(stokGudangItems) },
+    { id: 'LAPORAN', title: 'Laporan', items: filterAllowed(laporanItems) },
     { id: 'KEUANGAN', title: 'Keuangan', items: filterAllowed(keuanganItems) },
     { id: 'PEGAWAI', title: 'Kelola Pegawai', items: filterAllowed(pegawaiItems) },
     { id: 'PENGATURAN', title: 'Pengaturan', items: filterAllowed(pengaturanItems) },

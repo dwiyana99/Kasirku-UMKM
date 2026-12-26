@@ -12,7 +12,7 @@ import type { PaymentMethod } from '../../types/domain.ts';
 
 Decimal.set({ precision: 28, rounding: Decimal.ROUND_HALF_UP });
 
-export type PaymentChannelGroup = 'TUNAI' | 'QRIS' | 'EWALLET' | 'BANK_VA';
+export type PaymentChannelGroup = 'TUNAI' | 'QRIS' | 'EWALLET' | 'BANK_VA' | 'PIUTANG';
 
 export interface PaymentChannelMeta {
   id: PaymentMethod;
@@ -21,7 +21,7 @@ export interface PaymentChannelMeta {
   group: PaymentChannelGroup;
   requiresAutoVerify: boolean;
   defaultMdrRate: string; // e.g., '0.007' (0.7% QRIS), '0.015' (1.5% e-wallet), '0' (VA/Transfer)
-  settlementAccountCode: '1101' | '1102' | '1103';
+  settlementAccountCode: '1101' | '1102' | '1103' | '1104';
   settlementAccountLabel: string;
   providerHint: string;
   accentBg: string;
@@ -106,6 +106,19 @@ export const PAYMENT_CHANNELS: PaymentChannelMeta[] = [
     providerHint: 'Transfer rekening BCA/Mandiri/BRI/BSI · Kasir cek mutasi masuk lalu konfirmasi',
     accentBg: 'bg-stone-50 border-stone-200',
     accentText: 'text-stone-800',
+  },
+  {
+    id: 'PAY_LATER',
+    label: 'Kasbon / Tempo (Piutang)',
+    shortLabel: 'Kasbon',
+    group: 'PIUTANG',
+    requiresAutoVerify: false,
+    defaultMdrRate: '0',
+    settlementAccountCode: '1104',
+    settlementAccountLabel: 'Piutang Usaha / Kasbon (1104)',
+    providerHint: 'Hutang pelanggan tercatat otomatis di Buku Kasbon & tidak menambah uang tunai laci',
+    accentBg: 'bg-amber-50 border-amber-200',
+    accentText: 'text-amber-800',
   },
 ];
 

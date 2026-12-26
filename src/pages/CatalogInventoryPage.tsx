@@ -1,11 +1,9 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
-  Barcode,
   Calculator,
   CheckCircle2,
   Download,
-  FileSpreadsheet,
   Percent,
   Plus,
   Upload,
@@ -29,13 +27,8 @@ import {
   computeBulkRepricingPreview,
   type BulkRepriceMode,
 } from '../lib/analytics/owner-insights-engine';
-import { downloadShelfLabelsPdf } from '../lib/pdf/shelf-label-pdf';
 import { formatRupiah } from '../lib/pos/checkout-service';
 import { downloadExcelWorkbook } from '../lib/export/excel-spreadsheet';
-import {
-  buildCatalogCsvTemplate,
-  parseCatalogCsv,
-} from '../lib/catalog/csv-catalog';
 import { hasStaffPermission } from '../lib/rbac/staff-rbac';
 import type { Product, RecipeTemplate } from '../types/domain';
 
@@ -52,7 +45,6 @@ export function CatalogInventoryPage({
   activeSection?: CatalogSectionId;
 }) {
   const { activeWorkspace, session, navigate, addProduct, addCategory, updateProduct } = useApp();
-  const csvInputRef = useRef<HTMLInputElement | null>(null);
 
   const verticalCaps = useMemo(
     () => getVerticalCapabilities(activeWorkspace.tenant.vertical),
@@ -64,12 +56,6 @@ export function CatalogInventoryPage({
     activeWorkspace.tenant.subscriptionPlan,
     activeWorkspace.tenant.activeAddOns
   );
-  const supportsShelfLabels =
-    activeWorkspace.tenant.vertical === 'WARUNG_SEMBAKO' ||
-    activeWorkspace.tenant.vertical === 'TOKO_RETAIL' ||
-    activeWorkspace.tenant.vertical === 'TOKO_FASHION' ||
-    activeWorkspace.tenant.vertical === 'TOKO_BANGUNAN' ||
-    activeWorkspace.tenant.vertical === 'PET_SHOP';
 
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -139,19 +125,6 @@ export function CatalogInventoryPage({
     setItemModalOpen(true);
   };
 
-  const handlePrintShelfLabels = () => {
-    const filename = downloadShelfLabelsPdf({
-      tenantName: activeWorkspace.tenant.name,
-      products: activeWorkspace.products,
-      categories: activeWorkspace.categories,
-    });
-    if (filename) {
-      flashNotice(`File PDF label harga rak "${filename}" berhasil diunduh dan siap cetak A4.`);
-    } else {
-      flashError('Belum ada produk aktif untuk dicetak label harganya.');
-    }
-  };
-
   const handleApplyBulkReprice = () => {
     if (bulkPreviewRows.length === 0) return;
     let updatedCount = 0;
@@ -167,24 +140,6 @@ export function CatalogInventoryPage({
         ? `Harga jual ${updatedCount} produk berhasil diperbarui secara massal.`
         : 'Tidak ada perubahan harga yang perlu disimpan.'
     );
-  };
-
-  const triggerDownloadCsvFile = (content: string, filename: string) => {
-    const blob = new Blob([content], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-  };
-
-  const handleDownloadCsvTemplate = () => {
-    const csv = buildCatalogCsvTemplate();
-    triggerDownloadCsvFile(csv, 'template-katalog-kasirakun.csv');
-    flashNotice('Template CSV berhasil diunduh. Isi di Excel/Google Sheets lalu unggah lewat Import CSV.');
   };
 
   const handleExportCatalogExcel = () => {
@@ -218,78 +173,6 @@ export function CatalogInventoryPage({
       },
     ]);
     flashNotice(`Daftar ${activeWorkspace.products.length} item berhasil diekspor ke file Excel.`);
-  };
-
-  const handleImportCatalogCsv = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    try {
-      const text = await file.text();
-      const defaultItemType: Product['itemType'] =
-        activeWorkspace.tenant.vertical === 'FREELANCE'
-          ? 'SERVICE_FREELANCE'
-          : verticalCaps.supportsRawMaterialsAndBom
-          ? 'MENU_ITEM'
-          : 'RETAIL_GOODS';
-
-      const parsed = parseCatalogCsv(text);
-      if (parsed.items.length === 0) {
-        flashError(
-          parsed.errors[0] ||
-            'Tidak ada baris produk valid di file CSV. Pastikan kolom Nama Barang dan Harga Jual terisi.'
-        );
-        return;
-      }
-
-      const categoryMap = new Map<string, string>();
-      for (const cat of activeWorkspace.categories) {
-        categoryMap.set(cat.name.trim().toLowerCase(), cat.id);
-      }
-
-      let importedCount = 0;
-      for (const row of parsed.items) {
-        let categoryId: string | null = activeWorkspace.categories[0]?.id ?? null;
-        if (row.categoryName) {
-          const key = row.categoryName.trim().toLowerCase();
-          const existingCatId = categoryMap.get(key);
-          if (existingCatId) {
-            categoryId = existingCatId;
-          } else {
-            const created = addCategory(row.categoryName.trim());
-            categoryMap.set(key, created.id);
-            categoryId = created.id;
-          }
-        }
-        addProduct({
-          categoryId,
-          variant: row.variant || undefined,
-          sku: row.sku,
-          barcodeQr: row.barcodeQr,
-          name: row.name,
-          description: 'Diimpor dari file CSV katalog.',
-          itemType: defaultItemType,
-          unit: row.unit,
-          sellingPrice: row.sellingPrice,
-          costPriceAvg: row.costPriceAvg,
-          stockQty: row.stockQty,
-          minStockAlert: row.minStockAlert,
-          isLuxuryGoods: false,
-          isTaxExempt: row.isTaxExempt,
-          isAvailable: true,
-          customAttributes: {},
-        });
-        importedCount += 1;
-      }
-
-      const skippedInfo =
-        parsed.errors.length > 0
-          ? ` (${parsed.errors.length} baris dilewati: ${parsed.errors[0]})`
-          : '';
-      flashNotice(`${importedCount} item berhasil diimpor dari "${file.name}"${skippedInfo}.`);
-    } catch {
-      flashError('Gagal membaca file CSV. Pastikan format file adalah .csv yang valid.');
-    }
   };
 
   const handleConfirmExcelImport = (rows: ParsedExcelCatalogRow[], filename: string) => {
@@ -441,21 +324,13 @@ export function CatalogInventoryPage({
               >
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-stone-900 dark:text-stone-100">
-                    Alat Cepat Katalog &amp; Impor Excel (.xlsx)
+                    Kelola Data Katalog
                   </p>
                   <p className="text-[11px] text-stone-500 dark:text-stone-400">
-                    Impor ratusan barang dari Excel, cetak label harga rak PDF, atau hitung simulasi margin jual.
+                    Impor/ekspor Excel atau hitung simulasi harga jual. Untuk koreksi stok fisik, gunakan menu Stok Opname.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    ref={csvInputRef}
-                    type="file"
-                    accept=".csv,text/csv"
-                    onChange={(e) => void handleImportCatalogCsv(e)}
-                    className="sr-only"
-                    aria-label="Pilih file CSV katalog"
-                  />
                   <button
                     type="button"
                     data-testid="cat-open-excel-import-btn"
@@ -463,7 +338,7 @@ export function CatalogInventoryPage({
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 border border-emerald-200 dark:border-emerald-800 rounded-lg whitespace-nowrap"
                   >
                     <Upload className="w-3.5 h-3.5 text-emerald-700" strokeWidth={1.75} />
-                    <span>Impor Excel (.xlsx)</span>
+                    <span>Impor Excel</span>
                   </button>
                   <button
                     type="button"
@@ -474,17 +349,6 @@ export function CatalogInventoryPage({
                     <Download className="w-3.5 h-3.5 text-emerald-700" strokeWidth={1.75} />
                     <span>Ekspor Excel</span>
                   </button>
-                  {supportsShelfLabels && (
-                    <button
-                      type="button"
-                      onClick={handlePrintShelfLabels}
-                      data-testid="print-shelf-labels-btn"
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-200 bg-white dark:bg-stone-900 hover:bg-stone-50 border border-stone-200 dark:border-stone-700 rounded-lg whitespace-nowrap"
-                    >
-                      <Barcode className="w-3.5 h-3.5 text-stone-600" strokeWidth={1.75} />
-                      <span>Label Rak PDF</span>
-                    </button>
-                  )}
                   {hasPricingSim && (
                     <button
                       type="button"
@@ -496,15 +360,6 @@ export function CatalogInventoryPage({
                       <span>Simulasi Harga</span>
                     </button>
                   )}
-                  <button
-                    type="button"
-                    data-testid="catalog-csv-template-btn"
-                    onClick={handleDownloadCsvTemplate}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-stone-600 dark:text-stone-300 bg-white dark:bg-stone-900 hover:bg-stone-50 border border-stone-200 dark:border-stone-700 rounded-lg whitespace-nowrap"
-                  >
-                    <FileSpreadsheet className="w-3.5 h-3.5 text-stone-500" strokeWidth={1.75} />
-                    <span>CSV</span>
-                  </button>
                 </div>
               </div>
             )}

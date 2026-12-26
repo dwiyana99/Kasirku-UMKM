@@ -1,11 +1,23 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowDownLeft, ArrowUpRight, Download, History } from 'lucide-react';
+import {
+  ArrowDownLeft,
+  ArrowUpRight,
+  FileDown,
+  FileSpreadsheet,
+  History,
+  MessageCircle,
+} from 'lucide-react';
 import { ModalShell } from '../ui/ModalShell';
 import {
   buildProductStockCard,
   exportStockCardToExcel,
   formatMovementTypeIndonesian,
 } from '../../lib/inventory/stock-card-engine';
+import {
+  buildStructuredReportPdfDoc,
+  deliverPdfDocument,
+  slugifyPdfFilenamePart,
+} from '../../lib/pdf/pdf-share-service';
 import type { InventoryMovement, Product } from '../../types/domain';
 
 interface StockCardModalProps {
@@ -25,6 +37,7 @@ export function StockCardModal({
 }: StockCardModalProps) {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+  const [exportMsg, setExportMsg] = useState<string | null>(null);
 
   const report = useMemo(() => {
     if (!product) return null;
@@ -38,6 +51,75 @@ export function StockCardModal({
 
   if (!product || !report) return null;
 
+  const periodLabel =
+    startDate || endDate
+      ? `${startDate || 'Awal'} s/d ${endDate || 'Hari Ini'}`
+      : 'Semua Periode';
+
+  const handleExportPdfOrWa = async (mode: 'download' | 'share_wa') => {
+    const doc = buildStructuredReportPdfDoc({
+      tenantName,
+      reportTitle: `Kartu Stok & Pergerakan Barang: ${product.name}`,
+      periodLabel,
+      kpis: [
+        {
+          label: 'Stok Awal',
+          value: `${Number(report.openingBalance).toLocaleString('id-ID')} ${product.unit}`,
+        },
+        {
+          label: 'Jumlah Masuk',
+          value: `+${Number(report.totalIn).toLocaleString('id-ID')} ${product.unit}`,
+        },
+        {
+          label: 'Jumlah Keluar',
+          value: `-${Number(report.totalOut).toLocaleString('id-ID')} ${product.unit}`,
+        },
+        {
+          label: 'Sisa Stok Akhir',
+          value: `${Number(report.closingBalance).toLocaleString('id-ID')} ${product.unit}`,
+        },
+      ],
+      sections: [
+        {
+          title: `Riwayat Pergerakan (${report.rows.length} catatan)`,
+          rows:
+            report.rows.length > 0
+              ? report.rows.slice(0, 60).map((entry) => {
+                  const inQty = Number(entry.qtyIn);
+                  const outQty = Number(entry.qtyOut);
+                  const deltaLabel =
+                    inQty > 0
+                      ? `Masuk +${inQty.toLocaleString('id-ID')} ${product.unit}`
+                      : outQty > 0
+                      ? `Keluar -${outQty.toLocaleString('id-ID')} ${product.unit}`
+                      : `0 ${product.unit}`;
+                  return {
+                    label: `${entry.createdAt.slice(0, 10)} · ${formatMovementTypeIndonesian(entry.movementType)} (${entry.notes || '-'})`.slice(
+                      0,
+                      68
+                    ),
+                    value: `${deltaLabel} | Sisa: ${Number(entry.runningBalance).toLocaleString('id-ID')} ${product.unit}`,
+                    tone: inQty > 0 ? 'positive' : outQty > 0 ? 'negative' : 'neutral',
+                  };
+                })
+              : [{ label: 'Belum ada pergerakan stok pada periode ini', value: '-' }],
+        },
+      ],
+    });
+
+    const fileName = `kartu-stok-${slugifyPdfFilenamePart(product.sku || product.name)}.pdf`;
+    const shareText = `Kartu Stok ${product.name} (${tenantName})\nPeriode: ${periodLabel}\nMasuk: +${Number(report.totalIn).toLocaleString('id-ID')} ${product.unit} | Keluar: -${Number(report.totalOut).toLocaleString('id-ID')} ${product.unit} | Sisa Stok: ${Number(report.closingBalance).toLocaleString('id-ID')} ${product.unit}.`;
+    const res = await deliverPdfDocument({
+      doc,
+      fileName,
+      title: `Kartu Stok ${product.name}`,
+      shareText,
+      mode,
+    });
+    setExportMsg(res.message);
+    window.setTimeout(() => setExportMsg(null), 4000);
+  };
+
   return (
     <ModalShell
       open={open}
@@ -46,29 +128,43 @@ export function StockCardModal({
       headerId="stock-card-modal-title"
       testId="stock-card-modal"
       title={`Kartu Stok: ${product.name}`}
-      subtitle={`SKU ${product.sku} · Satuan ${product.unit} · Riwayat masuk dan keluar secara kronologis`}
+      subtitle={`SKU ${product.sku} · Satuan ${product.unit}`}
       maxWidthClass="max-w-4xl"
       footer={
         <div className="flex flex-wrap items-center justify-between gap-3">
           <span className="text-xs text-stone-500 dark:text-stone-400">
-            Menampilkan {report.rows.length} mutasi stok
+            {exportMsg || `${report.rows.length} catatan pergerakan`}
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              data-testid="stock-card-export-btn"
-              onClick={() => exportStockCardToExcel(report, tenantName)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 border border-emerald-200 dark:border-emerald-800 rounded-lg"
+              data-testid="stock-card-export-excel-btn"
+              onClick={() => {
+                exportStockCardToExcel(report, tenantName);
+                setExportMsg('File Excel Kartu Stok berhasil diunduh.');
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-stone-700 dark:text-stone-200 bg-white dark:bg-stone-800 hover:bg-stone-50 border border-stone-200 dark:border-stone-700 rounded-lg"
             >
-              <Download className="w-3.5 h-3.5" strokeWidth={1.75} />
-              <span>Unduh Excel (.xlsx)</span>
+              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" strokeWidth={1.75} />
+              <span>Excel</span>
             </button>
             <button
               type="button"
-              onClick={onClose}
-              className="px-4 py-2 text-xs font-medium text-stone-700 dark:text-stone-200 bg-white dark:bg-stone-800 hover:bg-stone-50 border border-stone-200 dark:border-stone-700 rounded-lg"
+              data-testid="stock-card-export-pdf-btn"
+              onClick={() => void handleExportPdfOrWa('download')}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-stone-700 dark:text-stone-200 bg-white dark:bg-stone-800 hover:bg-stone-50 border border-stone-200 dark:border-stone-700 rounded-lg"
             >
-              Tutup
+              <FileDown className="w-3.5 h-3.5 text-rose-600" strokeWidth={1.75} />
+              <span>PDF</span>
+            </button>
+            <button
+              type="button"
+              data-testid="stock-card-share-wa-btn"
+              onClick={() => void handleExportPdfOrWa('share_wa')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg"
+            >
+              <MessageCircle className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <span>Kirim PDF via WA</span>
             </button>
           </div>
         </div>
@@ -124,30 +220,34 @@ export function StockCardModal({
 
           <div className="grid grid-cols-4 gap-2 bg-stone-50 dark:bg-stone-900/60 border border-stone-200 dark:border-stone-800 rounded-xl p-2.5">
             <div>
-              <p className="text-[10px] font-medium text-stone-500 dark:text-stone-400">Saldo Awal</p>
+              <p className="text-[10px] font-medium text-stone-500 dark:text-stone-400">Stok Awal</p>
               <p className="text-sm font-mono font-bold tabular-nums text-stone-800 dark:text-stone-100">
-                {Number(report.openingBalance).toLocaleString('id-ID')}
+                {Number(report.openingBalance).toLocaleString('id-ID')}{' '}
+                <span className="text-[10px] font-normal">{product.unit}</span>
               </p>
             </div>
             <div>
-              <p className="text-[10px] font-medium text-emerald-700 dark:text-emerald-400">Masuk</p>
+              <p className="text-[10px] font-medium text-emerald-700 dark:text-emerald-400">Jumlah Masuk</p>
               <p className="text-sm font-mono font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
-                +{Number(report.totalIn).toLocaleString('id-ID')}
+                +{Number(report.totalIn).toLocaleString('id-ID')}{' '}
+                <span className="text-[10px] font-normal">{product.unit}</span>
               </p>
             </div>
             <div>
-              <p className="text-[10px] font-medium text-rose-700 dark:text-rose-400">Keluar</p>
+              <p className="text-[10px] font-medium text-rose-700 dark:text-rose-400">Jumlah Keluar</p>
               <p className="text-sm font-mono font-bold tabular-nums text-rose-700 dark:text-rose-400">
-                -{Number(report.totalOut).toLocaleString('id-ID')}
+                -{Number(report.totalOut).toLocaleString('id-ID')}{' '}
+                <span className="text-[10px] font-normal">{product.unit}</span>
               </p>
             </div>
             <div>
-              <p className="text-[10px] font-medium text-stone-500 dark:text-stone-400">Saldo Akhir</p>
+              <p className="text-[10px] font-medium text-stone-500 dark:text-stone-400">Sisa Stok</p>
               <p
                 data-testid="stock-card-closing-balance"
                 className="text-sm font-mono font-bold tabular-nums text-stone-900 dark:text-white"
               >
-                {Number(report.closingBalance).toLocaleString('id-ID')}
+                {Number(report.closingBalance).toLocaleString('id-ID')}{' '}
+                <span className="text-[10px] font-normal">{product.unit}</span>
               </p>
             </div>
           </div>
@@ -159,10 +259,10 @@ export function StockCardModal({
             <div className="py-10 px-6 text-center space-y-2">
               <History className="w-6 h-6 text-stone-400 mx-auto" strokeWidth={1.75} />
               <p className="text-sm font-semibold text-stone-800 dark:text-stone-200">
-                Belum ada catatan mutasi stok pada periode ini
+                Belum ada catatan pergerakan barang pada periode ini
               </p>
               <p className="text-xs text-stone-500 dark:text-stone-400">
-                Setiap transaksi kasir, kulakan, retur, dan penyesuaian stok akan tercatat otomatis di kartu stok ini.
+                Transaksi kasir, kulakan, retur, dan stok opname tercatat otomatis di kartu ini.
               </p>
             </div>
           ) : (
@@ -170,11 +270,11 @@ export function StockCardModal({
               <thead className="bg-stone-50 dark:bg-stone-900 border-b border-stone-200 dark:border-stone-800 text-stone-600 dark:text-stone-400 sticky top-0">
                 <tr>
                   <th className="py-2.5 px-3 font-semibold">Waktu</th>
-                  <th className="py-2.5 px-3 font-semibold">Jenis Mutasi</th>
+                  <th className="py-2.5 px-3 font-semibold">Aktivitas</th>
                   <th className="py-2.5 px-3 font-semibold">Keterangan</th>
-                  <th className="py-2.5 px-3 font-semibold text-right">Masuk</th>
-                  <th className="py-2.5 px-3 font-semibold text-right">Keluar</th>
-                  <th className="py-2.5 px-3 font-semibold text-right">Saldo</th>
+                  <th className="py-2.5 px-3 font-semibold text-right">Jumlah Masuk</th>
+                  <th className="py-2.5 px-3 font-semibold text-right">Jumlah Keluar</th>
+                  <th className="py-2.5 px-3 font-semibold text-right">Sisa Barang</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-stone-100 dark:divide-stone-800">
@@ -204,7 +304,7 @@ export function StockCardModal({
                         {qtyInNum > 0 ? (
                           <span className="inline-flex items-center justify-end gap-0.5">
                             <ArrowDownLeft className="w-3 h-3" strokeWidth={1.75} />
-                            {qtyInNum.toLocaleString('id-ID')}
+                            {qtyInNum.toLocaleString('id-ID')} {product.unit}
                           </span>
                         ) : (
                           '-'
@@ -214,7 +314,7 @@ export function StockCardModal({
                         {qtyOutNum > 0 ? (
                           <span className="inline-flex items-center justify-end gap-0.5">
                             <ArrowUpRight className="w-3 h-3" strokeWidth={1.75} />
-                            {qtyOutNum.toLocaleString('id-ID')}
+                            {qtyOutNum.toLocaleString('id-ID')} {product.unit}
                           </span>
                         ) : (
                           '-'

@@ -142,7 +142,18 @@ Dukung 25 jenis usaha UMKM Indonesia secara native dalam registry terpadu (ACTIV
 [FASE 18 - KEPATUHAN ABLY MAU (clientType=server), REALTIME PUBLIK 100% ABLY, OUTBOX PERSISTEN & PERSISTENSI REFRESH SEMUA MENU]
 - Kepatuhan Ably MAU (error 40169): seluruh panggilan REST server Ably (publish, history, /stats, probe) otomatis menyertakan clientType=server + X-Ably-Version 1.2 (bebas hitung MAU) dan sanitasi API key; JWT SSE perangkat selalu membawa x-ably-clientId unik.
 - Realtime Publik 100% Ably (GET /api/realtime/public-token) untuk Layar Pelanggan (display:*) & status pesanan QR Meja (order:*), serta Realtime Outbox Queue persisten (tahan putus >5 menit, tutup tab browser, dan restart PWA/APK/AAB dengan kirim ulang FIFO otomatis tanpa menyimpan token rahasia).
-- Persistensi URL & Sub-Tab Anti-Reset Saat Refresh (useUrlSyncedTab): seluruh 18 menu Master Admin (/master?tab=...) dan seluruh halaman & sub-tab 25 jenis UMKM (Pembukuan, Pengaturan, Kontrak, Pegawai, Absensi, Gaji, Promo/CRM, Gudang/Opname, Kategori, Profil Web, Kost, Agro, Operasional) tetap bertahan di halaman dan tab aktif saat browser/aplikasi di-refresh.`;
+- Persistensi URL & Sub-Tab Anti-Reset Saat Refresh (useUrlSyncedTab): seluruh 18 menu Master Admin (/master?tab=...) dan seluruh halaman & sub-tab 25 jenis UMKM (Pembukuan, Pengaturan, Kontrak, Pegawai, Absensi, Gaji, Promo/CRM, Gudang/Opname, Kategori, Profil Web, Kost, Agro, Operasional) tetap bertahan di halaman dan tab aktif saat browser/aplikasi di-refresh.
+
+[FASE 19 (v1.2.0 WEB, PWA & ANDROID APK/AAB) - PUSAT LAPORAN PEMILIK, MENU KHUSUS STOK OPNAME, CETAK BARCODE RAK/TAG + PRINTER AUTO-PDF, KARTU STOK, KULAKAN PDF/WA & MODE MALAM]
+- Menu & Sub-Menu Khusus Laporan (/reports/*) untuk 25 UMKM: Penjualan & Transaksi, Sisa Stok Hari Ini, Pergerakan Barang, FMI/SMI/DMI, Stok Opname, dan Keuangan (Laba Rugi, Neraca & Arus Kas) dengan judul sesuai isi; usaha non-stok otomatis hanya melihat Penjualan & Keuangan. Seluruh laporan hanya memakai ekspor Excel (.xls), PDF, atau Kirim PDF via WA.
+- Stok Opname dipisahkan ke menu khusus (/stock-opname), tombol -/+ stok di tabel Daftar Barang dihapus, Kartu Stok menampilkan Jumlah Masuk, Jumlah Keluar, dan Sisa Barang (+ satuan), dan daftar Kulakan/Restok hanya menyediakan Unduh PDF & Kirim PDF via WA.
+- Cetak Barcode Universal (bawaan & custom EAN-13 non-barcode) mendukung pilihan Label Rak vs Tag Tempel Barang (serta Stiker Timbangan) dan opsi Printer Khusus Barcode (cetak ESC/POS langsung bila tersambung, otomatis fallback Unduh PDF bila belum tersambung) atau Unduh PDF.
+- Mode Malam (Dark Mode) Warm Stone diperbaiki menyeluruh (menghapus latar kuning/putih menyilaukan agar teks sangat jelas terbaca sambil menjaga kartu barcode & struk tetap putih bersih), dan versi Web, PWA Workbox, serta Android APK/AAB diperbarui ke v1.2.0 (versionCode 3).
+
+[FASE 20 - PROMO PERMANEN VS BERJANGKA, PAKET BUNDLING, DAFTAR PROMO & DISKON LANGSUNG KASIR, SERTA KASBON / TEMPO POS]
+- Menu Promo & Diskon (/promo-crm) mendukung sakelar masa berlaku Permanen (Selamanya) vs Berjangka Waktu (tanggal mulai-selesai), serta 4 jenis promo tersimpan yang jelas: Diskon %, Potongan Rp, Beli X Gratis Y (mis. Beli 2 Gratis 1), dan Paket Bundling (COMBO) dengan Harga Paket Bundling (Rp) dan preview hemat otomatis saat 2+ item penyusun paket dipilih.
+- Layar Kasir POS kini dilengkapi tombol Daftar Promo (N) yang membuka daftar lengkap promo aktif dengan status kelayakan langsung terhadap keranjang (Hemat Rp... vs syarat kurang) dan penerapan 1-klik, serta panel Diskon Langsung Kasir sewaktu-waktu yang mendukung Nominal (Rp) maupun Persen (%) + catatan singkat.
+- Metode bayar Kasbon / Tempo (PAY_LATER) tersedia langsung di Kasir POS (wajib pilih/isi nama pelanggan, tidak bisa anonim). Transaksi Kasbon otomatis mengurangi stok, tidak menambah uang tunai laci, menjurnal seimbang ke Piutang Usaha (Dr 1104 / Cr 4101), dan langsung menambah saldo di Buku Kasbon Pelanggan (/promo-crm?tab=CRM) untuk cicilan/pelunasan.`;
 
 export const API_KEY_DOCS: ApiKeyDocEntry[] = [
   {
@@ -842,6 +853,12 @@ export const AUDIT_FIXES_LOG = [
     scope: 'Persistensi Halaman & Sub-Tab Anti-Reset Saat Refresh di Master Admin & Seluruh 25 UMKM',
     issue: 'Saat halaman di-refresh pada sub-menu Master Admin (seperti API, Secret & Diagnostik atau Monitor Ably) maupun sub-tab halaman UMKM (Pengaturan, Pembukuan, Kontrak, HR, Gudang, Promo), tampilan kembali ke tab awal/dashboard karena state tab belum tersimpan di URL.',
     fix: 'Ditambahkan hook useUrlSyncedTab untuk menyinkronkan 18 tab Master Admin (/master?tab=...) dan seluruh sub-tab halaman UMKM ke query URL (sekaligus mendukung tombol Back/Forward), sehingga refresh di Web, PWA, maupun APK selalu mempertahankan halaman & tab yang sedang dibuka.',
+  },
+  {
+    severity: 'LAPORAN, STOK & DARK MODE v1.2.0',
+    scope: 'Pusat Laporan 6 Sub-Menu, Menu Khusus Stok Opname, Cetak Barcode Rak/Tag + Printer Auto-PDF, Kulakan PDF/WA & Mode Malam Warm Stone',
+    issue: 'Jenis laporan pemilik masih terbatas pada Laba Rugi, penyesuaian stok opname masih bercampur lewat tombol -/+ di Daftar Barang, cetak barcode belum memisahkan Label Rak vs Tag Barang + auto-fallback printer/PDF, daftar kulakan masih memakai print browser, dan beberapa kartu/peringatan di Mode Malam tampil kuning terang sehingga sulit dibaca.',
+    fix: 'Dibuat menu khusus Laporan (/reports/*) berisi 6 laporan (Penjualan, Sisa Stok Hari Ini, Pergerakan Barang, FMI/SMI/DMI, Stok Opname, Keuangan) dengan ekspor khusus Excel/PDF/Kirim PDF via WA, menu khusus Stok Opname (/stock-opname), Kartu Stok dengan Jumlah Masuk/Keluar/Sisa, Kulakan khusus Unduh PDF & Kirim PDF via WA, Cetak Barcode Universal (Label Rak vs Tag Barang + Printer Barcode Auto-PDF), perbaikan menyeluruh kontras Mode Malam Warm Stone, serta update Web, PWA & Android APK/AAB ke v1.2.0 (versionCode 3).',
   },
 ];
 

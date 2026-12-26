@@ -64,7 +64,8 @@ export type PaymentMethod =
   | 'EWALLET_OVO'
   | 'EWALLET_SHOPEEPAY'
   | 'VIRTUAL_ACCOUNT'
-  | 'BANK_TRANSFER';
+  | 'BANK_TRANSFER'
+  | 'PAY_LATER';
 export type SalesChannelType =
   | 'POS_STORE'
   | 'QR_SELF_ORDER'
@@ -615,6 +616,12 @@ export interface Promotion {
   getQty?: number;
   /** Kosong/undefined = berlaku untuk semua barang/layanan; berisi ID produk = khusus barang tertentu */
   applicableProductIds?: string[];
+  /** Jika true, promo berlaku selamanya tanpa batas tanggal mulai/berakhir */
+  isPermanent?: boolean;
+  /** Khusus promoType === 'COMBO' (Paket Bundling): harga paket bundling dalam Rp NUMERIC(19,4) */
+  bundlePrice?: string;
+  /** Catatan singkat syarat promo untuk kasir (opsional) */
+  description?: string;
   /** Tanggal mulai promo (YYYY-MM-DD, inklusif) */
   startDate?: string;
   /** Tanggal berakhir promo (YYYY-MM-DD, inklusif; otomatis nonaktif setelah lewat) */

@@ -218,6 +218,8 @@ export function createSaleJournalEntries(params: {
     const debitAccountCode =
       payment.paymentMethod === 'CASH'
         ? '1101'
+        : payment.paymentMethod === 'PAY_LATER'
+        ? '1104'
         : payment.paymentMethod === 'QRIS_STATIC' ||
           payment.paymentMethod === 'EDC_CARD' ||
           payment.paymentMethod === 'BANK_TRANSFER' ||
@@ -226,7 +228,9 @@ export function createSaleJournalEntries(params: {
         : '1103';
 
     const methodMemoLabel =
-      payment.paymentMethod === 'QRIS_STATIC'
+      payment.paymentMethod === 'PAY_LATER'
+        ? 'Kasbon / Tempo (Piutang Pelanggan)'
+        : payment.paymentMethod === 'QRIS_STATIC'
         ? 'QRIS Instan (Statis)'
         : payment.paymentMethod === 'EDC_CARD'
         ? 'Kartu Debit/Kredit (EDC)'
@@ -241,7 +245,10 @@ export function createSaleJournalEntries(params: {
         accountCode: debitAccountCode,
         debit: netReceived.toFixed(4),
         credit: '0.0000',
-        memo: `Penerimaan bersih ${methodMemoLabel} #${order.orderNumber}`,
+        memo:
+          payment.paymentMethod === 'PAY_LATER'
+            ? `Piutang Kasbon ${order.customerName} #${order.orderNumber}`
+            : `Penerimaan bersih ${methodMemoLabel} #${order.orderNumber}`,
       });
     }
   }

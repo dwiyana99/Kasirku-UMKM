@@ -350,7 +350,13 @@ export function buildWhatsAppReceiptUrl(params: {
       ? [`Pajak (${params.order.taxType}): ${fmt(params.order.taxAmount)}`]
       : []),
     `*TOTAL BAYAR: ${fmt(params.order.grandTotal)}*`,
-    `Status: ${params.order.paymentStatus === 'PAID' ? 'LUNAS' : params.order.paymentStatus}`,
+    `Status: ${
+      params.order.payment?.paymentMethod === 'PAY_LATER'
+        ? 'KASBON / BELUM LUNAS'
+        : params.order.paymentStatus === 'PAID'
+        ? 'LUNAS'
+        : params.order.paymentStatus
+    }`,
     ``,
     params.receiptFooter,
   ];

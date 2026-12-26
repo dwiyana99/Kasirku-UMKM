@@ -38,6 +38,8 @@ const StaffPayrollPage = lazy(() => import('./pages/StaffPayrollPage').then((m) 
 const KostManagementPage = lazy(() => import('./pages/KostManagementPage').then((m) => ({ default: m.KostManagementPage })));
 const AgroManagementPage = lazy(() => import('./pages/AgroManagementPage').then((m) => ({ default: m.AgroManagementPage })));
 const MultiBranchInventoryPage = lazy(() => import('./pages/MultiBranchInventoryPage').then((m) => ({ default: m.MultiBranchInventoryPage })));
+const StockOpnamePage = lazy(() => import('./pages/StockOpnamePage').then((m) => ({ default: m.StockOpnamePage })));
+const ReportsHubPage = lazy(() => import('./pages/ReportsHubPage').then((m) => ({ default: m.ReportsHubPage })));
 const PromoCrmPage = lazy(() => import('./pages/PromoCrmPage').then((m) => ({ default: m.PromoCrmPage })));
 const SubscriptionPlansPage = lazy(() => import('./pages/SubscriptionPlansPage').then((m) => ({ default: m.SubscriptionPlansPage })));
 const LifetimeMaintenancePage = lazy(() => import('./pages/LifetimeMaintenancePage').then((m) => ({ default: m.LifetimeMaintenancePage })));
@@ -409,6 +411,21 @@ function AppRouter() {
       return <MultiBranchInventoryPage activeSection="PURCHASING" />;
     case '/opname':
       return <MultiBranchInventoryPage activeSection="OPNAME" />;
+    case '/stock-opname':
+      return <StockOpnamePage />;
+    case '/reports':
+    case '/reports/sales':
+      return <ReportsHubPage section="SALES" />;
+    case '/reports/stock-summary':
+      return <ReportsHubPage section="STOCK_SUMMARY" />;
+    case '/reports/stock-movement':
+      return <ReportsHubPage section="STOCK_MOVEMENT" />;
+    case '/reports/fmi-smi-dmi':
+      return <ReportsHubPage section="FMI_SMI_DMI" />;
+    case '/reports/stock-opname':
+      return <ReportsHubPage section="STOCK_OPNAME" />;
+    case '/reports/finance':
+      return <ReportsHubPage section="FINANCE" />;
     case '/promo-crm':
       return <PromoCrmPage initialTab="PROMOS" />;
     case '/crm':

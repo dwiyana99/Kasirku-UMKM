@@ -3,8 +3,8 @@ import Decimal from 'decimal.js';
 import {
   CheckCircle2,
   ClipboardList,
-  Copy,
-  Printer,
+  FileDown,
+  MessageCircle,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import {
@@ -12,7 +12,11 @@ import {
   type ForecastUrgency,
 } from '../../lib/inventory/stock-forecasting';
 import { formatRupiah } from '../../lib/pos/checkout-service';
-import { ModalShell } from '../ui/ModalShell';
+import {
+  buildStructuredReportPdfDoc,
+  deliverPdfDocument,
+  slugifyPdfFilenamePart,
+} from '../../lib/pdf/pdf-share-service';
 
 interface ShoppingNotePanelProps {
   compact?: boolean;
@@ -26,16 +30,14 @@ const URGENCY_BADGE: Record<ForecastUrgency, { label: string; className: string 
 };
 
 /**
- * Practical Shopping List Note (Daftar Catatan Belanja Kulakan)
- * Rendered automatically for tenants WITHOUT Purchase Order (PO) add-on (e.g., Paket LITE & BASIC).
- * Zero PO jargon/buttons; gives the owner a printable & copyable shopping note for pasar/grosir.
+ * Daftar Catatan Belanja Kulakan / Restok.
+ * Output cetak dibatasi tegas hanya: Unduh PDF atau Kirim PDF via WhatsApp.
  */
 export function ShoppingNotePanel({ compact = false, onNotify }: ShoppingNotePanelProps) {
   const { activeWorkspace } = useApp();
   const [targetCoverDays, setTargetCoverDays] = useState<number>(14);
   const [checkedIds, setCheckedIds] = useState<Record<string, boolean>>({});
   const [qtyOverrides, setQtyOverrides] = useState<Record<string, string>>({});
-  const [printOpen, setPrintOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
   const report = useMemo(
@@ -58,7 +60,6 @@ export function ShoppingNotePanel({ compact = false, onNotify }: ShoppingNotePan
     ]
   );
 
-  // Show actionable items first; if all healthy, show lowest-stock items so user can still prep a shopping list
   const noteItems = useMemo(() => {
     const actionable = report.recommendations.filter(
       (r) => r.urgency !== 'HEALTHY' || new Decimal(r.recommendedOrderQty).gt(0)
@@ -102,52 +103,81 @@ export function ShoppingNotePanel({ compact = false, onNotify }: ShoppingNotePan
     window.setTimeout(() => setNotice(null), 4000);
   };
 
-  const buildPlainNoteText = () => {
-    const today = new Date().toLocaleDateString('id-ID', {
+  const handleDeliverShoppingNote = async (mode: 'download' | 'share_wa') => {
+    if (selectedLines.length === 0) return;
+    const todayLabel = new Date().toLocaleDateString('id-ID', {
       day: '2-digit',
       month: 'long',
       year: 'numeric',
     });
-    const lines = [
-      `CATATAN BELANJA KULAKAN`,
-      `${activeWorkspace.tenant.name} (${today})`,
-      `--------------------------------`,
+
+    const doc = buildStructuredReportPdfDoc({
+      tenantName: activeWorkspace.tenant.name,
+      reportTitle: 'Daftar Belanja Kulakan / Restok Barang',
+      periodLabel: `${todayLabel} (Target stok ${targetCoverDays} hari)`,
+      kpis: [
+        { label: 'Jumlah Barang', value: `${selectedLines.length} item` },
+        { label: 'Estimasi Modal', value: formatRupiah(totalEstimatedBudget) },
+        {
+          label: 'Stok Hampir Habis',
+          value: `${report.counts.urgent + report.counts.soon} item`,
+        },
+      ],
+      sections: [
+        {
+          title: 'Rincian Barang Belanja',
+          rows: [
+            ...selectedLines.map((row, idx) => ({
+              label: `${idx + 1}. ${row.item.product.name} (Sisa: ${Number(row.item.currentStock)} ${row.item.product.unit})`,
+              value: `Beli ${row.qtyStr} ${row.item.product.unit} · Est. ${formatRupiah(row.estCost)}`,
+            })),
+            {
+              label: 'Total Perkiraan Belanja',
+              value: formatRupiah(totalEstimatedBudget),
+              bold: true,
+              tone: 'positive',
+            },
+          ],
+        },
+      ],
+    });
+
+    const fileName = `daftar-kulakan-${slugifyPdfFilenamePart(activeWorkspace.tenant.name)}.pdf`;
+    const shareText = [
+      `Daftar Kulakan / Restok - ${activeWorkspace.tenant.name} (${todayLabel})`,
       ...selectedLines.map(
         (row, idx) =>
-          `${idx + 1}. ${row.item.product.name} : ${row.qtyStr} ${row.item.product.unit} (est. ${formatRupiah(row.estCost)})`
+          `${idx + 1}. ${row.item.product.name}: ${row.qtyStr} ${row.item.product.unit} (${formatRupiah(row.estCost)})`
       ),
-      `--------------------------------`,
-      `Estimasi Total Belanja: ${formatRupiah(totalEstimatedBudget)}`,
-    ];
-    return lines.join('\n');
-  };
+      `Total Estimasi: ${formatRupiah(totalEstimatedBudget)}`,
+    ].join('\n');
 
-  const handleCopyNote = async () => {
-    const text = buildPlainNoteText();
-    try {
-      await navigator.clipboard.writeText(text);
-      flash('Daftar catatan belanja berhasil disalin. Siap ditempel ke WhatsApp atau catatan HP.');
-    } catch {
-      flash('Daftar catatan belanja siap dicetak lewat tombol Cetak Daftar.');
-    }
+    const res = await deliverPdfDocument({
+      doc,
+      fileName,
+      title: `Daftar Kulakan ${activeWorkspace.tenant.name}`,
+      shareText,
+      mode,
+    });
+    flash(res.message);
   };
 
   return (
     <section
       data-testid="shopping-note-panel"
-      aria-label="Daftar Catatan Belanja Kulakan"
+      aria-label="Daftar Belanja Kulakan"
       className="bg-white border border-stone-200 rounded-xl p-5 sm:p-6 space-y-4"
     >
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 pb-4 border-b border-stone-100">
-        <div className="space-y-1">
+        <div className="space-y-0.5">
           <div className="flex items-center gap-2">
             <ClipboardList className="w-4 h-4 text-emerald-700" strokeWidth={1.75} />
             <h2 className="text-base font-semibold text-stone-900">
-              Daftar Catatan Belanja Kulakan (Siap Cetak)
+              Daftar Belanja Kulakan &amp; Restok
             </h2>
           </div>
           <p className="text-xs text-stone-500">
-            Pegangan belanja ke agen atau pasar berdasarkan sisa stok dan barang yang paling sering terjual.
+            Pilih barang yang akan dibeli, lalu unduh PDF atau kirim langsung via WhatsApp.
           </p>
         </div>
 
@@ -158,29 +188,29 @@ export function ShoppingNotePanel({ compact = false, onNotify }: ShoppingNotePan
             onChange={(e) => setTargetCoverDays(Number(e.target.value))}
             className="px-2.5 py-1.5 text-xs border border-stone-200 rounded-lg bg-white text-stone-700"
           >
-            <option value={7}>Cukup untuk 7 Hari</option>
-            <option value={14}>Cukup untuk 14 Hari</option>
-            <option value={30}>Cukup untuk 30 Hari</option>
+            <option value={7}>Target 7 Hari</option>
+            <option value={14}>Target 14 Hari</option>
+            <option value={30}>Target 30 Hari</option>
           </select>
           <button
             type="button"
             disabled={selectedLines.length === 0}
-            onClick={() => void handleCopyNote()}
-            data-testid="shopping-note-copy-btn"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-stone-700 bg-white hover:bg-stone-100 border border-stone-200 disabled:opacity-40 rounded-lg transition-colors whitespace-nowrap"
+            onClick={() => void handleDeliverShoppingNote('download')}
+            data-testid="shopping-note-pdf-btn"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-stone-700 bg-white hover:bg-stone-100 border border-stone-200 disabled:opacity-40 rounded-lg transition-colors whitespace-nowrap"
           >
-            <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />
-            <span>Salin Catatan</span>
+            <FileDown className="w-3.5 h-3.5 text-rose-600" strokeWidth={1.75} />
+            <span>Unduh PDF ({selectedLines.length})</span>
           </button>
           <button
             type="button"
             disabled={selectedLines.length === 0}
-            onClick={() => setPrintOpen(true)}
-            data-testid="shopping-note-print-btn"
+            onClick={() => void handleDeliverShoppingNote('share_wa')}
+            data-testid="shopping-note-wa-btn"
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 rounded-lg transition-colors whitespace-nowrap"
           >
-            <Printer className="w-3.5 h-3.5" strokeWidth={1.75} />
-            <span>Cetak Daftar Belanja ({selectedLines.length})</span>
+            <MessageCircle className="w-3.5 h-3.5" strokeWidth={1.75} />
+            <span>Kirim PDF via WA</span>
           </button>
         </div>
       </div>
@@ -190,7 +220,7 @@ export function ShoppingNotePanel({ compact = false, onNotify }: ShoppingNotePan
           role="status"
           className="bg-emerald-50 border border-emerald-200 rounded-lg px-4 py-2.5 text-xs font-medium text-emerald-900 flex items-center gap-2"
         >
-          <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+          <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" strokeWidth={1.75} />
           <span>{notice}</span>
         </div>
       )}
@@ -198,13 +228,13 @@ export function ShoppingNotePanel({ compact = false, onNotify }: ShoppingNotePan
       {/* Simple Summary Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div className="border border-stone-200 rounded-lg p-3.5">
-          <p className="text-[11px] text-stone-500">Barang Perlu Dibeli</p>
+          <p className="text-[11px] text-stone-500">Barang Dipilih</p>
           <p className="text-lg font-bold font-mono tabular-nums text-stone-900 mt-0.5">
-            {selectedLines.length} barang
+            {selectedLines.length} item
           </p>
         </div>
         <div className="border border-stone-200 rounded-lg p-3.5">
-          <p className="text-[11px] text-stone-500">Perkiraan Uang Belanja</p>
+          <p className="text-[11px] text-stone-500">Perkiraan Modal Belanja</p>
           <p className="text-lg font-bold font-mono tabular-nums text-emerald-700 mt-0.5">
             {formatRupiah(totalEstimatedBudget)}
           </p>
@@ -220,7 +250,7 @@ export function ShoppingNotePanel({ compact = false, onNotify }: ShoppingNotePan
       {/* Checklist Table */}
       {noteItems.length === 0 ? (
         <div className="py-8 text-center text-xs text-stone-500 border border-dashed border-stone-200 rounded-lg">
-          Belum ada data barang untuk catatan belanja. Tambahkan barang di menu Daftar Barang terlebih dahulu.
+          Belum ada data barang. Tambahkan barang di menu Daftar Barang terlebih dahulu.
         </div>
       ) : (
         <div className="border border-stone-200 rounded-lg overflow-x-auto">
@@ -232,7 +262,7 @@ export function ShoppingNotePanel({ compact = false, onNotify }: ShoppingNotePan
                 <th className="py-2.5 px-3 text-right">Sisa Stok</th>
                 <th className="py-2.5 px-3">Status</th>
                 <th className="py-2.5 px-3 text-right w-32">Jumlah Beli</th>
-                <th className="py-2.5 px-3 text-right">Perkiraan Modal</th>
+                <th className="py-2.5 px-3 text-right">Estimasi Modal</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-stone-100">
@@ -268,11 +298,11 @@ export function ShoppingNotePanel({ compact = false, onNotify }: ShoppingNotePan
                     <td className="py-2.5 px-3">
                       <p className="font-medium text-stone-900">{item.product.name}</p>
                       <p className="text-[11px] text-stone-500">
-                        Harga beli rata-rata {formatRupiah(item.product.costPriceAvg)}/{item.product.unit}
+                        Modal rata-rata {formatRupiah(item.product.costPriceAvg)}/{item.product.unit}
                       </p>
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums text-stone-700">
-                      {Number(item.currentStock)} {item.product.unit}
+                      {Number(item.currentStock).toLocaleString('id-ID')} {item.product.unit}
                     </td>
                     <td className="py-2.5 px-3">
                       <span className={`whitespace-nowrap ${URGENCY_BADGE[item.urgency].className}`}>
@@ -308,91 +338,6 @@ export function ShoppingNotePanel({ compact = false, onNotify }: ShoppingNotePan
           </table>
         </div>
       )}
-
-      {/* Printable Shopping Note Modal */}
-      <ModalShell
-        open={printOpen}
-        onClose={() => setPrintOpen(false)}
-        headerId="shopping-note-print-header"
-        testId="shopping-note-print-modal"
-        title="Daftar Catatan Belanja Kulakan"
-        subtitle="Siap dicetak sebagai pegangan belanja ke pasar atau agen grosir."
-        maxWidthClass="max-w-xl"
-        footer={
-          <div className="flex items-center justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => void handleCopyNote()}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-stone-700 border border-stone-200 hover:bg-stone-50 rounded-lg"
-            >
-              <Copy className="w-3.5 h-3.5" />
-              <span>Salin Teks WA</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              <span>Cetak Sekarang</span>
-            </button>
-          </div>
-        }
-      >
-        <div className="p-6 space-y-4">
-          <div className="border-b border-stone-200 pb-3 flex items-start justify-between gap-4">
-            <div>
-              <p className="text-[11px] uppercase tracking-wider font-semibold text-stone-500">
-                Catatan Belanja Kulakan
-              </p>
-              <h3 className="text-base font-bold text-stone-900 mt-0.5">
-                {activeWorkspace.tenant.name}
-              </h3>
-            </div>
-            <p className="text-xs text-stone-500 font-mono">
-              {new Date().toLocaleDateString('id-ID', {
-                day: '2-digit',
-                month: 'short',
-                year: 'numeric',
-              })}
-            </p>
-          </div>
-
-          <table className="w-full text-left text-xs border-b border-stone-200">
-            <thead className="bg-stone-50 text-stone-600 border-b border-stone-200">
-              <tr>
-                <th className="py-2 px-2 w-8">[ ]</th>
-                <th className="py-2 px-2">Nama Barang</th>
-                <th className="py-2 px-2 text-right">Beli</th>
-                <th className="py-2 px-2 text-right">Est. Modal</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-stone-100">
-              {selectedLines.map((row) => (
-                <tr key={row.item.product.id}>
-                  <td className="py-2 px-2 font-mono text-stone-400">□</td>
-                  <td className="py-2 px-2 font-medium text-stone-900">
-                    {row.item.product.name}
-                  </td>
-                  <td className="py-2 px-2 text-right font-mono tabular-nums font-semibold">
-                    {row.qtyStr} {row.item.product.unit}
-                  </td>
-                  <td className="py-2 px-2 text-right font-mono tabular-nums text-stone-700">
-                    {formatRupiah(row.estCost)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-
-          <div className="flex items-center justify-between text-sm font-bold text-stone-900">
-            <span>Perkiraan Total Uang Belanja</span>
-            <span className="font-mono tabular-nums text-emerald-700">
-              {formatRupiah(totalEstimatedBudget)}
-            </span>
-          </div>
-        </div>
-      </ModalShell>
     </section>
   );
 }

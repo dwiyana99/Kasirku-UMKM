@@ -333,3 +333,104 @@ export async function printOrderViaBluetooth(
   const bytes = buildEscPosReceiptCommands(order, effectiveTenant);
   return printBytesViaBluetooth(bytes);
 }
+
+export interface BarcodeLabelPrintItem {
+  name: string;
+  priceLabel: string;
+  unitLabel: string;
+  barcode: string;
+  sku?: string;
+  mode: 'SHELF_TAG' | 'ITEM_TAG';
+  copies?: number;
+}
+
+/**
+ * Pure ESC/POS builder for thermal barcode / label printers (58mm/label roll).
+ * Emits standard Code128 (`GS k 73`) or EAN-13 (`GS k 67`) native printer barcode bytes.
+ */
+export function buildEscPosBarcodeLabelCommands(
+  tenantName: string,
+  items: BarcodeLabelPrintItem[]
+): Uint8Array {
+  const ESC = 0x1b;
+  const GS = 0x1d;
+  const encoder = new TextEncoder();
+  const chunks: Uint8Array[] = [];
+
+  chunks.push(new Uint8Array([ESC, 0x40])); // Initialize printer
+
+  for (const item of items) {
+    const copies = Math.max(1, Math.min(50, Math.floor(item.copies ?? 1)));
+    const safeBarcode = (item.barcode || item.sku || '0000000000000').replace(/[^\x20-\x7e]/g, '').slice(0, 24);
+    const digitsOnly = safeBarcode.replace(/\D/g, '');
+    const isEan13 = digitsOnly.length === 13 && digitsOnly === safeBarcode;
+    const cleanName = item.name.slice(0, 28);
+    const headerLine =
+      item.mode === 'SHELF_TAG'
+        ? `${tenantName.slice(0, 28).toUpperCase()}\n`
+        : '';
+
+    for (let c = 0; c < copies; c += 1) {
+      chunks.push(new Uint8Array([ESC, 0x61, 0x01])); // Center align
+      if (headerLine) {
+        chunks.push(encoder.encode(headerLine));
+      }
+      chunks.push(new Uint8Array([ESC, 0x45, 0x01])); // Bold ON
+      chunks.push(encoder.encode(`${cleanName}\n`));
+      chunks.push(encoder.encode(`${item.priceLabel}${item.unitLabel ? ` /${item.unitLabel}` : ''}\n`));
+      chunks.push(new Uint8Array([ESC, 0x45, 0x00])); // Bold OFF
+
+      // Barcode configuration: HRI below (GS H 2), height 56 dots (GS h 56), width 2 (GS w 2)
+      chunks.push(new Uint8Array([GS, 0x48, 0x02, GS, 0x68, 0x38, GS, 0x77, 0x02]));
+
+      if (isEan13) {
+        // GS k 67 12 <12 digits> (printer computes 13th check digit)
+        const eanPayload = encoder.encode(digitsOnly.slice(0, 12));
+        chunks.push(new Uint8Array([GS, 0x6b, 67, eanPayload.length]));
+        chunks.push(eanPayload);
+      } else {
+        // Code128 subset B: GS k 73 <len> {B <data>
+        const codeData = encoder.encode(`{B${safeBarcode}`);
+        chunks.push(new Uint8Array([GS, 0x6b, 73, codeData.length]));
+        chunks.push(codeData);
+      }
+
+      chunks.push(encoder.encode(`\n${item.mode === 'SHELF_TAG' ? '--------------------------------\n' : '\n'}\n`));
+    }
+  }
+
+  chunks.push(new Uint8Array([GS, 0x56, 0x41, 0x03])); // Partial cut / feed
+
+  const totalLen = chunks.reduce((sum, arr) => sum + arr.byteLength, 0);
+  const out = new Uint8Array(totalLen);
+  let offset = 0;
+  for (const arr of chunks) {
+    out.set(arr, offset);
+    offset += arr.byteLength;
+  }
+  return out;
+}
+
+/**
+ * Attempts direct printing ONLY if a Bluetooth barcode/thermal printer is already connected.
+ * If no printer is connected, immediately returns `fallbackSuggested: true` so the caller can
+ * automatically fall back to PDF download without blocking the user.
+ */
+export async function printBarcodeLabelsIfPrinterConnected(
+  tenantName: string,
+  items: BarcodeLabelPrintItem[]
+): Promise<BluetoothPrintResult> {
+  const status = getBluetoothPrinterStatus();
+  if (!status.connected) {
+    return {
+      ok: false,
+      bytesSent: 0,
+      chunksSent: 0,
+      fallbackSuggested: true,
+      message: 'Printer barcode belum tersambung. Mengalihkan otomatis ke unduh PDF.',
+    };
+  }
+  const bytes = buildEscPosBarcodeLabelCommands(tenantName, items);
+  return printBytesViaBluetooth(bytes);
+}
+

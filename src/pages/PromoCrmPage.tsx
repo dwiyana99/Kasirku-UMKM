@@ -6,8 +6,10 @@ import {
   CalendarClock,
   CheckCircle2,
   Edit3,
+  Infinity as InfinityIcon,
   Layers,
   MessageCircle,
+  Package,
   Plus,
   Search,
   ShieldAlert,
@@ -35,6 +37,8 @@ import {
   formatPromotionPeriodLabel,
   formatPromotionShortBadge,
   getPromotionScheduleStatus,
+  getPromotionTypeLabel,
+  isPromotionPermanent,
   type PromotionScheduleStatus,
 } from '../lib/pos/promo-engine';
 import { buildKasbonReceiptPublicDocPayload } from '../lib/whatsapp/doc-payload-builders';
@@ -45,7 +49,7 @@ import {
 import type { CrmCustomer, PriceTier, Promotion } from '../types/domain';
 
 type PromoTab = 'PROMOS' | 'TIERS' | 'CRM';
-type PromoStatusFilter = 'ALL' | 'ACTIVE' | 'SCHEDULED' | 'ENDED';
+type PromoStatusFilter = 'ALL' | 'ACTIVE' | 'PERMANENT' | 'SCHEDULED' | 'ENDED';
 
 function addDaysYmd(baseDate: Date, days: number): string {
   const next = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate() + days);
@@ -105,12 +109,15 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
   const [promoCode, setPromoCode] = useState('');
   const [promoType, setPromoType] = useState<Promotion['promoType']>('PERCENT');
   const [discountValue, setDiscountValue] = useState('10');
+  const [bundlePrice, setBundlePrice] = useState('');
+  const [promoDescription, setPromoDescription] = useState('');
   const [minPurchase, setMinPurchase] = useState('0');
   const [buyQty, setBuyQty] = useState('2');
   const [getQty, setGetQty] = useState('1');
   const [targetScope, setTargetScope] = useState<'ALL' | 'SPECIFIC'>('SPECIFIC');
   const [selectedProductIds, setSelectedProductIds] = useState<string[]>([]);
   const [productSearch, setProductSearch] = useState('');
+  const [promoDurationMode, setPromoDurationMode] = useState<'PERMANENT' | 'SCHEDULED'>('PERMANENT');
   const [startDate, setStartDate] = useState(() => formatLocalDateYmd(new Date()));
   const [endDate, setEndDate] = useState(() => addDaysYmd(new Date(), 3));
   const [autoApply, setAutoApply] = useState(true);
@@ -163,26 +170,46 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
 
   const promoStats = useMemo(() => {
     let activeNow = 0;
+    let permanent = 0;
     let scheduled = 0;
     let productScoped = 0;
     for (const p of promos) {
       const st = getPromotionScheduleStatus(p);
       if (st === 'ACTIVE') activeNow += 1;
+      if (isPromotionPermanent(p) && p.isActive) permanent += 1;
       if (st === 'SCHEDULED') scheduled += 1;
       if ((p.applicableProductIds?.length ?? 0) > 0) productScoped += 1;
     }
-    return { activeNow, scheduled, productScoped };
+    return { activeNow, permanent, scheduled, productScoped };
   }, [promos]);
 
   const filteredPromos = useMemo(() => {
     return promos.filter((p) => {
       const st = getPromotionScheduleStatus(p);
       if (promoStatusFilter === 'ACTIVE') return st === 'ACTIVE';
+      if (promoStatusFilter === 'PERMANENT') return isPromotionPermanent(p) && p.isActive;
       if (promoStatusFilter === 'SCHEDULED') return st === 'SCHEDULED';
       if (promoStatusFilter === 'ENDED') return st === 'EXPIRED' || st === 'INACTIVE';
       return true;
     });
   }, [promos, promoStatusFilter]);
+
+  const bundleRegularTotal = useMemo(() => {
+    return selectedProductIds.reduce((sum, id) => {
+      const prod = productMap.get(id);
+      return prod ? sum.plus(new Decimal(prod.sellingPrice || '0')) : sum;
+    }, new Decimal(0));
+  }, [selectedProductIds, productMap]);
+
+  const bundleSavingsPreview = useMemo(() => {
+    if (promoType !== 'COMBO' || selectedProductIds.length < 2) return new Decimal(0);
+    const bp = /^\d+(\.\d+)?$/.test(bundlePrice.trim()) ? new Decimal(bundlePrice.trim()) : new Decimal(0);
+    if (bp.gt(0)) {
+      return Decimal.max(new Decimal(0), bundleRegularTotal.minus(bp));
+    }
+    const dv = /^\d+(\.\d+)?$/.test(discountValue.trim()) ? new Decimal(discountValue.trim()) : new Decimal(0);
+    return Decimal.min(bundleRegularTotal, dv);
+  }, [promoType, selectedProductIds.length, bundlePrice, bundleRegularTotal, discountValue]);
 
   const filteredModalProducts = useMemo(() => {
     const q = productSearch.trim().toLowerCase();
@@ -210,12 +237,15 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
     setPromoCode('');
     setPromoType('PERCENT');
     setDiscountValue('10');
+    setBundlePrice('');
+    setPromoDescription('');
     setMinPurchase('0');
     setBuyQty('2');
     setGetQty('1');
     setTargetScope(sellableProducts.length > 0 ? 'SPECIFIC' : 'ALL');
     setSelectedProductIds([]);
     setProductSearch('');
+    setPromoDurationMode('PERMANENT');
     setStartDate(formatLocalDateYmd(today));
     setEndDate(addDaysYmd(today, 3));
     setAutoApply(true);
@@ -229,15 +259,24 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
     setPromoCode(promo.code ?? '');
     setPromoType(promo.promoType);
     setDiscountValue(new Decimal(promo.discountValue || '0').toDecimalPlaces(0).toString());
+    setBundlePrice(
+      promo.bundlePrice && new Decimal(promo.bundlePrice).gt(0)
+        ? new Decimal(promo.bundlePrice).toDecimalPlaces(0).toString()
+        : ''
+    );
+    setPromoDescription(promo.description ?? '');
     setMinPurchase(new Decimal(promo.minPurchase || '0').toDecimalPlaces(0).toString());
     setBuyQty(String(promo.buyQty ?? 2));
     setGetQty(String(promo.getQty ?? 1));
     const hasScoped = (promo.applicableProductIds?.length ?? 0) > 0;
-    setTargetScope(hasScoped ? 'SPECIFIC' : 'ALL');
+    setTargetScope(hasScoped || promo.promoType === 'COMBO' ? 'SPECIFIC' : 'ALL');
     setSelectedProductIds(promo.applicableProductIds ?? []);
     setProductSearch('');
-    setStartDate(promo.startDate ?? '');
-    setEndDate(promo.endDate ?? '');
+    const permanent = isPromotionPermanent(promo);
+    setPromoDurationMode(permanent ? 'PERMANENT' : 'SCHEDULED');
+    const today = new Date();
+    setStartDate(promo.startDate ?? formatLocalDateYmd(today));
+    setEndDate(promo.endDate ?? addDaysYmd(today, 3));
     setAutoApply(Boolean(promo.autoApply));
     setPromoModalError(null);
     setPromoModalOpen(true);
@@ -245,6 +284,7 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
 
   const applyDurationPreset = (days: number) => {
     const today = new Date();
+    setPromoDurationMode('SCHEDULED');
     setStartDate(formatLocalDateYmd(today));
     setEndDate(addDaysYmd(today, days));
     setPromoModalError(null);
@@ -266,12 +306,30 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
       return;
     }
 
-    if (startDate && endDate && endDate < startDate) {
+    const isPermanent = promoDurationMode === 'PERMANENT';
+    if (!isPermanent && startDate && endDate && endDate < startDate) {
       setPromoModalError('Tanggal berakhir promo tidak boleh lebih awal dari tanggal mulai.');
       return;
     }
 
-    if (targetScope === 'SPECIFIC' && selectedProductIds.length === 0) {
+    if (promoType === 'COMBO') {
+      if (selectedProductIds.length < 2) {
+        setPromoModalError('Paket Bundling wajib memilih minimal 2 barang/menu penyusun paket.');
+        return;
+      }
+      const bpDec = bundlePrice.trim() ? new Decimal(bundlePrice.trim()) : new Decimal(0);
+      const dvDec = discountValue.trim() ? new Decimal(discountValue.trim()) : new Decimal(0);
+      if (bpDec.lte(0) && dvDec.lte(0)) {
+        setPromoModalError('Isi Harga Paket Bundling (Rp) atau Potongan Paket (Rp) lebih dari 0.');
+        return;
+      }
+      if (bpDec.gt(0) && bundleRegularTotal.gt(0) && bpDec.gte(bundleRegularTotal)) {
+        setPromoModalError(
+          `Harga Paket Bundling harus lebih murah dari total harga normal (${formatRupiah(bundleRegularTotal)}).`
+        );
+        return;
+      }
+    } else if (targetScope === 'SPECIFIC' && selectedProductIds.length === 0) {
       setPromoModalError('Pilih minimal 1 barang/layanan untuk promo barang tertentu, atau pilih Semua Barang / Menu.');
       return;
     }
@@ -284,17 +342,29 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
         .toUpperCase() ||
       `PROMO${Date.now().toString().slice(-4)}`;
 
+    const effectiveBundlePrice =
+      promoType === 'COMBO' && bundlePrice.trim() && new Decimal(bundlePrice.trim()).gt(0)
+        ? new Decimal(bundlePrice.trim()).toFixed(4)
+        : undefined;
+
     const payload: Omit<Promotion, 'id' | 'tenantId' | 'createdAt'> = {
       name: cleanName,
       code: generatedCode,
       promoType,
-      discountValue: new Decimal(discountValue || '0').toFixed(4),
+      discountValue:
+        promoType === 'COMBO' && effectiveBundlePrice
+          ? bundleSavingsPreview.toFixed(4)
+          : new Decimal(discountValue || '0').toFixed(4),
+      bundlePrice: effectiveBundlePrice,
+      description: promoDescription.trim() || undefined,
       minPurchase: new Decimal(minPurchase || '0').toFixed(4),
       buyQty: promoType === 'BUY_X_GET_Y' ? Math.max(1, Number(buyQty || 2)) : undefined,
       getQty: promoType === 'BUY_X_GET_Y' ? Math.max(1, Number(getQty || 1)) : undefined,
-      applicableProductIds: targetScope === 'SPECIFIC' ? selectedProductIds : undefined,
-      startDate: startDate.trim() || undefined,
-      endDate: endDate.trim() || undefined,
+      applicableProductIds:
+        promoType === 'COMBO' || targetScope === 'SPECIFIC' ? selectedProductIds : undefined,
+      isPermanent,
+      startDate: isPermanent ? undefined : startDate.trim() || undefined,
+      endDate: isPermanent ? undefined : endDate.trim() || undefined,
       autoApply,
       isActive: true,
     };
@@ -309,7 +379,7 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
       addPromotion(payload);
       setFeedback({
         type: 'success',
-        text: `Promo "${cleanName}" berhasil disimpan dan langsung aktif di Kasir sesuai jadwalnya.`,
+        text: `Promo "${cleanName}" (${isPermanent ? 'Permanen' : 'Berjangka'}) berhasil disimpan dan tampil di Daftar Promo Kasir.`,
       });
     }
 
@@ -666,8 +736,8 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
 
   const pageSubtitle =
     activeTab === 'CRM'
-      ? 'Daftar pelanggan setia, poin loyalitas, pencatatan bon/piutang, dan pengingat WhatsApp 1-klik.'
-      : 'Buat diskon persen, potongan Rp, atau beli gratis untuk barang tertentu dengan jangka waktu terbatas. Otomatis berhenti saat tanggal berakhir lewat.';
+      ? 'Daftar pelanggan, buku kasbon / piutang otomatis dari Kasir, cicilan, dan pengingat WhatsApp.'
+      : 'Atur promo permanen atau berjangka waktu: Diskon %, Potongan Rp, Beli X Gratis Y, dan Paket Bundling. Diskon sewaktu-waktu bisa diberikan langsung di layar Kasir.';
 
   return (
     <AppShell title={pageTitle} subtitle={pageSubtitle}>
@@ -755,11 +825,12 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
               ))}
             </div>
           ) : (
-            <div className="inline-flex items-center gap-1 p-1 bg-stone-100 rounded-lg">
+            <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-stone-100 dark:bg-stone-800 rounded-lg">
               {(
                 [
                   { id: 'ALL', label: `Semua (${promos.length})` },
                   { id: 'ACTIVE', label: `Aktif (${promoStats.activeNow})` },
+                  { id: 'PERMANENT', label: `Permanen (${promoStats.permanent})` },
                   { id: 'SCHEDULED', label: `Terjadwal (${promoStats.scheduled})` },
                   { id: 'ENDED', label: 'Berakhir / Nonaktif' },
                 ] as const
@@ -770,8 +841,8 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
                   onClick={() => setPromoStatusFilter(f.id)}
                   className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                     promoStatusFilter === f.id
-                      ? 'bg-white text-stone-900 shadow-xs'
-                      : 'text-stone-600 hover:text-stone-900'
+                      ? 'bg-white dark:bg-[#1C1917] text-stone-900 dark:text-stone-100 shadow-xs'
+                      : 'text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-stone-100'
                   }`}
                 >
                   {f.label}
@@ -818,11 +889,12 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
 
         {/* Status Filter Strip when Pro user is on PROMOS tab */}
         {activeTab === 'PROMOS' && hasPromoCrmPro && (
-          <div className="flex flex-wrap items-center gap-1 p-1 bg-stone-100 rounded-lg w-fit">
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-stone-100 dark:bg-stone-800 rounded-lg w-fit">
             {(
               [
                 { id: 'ALL', label: `Semua (${promos.length})` },
                 { id: 'ACTIVE', label: `Aktif (${promoStats.activeNow})` },
+                { id: 'PERMANENT', label: `Permanen (${promoStats.permanent})` },
                 { id: 'SCHEDULED', label: `Terjadwal (${promoStats.scheduled})` },
                 { id: 'ENDED', label: 'Berakhir / Nonaktif' },
               ] as const
@@ -833,8 +905,8 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
                 onClick={() => setPromoStatusFilter(f.id)}
                 className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                   promoStatusFilter === f.id
-                    ? 'bg-white text-stone-900 shadow-xs'
-                    : 'text-stone-600 hover:text-stone-900'
+                    ? 'bg-white dark:bg-[#1C1917] text-stone-900 dark:text-stone-100 shadow-xs'
+                    : 'text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-stone-100'
                 }`}
               >
                 {f.label}
@@ -877,54 +949,75 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
                   .filter((n): n is string => Boolean(n));
                 const periodLabel = formatPromotionPeriodLabel(promo);
 
+                const permanent = isPromotionPermanent(promo);
+                const typeLabel = getPromotionTypeLabel(promo.promoType);
+
                 return (
                   <div
                     key={promo.id}
                     data-testid={`promo-card-${promo.code || promo.id}`}
-                    className="bg-white border border-stone-200 rounded-xl p-5 flex flex-col justify-between gap-4"
+                    className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-xl p-5 flex flex-col justify-between gap-4"
                   >
                     <div className="space-y-2.5">
                       <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="font-mono font-bold text-stone-800">
-                          {promo.code || 'PROMO'}
-                        </span>
-                        <span className={`font-semibold ${statusInfo.textClass}`}>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="font-mono font-bold text-stone-800 dark:text-stone-100 truncate">
+                            {promo.code || 'PROMO'}
+                          </span>
+                          <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300 whitespace-nowrap">
+                            {typeLabel}
+                          </span>
+                        </div>
+                        <span className={`font-semibold shrink-0 ${statusInfo.textClass}`}>
                           {statusInfo.label}
                         </span>
                       </div>
 
                       <div>
-                        <h3 className="text-sm font-bold text-stone-900 leading-snug">
+                        <h3 className="text-sm font-bold text-stone-900 dark:text-stone-100 leading-snug">
                           {promo.name}
                         </h3>
-                        <p className="text-xs text-emerald-700 font-mono font-semibold tabular-nums mt-1">
+                        <p className="text-xs text-emerald-700 dark:text-emerald-400 font-mono font-semibold tabular-nums mt-1">
                           {formatPromotionShortBadge(promo)}
                           {new Decimal(promo.minPurchase || '0').gt(0)
                             ? ` · Min. ${formatRupiah(promo.minPurchase)}`
                             : ' · Tanpa min. belanja'}
                         </p>
+                        {promo.description && (
+                          <p className="text-[11px] text-stone-500 dark:text-stone-400 mt-1">
+                            {promo.description}
+                          </p>
+                        )}
                       </div>
 
-                      <div className="pt-2 border-t border-stone-100 space-y-1.5 text-xs text-stone-600">
+                      <div className="pt-2 border-t border-stone-100 dark:border-stone-800 space-y-1.5 text-xs text-stone-600 dark:text-stone-300">
                         <div className="flex items-center gap-1.5">
-                          <CalendarClock className="w-3.5 h-3.5 text-stone-400 shrink-0" strokeWidth={1.75} />
-                          <span className="font-mono text-[11px] tabular-nums">{periodLabel}</span>
+                          {permanent ? (
+                            <InfinityIcon className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" strokeWidth={1.75} />
+                          ) : (
+                            <CalendarClock className="w-3.5 h-3.5 text-stone-400 shrink-0" strokeWidth={1.75} />
+                          )}
+                          <span className={`font-mono text-[11px] tabular-nums ${permanent ? 'font-semibold text-emerald-700 dark:text-emerald-400' : ''}`}>
+                            {periodLabel}
+                          </span>
                         </div>
-                        <p className="text-[11px] text-stone-500">
-                          <span className="font-semibold text-stone-700">Berlaku untuk:</span>{' '}
+                        <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                          <span className="font-semibold text-stone-700 dark:text-stone-200">
+                            {promo.promoType === 'COMBO' ? 'Isi Paket Bundling:' : 'Berlaku untuk:'}
+                          </span>{' '}
                           {scopedIds.length === 0
                             ? 'Semua barang / layanan'
                             : scopedNames.length > 0
-                            ? `${scopedNames.slice(0, 2).join(', ')}${
-                                scopedNames.length > 2 ? ` +${scopedNames.length - 2} lainnya` : ''
+                            ? `${scopedNames.slice(0, 3).join(' + ')}${
+                                scopedNames.length > 3 ? ` +${scopedNames.length - 3} lainnya` : ''
                               }`
                             : `${scopedIds.length} produk terpilih`}
                         </p>
-                        <p className="text-[11px] text-stone-500">
-                          <span className="font-semibold text-stone-700">Penerapan di Kasir:</span>{' '}
+                        <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                          <span className="font-semibold text-stone-700 dark:text-stone-200">Kasir:</span>{' '}
                           {promo.autoApply
-                            ? 'Otomatis terpasang saat item masuk keranjang'
-                            : 'Dipilih manual oleh kasir'}
+                            ? 'Otomatis aktif saat syarat terpenuhi'
+                            : 'Dipilih kasir dari Daftar Promo'}
                         </p>
                       </div>
                     </div>
@@ -989,100 +1082,149 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
         {/* TAB 3: CRM PRO & PIUTANG (PRO / ADDON_PROMO_CRM) */}
         {activeTab === 'CRM' && (
           <FeatureGuard moduleCode="ADDON_PROMO_CRM">
-            <div className="bg-white border border-stone-200 rounded-xl overflow-hidden">
-              <DataTable
-                data={crmCustomers}
-                columns={crmColumns}
-                getRowKey={(c) => c.id}
-                testId="crm-customers-table"
-                emptyState={
-                  <p className="text-sm text-stone-500">
-                    Belum ada pelanggan CRM tercatat.
-                  </p>
-                }
-              />
+            <div className="space-y-3">
+              <div className="px-4 py-3 rounded-xl bg-stone-50 dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 text-xs text-stone-600 dark:text-stone-300 leading-relaxed">
+                <strong className="text-stone-900 dark:text-stone-100">Alur Kasbon / Hutang Pelanggan:</strong>{' '}
+                Pilih metode bayar <strong className="text-stone-900 dark:text-stone-100">Kasbon / Tempo</strong> di layar Kasir (wajib pilih/isi nama pelanggan) agar saldo piutang bertambah otomatis. Pelunasan atau cicilan dicatat dari tombol <strong className="text-stone-900 dark:text-stone-100">Bayar / Cicil Bon</strong> di tabel ini.
+              </div>
+              <div className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-xl overflow-hidden">
+                <DataTable
+                  data={crmCustomers}
+                  columns={crmColumns}
+                  getRowKey={(c) => c.id}
+                  testId="crm-customers-table"
+                  emptyState={
+                    <p className="text-sm text-stone-500">
+                      Belum ada pelanggan CRM tercatat.
+                    </p>
+                  }
+                />
+              </div>
             </div>
           </FeatureGuard>
         )}
       </div>
 
-      {/* Modal Buat / Ubah Promo Terbatas Waktu & Barang Tertentu */}
+      {/* Modal Buat / Ubah Promo (Permanen / Berjangka, Diskon %, Potongan Rp, Beli X Gratis Y, Paket Bundling) */}
       <ModalShell
         open={promoModalOpen}
         onClose={() => setPromoModalOpen(false)}
         headerId="add-promo-modal-title"
-        title={editingPromoId ? 'Ubah Pengaturan Promo & Diskon' : 'Buat Promo & Diskon Terbatas Waktu'}
-        subtitle="Atur potongan harga untuk barang tertentu atau seluruh transaksi dengan batas tanggal mulai dan selesai."
+        title={editingPromoId ? 'Ubah Promo & Diskon' : 'Buat Promo & Diskon Baru'}
+        subtitle="Pilih promo permanen (selamanya) atau berjangka waktu. Diskon sewaktu-waktu diinput langsung di layar Kasir."
       >
-        <form onSubmit={handleSavePromo} className="p-6 space-y-5 max-h-[80vh] overflow-y-auto">
+        <form onSubmit={handleSavePromo} className="p-6 space-y-5 max-h-[82vh] overflow-y-auto">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label htmlFor="promo-name-input" className="block text-xs font-semibold text-stone-700 mb-1">
+              <label htmlFor="promo-name-input" className="block text-xs font-semibold text-stone-700 dark:text-stone-200 mb-1">
                 Nama Promo
               </label>
               <input
                 id="promo-name-input"
                 type="text"
                 required
-                placeholder="Misal: Diskon Buah Sore / Promo Purnama"
+                placeholder="Misal: Beli 2 Gratis 1 Kopi / Paket Hemat Sembako"
                 value={promoName}
                 onChange={(e) => setPromoName(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg focus:outline-none focus:border-emerald-600"
+                className="w-full px-3 py-2 text-sm bg-white dark:bg-[#141312] text-stone-900 dark:text-stone-100 border border-stone-300 dark:border-stone-700 rounded-lg focus:outline-none focus:border-emerald-600"
               />
             </div>
             <div>
-              <label htmlFor="promo-code-input" className="block text-xs font-semibold text-stone-700 mb-1">
+              <label htmlFor="promo-code-input" className="block text-xs font-semibold text-stone-700 dark:text-stone-200 mb-1">
                 Kode Promo
               </label>
               <input
                 id="promo-code-input"
                 type="text"
                 required
-                placeholder="Misal: BUAH15 / PURNAMA10"
+                placeholder="Misal: B2G1 / PAKETHEMAT / DISKON10"
                 value={promoCode}
                 onChange={(e) => setPromoCode(e.target.value)}
-                className="w-full px-3 py-2 text-sm font-mono uppercase border border-stone-300 rounded-lg focus:outline-none focus:border-emerald-600"
+                className="w-full px-3 py-2 text-sm font-mono uppercase bg-white dark:bg-[#141312] text-stone-900 dark:text-stone-100 border border-stone-300 dark:border-stone-700 rounded-lg focus:outline-none focus:border-emerald-600"
               />
             </div>
-            <div>
-              <label htmlFor="promo-type-select" className="block text-xs font-semibold text-stone-700 mb-1">
-                Jenis Potongan
+
+            <div className="sm:col-span-2">
+              <label htmlFor="promo-type-select" className="block text-xs font-semibold text-stone-700 dark:text-stone-200 mb-1.5">
+                Jenis Promo / Diskon
               </label>
-              <select
-                id="promo-type-select"
-                value={promoType}
-                onChange={(e) => setPromoType(e.target.value as Promotion['promoType'])}
-                className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg bg-white"
-              >
-                <option value="PERCENT">Diskon Persen (%)</option>
-                <option value="FIXED">Potongan Nominal (Rp)</option>
-                <option value="BUY_X_GET_Y">Beli X Gratis Y</option>
-                <option value="COMBO">Paket Hemat (Potongan Rp)</option>
-              </select>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2" role="radiogroup" aria-label="Jenis Promo">
+                {(
+                  [
+                    { id: 'PERCENT', title: 'Diskon %', hint: 'Potong persen' },
+                    { id: 'FIXED', title: 'Potongan Rp', hint: 'Potong nominal' },
+                    { id: 'BUY_X_GET_Y', title: 'Beli X Gratis Y', hint: 'Mis. Beli 2 Gratis 1' },
+                    { id: 'COMBO', title: 'Paket Bundling', hint: 'Gabung 2+ item' },
+                  ] as const
+                ).map((opt) => {
+                  const active = promoType === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      data-testid={`promo-type-opt-${opt.id}`}
+                      onClick={() => {
+                        setPromoType(opt.id);
+                        if (opt.id === 'COMBO') {
+                          setTargetScope('SPECIFIC');
+                        }
+                        setPromoModalError(null);
+                      }}
+                      className={`text-left px-3 py-2 rounded-lg border transition-colors ${
+                        active
+                          ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-600 text-emerald-900 dark:text-emerald-200'
+                          : 'bg-white dark:bg-[#141312] border-stone-200 dark:border-stone-700 text-stone-700 dark:text-stone-300 hover:border-stone-300'
+                      }`}
+                    >
+                      <span className="block text-xs font-semibold">{opt.title}</span>
+                      <span className="block text-[11px] text-stone-500 dark:text-stone-400 mt-0.5">
+                        {opt.hint}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <div>
-              <label htmlFor="promo-value-input" className="block text-xs font-semibold text-stone-700 mb-1">
-                {promoType === 'PERCENT'
-                  ? 'Besar Diskon (%)'
-                  : promoType === 'BUY_X_GET_Y'
-                  ? 'Nilai Tambahan (Opsional)'
-                  : 'Besar Potongan (Rp)'}
-              </label>
-              <input
-                id="promo-value-input"
-                type="number"
-                min="0"
-                max={promoType === 'PERCENT' ? '100' : undefined}
-                required={promoType !== 'BUY_X_GET_Y'}
-                value={discountValue}
-                onChange={(e) => setDiscountValue(e.target.value)}
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-stone-300 rounded-lg"
-              />
-            </div>
+
+            {promoType === 'PERCENT' && (
+              <div>
+                <label htmlFor="promo-value-input" className="block text-xs font-semibold text-stone-700 dark:text-stone-200 mb-1">
+                  Besar Diskon (%)
+                </label>
+                <input
+                  id="promo-value-input"
+                  type="number"
+                  min="1"
+                  max="100"
+                  required
+                  value={discountValue}
+                  onChange={(e) => setDiscountValue(e.target.value)}
+                  className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-[#141312] text-stone-900 dark:text-stone-100 border border-stone-300 dark:border-stone-700 rounded-lg"
+                />
+              </div>
+            )}
+
+            {promoType === 'FIXED' && (
+              <div>
+                <label htmlFor="promo-value-input" className="block text-xs font-semibold text-stone-700 dark:text-stone-200 mb-1">
+                  Besar Potongan (Rp)
+                </label>
+                <input
+                  id="promo-value-input"
+                  type="number"
+                  min="1"
+                  required
+                  value={discountValue}
+                  onChange={(e) => setDiscountValue(e.target.value)}
+                  className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-[#141312] text-stone-900 dark:text-stone-100 border border-stone-300 dark:border-stone-700 rounded-lg"
+                />
+              </div>
+            )}
+
             {promoType === 'BUY_X_GET_Y' && (
               <>
                 <div>
-                  <label htmlFor="promo-buy-qty" className="block text-xs font-semibold text-stone-700 mb-1">
+                  <label htmlFor="promo-buy-qty" className="block text-xs font-semibold text-stone-700 dark:text-stone-200 mb-1">
                     Jumlah Beli (X)
                   </label>
                   <input
@@ -1091,11 +1233,11 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
                     min="1"
                     value={buyQty}
                     onChange={(e) => setBuyQty(e.target.value)}
-                    className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-stone-300 rounded-lg"
+                    className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-[#141312] text-stone-900 dark:text-stone-100 border border-stone-300 dark:border-stone-700 rounded-lg"
                   />
                 </div>
                 <div>
-                  <label htmlFor="promo-get-qty" className="block text-xs font-semibold text-stone-700 mb-1">
+                  <label htmlFor="promo-get-qty" className="block text-xs font-semibold text-stone-700 dark:text-stone-200 mb-1">
                     Jumlah Gratis (Y)
                   </label>
                   <input
@@ -1104,14 +1246,56 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
                     min="1"
                     value={getQty}
                     onChange={(e) => setGetQty(e.target.value)}
-                    className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-stone-300 rounded-lg"
+                    className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-[#141312] text-stone-900 dark:text-stone-100 border border-stone-300 dark:border-stone-700 rounded-lg"
                   />
+                </div>
+                <p className="sm:col-span-2 text-[11px] text-stone-500 dark:text-stone-400 -mt-1">
+                  Contoh Beli {buyQty || '2'} Gratis {getQty || '1'}: kasir input total {Number(buyQty || 2) + Number(getQty || 1)} pcs di keranjang, sistem otomatis memotong harga {getQty || '1'} pcs termurah.
+                </p>
+              </>
+            )}
+
+            {promoType === 'COMBO' && (
+              <>
+                <div>
+                  <label htmlFor="promo-bundle-price" className="block text-xs font-semibold text-stone-700 dark:text-stone-200 mb-1">
+                    Harga Paket Bundling (Rp)
+                  </label>
+                  <input
+                    id="promo-bundle-price"
+                    data-testid="promo-bundle-price-input"
+                    type="number"
+                    min="0"
+                    placeholder="Misal: 35000"
+                    value={bundlePrice}
+                    onChange={(e) => setBundlePrice(e.target.value)}
+                    className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-[#141312] text-stone-900 dark:text-stone-100 border border-stone-300 dark:border-stone-700 rounded-lg"
+                  />
+                </div>
+                <div className="flex flex-col justify-end">
+                  <div className="px-3 py-2 rounded-lg bg-stone-50 dark:bg-[#141312] border border-stone-200 dark:border-stone-700 text-xs">
+                    <div className="flex items-center justify-between gap-2 text-stone-600 dark:text-stone-300">
+                      <span className="inline-flex items-center gap-1">
+                        <Package className="w-3.5 h-3.5 text-stone-400" strokeWidth={1.75} />
+                        Harga Normal ({selectedProductIds.length} item)
+                      </span>
+                      <span className="font-mono tabular-nums font-semibold text-stone-900 dark:text-stone-100">
+                        {formatRupiah(bundleRegularTotal)}
+                      </span>
+                    </div>
+                    {bundleSavingsPreview.gt(0) && (
+                      <p className="text-[11px] font-mono font-semibold text-emerald-700 dark:text-emerald-400 mt-0.5 text-right">
+                        Hemat {formatRupiah(bundleSavingsPreview)} / paket
+                      </p>
+                    )}
+                  </div>
                 </div>
               </>
             )}
-            <div className="sm:col-span-2">
-              <label htmlFor="promo-min-purchase" className="block text-xs font-semibold text-stone-700 mb-1">
-                Minimal Belanja (Rp, isi 0 jika tanpa syarat minimal)
+
+            <div>
+              <label htmlFor="promo-min-purchase" className="block text-xs font-semibold text-stone-700 dark:text-stone-200 mb-1">
+                Minimal Belanja (Rp, 0 = tanpa syarat)
               </label>
               <input
                 id="promo-min-purchase"
@@ -1119,104 +1303,167 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
                 min="0"
                 value={minPurchase}
                 onChange={(e) => setMinPurchase(e.target.value)}
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-stone-300 rounded-lg"
+                className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-[#141312] text-stone-900 dark:text-stone-100 border border-stone-300 dark:border-stone-700 rounded-lg"
+              />
+            </div>
+
+            <div className={promoType === 'PERCENT' || promoType === 'FIXED' ? 'sm:col-span-2' : ''}>
+              <label htmlFor="promo-desc-input" className="block text-xs font-semibold text-stone-700 dark:text-stone-200 mb-1">
+                Catatan Singkat untuk Kasir (Opsional)
+              </label>
+              <input
+                id="promo-desc-input"
+                type="text"
+                placeholder="Misal: Khusus pembelian bawa pulang / member"
+                value={promoDescription}
+                onChange={(e) => setPromoDescription(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-white dark:bg-[#141312] text-stone-900 dark:text-stone-100 border border-stone-300 dark:border-stone-700 rounded-lg focus:outline-none focus:border-emerald-600"
               />
             </div>
           </div>
 
-          {/* Jangka Waktu Promo Terbatas */}
-          <div className="pt-4 border-t border-stone-200 space-y-3">
+          {/* Masa Berlaku: Permanen (Selamanya) vs Berjangka Waktu */}
+          <div className="pt-4 border-t border-stone-200 dark:border-stone-800 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs font-semibold text-stone-800">
-                Jangka Waktu Promo (Otomatis Berakhir)
+              <p className="text-xs font-semibold text-stone-800 dark:text-stone-100">
+                Masa Berlaku Promo
               </p>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {[
-                  { label: 'Hari Ini', days: 0 },
-                  { label: '3 Hari', days: 3 },
-                  { label: '7 Hari', days: 7 },
-                  { label: '14 Hari', days: 14 },
-                ].map((preset) => (
-                  <button
-                    key={preset.label}
-                    type="button"
-                    onClick={() => applyDurationPreset(preset.days)}
-                    className="px-2.5 py-1 text-[11px] font-medium text-stone-700 bg-stone-100 hover:bg-stone-200 rounded-md whitespace-nowrap"
-                  >
-                    {preset.label}
-                  </button>
-                ))}
+              <div className="inline-flex items-center gap-1 p-1 bg-stone-100 dark:bg-stone-800 rounded-lg">
+                <button
+                  type="button"
+                  data-testid="promo-duration-permanent"
+                  onClick={() => {
+                    setPromoDurationMode('PERMANENT');
+                    setPromoModalError(null);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                    promoDurationMode === 'PERMANENT'
+                      ? 'bg-white dark:bg-[#1C1917] text-emerald-700 dark:text-emerald-400 shadow-xs'
+                      : 'text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-stone-100'
+                  }`}
+                >
+                  <InfinityIcon className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  <span>Permanen (Selamanya)</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="promo-duration-scheduled"
+                  onClick={() => {
+                    setPromoDurationMode('SCHEDULED');
+                    setPromoModalError(null);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                    promoDurationMode === 'SCHEDULED'
+                      ? 'bg-white dark:bg-[#1C1917] text-stone-900 dark:text-stone-100 shadow-xs'
+                      : 'text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-stone-100'
+                  }`}
+                >
+                  <CalendarClock className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  <span>Berjangka Waktu</span>
+                </button>
               </div>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label htmlFor="promo-start-date" className="block text-xs text-stone-600 mb-1">
-                  Tanggal Mulai
-                </label>
-                <input
-                  id="promo-start-date"
-                  type="date"
-                  value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
-                  className="w-full px-3 py-2 text-sm font-mono border border-stone-300 rounded-lg bg-white"
-                />
+
+            {promoDurationMode === 'PERMANENT' ? (
+              <p className="text-xs text-stone-500 dark:text-stone-400 bg-stone-50 dark:bg-[#141312] border border-stone-200 dark:border-stone-800 rounded-lg px-3 py-2.5">
+                Promo berlaku terus-menerus tanpa batas tanggal sampai Anda menonaktifkannya secara manual.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[
+                    { label: 'Hari Ini', days: 0 },
+                    { label: '3 Hari', days: 3 },
+                    { label: '7 Hari', days: 7 },
+                    { label: '30 Hari', days: 30 },
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => applyDurationPreset(preset.days)}
+                      className="px-2.5 py-1 text-[11px] font-medium text-stone-700 dark:text-stone-200 bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 rounded-md whitespace-nowrap"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="promo-start-date" className="block text-xs text-stone-600 dark:text-stone-300 mb-1">
+                      Tanggal Mulai
+                    </label>
+                    <input
+                      id="promo-start-date"
+                      type="date"
+                      value={startDate}
+                      onChange={(e) => setStartDate(e.target.value)}
+                      className="w-full px-3 py-2 text-sm font-mono bg-white dark:bg-[#141312] text-stone-900 dark:text-stone-100 border border-stone-300 dark:border-stone-700 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="promo-end-date" className="block text-xs text-stone-600 dark:text-stone-300 mb-1">
+                      Tanggal Berakhir
+                    </label>
+                    <input
+                      id="promo-end-date"
+                      type="date"
+                      value={endDate}
+                      min={startDate || undefined}
+                      onChange={(e) => setEndDate(e.target.value)}
+                      className="w-full px-3 py-2 text-sm font-mono bg-white dark:bg-[#141312] text-stone-900 dark:text-stone-100 border border-stone-300 dark:border-stone-700 rounded-lg"
+                    />
+                  </div>
+                </div>
               </div>
-              <div>
-                <label htmlFor="promo-end-date" className="block text-xs text-stone-600 mb-1">
-                  Tanggal Berakhir
-                </label>
-                <input
-                  id="promo-end-date"
-                  type="date"
-                  value={endDate}
-                  min={startDate || undefined}
-                  onChange={(e) => setEndDate(e.target.value)}
-                  className="w-full px-3 py-2 text-sm font-mono border border-stone-300 rounded-lg bg-white"
-                />
-              </div>
-            </div>
+            )}
           </div>
 
           {/* Target Barang / Layanan Tertentu */}
-          <div className="pt-4 border-t border-stone-200 space-y-3">
-            <p className="text-xs font-semibold text-stone-800">
-              Berlaku untuk Barang / Menu / Layanan
-            </p>
-            <div className="inline-flex items-center gap-1 p-1 bg-stone-100 rounded-lg">
-              <button
-                type="button"
-                onClick={() => setTargetScope('SPECIFIC')}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
-                  targetScope === 'SPECIFIC'
-                    ? 'bg-white text-stone-900 shadow-xs'
-                    : 'text-stone-600 hover:text-stone-900'
-                }`}
-              >
-                Pilih Barang Tertentu ({selectedProductIds.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setTargetScope('ALL')}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
-                  targetScope === 'ALL'
-                    ? 'bg-white text-stone-900 shadow-xs'
-                    : 'text-stone-600 hover:text-stone-900'
-                }`}
-              >
-                Semua Barang / Menu
-              </button>
+          <div className="pt-4 border-t border-stone-200 dark:border-stone-800 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-stone-800 dark:text-stone-100">
+                {promoType === 'COMBO'
+                  ? 'Pilih Minimal 2 Produk Penyusun Paket Bundling'
+                  : 'Berlaku untuk Barang / Menu / Layanan'}
+              </p>
             </div>
+            {promoType !== 'COMBO' && (
+              <div className="inline-flex items-center gap-1 p-1 bg-stone-100 dark:bg-stone-800 rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => setTargetScope('SPECIFIC')}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                    targetScope === 'SPECIFIC'
+                      ? 'bg-white dark:bg-[#1C1917] text-stone-900 dark:text-stone-100 shadow-xs'
+                      : 'text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-stone-100'
+                  }`}
+                >
+                  Pilih Barang Tertentu ({selectedProductIds.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTargetScope('ALL')}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                    targetScope === 'ALL'
+                      ? 'bg-white dark:bg-[#1C1917] text-stone-900 dark:text-stone-100 shadow-xs'
+                      : 'text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-stone-100'
+                  }`}
+                >
+                  Semua Barang / Menu
+                </button>
+              </div>
+            )}
 
-            {targetScope === 'SPECIFIC' && (
-              <div className="border border-stone-200 rounded-xl overflow-hidden bg-stone-50/50">
-                <div className="p-2.5 border-b border-stone-200 bg-white flex items-center gap-2">
+            {(promoType === 'COMBO' || targetScope === 'SPECIFIC') && (
+              <div className="border border-stone-200 dark:border-stone-700 rounded-xl overflow-hidden bg-stone-50/50 dark:bg-[#141312]">
+                <div className="p-2.5 border-b border-stone-200 dark:border-stone-700 bg-white dark:bg-[#1C1917] flex items-center gap-2">
                   <Search className="w-3.5 h-3.5 text-stone-400 shrink-0" strokeWidth={1.75} />
                   <input
                     type="text"
                     value={productSearch}
                     onChange={(e) => setProductSearch(e.target.value)}
                     placeholder="Cari nama barang, menu, atau layanan..."
-                    className="w-full text-xs focus:outline-none"
+                    className="w-full text-xs bg-transparent text-stone-900 dark:text-stone-100 focus:outline-none"
                   />
                   {selectedProductIds.length > 0 && (
                     <button
@@ -1224,11 +1471,11 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
                       onClick={() => setSelectedProductIds([])}
                       className="text-[11px] font-medium text-rose-600 hover:underline whitespace-nowrap"
                     >
-                      Reset
+                      Reset ({selectedProductIds.length})
                     </button>
                   )}
                 </div>
-                <div className="max-h-44 overflow-y-auto divide-y divide-stone-100 bg-white">
+                <div className="max-h-44 overflow-y-auto divide-y divide-stone-100 dark:divide-stone-800 bg-white dark:bg-[#141312]">
                   {filteredModalProducts.length === 0 ? (
                     <p className="p-3 text-xs text-stone-500 text-center">
                       Belum ada barang/layanan ditemukan.
@@ -1239,7 +1486,7 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
                       return (
                         <label
                           key={prod.id}
-                          className="flex items-center justify-between gap-3 px-3 py-2 text-xs hover:bg-stone-50 cursor-pointer"
+                          className="flex items-center justify-between gap-3 px-3 py-2 text-xs hover:bg-stone-50 dark:hover:bg-stone-800/50 cursor-pointer"
                         >
                           <span className="flex items-center gap-2.5 min-w-0">
                             <input
@@ -1248,9 +1495,11 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
                               onChange={() => toggleSelectedProduct(prod.id)}
                               className="w-4 h-4 rounded border-stone-300 text-emerald-600 focus:ring-emerald-600"
                             />
-                            <span className="font-medium text-stone-900 truncate">{prod.name}</span>
+                            <span className="font-medium text-stone-900 dark:text-stone-100 truncate">
+                              {prod.name}
+                            </span>
                           </span>
-                          <span className="font-mono tabular-nums text-stone-500 shrink-0">
+                          <span className="font-mono tabular-nums text-stone-500 dark:text-stone-400 shrink-0">
                             {formatRupiah(prod.sellingPrice)}/{prod.unit}
                           </span>
                         </label>
@@ -1263,16 +1512,16 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
           </div>
 
           {/* Auto-Apply di Kasir */}
-          <label className="flex items-start gap-2.5 p-3 bg-stone-50 border border-stone-200 rounded-lg cursor-pointer">
+          <label className="flex items-start gap-2.5 p-3 bg-stone-50 dark:bg-[#141312] border border-stone-200 dark:border-stone-800 rounded-lg cursor-pointer">
             <input
               type="checkbox"
               checked={autoApply}
               onChange={(e) => setAutoApply(e.target.checked)}
               className="mt-0.5 w-4 h-4 rounded border-stone-300 text-emerald-600 focus:ring-emerald-600"
             />
-            <span className="text-xs text-stone-700 leading-relaxed">
-              <strong className="text-stone-900 block">Terapkan otomatis di Kasir</strong>
-              Diskon langsung aktif begitu kasir memasukkan barang promo ke keranjang selama periode masih berlaku.
+            <span className="text-xs text-stone-700 dark:text-stone-300 leading-relaxed">
+              <strong className="text-stone-900 dark:text-stone-100 block">Terapkan otomatis di Kasir</strong>
+              Potongan langsung aktif begitu syarat terpenuhi. Jika dimatikan, kasir tetap bisa memilihnya dari tombol Daftar Promo di Kasir.
             </span>
           </label>
 

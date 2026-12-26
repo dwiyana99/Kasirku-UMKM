@@ -224,7 +224,23 @@ export function canAccessRouteWithStaffPermissions(
     case '/purchasing/po':
       return hasStaffPermission(session, 'INVENTORY_RESTOCK') || hasStaffPermission(session, 'CATALOG_MANAGE');
     case '/opname':
+    case '/stock-opname':
       return hasStaffPermission(session, 'INVENTORY_OPNAME');
+    case '/reports':
+    case '/reports/sales':
+      return hasStaffPermission(session, 'POS_CASHIER') || hasStaffPermission(session, 'ACCOUNTING_TAX');
+    case '/reports/stock-summary':
+    case '/reports/stock-movement':
+    case '/reports/fmi-smi-dmi':
+    case '/reports/stock-opname':
+      return (
+        hasStaffPermission(session, 'INVENTORY_RESTOCK') ||
+        hasStaffPermission(session, 'INVENTORY_OPNAME') ||
+        hasStaffPermission(session, 'CATALOG_MANAGE') ||
+        hasStaffPermission(session, 'ACCOUNTING_TAX')
+      );
+    case '/reports/finance':
+      return hasStaffPermission(session, 'ACCOUNTING_TAX');
     case '/expenses':
       return hasStaffPermission(session, 'EXPENSE_INPUT');
     case '/accounting':

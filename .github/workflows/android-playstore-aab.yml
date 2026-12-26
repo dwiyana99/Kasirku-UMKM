@@ -7,13 +7,13 @@ on:
         description: 'URL Server Vercel/Backend untuk sync login & backup harian (contoh: https://kasirakun.vercel.app)'
         required: true
       version_name:
-        description: 'Version name di Play Console (contoh: 1.0.0)'
+        description: 'Version name di Play Console (contoh: 1.2.0)'
         required: false
-        default: '1.0.0'
+        default: '1.2.0'
       version_code:
         description: 'Version code integer (naikkan setiap rilis Play Store)'
         required: false
-        default: '1'
+        default: '3'
 
 jobs:
   build-android:

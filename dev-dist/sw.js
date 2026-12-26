@@ -78,7 +78,7 @@ define(['./workbox-8d0d8005'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "/index.html",
-    "revision": "0.0rq7ukpa8qo"
+    "revision": "0.hoff9310jvg"
   }], {});
   workbox.cleanupOutdatedCaches();
   workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("/index.html"), {
@@ -88,7 +88,7 @@ define(['./workbox-8d0d8005'], (function (workbox) { 'use strict';
   workbox.registerRoute(({
     url
   }) => url.pathname.startsWith("/pos") || url.pathname.startsWith("/order/") || url.pathname === "/order", new workbox.NetworkFirst({
-    "cacheName": "kasirakun-pos-qr-pages",
+    "cacheName": "kasirakun-pos-qr-pages-v1.2.0",
     "networkTimeoutSeconds": 4,
     plugins: [new workbox.ExpirationPlugin({
       maxEntries: 30,
@@ -100,7 +100,7 @@ define(['./workbox-8d0d8005'], (function (workbox) { 'use strict';
   workbox.registerRoute(({
     url
   }) => url.pathname.startsWith("/api/catalog/") || url.pathname.startsWith("/api/public/"), new workbox.NetworkFirst({
-    "cacheName": "kasirakun-api-cache",
+    "cacheName": "kasirakun-api-cache-v1.2.0",
     "networkTimeoutSeconds": 5,
     plugins: [new workbox.ExpirationPlugin({
       maxEntries: 60,

@@ -36,6 +36,7 @@ import {
   Wrench,
   UserCheck,
   Banknote,
+  BarChart3,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { AccountModal } from './AccountModal';
@@ -108,6 +109,7 @@ const SIDEBAR_ICON_MAP: Record<
   tag: Tag,
   attendance: UserCheck,
   payroll: Banknote,
+  reports: BarChart3,
 };
 
 const MOBILE_BOTTOM_ICON_MAP: Record<

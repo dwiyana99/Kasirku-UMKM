@@ -343,14 +343,14 @@ export function DataTable<T>({
           {/* Pagination Bar */}
           <div
             data-testid={testId ? `${testId}-pagination` : 'datatable-pagination'}
-            className="px-4 py-3 border-t border-stone-200 bg-stone-50/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-stone-600"
+            className="px-4 py-3 border-t border-stone-200 dark:border-stone-800 bg-stone-50/60 dark:bg-[#141312] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-stone-600 dark:text-stone-300"
           >
             <div className="flex flex-wrap items-center gap-3">
               <span className="font-mono tabular-nums">
-                Menampilkan <strong className="text-stone-900">{startIndex + 1}-{endIndex}</strong> dari{' '}
-                <strong className="text-stone-900">{totalItems}</strong> data
+                Menampilkan <strong className="text-stone-900 dark:text-stone-100">{startIndex + 1}-{endIndex}</strong> dari{' '}
+                <strong className="text-stone-900 dark:text-stone-100">{totalItems}</strong> data
               </span>
-              <label className="inline-flex items-center gap-1.5 text-xs text-slate-500">
+              <label className="inline-flex items-center gap-1.5 text-xs text-stone-500 dark:text-stone-400">
                 <span>Baris:</span>
                 <select
                   aria-label="Jumlah baris per halaman"
@@ -359,7 +359,7 @@ export function DataTable<T>({
                     setPageSize(Number(e.target.value));
                     setCurrentPage(1);
                   }}
-                  className="px-2 py-1 text-xs font-mono bg-white border border-slate-200 rounded-md focus:outline-none focus:border-emerald-600"
+                  className="px-2 py-1 text-xs font-mono bg-white dark:bg-[#1C1917] text-stone-900 dark:text-stone-100 border border-stone-200 dark:border-stone-700 rounded-md focus:outline-none focus:border-emerald-600"
                 >
                   {pageSizeOptions.map((opt) => (
                     <option key={opt} value={opt}>
@@ -376,7 +376,7 @@ export function DataTable<T>({
                 disabled={safePage <= 1}
                 onClick={() => setCurrentPage(1)}
                 aria-label="Halaman pertama"
-                className="p-1.5 text-slate-600 bg-white border border-slate-200 rounded-md hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed"
+                className="p-1.5 text-stone-600 dark:text-stone-300 bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-700 rounded-md hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 <ChevronsLeft className="w-3.5 h-3.5" />
               </button>
@@ -385,7 +385,7 @@ export function DataTable<T>({
                 disabled={safePage <= 1}
                 onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
                 aria-label="Halaman sebelumnya"
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-200 bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-700 rounded-md hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 <ChevronLeft className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Sebelumnya</span>
@@ -399,8 +399,8 @@ export function DataTable<T>({
                   aria-current={num === safePage ? 'page' : undefined}
                   className={`min-w-[28px] h-7 px-2 text-xs font-mono font-semibold rounded-md transition-colors ${
                     num === safePage
-                      ? 'bg-slate-900 text-white'
-                      : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
+                      ? 'bg-stone-900 dark:bg-emerald-600 text-white'
+                      : 'bg-white dark:bg-[#1C1917] text-stone-700 dark:text-stone-200 border border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800'
                   }`}
                 >
                   {num}
@@ -412,7 +412,7 @@ export function DataTable<T>({
                 disabled={safePage >= totalPages}
                 onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
                 aria-label="Halaman berikutnya"
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-200 bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-700 rounded-md hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 <span className="hidden sm:inline">Berikutnya</span>
                 <ChevronRight className="w-3.5 h-3.5" />
@@ -422,7 +422,7 @@ export function DataTable<T>({
                 disabled={safePage >= totalPages}
                 onClick={() => setCurrentPage(totalPages)}
                 aria-label="Halaman terakhir"
-                className="p-1.5 text-slate-600 bg-white border border-slate-200 rounded-md hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed"
+                className="p-1.5 text-stone-600 dark:text-stone-300 bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-700 rounded-md hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 <ChevronsRight className="w-3.5 h-3.5" />
               </button>

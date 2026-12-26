@@ -464,4 +464,41 @@ test('Kelola Pegawai (Absensi & Gaji/BPJS) menu is hidden when staffCount=0 and 
   );
 });
 
+test('Dedicated LAPORAN group shows all 6 decision reports for stock verticals and only Sales & Finance for non-stock verticals', () => {
+  const retailGroups = buildSidebarNavGroups({
+    vertical: 'WARUNG_SEMBAKO',
+    plan: 'LITE',
+    hasAddOn: makeHasAddOn('LITE'),
+    session: OWNER_SESSION,
+    notifBadgeCount: 0,
+  });
+  const retailLaporan = retailGroups.find((g) => g.id === 'LAPORAN');
+  assert.ok(retailLaporan, 'Stock vertical must have dedicated LAPORAN group');
+  const retailReportPaths = collectAllPaths([retailLaporan]);
+  assert.ok(retailReportPaths.includes('/reports/sales'));
+  assert.ok(retailReportPaths.includes('/reports/stock-summary'));
+  assert.ok(retailReportPaths.includes('/reports/stock-movement'));
+  assert.ok(retailReportPaths.includes('/reports/fmi-smi-dmi'));
+  assert.ok(retailReportPaths.includes('/reports/stock-opname'));
+  assert.ok(retailReportPaths.includes('/reports/finance'));
+  assert.ok(collectAllPaths(retailGroups).includes('/stock-opname'), 'Dedicated /stock-opname must exist for stock verticals');
+
+  const kostGroups = buildSidebarNavGroups({
+    vertical: 'KOST_KONTRAKAN',
+    plan: 'PRO',
+    hasAddOn: makeHasAddOn('PRO'),
+    session: OWNER_SESSION,
+    notifBadgeCount: 0,
+  });
+  const kostLaporan = kostGroups.find((g) => g.id === 'LAPORAN');
+  assert.ok(kostLaporan, 'Non-stock vertical must have dedicated LAPORAN group');
+  const kostReportPaths = collectAllPaths([kostLaporan]);
+  assert.ok(kostReportPaths.includes('/reports/sales'));
+  assert.ok(kostReportPaths.includes('/reports/finance'));
+  assert.ok(!kostReportPaths.includes('/reports/stock-summary'));
+  assert.ok(!kostReportPaths.includes('/reports/fmi-smi-dmi'));
+  assert.ok(!kostReportPaths.includes('/reports/stock-opname'));
+});
+
+
 

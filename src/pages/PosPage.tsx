@@ -87,7 +87,10 @@ import { useHardwareBarcodeScanner } from '../hooks/useHardwareBarcodeScanner';
 import { calculateOrderTax } from '../lib/tax/indonesia-tax-engine';
 import { formatRupiah } from '../lib/pos/checkout-service';
 import { calculatePromotionDiscount } from '../lib/pos/advanced-pos-engine';
+import { PosPromoListModal } from '../components/pos/PosPromoListModal';
 import {
+  calculateManualPosDiscount,
+  evaluateAllPromotionsForCart,
   findBestAutoApplicablePromotion,
   formatPromotionPeriodLabel,
   formatPromotionShortBadge,
@@ -279,9 +282,14 @@ export function PosPage() {
   const [orderMode, setOrderMode] = useState<OrderMode>('DINE_IN');
   const [selectedPromoId, setSelectedPromoId] = useState('');
   const [promoSelectionMode, setPromoSelectionMode] = useState<'AUTO' | 'MANUAL'>('AUTO');
+  const [promoListModalOpen, setPromoListModalOpen] = useState(false);
   const [selectedTableId, setSelectedTableId] = useState<string>(tables[0]?.id ?? '');
   const [selectedStylistId, setSelectedStylistId] = useState<string>(BARBERSHOP_STYLISTS[0].id);
   const [discountAmount, setDiscountAmount] = useState('0');
+  const [manualDiscountMode, setManualDiscountMode] = useState<'FIXED' | 'PERCENT'>('FIXED');
+  const [manualDiscountReason, setManualDiscountReason] = useState('');
+  const [kasbonPhoneInput, setKasbonPhoneInput] = useState('');
+  const [kasbonError, setKasbonError] = useState<string | null>(null);
   const [cashTenderedInput, setCashTenderedInput] = useState('');
   const [lastOrderChangeAmount, setLastOrderChangeAmount] = useState<string | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('CASH');
@@ -963,6 +971,21 @@ export function PosPage() {
     [pricedCart]
   );
 
+  const evaluatedPromos = useMemo(
+    () =>
+      evaluateAllPromotionsForCart({
+        promotions: activeWorkspace.promotions ?? [],
+        subtotal: subtotalDecimal.toFixed(4),
+        items: cartPromoItems,
+      }),
+    [activeWorkspace.promotions, subtotalDecimal, cartPromoItems]
+  );
+
+  const eligiblePromoCount = useMemo(
+    () => evaluatedPromos.filter((p) => p.isEligible).length,
+    [evaluatedPromos]
+  );
+
   const bestAutoPromo = useMemo(
     () =>
       findBestAutoApplicablePromotion({
@@ -989,9 +1012,14 @@ export function PosPage() {
         items: cartPromoItems,
       })
     );
-    const manualDisc = /^\d+(\.\d+)?$/.test(discountAmount.trim())
-      ? new Decimal(discountAmount.trim())
-      : new Decimal(0);
+    const subtotalAfterPromo = Decimal.max(new Decimal(0), subtotal.minus(promoDisc));
+    const manualDisc = new Decimal(
+      calculateManualPosDiscount({
+        subtotalAfterPromo: subtotalAfterPromo.toFixed(4),
+        mode: manualDiscountMode,
+        value: discountAmount,
+      })
+    );
     const discount = Decimal.min(subtotal, promoDisc.plus(manualDisc));
     const serviceCharge = subtotal
       .minus(discount)
@@ -1016,6 +1044,7 @@ export function PosPage() {
     return {
       subtotal,
       promoDisc,
+      manualDisc,
       discount,
       serviceCharge,
       tax,
@@ -1027,6 +1056,7 @@ export function PosPage() {
     cartPromoItems,
     selectedPromo,
     discountAmount,
+    manualDiscountMode,
     tenant,
     regionalTaxRegistry,
   ]);
@@ -1055,9 +1085,13 @@ export function PosPage() {
     setSelectedCategoryId('ALL');
     setCustomerName('');
     setSelectedCrmId('');
+    setKasbonPhoneInput('');
+    setKasbonError(null);
     setSelectedPromoId('');
     setPromoSelectionMode('AUTO');
     setDiscountAmount('0');
+    setManualDiscountMode('FIXED');
+    setManualDiscountReason('');
     setCashTenderedInput('');
     setShowCustomerPanel(false);
     setShowDiscountPanel(false);
@@ -1117,6 +1151,9 @@ export function PosPage() {
     const chosenStylist = isBarbershop
       ? BARBERSHOP_STYLISTS.find((s) => s.id === selectedStylistId)
       : undefined;
+    const matchedCrm = selectedCrmId
+      ? crmCustomers.find((c) => c.id === selectedCrmId)
+      : undefined;
     const created = completePosCheckout({
       cart: pricedCart.map((c) => ({
         productId: c.product.id,
@@ -1133,6 +1170,8 @@ export function PosPage() {
       stylistName: chosenStylist?.name || undefined,
       stylistCommissionRate:
         chosenStylist && chosenStylist.name ? chosenStylist.commissionRate : undefined,
+      customerId: matchedCrm?.id,
+      customerPhoneWa: matchedCrm?.phoneWa || kasbonPhoneInput.trim() || undefined,
       customerName:
         customerName.trim() || (chosenTable ? `Meja ${chosenTable.tableNumber}` : 'Pelanggan Umum'),
       tableId: isFnb && orderMode === 'DINE_IN' ? chosenTable?.id ?? null : null,
@@ -1141,7 +1180,10 @@ export function PosPage() {
       customAttributes: {
         ...orderCustomAttrs,
         orderMode,
-        ...(selectedPromo && totals.promoDisc.gt(0) ? { promoCode: selectedPromo.code } : {}),
+        ...(selectedPromo && totals.promoDisc.gt(0) ? { promoCode: selectedPromo.code ?? selectedPromo.name } : {}),
+        ...(totals.manualDisc.gt(0) && manualDiscountReason.trim()
+          ? { manualDiscountReason: manualDiscountReason.trim() }
+          : {}),
         ...(chosenStylist?.name ? { stylistName: chosenStylist.name } : {}),
       },
     });
@@ -1204,6 +1246,17 @@ export function PosPage() {
 
   const handleCheckout = async () => {
     if (!cart.length) return;
+    if (paymentMethod === 'PAY_LATER') {
+      const cleanCustomer = customerName.trim();
+      if (!cleanCustomer) {
+        setKasbonError('Pilih atau ketik nama pelanggan terlebih dahulu sebelum mencatat Kasbon.');
+        showTimedToast('Kasbon wajib mencantumkan nama pelanggan.', 3500);
+        return;
+      }
+      setKasbonError(null);
+      finalizeOrderCheckout(undefined, undefined, `Kasbon / Tempo · ${cleanCustomer}`);
+      return;
+    }
     if (paymentMethod === 'CASH') {
       if (cashChangeInfo.hasTenderedInput && !cashChangeInfo.isSufficient) {
         showTimedToast(
@@ -3142,19 +3195,40 @@ export function PosPage() {
                   )}
                 </button>
 
-                <button
-                  type="button"
-                  data-testid="pos-toggle-discount-panel"
-                  onClick={() => setShowDiscountPanel((prev) => !prev)}
-                  className="inline-flex items-center gap-1 text-stone-600 hover:text-stone-900 font-medium"
-                >
-                  <Tag className="w-3.5 h-3.5 text-stone-500" strokeWidth={1.75} />
-                  <span>
-                    {totals.discount.gt(0)
-                      ? `Diskon -${formatRupiah(totals.discount)}`
-                      : 'Diskon / Promo'}
-                  </span>
-                </button>
+                <div className="flex items-center gap-2">
+                  {(supportsPromoMenu || hasPromoCrmPro) && (
+                    <button
+                      type="button"
+                      data-testid="pos-open-promo-list-btn"
+                      onClick={() => setPromoListModalOpen(true)}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 whitespace-nowrap"
+                    >
+                      <Tag className="w-3 h-3" strokeWidth={1.75} />
+                      <span>
+                        Daftar Promo ({evaluatedPromos.length})
+                        {eligiblePromoCount > 0 ? ` · ${eligiblePromoCount} cocok` : ''}
+                      </span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    data-testid="pos-toggle-discount-panel"
+                    onClick={() => setShowDiscountPanel((prev) => !prev)}
+                    className="inline-flex items-center gap-1 text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-stone-100 font-medium whitespace-nowrap"
+                  >
+                    <span>
+                      {totals.discount.gt(0)
+                        ? `Diskon -${formatRupiah(totals.discount)}`
+                        : 'Diskon Kasir'}
+                    </span>
+                    {showDiscountPanel ? (
+                      <ChevronUp className="w-3.5 h-3.5 text-stone-400" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5 text-stone-400" />
+                    )}
+                  </button>
+                </div>
               </div>
 
               {quickMemberSavedMsg && (
@@ -3300,76 +3374,149 @@ export function PosPage() {
               )}
 
               {showDiscountPanel && (
-                <div className="p-3 bg-stone-50 border border-stone-200 rounded-lg space-y-2.5">
+                <div
+                  data-testid="pos-discount-panel"
+                  className="p-3 bg-stone-50 dark:bg-[#141312] border border-stone-200 dark:border-stone-800 rounded-lg space-y-3"
+                >
                   {(supportsPromoMenu || hasPromoCrmPro) && (
-                    <div>
-                      <div className="flex items-center justify-between gap-2 mb-1">
-                        <span className="text-xs font-medium text-stone-700">
-                          Promo &amp; Diskon Aktif ({activePromos.length})
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-stone-800 dark:text-stone-100">
+                          Promo Tersimpan ({evaluatedPromos.length})
                         </span>
                         <button
                           type="button"
-                          onClick={() => navigate('/promo-crm')}
-                          className="text-[11px] font-semibold text-emerald-700 hover:underline"
+                          onClick={() => setPromoListModalOpen(true)}
+                          className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
                         >
-                          Atur Promo
+                          Lihat Semua Promo
                         </button>
                       </div>
-                      {activePromos.length > 0 ? (
-                        <SearchableSelect
-                          testId="pos-promo-select"
-                          value={promoSelectionMode === 'AUTO' ? '__AUTO__' : selectedPromoId}
-                          onChange={(val) => {
-                            if (val === '__AUTO__') {
-                              setPromoSelectionMode('AUTO');
-                              setSelectedPromoId('');
-                            } else {
-                              setPromoSelectionMode('MANUAL');
-                              setSelectedPromoId(val);
-                            }
-                          }}
-                          allowClear={false}
-                          options={[
-                            {
-                              value: '__AUTO__',
-                              label: 'Otomatis (Terapkan Promo Terbaik)',
-                              sublabel: 'Sistem memilih potongan terbesar',
-                            },
-                            {
-                              value: '',
-                              label: 'Tanpa Promo',
-                              sublabel: 'Harga normal tanpa potongan promo',
-                            },
-                            ...activePromos.map((p) => ({
-                              value: p.id,
-                              label: `${p.code} · ${p.name}`,
-                              sublabel: formatPromotionShortBadge(p),
-                            })),
-                          ]}
-                          placeholder="Pilih promo (opsional)"
-                          searchPlaceholder="Cari kode atau nama promo..."
-                          ariaLabel="Pilih promo transaksi"
-                        />
-                      ) : (
-                        <p className="text-[11px] text-stone-500">
-                          Belum ada promo aktif hari ini. Buat promo terbatas di menu Promo &amp; Diskon.
-                        </p>
-                      )}
+                      <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-md bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-700 text-xs">
+                        <span className="truncate text-stone-700 dark:text-stone-200">
+                          {selectedPromo
+                            ? `${selectedPromo.code || 'PROMO'} · ${selectedPromo.name}`
+                            : promoSelectionMode === 'AUTO'
+                            ? 'Otomatis (belum ada promo cocok)'
+                            : 'Tanpa Promo'}
+                        </span>
+                        {totals.promoDisc.gt(0) && (
+                          <span className="font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-400 shrink-0">
+                            -{formatRupiah(totals.promoDisc)}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   )}
 
-                  <div className="flex items-center justify-between gap-3">
-                    <label htmlFor="pos-discount" className="text-xs text-stone-600">
-                      Potongan Manual (Rp)
-                    </label>
-                    <input
-                      id="pos-discount"
-                      type="number"
-                      min={0}
-                      value={discountAmount}
-                      onChange={(e) => setDiscountAmount(e.target.value)}
-                      className="w-32 px-2.5 py-1.5 text-right text-xs font-mono tabular-nums bg-white border border-stone-200 rounded-md"
-                    />
+                  {/* Diskon Langsung Kasir (Sewaktu-waktu / Ad-hoc) */}
+                  <div className="pt-2 border-t border-stone-200 dark:border-stone-800 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="pos-discount" className="text-xs font-semibold text-stone-800 dark:text-stone-100">
+                        Diskon Langsung Kasir
+                      </label>
+                      <div className="inline-flex items-center p-0.5 bg-stone-200/80 dark:bg-stone-800 rounded-md">
+                        <button
+                          type="button"
+                          data-testid="pos-manual-disc-fixed"
+                          onClick={() => {
+                            setManualDiscountMode('FIXED');
+                            setDiscountAmount('0');
+                          }}
+                          className={`px-2 py-0.5 text-[11px] font-semibold rounded transition-colors ${
+                            manualDiscountMode === 'FIXED'
+                              ? 'bg-white dark:bg-[#1C1917] text-stone-900 dark:text-stone-100 shadow-xs'
+                              : 'text-stone-600 dark:text-stone-400'
+                          }`}
+                        >
+                          Rp
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="pos-manual-disc-percent"
+                          onClick={() => {
+                            setManualDiscountMode('PERCENT');
+                            setDiscountAmount('0');
+                          }}
+                          className={`px-2 py-0.5 text-[11px] font-semibold rounded transition-colors ${
+                            manualDiscountMode === 'PERCENT'
+                              ? 'bg-white dark:bg-[#1C1917] text-stone-900 dark:text-stone-100 shadow-xs'
+                              : 'text-stone-600 dark:text-stone-400'
+                          }`}
+                        >
+                          %
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <input
+                        id="pos-discount"
+                        data-testid="pos-manual-discount-input"
+                        type="number"
+                        min={0}
+                        max={manualDiscountMode === 'PERCENT' ? 100 : undefined}
+                        value={discountAmount}
+                        onChange={(e) => setDiscountAmount(e.target.value)}
+                        placeholder={manualDiscountMode === 'PERCENT' ? 'Mis. 10' : 'Mis. 5000'}
+                        className="flex-1 px-2.5 py-1.5 text-right text-xs font-mono tabular-nums bg-white dark:bg-[#1C1917] text-stone-900 dark:text-stone-100 border border-stone-200 dark:border-stone-700 rounded-md focus:outline-none focus:border-emerald-600"
+                      />
+                      <span className="text-xs font-mono text-stone-500 dark:text-stone-400 w-7 text-center">
+                        {manualDiscountMode === 'PERCENT' ? '%' : 'Rp'}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1">
+                      {manualDiscountMode === 'PERCENT'
+                        ? [5, 10, 15, 20].map((pct) => (
+                            <button
+                              key={pct}
+                              type="button"
+                              onClick={() => setDiscountAmount(String(pct))}
+                              className="px-2 py-1 text-[11px] font-mono font-semibold text-stone-700 dark:text-stone-200 bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-700 hover:border-emerald-500 rounded"
+                            >
+                              {pct}%
+                            </button>
+                          ))
+                        : [2000, 5000, 10000].map((rp) => (
+                            <button
+                              key={rp}
+                              type="button"
+                              onClick={() => setDiscountAmount(String(rp))}
+                              className="px-2 py-1 text-[11px] font-mono font-semibold text-stone-700 dark:text-stone-200 bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-700 hover:border-emerald-500 rounded"
+                            >
+                              Rp{rp / 1000}rb
+                            </button>
+                          ))}
+                      {totals.manualDisc.gt(0) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDiscountAmount('0');
+                            setManualDiscountReason('');
+                          }}
+                          className="px-2 py-1 text-[11px] font-medium text-rose-600 hover:underline ml-auto"
+                        >
+                          Reset
+                        </button>
+                      )}
+                    </div>
+
+                    {totals.manualDisc.gt(0) && (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px] text-emerald-700 dark:text-emerald-400 font-mono font-semibold tabular-nums">
+                          <span>Potongan langsung:</span>
+                          <span>-{formatRupiah(totals.manualDisc)}</span>
+                        </div>
+                        <input
+                          type="text"
+                          value={manualDiscountReason}
+                          onChange={(e) => setManualDiscountReason(e.target.value)}
+                          placeholder="Alasan singkat (opsional, mis. pelanggan tetap)"
+                          className="w-full px-2.5 py-1.5 text-[11px] bg-white dark:bg-[#1C1917] text-stone-900 dark:text-stone-100 border border-stone-200 dark:border-stone-700 rounded-md focus:outline-none focus:border-emerald-600"
+                        />
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -3514,19 +3661,29 @@ export function PosPage() {
                     );
                   })}
                 </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {(['EDC_CARD', 'BANK_TRANSFER'] as PaymentMethod[]).map((m) => {
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(['EDC_CARD', 'BANK_TRANSFER', 'PAY_LATER'] as PaymentMethod[]).map((m) => {
                     const active = paymentMethod === m;
-                    const label = m === 'EDC_CARD' ? 'Kartu EDC' : 'Transfer Bank';
+                    const label =
+                      m === 'EDC_CARD'
+                        ? 'Kartu EDC'
+                        : m === 'BANK_TRANSFER'
+                        ? 'Transfer'
+                        : 'Kasbon';
                     return (
                       <button
                         key={m}
                         type="button"
                         data-testid={`pos-pay-${m}`}
-                        onClick={() => setPaymentMethod(m)}
+                        onClick={() => {
+                          setPaymentMethod(m);
+                          setKasbonError(null);
+                        }}
                         className={`py-1.5 px-2 text-xs font-semibold rounded-lg border whitespace-nowrap ${
                           active
-                            ? 'bg-stone-900 dark:bg-emerald-600 text-white border-stone-900 dark:border-emerald-600'
+                            ? m === 'PAY_LATER'
+                              ? 'bg-amber-700 text-white border-amber-700'
+                              : 'bg-stone-900 dark:bg-emerald-600 text-white border-stone-900 dark:border-emerald-600'
                             : 'bg-stone-50 dark:bg-stone-900 text-stone-700 dark:text-stone-300 border-stone-200 dark:border-stone-800 hover:border-stone-300 dark:hover:border-stone-700'
                         }`}
                       >
@@ -3551,6 +3708,98 @@ export function PosPage() {
                       ? 'Dana tercatat otomatis ke Kas di Bank (1102) dan terpisah dari uang tunai laci.'
                       : 'Catat nama bank pengirim & verifikasi mutasi sebelum menyelesaikan transaksi.'}
                   </p>
+                )}
+                {paymentMethod === 'PAY_LATER' && (
+                  <div
+                    data-testid="pos-kasbon-panel"
+                    className="p-3 rounded-lg bg-stone-50 dark:bg-[#141312] border border-amber-300 dark:border-amber-800/70 space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-stone-900 dark:text-stone-100">
+                        Data Pelanggan Kasbon / Tempo *
+                      </span>
+                      <span className="text-[10px] font-mono text-amber-800 dark:text-amber-300">
+                        Masuk Piutang 1104
+                      </span>
+                    </div>
+
+                    {crmCustomers.length > 0 && (
+                      <SearchableSelect
+                        testId="pos-kasbon-crm-select"
+                        value={selectedCrmId}
+                        onChange={(val) => {
+                          setSelectedCrmId(val);
+                          setKasbonError(null);
+                          const found = crmCustomers.find((c) => c.id === val);
+                          if (found) {
+                            setCustomerName(found.name);
+                            setKasbonPhoneInput(found.phoneWa || '');
+                          }
+                        }}
+                        options={crmCustomers.map((c) => ({
+                          value: c.id,
+                          label: c.name,
+                          sublabel: `Bon saat ini: ${formatRupiah(c.receivableBalance || '0')}${c.phoneWa ? ` · ${c.phoneWa}` : ''}`,
+                          keywords: `${c.phoneWa ?? ''} ${c.notes ?? ''}`,
+                        }))}
+                        placeholder="Pilih pelanggan terdaftar..."
+                        searchPlaceholder="Cari nama atau no. WA..."
+                        ariaLabel="Pilih pelanggan kasbon"
+                      />
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        data-testid="pos-kasbon-customer-name"
+                        value={customerName}
+                        onChange={(e) => {
+                          setCustomerName(e.target.value);
+                          setKasbonError(null);
+                          if (selectedCrmId) setSelectedCrmId('');
+                        }}
+                        placeholder="Atau ketik nama pelanggan *"
+                        className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-[#1C1917] text-stone-900 dark:text-stone-100 border border-stone-200 dark:border-stone-700 rounded-md focus:outline-none focus:border-emerald-600"
+                      />
+                      <input
+                        type="tel"
+                        data-testid="pos-kasbon-customer-phone"
+                        value={kasbonPhoneInput}
+                        onChange={(e) => setKasbonPhoneInput(e.target.value)}
+                        placeholder="No. WA (untuk tagihan)"
+                        className="w-full px-2.5 py-1.5 text-xs font-mono bg-white dark:bg-[#1C1917] text-stone-900 dark:text-stone-100 border border-stone-200 dark:border-stone-700 rounded-md focus:outline-none focus:border-emerald-600"
+                      />
+                    </div>
+
+                    {selectedCrmId && (() => {
+                      const chosen = crmCustomers.find((c) => c.id === selectedCrmId);
+                      if (!chosen) return null;
+                      const currentBal = new Decimal(chosen.receivableBalance || '0');
+                      const nextBal = currentBal.plus(totals.grandTotal);
+                      return (
+                        <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-stone-600 dark:text-stone-300 pt-1 border-t border-stone-200 dark:border-stone-800">
+                          <span>Total bon setelah transaksi:</span>
+                          <span className="font-bold text-amber-800 dark:text-amber-300">
+                            {formatRupiah(nextBal)}
+                          </span>
+                        </div>
+                      );
+                    })()}
+
+                    <p className="text-[11px] text-stone-500 dark:text-stone-400 leading-snug">
+                      Stok berkurang &amp; bon otomatis masuk ke menu Pelanggan &amp; Kasbon. Tidak menambah uang tunai laci.
+                    </p>
+
+                    {kasbonError && (
+                      <p
+                        role="alert"
+                        data-testid="pos-kasbon-error"
+                        className="text-[11px] font-semibold text-rose-700 dark:text-rose-400"
+                      >
+                        {kasbonError}
+                      </p>
+                    )}
+                  </div>
                 )}
               </div>
 
@@ -3669,6 +3918,10 @@ export function PosPage() {
                     ? cart.length > 0
                       ? `Bayar Tunai · ${formatRupiah(totals.grandTotal)}`
                       : 'Bayar Tunai'
+                    : paymentMethod === 'PAY_LATER'
+                    ? cart.length > 0
+                      ? `Catat Kasbon · ${formatRupiah(totals.grandTotal)}`
+                      : 'Catat Kasbon'
                     : cart.length > 0
                     ? `Bayar ${getPaymentChannelMeta(paymentMethod).shortLabel} · ${formatRupiah(totals.grandTotal)}`
                     : `Bayar ${getPaymentChannelMeta(paymentMethod).shortLabel}`}
@@ -3873,8 +4126,8 @@ export function PosPage() {
                       );
                     })}
                   </div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {(['EDC_CARD', 'BANK_TRANSFER'] as PaymentMethod[]).map((m) => {
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(['EDC_CARD', 'BANK_TRANSFER', 'PAY_LATER'] as PaymentMethod[]).map((m) => {
                       const active = paymentMethod === m;
                       return (
                         <button
@@ -3883,18 +4136,48 @@ export function PosPage() {
                           onClick={() => {
                             triggerHaptic('light');
                             setPaymentMethod(m);
+                            setKasbonError(null);
                           }}
                           className={`min-h-[38px] py-1.5 px-2 text-xs font-semibold rounded-xl border whitespace-nowrap ${
                             active
-                              ? 'bg-stone-900 dark:bg-emerald-600 text-white border-stone-900 dark:border-emerald-600'
+                              ? m === 'PAY_LATER'
+                                ? 'bg-amber-700 text-white border-amber-700'
+                                : 'bg-stone-900 dark:bg-emerald-600 text-white border-stone-900 dark:border-emerald-600'
                               : 'bg-stone-50 dark:bg-stone-900 text-stone-700 dark:text-stone-300 border-stone-200 dark:border-stone-800'
                           }`}
                         >
-                          {m === 'EDC_CARD' ? 'Kartu EDC' : 'Transfer Bank'}
+                          {m === 'EDC_CARD'
+                            ? 'Kartu EDC'
+                            : m === 'BANK_TRANSFER'
+                            ? 'Transfer'
+                            : 'Kasbon'}
                         </button>
                       );
                     })}
                   </div>
+                  {paymentMethod === 'PAY_LATER' && (
+                    <div className="p-3 rounded-xl bg-stone-50 dark:bg-[#141312] border border-amber-300 dark:border-amber-800/70 space-y-2">
+                      <p className="text-xs font-semibold text-stone-900 dark:text-stone-100">
+                        Nama Pelanggan Kasbon *
+                      </p>
+                      <input
+                        type="text"
+                        value={customerName}
+                        onChange={(e) => {
+                          setCustomerName(e.target.value);
+                          setKasbonError(null);
+                          if (selectedCrmId) setSelectedCrmId('');
+                        }}
+                        placeholder="Ketik nama pelanggan *"
+                        className="w-full h-10 px-3 text-xs bg-white dark:bg-[#1C1917] text-stone-900 dark:text-stone-100 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:border-emerald-600"
+                      />
+                      {kasbonError && (
+                        <p className="text-[11px] font-semibold text-rose-700 dark:text-rose-400">
+                          {kasbonError}
+                        </p>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* Quick Cash Denominations (1-Tap Pas / 20rb / 50rb / 100rb) */}
@@ -3970,6 +4253,8 @@ export function PosPage() {
                 >
                   {paymentMethod === 'CASH'
                     ? `Bayar Tunai · ${formatRupiah(totals.grandTotal)}`
+                    : paymentMethod === 'PAY_LATER'
+                    ? `Catat Kasbon · ${formatRupiah(totals.grandTotal)}`
                     : `Bayar ${getPaymentChannelMeta(paymentMethod).shortLabel} · ${formatRupiah(totals.grandTotal)}`}
                 </button>
               </div>
@@ -4617,6 +4902,28 @@ export function PosPage() {
           });
         }}
         authToken={session.token}
+      />
+      <PosPromoListModal
+        open={promoListModalOpen}
+        onClose={() => setPromoListModalOpen(false)}
+        evaluatedPromos={evaluatedPromos}
+        products={products}
+        promoSelectionMode={promoSelectionMode}
+        selectedPromoId={selectedPromoId}
+        activeAppliedPromoId={selectedPromo && totals.promoDisc.gt(0) ? selectedPromo.id : null}
+        onSelectAuto={() => {
+          setPromoSelectionMode('AUTO');
+          setSelectedPromoId('');
+        }}
+        onSelectNone={() => {
+          setPromoSelectionMode('MANUAL');
+          setSelectedPromoId('');
+        }}
+        onSelectPromo={(promoId) => {
+          setPromoSelectionMode('MANUAL');
+          setSelectedPromoId(promoId);
+        }}
+        onNavigateManagePromos={() => navigate('/promo-crm')}
       />
     </AppShell>
   );

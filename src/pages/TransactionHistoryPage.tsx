@@ -52,6 +52,7 @@ const METHOD_LABELS: Record<PaymentMethod, string> = {
   EWALLET_SHOPEEPAY: 'ShopeePay',
   VIRTUAL_ACCOUNT: 'Virtual Account',
   BANK_TRANSFER: 'Transfer Bank',
+  PAY_LATER: 'Kasbon / Tempo',
 };
 
 function formatDateTimeId(iso: string): string {

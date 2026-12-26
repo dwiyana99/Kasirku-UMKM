@@ -362,13 +362,14 @@ export function processOrderCheckout(input: CheckoutInput): CheckoutResult {
   const taxAmount = new Decimal(taxResult.taxAmount);
   const grandTotal = subtotal.minus(discountDec).plus(serviceCharge).plus(taxAmount);
 
-  const markPaid = input.markPaidImmediately ?? true;
+  const isPayLater = input.paymentMethod === 'PAY_LATER';
+  const markPaid = isPayLater ? false : (input.markPaidImmediately ?? true);
   const mdrCalc = calculateChannelMdr({
     paymentMethod: input.paymentMethod,
     grossAmount: grandTotal.toFixed(4),
     tenantQrisMdrRate: input.tenant.settings.qrisMdrRate,
   });
-  const mdrFee = new Decimal(mdrCalc.mdrFee);
+  const mdrFee = isPayLater ? new Decimal(0) : new Decimal(mdrCalc.mdrFee);
 
   const stylistCommissionRate = input.stylistCommissionRate
     ? new Decimal(input.stylistCommissionRate)
@@ -399,23 +400,26 @@ export function processOrderCheckout(input: CheckoutInput): CheckoutResult {
     splitNonCashPortion = splitCalc.qrisAmount;
   }
 
-  const payment: Payment | null = markPaid
-    ? {
-        id: `pay-${orderId}`,
-        tenantId: input.tenant.id,
-        orderId,
-        paymentMethod: input.paymentMethod,
-        amountPaid: grandTotal.toFixed(4),
-        ...(splitCashPortion ? { cashPortion: splitCashPortion } : {}),
-        ...(splitNonCashPortion ? { nonCashPortion: splitNonCashPortion } : {}),
-        mdrFee: mdrFee.toFixed(4),
-        gatewayRefId:
-          input.gatewayRefId ??
-          (input.paymentMethod !== 'CASH' ? `${input.paymentMethod}-${Date.now()}` : null),
-        ...(input.paymentNote?.trim() ? { paymentNote: input.paymentNote.trim() } : {}),
-        paidAt: nowIso,
-      }
-    : null;
+  const payment: Payment | null =
+    markPaid || isPayLater
+      ? {
+          id: `pay-${orderId}`,
+          tenantId: input.tenant.id,
+          orderId,
+          paymentMethod: input.paymentMethod,
+          amountPaid: isPayLater ? '0.0000' : grandTotal.toFixed(4),
+          ...(splitCashPortion ? { cashPortion: splitCashPortion } : {}),
+          ...(splitNonCashPortion ? { nonCashPortion: splitNonCashPortion } : {}),
+          mdrFee: mdrFee.toFixed(4),
+          gatewayRefId:
+            input.gatewayRefId ??
+            (input.paymentMethod !== 'CASH' && !isPayLater
+              ? `${input.paymentMethod}-${Date.now()}`
+              : null),
+          ...(input.paymentNote?.trim() ? { paymentNote: input.paymentNote.trim() } : {}),
+          paidAt: isPayLater ? null : nowIso,
+        }
+      : null;
 
   const channelCommissionDec = new Decimal(input.channelCommissionFee || '0');
   const safeChannelCommission = channelCommissionDec.gt(0)
@@ -442,7 +446,7 @@ export function processOrderCheckout(input: CheckoutInput): CheckoutResult {
     taxAmount: taxAmount.toFixed(4),
     grandTotal: grandTotal.toFixed(4),
     totalCogs: totalCogs.toFixed(4),
-    paymentStatus: markPaid ? 'PAID' : 'PENDING_QRIS',
+    paymentStatus: isPayLater ? 'UNPAID' : markPaid ? 'PAID' : 'PENDING_QRIS',
     kitchenStatus:
       input.tenant.vertical === 'RESTORAN' || input.tenant.vertical === 'KEDAI_MAKAN'
         ? 'PENDING'
@@ -459,7 +463,7 @@ export function processOrderCheckout(input: CheckoutInput): CheckoutResult {
   };
 
   const newJournalEntries =
-    markPaid && payment
+    (markPaid || isPayLater) && payment
       ? createSaleJournalEntries({
           tenantId: input.tenant.id,
           order,

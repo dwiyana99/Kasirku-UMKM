@@ -41,6 +41,7 @@ import {
   createNewVerticalDemoCustomers,
   createNewVerticalDemoWorkspaces,
 } from './demoSeedsVerticals.ts';
+import { clonePresetModifierGroups } from '../lib/pos/modifier-engine.ts';
 
 export { DEFAULT_SYSTEM_DEMO_CONFIG, INITIAL_DEMO_APPOINTMENTS };
 
@@ -239,6 +240,7 @@ export function createInitialWorkspaces(): TenantWorkspaceData[] {
       isLuxuryGoods: false,
       isTaxExempt: false,
       isAvailable: true,
+      modifierGroups: clonePresetModifierGroups('GRILL_SATE', 'resto-sate'),
       customAttributes: { tingkat_pedas_default: 'Sedang' },
       createdAt: now,
     },
@@ -263,6 +265,7 @@ export function createInitialWorkspaces(): TenantWorkspaceData[] {
       isLuxuryGoods: false,
       isTaxExempt: false,
       isAvailable: true,
+      modifierGroups: clonePresetModifierGroups('FOOD_SPICY', 'resto-soto'),
       customAttributes: { tingkat_pedas_default: 'Tidak Pedas' },
       createdAt: now,
     },
@@ -287,6 +290,7 @@ export function createInitialWorkspaces(): TenantWorkspaceData[] {
       isLuxuryGoods: false,
       isTaxExempt: false,
       isAvailable: true,
+      modifierGroups: clonePresetModifierGroups('FOOD_SPICY', 'resto-nasgor'),
       customAttributes: { tingkat_pedas_default: 'Sedang' },
       createdAt: now,
     },
@@ -311,6 +315,7 @@ export function createInitialWorkspaces(): TenantWorkspaceData[] {
       isLuxuryGoods: false,
       isTaxExempt: false,
       isAvailable: true,
+      modifierGroups: clonePresetModifierGroups('COFFEE_DRINK', 'resto-kopi'),
       customAttributes: {},
       createdAt: now,
     },
@@ -1299,6 +1304,7 @@ export function createInitialWorkspaces(): TenantWorkspaceData[] {
       isLuxuryGoods: false,
       isTaxExempt: false,
       isAvailable: true,
+      modifierGroups: clonePresetModifierGroups('COFFEE_DRINK', 'kedai-kopi'),
       customAttributes: {},
       createdAt: now,
     },
@@ -1323,6 +1329,7 @@ export function createInitialWorkspaces(): TenantWorkspaceData[] {
       isLuxuryGoods: false,
       isTaxExempt: false,
       isAvailable: true,
+      modifierGroups: clonePresetModifierGroups('FOOD_SPICY', 'kedai-nasgor'),
       customAttributes: {},
       createdAt: now,
     },

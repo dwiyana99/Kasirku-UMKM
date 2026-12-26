@@ -24,22 +24,22 @@ const STATUS_META: Record<
   PENDING: {
     label: 'Menunggu Dapur',
     nextAction: 'Mulai Masak (COOKING)',
-    toneClass: 'text-amber-700 bg-amber-50 border-amber-200',
+    toneClass: 'text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/60 border-amber-200 dark:border-amber-800',
   },
   COOKING: {
     label: 'Sedang Dimasak',
     nextAction: 'Siap Saji (READY)',
-    toneClass: 'text-sky-700 bg-sky-50 border-sky-200',
+    toneClass: 'text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/60 border-sky-200 dark:border-sky-800',
   },
   READY: {
     label: 'Siap Diantar',
     nextAction: 'Tandai Disajikan (SERVED)',
-    toneClass: 'text-emerald-700 bg-emerald-50 border-emerald-200',
+    toneClass: 'text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800',
   },
   SERVED: {
     label: 'Sudah Disajikan',
     nextAction: null,
-    toneClass: 'text-slate-600 bg-slate-100 border-slate-200',
+    toneClass: 'text-stone-600 dark:text-stone-300 bg-stone-100 dark:bg-stone-800 border-stone-200 dark:border-stone-700',
   },
 };
 
@@ -171,8 +171,8 @@ export function KitchenPage() {
                 onClick={() => setFilterStatus(tab.id)}
                 className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
                   filterStatus === tab.id
-                    ? 'bg-stone-900 text-white'
-                    : 'bg-stone-100 text-stone-600 hover:text-stone-900'
+                    ? 'bg-stone-900 dark:bg-emerald-600 text-white'
+                    : 'bg-stone-100 dark:bg-[#141312] text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-white border border-transparent dark:border-stone-800'
                 }`}
               >
                 {tab.label}
@@ -213,12 +213,12 @@ export function KitchenPage() {
 
         {/* Grouped Kitchen Tickets */}
         {groupedByTable.length === 0 ? (
-          <div className="bg-white border border-slate-200 rounded-xl p-12 text-center space-y-3">
-            <ChefHat className="w-10 h-10 text-slate-300 mx-auto" />
-            <h2 className="text-base font-semibold text-slate-900">
+          <div className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-xl p-12 text-center space-y-3">
+            <ChefHat className="w-10 h-10 text-stone-300 dark:text-stone-700 mx-auto" />
+            <h2 className="text-base font-semibold text-stone-900 dark:text-stone-100">
               Tidak ada pesanan pada filter ini
             </h2>
-            <p className="text-xs text-slate-500 max-w-md mx-auto">
+            <p className="text-xs text-stone-500 dark:text-stone-400 max-w-md mx-auto">
               Buat pesanan dari Kasir POS atau selesaikan pembayaran QR Self-Order agar tiket dapur
               muncul otomatis di sini.
             </p>
@@ -227,9 +227,9 @@ export function KitchenPage() {
           <div className="space-y-6">
             {groupedByTable.map(([tableLabel, tickets]) => (
               <section key={tableLabel} className="space-y-3">
-                <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-                  <h2 className="text-sm font-bold text-slate-900">{tableLabel}</h2>
-                  <span className="text-xs text-slate-500">{tickets.length} tiket pesanan</span>
+                <div className="flex items-center justify-between border-b border-stone-200 dark:border-stone-800 pb-2">
+                  <h2 className="text-sm font-bold text-stone-900 dark:text-stone-100">{tableLabel}</h2>
+                  <span className="text-xs text-stone-500 dark:text-stone-400">{tickets.length} tiket pesanan</span>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
@@ -242,18 +242,19 @@ export function KitchenPage() {
                     return (
                       <article
                         key={order.id}
-                        className="bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col justify-between"
+                        data-testid={`kds-ticket-${order.orderNumber}`}
+                        className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-xl overflow-hidden flex flex-col justify-between"
                       >
                         <div>
-                          <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2 bg-slate-50/70">
+                          <div className="px-4 py-3 border-b border-stone-100 dark:border-stone-800 flex items-center justify-between gap-2 bg-stone-50/70 dark:bg-[#141312]">
                             <div>
-                              <p className="text-sm font-bold text-slate-900">
+                              <p className="text-sm font-bold text-stone-900 dark:text-stone-100">
                                 {order.tableNumber ? `Meja ${order.tableNumber}` : 'Takeaway'} ·{' '}
-                                <span className="font-mono text-xs font-medium text-slate-600">
+                                <span className="font-mono text-xs font-medium text-stone-600 dark:text-stone-400">
                                   {order.orderNumber}
                                 </span>
                               </p>
-                              <p className="text-xs text-slate-500 flex items-center gap-1.5 mt-0.5">
+                              <p className="text-xs text-stone-500 dark:text-stone-400 flex items-center gap-1.5 mt-0.5">
                                 <Clock className="w-3 h-3" />
                                 <span>{new Date(order.createdAt).toLocaleTimeString('id-ID')}</span>
                                 <span aria-hidden="true">·</span>
@@ -268,23 +269,43 @@ export function KitchenPage() {
                           </div>
 
                           <div className="p-4 space-y-2.5">
-                            <p className="text-xs text-slate-500">
-                              Pelanggan: <span className="text-slate-900 font-medium">{order.customerName}</span>
+                            <p className="text-xs text-stone-500 dark:text-stone-400">
+                              Pelanggan: <span className="text-stone-900 dark:text-stone-100 font-medium">{order.customerName}</span>
                             </p>
-                            <ul className="divide-y divide-slate-100">
+                            <ul className="divide-y divide-stone-100 dark:divide-stone-800">
                               {order.items.map((item) => (
-                                <li key={item.id} className="py-2 first:pt-0 last:pb-0">
+                                <li key={item.id} className="py-2.5 first:pt-0 last:pb-0">
                                   <div className="flex items-baseline gap-2">
-                                    <span className="text-sm font-mono font-bold text-emerald-700 tabular-nums">
+                                    <span className="text-sm font-mono font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
                                       {Number(item.qty)}×
                                     </span>
-                                    <span className="text-sm font-medium text-slate-900">
+                                    <span className="text-sm font-semibold text-stone-900 dark:text-stone-100">
                                       {item.itemNameSnapshot}
                                     </span>
                                   </div>
+                                  {item.selectedModifiers && item.selectedModifiers.length > 0 && (
+                                    <ul
+                                      data-testid={`kds-item-modifiers-${item.id}`}
+                                      className="mt-1.5 ml-6 space-y-0.5 text-xs text-stone-700 dark:text-stone-300"
+                                    >
+                                      {item.selectedModifiers.map((m) => (
+                                        <li
+                                          key={`${m.groupId}-${m.optionId}`}
+                                          className="flex items-baseline gap-1.5"
+                                        >
+                                          <span className="text-stone-400 dark:text-stone-500 font-medium">
+                                            {m.groupName}:
+                                          </span>
+                                          <span className="font-semibold text-stone-900 dark:text-stone-100">
+                                            {m.optionLabel}
+                                          </span>
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  )}
                                   {item.notes && (
-                                    <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1 mt-1">
-                                      Catatan: {item.notes}
+                                    <p className="text-xs text-amber-900 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 rounded px-2.5 py-1 mt-1.5 ml-6">
+                                      Request: {item.notes}
                                     </p>
                                   )}
                                 </li>
@@ -294,7 +315,7 @@ export function KitchenPage() {
                         </div>
 
                         {/* Status Workflow Action Bar */}
-                        <div className="p-3.5 border-t border-slate-100 bg-slate-50/50 space-y-2">
+                        <div className="p-3.5 border-t border-stone-100 dark:border-stone-800 bg-stone-50/50 dark:bg-[#141312] space-y-2">
                           {nextStatus ? (
                             <button
                               type="button"
@@ -313,7 +334,7 @@ export function KitchenPage() {
                               <span>{meta.nextAction}</span>
                             </button>
                           ) : (
-                            <div className="text-center text-xs font-medium text-slate-500 py-1.5">
+                            <div className="text-center text-xs font-medium text-stone-500 dark:text-stone-400 py-1.5">
                               Selesai Disajikan
                             </div>
                           )}
@@ -328,8 +349,8 @@ export function KitchenPage() {
                                 }
                                 className={`py-1 text-[10px] font-mono rounded border transition-colors ${
                                   order.kitchenStatus === st
-                                    ? 'bg-slate-900 text-white border-slate-900'
-                                    : 'bg-white text-slate-500 border-slate-200 hover:text-slate-900'
+                                    ? 'bg-stone-900 dark:bg-emerald-600 text-white border-stone-900 dark:border-emerald-600'
+                                    : 'bg-white dark:bg-[#1C1917] text-stone-500 dark:text-stone-400 border-stone-200 dark:border-stone-700 hover:text-stone-900 dark:hover:text-stone-100'
                                 }`}
                               >
                                 {st}

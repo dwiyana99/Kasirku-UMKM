@@ -24,11 +24,21 @@ import {
   Banknote,
   Phone,
   Clock,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { calculateOrderTax } from '../lib/tax/indonesia-tax-engine';
 import { formatRupiah, processOrderCheckout } from '../lib/pos/checkout-service';
 import { getFrequentlyBoughtTogether } from '../lib/pos/advanced-pos-engine';
+import {
+  ModifierPickerModal,
+  type ModifierPickerResult,
+} from '../components/pos/ModifierPickerModal';
+import {
+  buildModifierSignature,
+  formatModifierSummary,
+  hasActiveModifierGroups,
+} from '../lib/pos/modifier-engine';
 import {
   normalizeIndonesianWhatsApp,
   type QrCheckoutPaymentChoice,
@@ -46,6 +56,7 @@ import type {
   PaymentTransaction,
   Product,
   RestaurantTable,
+  SelectedOrderModifier,
   Tenant,
 } from '../types/domain';
 
@@ -133,13 +144,19 @@ export function QrOrderPage({
   }, [tenantSlug]);
 
   const effectiveTenant = publicProjection?.tenant ?? localWorkspace.tenant;
-  const effectiveProducts = useMemo(
-    () =>
-      publicProjection?.products && publicProjection.products.length > 0
-        ? publicProjection.products
-        : localWorkspace.products,
-    [localWorkspace.products, publicProjection?.products]
-  );
+  const effectiveProducts = useMemo(() => {
+    if (publicProjection?.products && publicProjection.products.length > 0) {
+      const localById = new Map(localWorkspace.products.map((p) => [p.id, p]));
+      return publicProjection.products.map((p) => {
+        if (p.modifierGroups && p.modifierGroups.length > 0) return p;
+        const localMatch = localById.get(p.id);
+        return localMatch?.modifierGroups?.length
+          ? { ...p, modifierGroups: localMatch.modifierGroups }
+          : p;
+      });
+    }
+    return localWorkspace.products;
+  }, [localWorkspace.products, publicProjection?.products]);
   const effectiveTables =
     publicProjection?.tables && publicProjection.tables.length > 0
       ? publicProjection.tables
@@ -161,7 +178,23 @@ export function QrOrderPage({
     [effectiveProducts]
   );
 
-  const [cart, setCart] = useState<Array<{ product: Product; qty: number; notes: string }>>([]);
+  const [cart, setCart] = useState<
+    Array<{
+      cartKey: string;
+      product: Product;
+      qty: number;
+      notes: string;
+      selectedModifiers?: SelectedOrderModifier[];
+      effectiveUnitPrice: string;
+    }>
+  >([]);
+  const [modifierPickerState, setModifierPickerState] = useState<{
+    product: Product;
+    editingCartKey?: string;
+    initialQty?: number;
+    initialSelectedModifiers?: SelectedOrderModifier[];
+    initialNotes?: string;
+  } | null>(null);
   const [customerName, setCustomerName] = useState('');
   const [customerPhoneWa, setCustomerPhoneWa] = useState('');
   const [selectedPayOption, setSelectedPayOption] = useState<QrCheckoutPaymentChoice>(() =>
@@ -330,32 +363,82 @@ export function QrOrderPage({
   }, [paidTxn?.id]);
 
   const addItem = (product: Product) => {
+    if (hasActiveModifierGroups(product)) {
+      setModifierPickerState({ product, initialQty: 1 });
+      return;
+    }
+    const cartKey = product.id;
     setCart((prev) => {
-      const existing = prev.find((i) => i.product.id === product.id);
+      const existing = prev.find((i) => i.cartKey === cartKey);
       if (existing) {
-        return prev.map((i) => (i.product.id === product.id ? { ...i, qty: i.qty + 1 } : i));
+        return prev.map((i) => (i.cartKey === cartKey ? { ...i, qty: i.qty + 1 } : i));
       }
-      return [...prev, { product, qty: 1, notes: '' }];
+      return [
+        ...prev,
+        {
+          cartKey,
+          product,
+          qty: 1,
+          notes: '',
+          effectiveUnitPrice: product.sellingPrice,
+        },
+      ];
     });
   };
 
-  const changeQty = (productId: string, delta: number) => {
+  const handleConfirmQrModifier = (product: Product, result: ModifierPickerResult) => {
+    const sig = buildModifierSignature(result.selectedModifiers, result.notes);
+    const nextKey = sig ? `${product.id}::mod:${sig}` : product.id;
+    const editingKey = modifierPickerState?.editingCartKey;
+
+    setCart((prev) => {
+      const withoutEditing = editingKey ? prev.filter((i) => i.cartKey !== editingKey) : prev;
+      const existing = withoutEditing.find((i) => i.cartKey === nextKey);
+      if (existing) {
+        return withoutEditing.map((i) =>
+          i.cartKey === nextKey
+            ? {
+                ...i,
+                qty: editingKey ? result.qty : i.qty + result.qty,
+                notes: result.notes,
+                selectedModifiers: result.selectedModifiers,
+                effectiveUnitPrice: result.effectiveUnitPrice,
+              }
+            : i
+        );
+      }
+      return [
+        ...withoutEditing,
+        {
+          cartKey: nextKey,
+          product,
+          qty: result.qty,
+          notes: result.notes,
+          selectedModifiers: result.selectedModifiers,
+          effectiveUnitPrice: result.effectiveUnitPrice,
+        },
+      ];
+    });
+    setModifierPickerState(null);
+  };
+
+  const changeQty = (cartKey: string, delta: number) => {
     setCart((prev) =>
       prev
-        .map((i) => (i.product.id === productId ? { ...i, qty: i.qty + delta } : i))
+        .map((i) => (i.cartKey === cartKey ? { ...i, qty: i.qty + delta } : i))
         .filter((i) => i.qty > 0)
     );
   };
 
-  const updateNote = (productId: string, notes: string) => {
+  const updateNote = (cartKey: string, notes: string) => {
     setCart((prev) =>
-      prev.map((i) => (i.product.id === productId ? { ...i, notes } : i))
+      prev.map((i) => (i.cartKey === cartKey ? { ...i, notes } : i))
     );
   };
 
   const totals = useMemo(() => {
     const subtotal = cart.reduce(
-      (sum, item) => sum.plus(new Decimal(item.product.sellingPrice).times(item.qty)),
+      (sum, item) => sum.plus(new Decimal(item.effectiveUnitPrice).times(item.qty)),
       new Decimal(0)
     );
     const serviceCharge = subtotal
@@ -365,7 +448,7 @@ export function QrOrderPage({
       vertical: effectiveTenant.vertical,
       isPkp: effectiveTenant.isPkp,
       items: cart.map((c) => ({
-        lineSubtotal: new Decimal(c.product.sellingPrice).times(c.qty).toFixed(4),
+        lineSubtotal: new Decimal(c.effectiveUnitPrice).times(c.qty).toFixed(4),
         isLuxuryGoods: c.product.isLuxuryGoods,
         isTaxExempt: c.product.isTaxExempt,
       })),
@@ -417,6 +500,8 @@ export function QrOrderPage({
             cart: cart.map((c) => ({
               productId: c.product.id,
               qty: c.qty,
+              unitPriceOverride: c.effectiveUnitPrice,
+              selectedModifiers: c.selectedModifiers,
               notes: c.notes.trim() || undefined,
             })),
           }),
@@ -467,6 +552,8 @@ export function QrOrderPage({
             cart: cart.map((c) => ({
               productId: c.product.id,
               qty: c.qty,
+              unitPriceOverride: c.effectiveUnitPrice,
+              selectedModifiers: c.selectedModifiers,
               notes: c.notes.trim() || undefined,
             })),
           })
@@ -478,6 +565,8 @@ export function QrOrderPage({
             cart: cart.map((c) => ({
               productId: c.product.id,
               qty: c.qty,
+              unitPriceOverride: c.effectiveUnitPrice,
+              selectedModifiers: c.selectedModifiers,
               notes: c.notes.trim() || undefined,
             })),
             orderSource: 'QR_SELF_ORDER',
@@ -1042,7 +1131,10 @@ export function QrOrderPage({
             {/* Menu List */}
             <section className="space-y-3" aria-label="Daftar Menu">
               {menuItems.map((item) => {
-                const inCart = cart.find((c) => c.product.id === item.id);
+                const itemCartLines = cart.filter((c) => c.product.id === item.id);
+                const totalItemQty = itemCartLines.reduce((sum, c) => sum + c.qty, 0);
+                const simpleLine = !hasActiveModifierGroups(item) ? itemCartLines[0] : undefined;
+                const hasMods = hasActiveModifierGroups(item);
                 return (
                   <article
                     key={item.id}
@@ -1075,6 +1167,14 @@ export function QrOrderPage({
                           <p className="text-xs text-slate-500 mt-1 line-clamp-2">
                             {item.description}
                           </p>
+                          {hasMods && (
+                            <p className="text-[11px] font-medium text-emerald-700 mt-1 flex items-center gap-1">
+                              <SlidersHorizontal className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                              <span>
+                                Bisa pilih {(item.modifierGroups ?? []).slice(0, 3).map((g) => g.name).join(', ')}
+                              </span>
+                            </p>
+                          )}
                         </div>
 
                         <div className="pt-2 flex items-center justify-between gap-2">
@@ -1082,22 +1182,22 @@ export function QrOrderPage({
                             {formatRupiah(item.sellingPrice)}
                           </span>
 
-                          {inCart ? (
+                          {simpleLine ? (
                             <div className="flex items-center gap-2">
                               <button
                                 type="button"
-                                onClick={() => changeQty(item.id, -1)}
+                                onClick={() => changeQty(simpleLine.cartKey, -1)}
                                 aria-label={`Kurangi ${item.name}`}
                                 className="w-8 h-8 rounded-lg border border-slate-200 flex items-center justify-center text-slate-700"
                               >
                                 <Minus className="w-3.5 h-3.5" />
                               </button>
                               <span className="text-xs font-mono font-bold tabular-nums w-5 text-center">
-                                {inCart.qty}
+                                {simpleLine.qty}
                               </span>
                               <button
                                 type="button"
-                                onClick={() => changeQty(item.id, 1)}
+                                onClick={() => changeQty(simpleLine.cartKey, 1)}
                                 aria-label={`Tambah ${item.name}`}
                                 className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center"
                               >
@@ -1107,28 +1207,101 @@ export function QrOrderPage({
                           ) : (
                             <button
                               type="button"
+                              data-testid={`qr-order-add-${item.id}`}
                               onClick={() => addItem(item)}
                               aria-label={`Pesan ${item.name}`}
-                              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg transition-colors"
+                              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg transition-colors whitespace-nowrap"
                             >
                               <Plus className="w-3.5 h-3.5" />
-                              <span>Tambah</span>
+                              <span>
+                                {hasMods
+                                  ? totalItemQty > 0
+                                    ? `Tambah Varian (${totalItemQty})`
+                                    : 'Pilih Opsi'
+                                  : 'Tambah'}
+                              </span>
                             </button>
                           )}
                         </div>
                       </div>
                     </div>
 
-                    {inCart && (
+                    {simpleLine && (
                       <div className="px-3.5 pb-3.5 pt-0">
                         <input
                           type="text"
-                          value={inCart.notes}
-                          onChange={(e) => updateNote(item.id, e.target.value)}
+                          value={simpleLine.notes}
+                          onChange={(e) => updateNote(simpleLine.cartKey, e.target.value)}
                           placeholder="Catatan khusus (misal: pedas sedang, tanpa acar)..."
                           aria-label={`Catatan untuk ${item.name}`}
                           className="w-full px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-emerald-600"
                         />
+                      </div>
+                    )}
+
+                    {hasMods && itemCartLines.length > 0 && (
+                      <div className="px-3.5 pb-3.5 pt-0 space-y-2">
+                        {itemCartLines.map((line) => (
+                          <div
+                            key={line.cartKey}
+                            data-testid={`qr-cart-line-${line.cartKey}`}
+                            className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0 flex-1">
+                              {line.selectedModifiers && line.selectedModifiers.length > 0 && (
+                                <p className="text-[11px] font-medium text-slate-800">
+                                  {formatModifierSummary(line.selectedModifiers)}
+                                </p>
+                              )}
+                              {line.notes && (
+                                <p className="text-[11px] text-amber-800 mt-0.5">
+                                  Catatan: {line.notes}
+                                </p>
+                              )}
+                              <div className="flex items-center gap-2 mt-1">
+                                <span className="text-[11px] font-mono font-semibold tabular-nums text-emerald-700">
+                                  {formatRupiah(line.effectiveUnitPrice)}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setModifierPickerState({
+                                      product: item,
+                                      editingCartKey: line.cartKey,
+                                      initialQty: line.qty,
+                                      initialSelectedModifiers: line.selectedModifiers,
+                                      initialNotes: line.notes,
+                                    })
+                                  }
+                                  className="text-[11px] font-semibold text-slate-600 hover:text-emerald-700 underline"
+                                >
+                                  Ubah Opsi
+                                </button>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => changeQty(line.cartKey, -1)}
+                                aria-label={`Kurangi ${item.name}`}
+                                className="w-7 h-7 rounded-lg border border-slate-200 bg-white flex items-center justify-center text-slate-700"
+                              >
+                                <Minus className="w-3.5 h-3.5" />
+                              </button>
+                              <span className="text-xs font-mono font-bold tabular-nums w-5 text-center">
+                                {line.qty}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => changeQty(line.cartKey, 1)}
+                                aria-label={`Tambah ${item.name}`}
+                                className="w-7 h-7 rounded-lg bg-emerald-600 text-white flex items-center justify-center"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
                       </div>
                     )}
                   </article>
@@ -1354,6 +1527,17 @@ export function QrOrderPage({
           </div>
         </div>
       )}
+
+      <ModifierPickerModal
+        open={Boolean(modifierPickerState)}
+        product={modifierPickerState?.product ?? null}
+        mode={modifierPickerState?.editingCartKey ? 'EDIT' : 'ADD'}
+        initialQty={modifierPickerState?.initialQty ?? 1}
+        initialSelectedModifiers={modifierPickerState?.initialSelectedModifiers}
+        initialNotes={modifierPickerState?.initialNotes ?? ''}
+        onClose={() => setModifierPickerState(null)}
+        onConfirm={handleConfirmQrModifier}
+      />
     </div>
   );
 }

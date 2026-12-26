@@ -153,7 +153,12 @@ Dukung 25 jenis usaha UMKM Indonesia secara native dalam registry terpadu (ACTIV
 [FASE 20 - PROMO PERMANEN VS BERJANGKA, PAKET BUNDLING, DAFTAR PROMO & DISKON LANGSUNG KASIR, SERTA KASBON / TEMPO POS]
 - Menu Promo & Diskon (/promo-crm) mendukung sakelar masa berlaku Permanen (Selamanya) vs Berjangka Waktu (tanggal mulai-selesai), serta 4 jenis promo tersimpan yang jelas: Diskon %, Potongan Rp, Beli X Gratis Y (mis. Beli 2 Gratis 1), dan Paket Bundling (COMBO) dengan Harga Paket Bundling (Rp) dan preview hemat otomatis saat 2+ item penyusun paket dipilih.
 - Layar Kasir POS kini dilengkapi tombol Daftar Promo (N) yang membuka daftar lengkap promo aktif dengan status kelayakan langsung terhadap keranjang (Hemat Rp... vs syarat kurang) dan penerapan 1-klik, serta panel Diskon Langsung Kasir sewaktu-waktu yang mendukung Nominal (Rp) maupun Persen (%) + catatan singkat.
-- Metode bayar Kasbon / Tempo (PAY_LATER) tersedia langsung di Kasir POS (wajib pilih/isi nama pelanggan, tidak bisa anonim). Transaksi Kasbon otomatis mengurangi stok, tidak menambah uang tunai laci, menjurnal seimbang ke Piutang Usaha (Dr 1104 / Cr 4101), dan langsung menambah saldo di Buku Kasbon Pelanggan (/promo-crm?tab=CRM) untuk cicilan/pelunasan.`;
+- Metode bayar Kasbon / Tempo (PAY_LATER) tersedia langsung di Kasir POS (wajib pilih/isi nama pelanggan, tidak bisa anonim). Transaksi Kasbon otomatis mengurangi stok, tidak menambah uang tunai laci, menjurnal seimbang ke Piutang Usaha (Dr 1104 / Cr 4101), dan langsung menambah saldo di Buku Kasbon Pelanggan (/promo-crm?tab=CRM) untuk cicilan/pelunasan.
+
+[FASE 21 - SISTEM MODIFIER & OPSI RACIKAN MENU F&B PREMIUM (UKURAN CUP, SUHU, ES, GULA, PEDAS & TOPPING)]
+- Katalog Menu (AddEditItemModal & MenuModifiersSection) mendukung pengaturan grup modifier (Pilih 1 Wajib/Opsional & Pilih Banyak Add-on/Topping dengan tambahan harga +Rp) serta 4 preset 1-klik: Minuman Kopi/Coffee Shop, Minuman Teh/Boba, Makanan & Level Pedas, dan Sate/Bakar/Kuah.
+- Kasir POS dan QR Self-Order kini membuka ModifierPickerModal otomatis saat memilih menu berkustomisasi, lengkap dengan quick-chips request khusus, pemisahan baris otomatis untuk racikan berbeda dari menu yang sama, tombol Ubah Opsi di keranjang, dan validasi harga modifier server-side di rute QR.
+- Seluruh opsi racikan dan request khusus tampil terstruktur di Layar Dapur/Barista (KDS) Light & Dark Mode, Struk Thermal/ESC-POS, Struk PDF, Struk WhatsApp, dan Riwayat Transaksi.`;
 
 export const API_KEY_DOCS: ApiKeyDocEntry[] = [
   {

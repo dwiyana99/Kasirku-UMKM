@@ -16,6 +16,7 @@ import type {
   ProductRecipe,
   RegionalTaxRule,
   SalesChannelType,
+  SelectedOrderModifier,
   Tenant,
 } from '../../types/domain.ts';
 import { calculateOrderTax } from '../tax/indonesia-tax-engine.ts';
@@ -24,6 +25,7 @@ import { getEffectiveReceiptDesign, getEscPosDividerChar } from './receipt-desig
 import { calculateChannelMdr } from './payment-verifier.ts';
 import { applyStockDeltaToSplit } from '../inventory/warehouse-fmi-engine.ts';
 import { deductProductVariantStock } from '../catalog/variant-matrix-engine.ts';
+import { formatModifierSummary } from './modifier-engine.ts';
 
 Decimal.set({ precision: 28, rounding: Decimal.ROUND_HALF_UP });
 
@@ -40,6 +42,8 @@ export interface CartLineInput {
   /** Selected variant ID & label when selling a Product with variantMatrix */
   variantId?: string;
   variantName?: string;
+  /** Selected F&B modifiers (cup size, ice, sugar, spicy level, add-ons) */
+  selectedModifiers?: SelectedOrderModifier[];
 }
 
 export interface CheckoutInput {
@@ -332,6 +336,9 @@ export function processOrderCheckout(input: CheckoutInput): CheckoutResult {
       ...(matchedVariant || cartLine.variantId
         ? { variantId: cartLine.variantId ?? matchedVariant?.id, variantName: variantLabel }
         : {}),
+      ...(cartLine.selectedModifiers && cartLine.selectedModifiers.length > 0
+        ? { selectedModifiers: cartLine.selectedModifiers }
+        : {}),
       notes: cartLine.notes,
     });
 
@@ -527,6 +534,9 @@ export function buildEscPosReceiptCommands(order: Order, tenant: Tenant): Uint8A
     const qtyNum = Number(item.qty);
     const lineTot = new Decimal(item.qty).times(new Decimal(item.unitPrice));
     lines.push(`${item.itemNameSnapshot}\n`);
+    if (item.selectedModifiers && item.selectedModifiers.length > 0) {
+      lines.push(`  [${formatModifierSummary(item.selectedModifiers)}]\n`);
+    }
     lines.push(padRow(`  ${qtyNum} x ${formatRupiah(item.unitPrice)}`, formatRupiah(lineTot)));
     if (design.showItemNotes && item.notes) {
       lines.push(`  Catatan: ${item.notes}\n`);

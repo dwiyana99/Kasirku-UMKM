@@ -16,6 +16,7 @@ import type {
   Product,
   Promotion,
 } from '../../types/domain.ts';
+import { formatModifierSummary } from './modifier-engine.ts';
 
 Decimal.set({ precision: 28, rounding: Decimal.ROUND_HALF_UP });
 
@@ -322,12 +323,19 @@ export function buildWhatsAppReceiptUrl(params: {
   const fmt = (val: string) =>
     `Rp${new Decimal(val || '0').toDecimalPlaces(0, Decimal.ROUND_HALF_UP).toNumber().toLocaleString('id-ID')}`;
 
-  const itemLines = params.order.items.map(
-    (it) =>
-      `• ${it.itemNameSnapshot} (${new Decimal(it.qty).toDecimalPlaces(2).toString()}×) = ${fmt(
-        new Decimal(it.qty).times(new Decimal(it.unitPrice)).toFixed(4)
-      )}`
-  );
+  const itemLines = params.order.items.map((it) => {
+    const baseLine = `• ${it.itemNameSnapshot} (${new Decimal(it.qty).toDecimalPlaces(2).toString()}×) = ${fmt(
+      new Decimal(it.qty).times(new Decimal(it.unitPrice)).toFixed(4)
+    )}`;
+    const subLines: string[] = [];
+    if (it.selectedModifiers && it.selectedModifiers.length > 0) {
+      subLines.push(`  Opsi: ${formatModifierSummary(it.selectedModifiers)}`);
+    }
+    if (it.notes && it.notes.trim()) {
+      subLines.push(`  Catatan: ${it.notes.trim()}`);
+    }
+    return [baseLine, ...subLines].join('\n');
+  });
 
   const lines = [
     `*${params.businessName}*`,

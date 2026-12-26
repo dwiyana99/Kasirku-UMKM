@@ -13,6 +13,7 @@
 import Decimal from 'decimal.js';
 import { jsPDF } from 'jspdf';
 import type { Order, Tenant } from '../../types/domain.ts';
+import { formatModifierSummary } from '../pos/modifier-engine.ts';
 
 function formatRupiah(val: string | number | undefined): string {
   const num = new Decimal(val || '0').toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
@@ -155,8 +156,19 @@ export function buildTransactionReceiptPdfDoc(params: ReceiptPdfParams): jsPDF {
     }
     const itemQty = new Decimal(item.qty || '0');
     const lineTotal = itemQty.times(new Decimal(item.unitPrice || '0')).toFixed(4);
-    const nameLines = doc.splitTextToSize(
+    const modSummary =
+      item.selectedModifiers && item.selectedModifiers.length > 0
+        ? formatModifierSummary(item.selectedModifiers)
+        : '';
+    const itemDisplayText = [
       item.itemNameSnapshot || 'Produk',
+      modSummary ? `Opsi: ${modSummary}` : '',
+      item.notes ? `Catatan: ${item.notes}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+    const nameLines = doc.splitTextToSize(
+      itemDisplayText,
       pageWidth - margin * 2 - 44
     );
     doc.setFont('helvetica', 'normal');

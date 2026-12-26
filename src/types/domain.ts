@@ -739,6 +739,31 @@ export interface Category {
   sortOrder: number;
 }
 
+export interface ProductModifierOption {
+  id: string;
+  label: string;
+  priceDelta: string; // NUMERIC(19,4)
+  isDefault?: boolean;
+  isAvailable?: boolean;
+}
+
+export interface ProductModifierGroup {
+  id: string;
+  name: string;
+  selectionType: 'SINGLE' | 'MULTIPLE';
+  required: boolean;
+  maxSelect?: number;
+  options: ProductModifierOption[];
+}
+
+export interface SelectedOrderModifier {
+  groupId: string;
+  groupName: string;
+  optionId: string;
+  optionLabel: string;
+  priceDelta: string; // NUMERIC(19,4)
+}
+
 export interface Product {
   id: string;
   tenantId: string;
@@ -784,6 +809,8 @@ export interface Product {
     costPriceAvg?: string;
     stockQty: string;
   }>;
+  /** Optional F&B customization modifier groups (Ukuran Cup, Suhu, Level Es, Level Gula, Level Pedas, Topping/Add-on) */
+  modifierGroups?: ProductModifierGroup[];
   recipeTemplateId?: string | null;
   customAttributes: Record<string, string | number | boolean>;
   createdAt: string;
@@ -870,6 +897,7 @@ export interface OrderItem {
   unitCogs: string;
   variantId?: string;
   variantName?: string;
+  selectedModifiers?: SelectedOrderModifier[];
   notes?: string;
 }
 

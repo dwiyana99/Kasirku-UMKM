@@ -5,6 +5,7 @@ import { Printer, Bluetooth, Check, MessageCircle, FileDown, Share2 } from 'luci
 import { useApp } from '../context/AppContext';
 import type { Order, Tenant } from '../types/domain';
 import { formatRupiah } from '../lib/pos/checkout-service';
+import { formatModifierSummary } from '../lib/pos/modifier-engine';
 import {
   getBluetoothPrinterStatus,
   printOrderViaBluetooth,
@@ -315,6 +316,11 @@ export function ThermalReceiptModal({
               return (
                 <div key={item.id} className="space-y-0.5">
                   <p className="font-medium text-slate-900">{item.itemNameSnapshot}</p>
+                  {item.selectedModifiers && item.selectedModifiers.length > 0 && (
+                    <p className="text-[10px] text-slate-600">
+                      {formatModifierSummary(item.selectedModifiers)}
+                    </p>
+                  )}
                   <div className="flex justify-between text-[11px] text-slate-600">
                     <span>
                       {Number(item.qty)} x {formatRupiah(item.unitPrice)}

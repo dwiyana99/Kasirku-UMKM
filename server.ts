@@ -4258,6 +4258,18 @@ export async function createExpressApp(
           productId: z.string().min(1),
           qty: z.number().positive().max(200),
           notes: z.string().max(200).optional(),
+          selectedModifiers: z
+            .array(
+              z.object({
+                groupId: z.string().min(1).max(120),
+                groupName: z.string().min(1).max(120),
+                optionId: z.string().min(1).max(120),
+                optionLabel: z.string().min(1).max(120),
+                priceDelta: z.string().max(40),
+              })
+            )
+            .max(30)
+            .optional(),
         })
       )
       .min(1)
@@ -4292,6 +4304,52 @@ export async function createExpressApp(
     const tableNum = d.tableNumber?.trim() || '01';
     const custName = d.customerName?.trim() || `Tamu Meja ${tableNum}`;
 
+    // Re-verify modifier prices strictly against server-side product catalog to prevent client price tampering
+    const verifiedCart = d.cart.map((line) => {
+      const prod = rec!.workspace.products.find((p) => p.id === line.productId);
+      if (!prod || !line.selectedModifiers || line.selectedModifiers.length === 0) {
+        return {
+          productId: line.productId,
+          qty: line.qty,
+          notes: line.notes,
+        };
+      }
+      const verifiedMods: Array<{
+        groupId: string;
+        groupName: string;
+        optionId: string;
+        optionLabel: string;
+        priceDelta: string;
+      }> = [];
+      let deltaSum = 0;
+      for (const sm of line.selectedModifiers) {
+        const grp = (prod.modifierGroups ?? []).find((g) => g.id === sm.groupId);
+        const opt = grp?.options.find((o) => o.id === sm.optionId && o.isAvailable !== false);
+        if (grp && opt) {
+          const safeDelta = Number(opt.priceDelta || '0');
+          if (Number.isFinite(safeDelta) && safeDelta >= 0) {
+            deltaSum += safeDelta;
+            verifiedMods.push({
+              groupId: grp.id,
+              groupName: grp.name,
+              optionId: opt.id,
+              optionLabel: opt.label,
+              priceDelta: opt.priceDelta,
+            });
+          }
+        }
+      }
+      const basePrice = Number(prod.sellingPrice || '0');
+      const verifiedUnitPrice = (basePrice + deltaSum).toFixed(4);
+      return {
+        productId: line.productId,
+        qty: line.qty,
+        notes: line.notes,
+        selectedModifiers: verifiedMods.length > 0 ? verifiedMods : undefined,
+        unitPriceOverride: verifiedMods.length > 0 ? verifiedUnitPrice : undefined,
+      };
+    });
+
     let checkoutRes;
     try {
       checkoutRes = processOrderCheckout({
@@ -4299,7 +4357,7 @@ export async function createExpressApp(
         products: rec.workspace.products,
         recipes: rec.workspace.recipes,
         accounts: rec.workspace.accounts,
-        cart: d.cart,
+        cart: verifiedCart,
         orderSource: 'QR_SELF_ORDER',
         paymentMethod: 'CASH',
         customerName: custName,

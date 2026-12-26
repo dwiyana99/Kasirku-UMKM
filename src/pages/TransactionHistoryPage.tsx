@@ -24,6 +24,7 @@ import {
 } from '../components/whatsapp/OwnerWaReminderModal';
 import { useApp } from '../context/AppContext';
 import { formatRupiah } from '../lib/pos/checkout-service';
+import { formatModifierSummary } from '../lib/pos/modifier-engine';
 import { canAccessRouteWithStaffPermissions } from '../lib/rbac/staff-rbac';
 import {
   buildCustomerReceiptWaMessage,
@@ -646,8 +647,18 @@ export function TransactionHistoryPage() {
                   {selectedOrder.items.map((item) => (
                     <tr key={item.id}>
                       <td className="py-2 px-3">
-                        <p className="font-medium text-stone-900">{item.itemNameSnapshot}</p>
-                        <p className="text-[11px] font-mono tabular-nums text-stone-500">
+                        <p className="font-medium text-stone-900 dark:text-stone-100">{item.itemNameSnapshot}</p>
+                        {item.selectedModifiers && item.selectedModifiers.length > 0 && (
+                          <p className="text-[11px] text-emerald-700 dark:text-emerald-400">
+                            {formatModifierSummary(item.selectedModifiers)}
+                          </p>
+                        )}
+                        {item.notes && (
+                          <p className="text-[11px] text-amber-700 dark:text-amber-400">
+                            Catatan: {item.notes}
+                          </p>
+                        )}
+                        <p className="text-[11px] font-mono tabular-nums text-stone-500 dark:text-stone-400">
                           @ {formatRupiah(item.unitPrice)}
                         </p>
                       </td>

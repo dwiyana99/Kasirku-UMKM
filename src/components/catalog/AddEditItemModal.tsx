@@ -72,9 +72,12 @@ import {
   searchMasterCatalogRemote,
   type MasterCatalogSearchHit,
 } from '../../lib/catalog/barcode-catalog-lookup';
+import { MenuModifiersSection } from './MenuModifiersSection';
+import { isFoodBeverageVertical } from '../../lib/pos/modifier-engine';
 import type {
   ItemType,
   Product,
+  ProductModifierGroup,
   RecipeTemplate,
   RecipeTemplateIngredient,
 } from '../../types/domain';
@@ -377,6 +380,8 @@ export function AddEditItemModal({
   const [variantAttr2Name, setVariantAttr2Name] = useState('Warna');
   const [variantAttr2Values, setVariantAttr2Values] = useState('');
   const [variantMatrixRows, setVariantMatrixRows] = useState<ProductVariantItem[]>([]);
+  // F&B Menu Modifiers (Ukuran Cup, Suhu, Level Es, Level Gula, Level Pedas, Topping/Add-on)
+  const [modifierGroups, setModifierGroups] = useState<ProductModifierGroup[]>([]);
 
   // Initialize form whenever modal opens
   useEffect(() => {
@@ -450,6 +455,7 @@ export function AddEditItemModal({
       setVariantMatrixRows(existingMatrix);
       setVariantAttr1Values('');
       setVariantAttr2Values('');
+      setModifierGroups(editingProduct.modifierGroups ? structuredClone(editingProduct.modifierGroups) : []);
     } else if (preselectedTemplate) {
       const m = calculateRecipeFormulationMetrics(
         preselectedTemplate.ingredients,
@@ -496,6 +502,7 @@ export function AddEditItemModal({
       setVariantMatrixRows([]);
       setVariantAttr1Values('');
       setVariantAttr2Values('');
+      setModifierGroups([]);
     } else {
       const defType = verticalCaps.defaultSellableItemType;
       setItemType(defType);
@@ -542,6 +549,7 @@ export function AddEditItemModal({
       setSelectedTemplateId('');
       setBomRows([]);
       setCustomValues({});
+      setModifierGroups([]);
     }
   }, [
     open,
@@ -1005,6 +1013,23 @@ export function AddEditItemModal({
 
     const activeVariantMatrix =
       enableVariantMatrix && variantMatrixRows.length > 0 ? variantMatrixRows : undefined;
+    const cleanedModifierGroups: ProductModifierGroup[] | undefined = (() => {
+      const sanitized = modifierGroups
+        .map((g) => ({
+          ...g,
+          name: g.name.trim(),
+          options: g.options
+            .map((o) => ({
+              ...o,
+              label: o.label.trim(),
+              priceDelta: new Decimal(o.priceDelta || '0').toFixed(4),
+              isAvailable: o.isAvailable !== false,
+            }))
+            .filter((o) => o.label.length > 0),
+        }))
+        .filter((g) => g.name.length > 0 && g.options.length > 0);
+      return sanitized.length > 0 ? sanitized : undefined;
+    })();
     const syncedStockQty =
       itemType === 'RETAIL_GOODS'
         ? activeVariantMatrix
@@ -1054,6 +1079,7 @@ export function AddEditItemModal({
       expiryDate: expiryDate.trim() || undefined,
       recipeTemplateId: itemType === 'MENU_ITEM' ? selectedTemplateId || null : null,
       variantMatrix: activeVariantMatrix,
+      modifierGroups: cleanedModifierGroups,
       customAttributes: cleanAttrs,
     };
 
@@ -2422,6 +2448,15 @@ export function AddEditItemModal({
               </div>
             )}
           </div>
+        )}
+
+        {/* F&B Menu Modifiers & Customizations (Ukuran Cup, Gula, Es, Level Pedas, Topping) */}
+        {(itemType === 'MENU_ITEM' || isFoodBeverageVertical(vertical)) && (
+          <MenuModifiersSection
+            groups={modifierGroups}
+            onChange={setModifierGroups}
+            disabled={isScanOrLookupLocked}
+          />
         )}
 
         {/* Flags */}

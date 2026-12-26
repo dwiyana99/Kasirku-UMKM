@@ -38,6 +38,7 @@ import {
   Scale,
   Maximize2,
   Minimize2,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
 import {
@@ -88,6 +89,15 @@ import { calculateOrderTax } from '../lib/tax/indonesia-tax-engine';
 import { formatRupiah } from '../lib/pos/checkout-service';
 import { calculatePromotionDiscount } from '../lib/pos/advanced-pos-engine';
 import { PosPromoListModal } from '../components/pos/PosPromoListModal';
+import {
+  ModifierPickerModal,
+  type ModifierPickerResult,
+} from '../components/pos/ModifierPickerModal';
+import {
+  buildModifierSignature,
+  formatModifierSummary,
+  hasActiveModifierGroups,
+} from '../lib/pos/modifier-engine';
 import {
   calculateManualPosDiscount,
   evaluateAllPromotionsForCart,
@@ -141,6 +151,7 @@ import type {
   PaymentMethod,
   PaymentTransaction,
   Product,
+  SelectedOrderModifier,
 } from '../types/domain';
 
 const BARBERSHOP_STYLISTS = [
@@ -157,10 +168,22 @@ interface LocalCartItem {
   variantId?: string;
   variantName?: string;
   variantPriceOverride?: string;
+  selectedModifiers?: SelectedOrderModifier[];
+  modifierUnitPriceOverride?: string;
 }
 
-function getCartItemKey(item: { product: { id: string }; variantId?: string }): string {
-  return item.variantId ? `${item.product.id}::${item.variantId}` : item.product.id;
+function getCartItemKey(item: {
+  product: { id: string };
+  variantId?: string;
+  selectedModifiers?: SelectedOrderModifier[];
+  notes?: string;
+}): string {
+  const baseKey = item.variantId ? `${item.product.id}::${item.variantId}` : item.product.id;
+  if (item.selectedModifiers && item.selectedModifiers.length > 0) {
+    const sig = buildModifierSignature(item.selectedModifiers, item.notes);
+    return `${baseKey}::mod:${sig}`;
+  }
+  return baseKey;
 }
 
 export function PosPage() {
@@ -297,6 +320,13 @@ export function PosPage() {
   const [splitPaymentModalOpen, setSplitPaymentModalOpen] = useState(false);
   const [edcTransferModalOpen, setEdcTransferModalOpen] = useState(false);
   const [variantPickerProduct, setVariantPickerProduct] = useState<Product | null>(null);
+  const [modifierPickerState, setModifierPickerState] = useState<{
+    product: Product;
+    editingCartKey?: string;
+    initialQty?: number;
+    initialSelectedModifiers?: SelectedOrderModifier[];
+    initialNotes?: string;
+  } | null>(null);
   const [posFullscreen, setPosFullscreen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [waShareReceiptOrder, setWaShareReceiptOrder] = useState<Order | null>(null);
@@ -519,6 +549,14 @@ export function PosPage() {
         return { ok: true, newQty: 0 };
       }
 
+      if (!variant && hasActiveModifierGroups(product)) {
+        setModifierPickerState({
+          product,
+          initialQty: Math.max(1, Math.floor(qtyToAdd || 1)),
+        });
+        return { ok: true, newQty: 0 };
+      }
+
       const allowDecimal = isWeightDecimalUnit(product.unit);
       const safeQty = allowDecimal
         ? Number.isFinite(qtyToAdd) && qtyToAdd > 0
@@ -593,6 +631,70 @@ export function PosPage() {
       return { ok: true, newQty: nextQty };
     },
     [cart, products, productRecipes, cartEntries, showTimedToast]
+  );
+
+  const handleConfirmPosModifier = useCallback(
+    (product: Product, result: ModifierPickerResult) => {
+      const editingKey = modifierPickerState?.editingCartKey;
+      const existingEditing = editingKey
+        ? cart.find((c) => getCartItemKey(c) === editingKey)
+        : undefined;
+      const deltaQtyForStock = existingEditing
+        ? Math.max(0, result.qty - existingEditing.qty)
+        : result.qty;
+
+      if (deltaQtyForStock > 0) {
+        const live = computeLivePosStock({
+          product,
+          allProducts: products,
+          productRecipes,
+          cart: cartEntries,
+          draftQty: deltaQtyForStock,
+        });
+        if (live.tracksStock && live.exceedsStock) {
+          triggerHaptic('warning');
+          showTimedToast(
+            `Stok "${product.name}" tidak cukup (tersisa ${live.availableAfterCart.toFixed(0)} ${live.unitLabel}).`,
+            3500
+          );
+          return;
+        }
+      }
+
+      const candidateItem: LocalCartItem = {
+        product,
+        qty: result.qty,
+        notes: result.notes,
+        selectedModifiers: result.selectedModifiers,
+        modifierUnitPriceOverride: result.effectiveUnitPrice,
+      };
+      const nextKey = getCartItemKey(candidateItem);
+
+      setCart((prev) => {
+        const withoutEditing = editingKey
+          ? prev.filter((item) => getCartItemKey(item) !== editingKey)
+          : prev;
+        const matchIdx = withoutEditing.findIndex((item) => getCartItemKey(item) === nextKey);
+        if (matchIdx >= 0) {
+          const matched = withoutEditing[matchIdx];
+          const merged: LocalCartItem = {
+            ...matched,
+            qty: editingKey ? result.qty : matched.qty + result.qty,
+            notes: result.notes,
+            selectedModifiers: result.selectedModifiers,
+            modifierUnitPriceOverride: result.effectiveUnitPrice,
+          };
+          return [merged, ...withoutEditing.filter((_, i) => i !== matchIdx)];
+        }
+        return [candidateItem, ...withoutEditing];
+      });
+
+      setLastScannedProductId(product.id);
+      triggerHaptic('light');
+      setDraftQtys((prev) => ({ ...prev, [product.id]: 1 }));
+      setModifierPickerState(null);
+    },
+    [cart, cartEntries, modifierPickerState?.editingCartKey, productRecipes, products, showTimedToast]
   );
 
   const handleBarcodeMatch = useCallback(
@@ -737,6 +839,7 @@ export function PosPage() {
     shelfLabelModalOpen ||
     edcTransferModalOpen ||
     variantPickerProduct !== null ||
+    modifierPickerState !== null ||
     weightPromptState !== null ||
     quickAddBarcodeModalCode !== null;
 
@@ -826,13 +929,13 @@ export function PosPage() {
   };
 
   const setCartItemQty = (
-    productId: string,
+    cartKey: string,
     rawInput: string,
     opts?: { commit?: boolean }
   ) => {
     const commit = Boolean(opts?.commit);
-    const cartItem = cart.find((c) => c.product.id === productId);
-    const target = products.find((p) => p.id === productId);
+    const cartItem = cart.find((c) => getCartItemKey(c) === cartKey);
+    const target = cartItem ? products.find((p) => p.id === cartItem.product.id) : undefined;
     if (!cartItem || !target) return;
 
     const allowDecimal = isWeightDecimalUnit(target.unit);
@@ -846,7 +949,9 @@ export function PosPage() {
     const activeUnitLabel = target.unit || 'pcs';
 
     // Compute total available stock for this product excluding its current cart line
-    const otherCartEntries = cartEntries.filter((c) => c.productId !== productId);
+    const otherCartEntries = cart
+      .filter((c) => getCartItemKey(c) !== cartKey)
+      .map((c) => ({ productId: c.product.id, qty: c.qty }));
     const live = computeLivePosStock({
       product: target,
       allProducts: products,
@@ -857,8 +962,7 @@ export function PosPage() {
     const maxAvailableQty = live.availableAfterCart.toNumber();
 
     if (!commit) {
-      setCartQtyDrafts((prev) => ({ ...prev, [productId]: sanitized }));
-      // Allow empty, "0", "0.", or trailing dot mid-typing without deleting the item until user confirms/blurs
+      setCartQtyDrafts((prev) => ({ ...prev, [cartKey]: sanitized }));
       if (!sanitized || sanitized === '0' || sanitized === '0.' || sanitized.endsWith('.')) return;
 
       const resolved = resolveManualCartQty({
@@ -872,11 +976,11 @@ export function PosPage() {
       if (resolved.action === 'SET') {
         setCart((prev) =>
           prev.map((item) =>
-            item.product.id === productId ? { ...item, qty: resolved.qty } : item
+            getCartItemKey(item) === cartKey ? { ...item, qty: resolved.qty } : item
           )
         );
         if (resolved.clampedToStock) {
-          setCartQtyDrafts((prev) => ({ ...prev, [productId]: String(resolved.qty) }));
+          setCartQtyDrafts((prev) => ({ ...prev, [cartKey]: String(resolved.qty) }));
           showTimedToast(
             `Stok "${target.name}" tersisa ${resolved.qty} ${activeUnitLabel}. Jumlah disesuaikan otomatis.`,
             3500
@@ -886,11 +990,10 @@ export function PosPage() {
       return;
     }
 
-    // Commit on blur / Enter: clear draft and apply final validated quantity
     setCartQtyDrafts((prev) => {
-      if (!(productId in prev)) return prev;
+      if (!(cartKey in prev)) return prev;
       const next = { ...prev };
-      delete next[productId];
+      delete next[cartKey];
       return next;
     });
 
@@ -903,7 +1006,7 @@ export function PosPage() {
     });
 
     if (resolved.action === 'REMOVE') {
-      setCart((prev) => prev.filter((item) => item.product.id !== productId));
+      setCart((prev) => prev.filter((item) => getCartItemKey(item) !== cartKey));
       showTimedToast(`"${target.name}" dihapus dari keranjang.`, 2500);
       return;
     }
@@ -911,7 +1014,7 @@ export function PosPage() {
     if (resolved.action === 'SET') {
       setCart((prev) =>
         prev.map((item) =>
-          item.product.id === productId ? { ...item, qty: resolved.qty } : item
+          getCartItemKey(item) === cartKey ? { ...item, qty: resolved.qty } : item
         )
       );
       if (resolved.clampedToStock) {
@@ -939,14 +1042,17 @@ export function PosPage() {
           unitMode: 'BASE',
           priceTiers,
         });
-        const effectiveUnitPrice = item.variantPriceOverride || metrics.effectiveUnitPrice;
+        const effectiveUnitPrice =
+          item.modifierUnitPriceOverride || item.variantPriceOverride || metrics.effectiveUnitPrice;
         return {
           ...item,
           cartKey: getCartItemKey(item),
           unitLabel: metrics.unitLabel,
           effectiveUnitPrice,
           appliedTierLabel:
-            !item.variantPriceOverride && metrics.isWholesaleApplied ? 'Harga Grosir' : null,
+            !item.modifierUnitPriceOverride && !item.variantPriceOverride && metrics.isWholesaleApplied
+              ? 'Harga Grosir'
+              : null,
         };
       }),
     [cart, priceTiers]
@@ -1162,6 +1268,7 @@ export function PosPage() {
         unitPriceOverride: c.effectiveUnitPrice,
         variantId: c.variantId,
         variantName: c.variantName,
+        selectedModifiers: c.selectedModifiers,
       })),
       paymentMethod,
       gatewayRefId,
@@ -1506,7 +1613,8 @@ export function PosPage() {
           void handleCheckout();
         }
       } else if (e.key === 'Escape') {
-        if (variantPickerProduct) setVariantPickerProduct(null);
+        if (modifierPickerState) setModifierPickerState(null);
+        else if (variantPickerProduct) setVariantPickerProduct(null);
         else if (edcTransferModalOpen) setEdcTransferModalOpen(false);
         else if (staticQrisModalOpen) setStaticQrisModalOpen(false);
         else if (splitPaymentModalOpen) setSplitPaymentModalOpen(false);
@@ -1518,6 +1626,7 @@ export function PosPage() {
     cart.length,
     anyModalBlockingHid,
     handleHoldCurrentCart,
+    modifierPickerState,
     variantPickerProduct,
     edcTransferModalOpen,
     staticQrisModalOpen,
@@ -2671,6 +2780,11 @@ export function PosPage() {
                                     ({prod.variantMatrix.length} varian)
                                   </span>
                                 )}
+                                {hasActiveModifierGroups(prod) && (
+                                  <span className="ml-1.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                                    · Opsi racikan
+                                  </span>
+                                )}
                               </p>
                               {live?.tracksStock && (
                                 <span
@@ -3058,13 +3172,40 @@ export function PosPage() {
                               </span>
                             )}
                           </p>
+                          {item.selectedModifiers && item.selectedModifiers.length > 0 && (
+                            <p
+                              data-testid={`pos-cart-modifiers-${item.cartKey}`}
+                              className="text-[11px] text-emerald-800 dark:text-emerald-300 mt-0.5 leading-snug"
+                            >
+                              {formatModifierSummary(item.selectedModifiers)}
+                            </p>
+                          )}
+                          {hasActiveModifierGroups(item.product) && (
+                            <button
+                              type="button"
+                              data-testid={`pos-cart-edit-modifier-${item.cartKey}`}
+                              onClick={() =>
+                                setModifierPickerState({
+                                  product: item.product,
+                                  editingCartKey: item.cartKey,
+                                  initialQty: item.qty,
+                                  initialSelectedModifiers: item.selectedModifiers,
+                                  initialNotes: item.notes,
+                                })
+                              }
+                              className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-stone-600 dark:text-stone-400 hover:text-emerald-700 dark:hover:text-emerald-400 underline"
+                            >
+                              <SlidersHorizontal className="w-3 h-3" strokeWidth={1.75} />
+                              <span>Ubah Opsi Racikan</span>
+                            </button>
+                          )}
                           {(() => {
                             const productTiers = priceTiers
                               .filter((t) => t.productId === item.product.id)
                               .sort((a, b) => Number(a.minQty) - Number(b.minQty));
                             const nextTier = productTiers.find((t) => Number(t.minQty) > item.qty);
 
-                            if (!nextTier || item.variantId) return null;
+                            if (!nextTier || item.variantId || item.modifierUnitPriceOverride) return null;
                             return (
                               <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
                                 <button
@@ -3072,7 +3213,7 @@ export function PosPage() {
                                   data-testid={`pos-cart-apply-wholesale-${item.product.id}`}
                                   onClick={() =>
                                     setCartItemQty(
-                                      item.product.id,
+                                      item.cartKey,
                                       String(Math.ceil(Number(nextTier.minQty)))
                                     )
                                   }
@@ -3094,7 +3235,7 @@ export function PosPage() {
                                   type="button"
                                   onClick={() => updateQty(item.cartKey, -step)}
                                   aria-label={`Kurangi ${item.product.name}`}
-                                  className="w-7 h-7 flex items-center justify-center rounded-md border border-stone-200 text-stone-600 hover:bg-stone-100"
+                                  className="w-7 h-7 flex items-center justify-center rounded-md border border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800"
                                 >
                                   {item.qty <= step ? (
                                     <Trash2 className="w-3.5 h-3.5 text-rose-600" strokeWidth={1.75} />
@@ -3117,15 +3258,15 @@ export function PosPage() {
                                     e.currentTarget.select();
                                   }}
                                   onChange={(e) =>
-                                    setCartItemQty(item.product.id, e.target.value, { commit: false })
+                                    setCartItemQty(item.cartKey, e.target.value, { commit: false })
                                   }
                                   onBlur={(e) =>
-                                    setCartItemQty(item.product.id, e.target.value, { commit: true })
+                                    setCartItemQty(item.cartKey, e.target.value, { commit: true })
                                   }
                                   onKeyDown={(e) => {
                                     if (e.key === 'Enter') {
                                       e.preventDefault();
-                                      setCartItemQty(item.product.id, e.currentTarget.value, {
+                                      setCartItemQty(item.cartKey, e.currentTarget.value, {
                                         commit: true,
                                       });
                                       e.currentTarget.blur();
@@ -3138,20 +3279,20 @@ export function PosPage() {
                                       e.currentTarget.blur();
                                     }
                                   }}
-                                  className="w-14 h-7 px-1 text-center text-xs font-mono font-semibold tabular-nums text-stone-900 bg-white border border-stone-200 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+                                  className="w-14 h-7 px-1 text-center text-xs font-mono font-semibold tabular-nums text-stone-900 dark:text-stone-100 bg-white dark:bg-[#141312] border border-stone-200 dark:border-stone-700 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
                                 />
                                 <button
                                   type="button"
                                   onClick={() => updateQty(item.cartKey, step)}
                                   aria-label={`Tambah lagi ${item.product.name}`}
-                                  className="w-7 h-7 flex items-center justify-center rounded-md border border-stone-200 text-stone-600 hover:bg-stone-100"
+                                  className="w-7 h-7 flex items-center justify-center rounded-md border border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800"
                                 >
                                   <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
                                 </button>
                               </div>
                             );
                           })()}
-                          <span className="text-[11px] font-mono font-semibold tabular-nums text-stone-700">
+                          <span className="text-[11px] font-mono font-semibold tabular-nums text-stone-700 dark:text-stone-300">
                             {formatRupiah(lineTotal)}
                           </span>
                         </div>
@@ -3161,9 +3302,9 @@ export function PosPage() {
                           type="text"
                           value={item.notes}
                           onChange={(e) => updateNotes(item.cartKey, e.target.value)}
-                          placeholder="Catatan dapur (misal: pedas, tanpa bawang)..."
+                          placeholder="Catatan dapur/barista (misal: tanpa bawang, sedotan kertas)..."
                           aria-label={`Catatan untuk ${item.product.name}`}
-                          className="w-full px-2.5 py-1 text-xs bg-stone-50 border border-stone-200 rounded-md focus:outline-none focus:border-emerald-600"
+                          className="w-full px-2.5 py-1 text-xs bg-stone-50 dark:bg-[#141312] text-stone-900 dark:text-stone-100 border border-stone-200 dark:border-stone-700 rounded-md focus:outline-none focus:border-emerald-600"
                         />
                       )}
                     </div>
@@ -4052,13 +4193,23 @@ export function PosPage() {
                 <div className="divide-y divide-stone-100 dark:divide-stone-800 border border-stone-200 dark:border-stone-800 rounded-xl overflow-hidden">
                   {pricedCart.map((item) => (
                     <div
-                      key={item.product.id}
+                      key={item.cartKey}
                       className="px-3 py-2.5 flex items-center justify-between gap-2 bg-white dark:bg-[#141312]"
                     >
                       <div className="min-w-0 flex-1">
                         <p className="text-xs font-semibold text-stone-900 dark:text-stone-100 truncate">
                           {item.product.name}
                         </p>
+                        {item.selectedModifiers && item.selectedModifiers.length > 0 && (
+                          <p className="text-[10px] text-emerald-700 dark:text-emerald-400 leading-snug">
+                            {formatModifierSummary(item.selectedModifiers)}
+                          </p>
+                        )}
+                        {item.notes && (
+                          <p className="text-[10px] text-amber-700 dark:text-amber-400">
+                            Catatan: {item.notes}
+                          </p>
+                        )}
                         <p className="text-[11px] font-mono tabular-nums text-stone-500 dark:text-stone-400">
                           {formatRupiah(item.effectiveUnitPrice)} × {item.qty}
                         </p>
@@ -4068,7 +4219,7 @@ export function PosPage() {
                           type="button"
                           onClick={() => {
                             triggerHaptic('light');
-                            updateQty(item.product.id, -1);
+                            updateQty(item.cartKey, -1);
                           }}
                           aria-label={`Kurangi ${item.product.name}`}
                           className="h-9 w-9 rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 flex items-center justify-center text-stone-700 dark:text-stone-200"
@@ -4082,7 +4233,7 @@ export function PosPage() {
                           type="button"
                           onClick={() => {
                             triggerHaptic('light');
-                            updateQty(item.product.id, 1);
+                            updateQty(item.cartKey, 1);
                           }}
                           aria-label={`Tambah ${item.product.name}`}
                           className="h-9 w-9 rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 flex items-center justify-center text-stone-700 dark:text-stone-200"
@@ -4863,6 +5014,17 @@ export function PosPage() {
         onSelectVariant={(prod, variant) => {
           addToCart(prod, 1, variant);
         }}
+      />
+
+      <ModifierPickerModal
+        open={Boolean(modifierPickerState)}
+        product={modifierPickerState?.product ?? null}
+        mode={modifierPickerState?.editingCartKey ? 'EDIT' : 'ADD'}
+        initialQty={modifierPickerState?.initialQty ?? 1}
+        initialSelectedModifiers={modifierPickerState?.initialSelectedModifiers}
+        initialNotes={modifierPickerState?.initialNotes ?? ''}
+        onClose={() => setModifierPickerState(null)}
+        onConfirm={handleConfirmPosModifier}
       />
 
       <WaDocShareModal

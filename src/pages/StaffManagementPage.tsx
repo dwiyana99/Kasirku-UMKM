@@ -9,6 +9,7 @@ import {
   Search,
   ShieldCheck,
   Trash2,
+  TrendingUp,
   UserCheck,
   UserPlus,
   Users,
@@ -18,6 +19,7 @@ import { AppShell } from '../components/AppShell';
 import { DataTable, type DataTableColumn } from '../components/ui/DataTable';
 import { ModalShell } from '../components/ui/ModalShell';
 import { StrongPasswordFields } from '../components/auth/StrongPasswordFields';
+import { StaffPerformanceTab } from '../components/staff/StaffPerformanceTab';
 import { useApp } from '../context/AppContext';
 import { useUrlSyncedTab } from '../lib/navigation/url-tab-sync';
 import {
@@ -56,6 +58,7 @@ const ACTION_TYPE_LABELS: Record<ActivityActionType, string> = {
   KOST_BILLING: 'Tagihan & Sewa Kost',
   AGRO_HARVEST: 'Panen & Batch Agro',
   SALES_RETURN: 'Retur Penjualan',
+  VOID_ORDER: 'Batalkan (Void) Nota',
   CONTRACT_GENERATED: 'Kontrak Digital',
   HR_ATTENDANCE: 'Absensi & Lembur Pegawai',
   HR_PAYROLL: 'Gaji, BPJS & Kitir Gaji',
@@ -64,6 +67,7 @@ const ACTION_TYPE_LABELS: Record<ActivityActionType, string> = {
 export function StaffManagementPage() {
   const {
     activeWorkspace,
+    session,
     addStaffAccount,
     updateStaffAccount,
     deleteStaffAccount,
@@ -83,8 +87,8 @@ export function StaffManagementPage() {
     [availablePermissions]
   );
 
-  const [activeTab, setActiveTab] = useUrlSyncedTab<'STAFF' | 'LOGS'>({
-    allowedTabs: ['STAFF', 'LOGS'],
+  const [activeTab, setActiveTab] = useUrlSyncedTab<'STAFF' | 'PERFORMANCE' | 'LOGS'>({
+    allowedTabs: ['STAFF', 'PERFORMANCE', 'LOGS'],
     defaultTab: 'STAFF',
     paramKey: 'tab',
   });
@@ -542,8 +546,8 @@ export function StaffManagementPage() {
         {/* Sub-Tabs */}
         <div
           role="tablist"
-          aria-label="Tab Pegawai dan Log Aktivitas"
-          className="inline-flex gap-1.5 p-1.5 bg-white border border-slate-200 rounded-xl"
+          aria-label="Tab Pegawai, Performa, dan Log Aktivitas"
+          className="inline-flex flex-wrap gap-1.5 p-1.5 bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl"
         >
           <button
             type="button"
@@ -551,14 +555,29 @@ export function StaffManagementPage() {
             aria-selected={activeTab === 'STAFF'}
             data-testid="staff-tab-accounts"
             onClick={() => setActiveTab('STAFF')}
-            className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium rounded-lg transition-colors ${
+            className={`inline-flex items-center gap-2 px-4 py-2 min-h-[40px] text-xs sm:text-sm font-medium rounded-lg transition-colors ${
               activeTab === 'STAFF'
-                ? 'bg-slate-900 text-white'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                ? 'bg-stone-900 dark:bg-emerald-600 text-white'
+                : 'text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-stone-100 hover:bg-stone-50 dark:hover:bg-stone-800'
             }`}
           >
-            <Users className="w-4 h-4" />
+            <Users className="w-4 h-4" strokeWidth={1.75} />
             <span>Daftar Akun Pegawai ({staffList.length})</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'PERFORMANCE'}
+            data-testid="staff-tab-performance"
+            onClick={() => setActiveTab('PERFORMANCE')}
+            className={`inline-flex items-center gap-2 px-4 py-2 min-h-[40px] text-xs sm:text-sm font-medium rounded-lg transition-colors ${
+              activeTab === 'PERFORMANCE'
+                ? 'bg-stone-900 dark:bg-emerald-600 text-white'
+                : 'text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-stone-100 hover:bg-stone-50 dark:hover:bg-stone-800'
+            }`}
+          >
+            <TrendingUp className="w-4 h-4" strokeWidth={1.75} />
+            <span>Performa &amp; Komisi</span>
           </button>
           <button
             type="button"
@@ -566,18 +585,27 @@ export function StaffManagementPage() {
             aria-selected={activeTab === 'LOGS'}
             data-testid="staff-tab-logs"
             onClick={() => setActiveTab('LOGS')}
-            className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium rounded-lg transition-colors ${
+            className={`inline-flex items-center gap-2 px-4 py-2 min-h-[40px] text-xs sm:text-sm font-medium rounded-lg transition-colors ${
               activeTab === 'LOGS'
-                ? 'bg-slate-900 text-white'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                ? 'bg-stone-900 dark:bg-emerald-600 text-white'
+                : 'text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-stone-100 hover:bg-stone-50 dark:hover:bg-stone-800'
             }`}
           >
-            <Activity className="w-4 h-4" />
+            <Activity className="w-4 h-4" strokeWidth={1.75} />
             <span>Log Aktivitas ({activityLogs.length})</span>
           </button>
         </div>
 
-        {activeTab === 'STAFF' ? (
+        {activeTab === 'PERFORMANCE' ? (
+          <StaffPerformanceTab
+            orders={activeWorkspace.orders}
+            staffAccounts={staffList}
+            activityLogs={activityLogs}
+            ownerEmail={session?.email}
+            ownerName={session?.role === 'CUSTOMER' ? session.fullName : 'Pemilik / Kasir Utama'}
+            onOpenAddStaff={openAddStaffModal}
+          />
+        ) : activeTab === 'STAFF' ? (
           <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>

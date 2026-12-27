@@ -23,6 +23,7 @@ import { TenantSettings } from '../components/TenantSettings';
 import { ReceiptDesigner } from '../components/ReceiptDesigner';
 import { TenantWaChannelPanel } from '../components/whatsapp/TenantWaChannelPanel';
 import { SyncAndAndroidSettingsCard } from '../components/settings/SyncAndAndroidSettingsCard';
+import { CashierSecuritySettingsCard } from '../components/settings/CashierSecuritySettingsCard';
 import { uploadImageWithS3Fallback } from '../lib/catalog/image-upload';
 import { useApp } from '../context/AppContext';
 import { FEATURE_MODULES } from '../data/seedData';
@@ -497,11 +498,14 @@ export function SettingsPage() {
             </div>
 
             {profileSubTab === 'PROFILE' ? (
-              <TenantSettings
-                onSaved={(tenantName) =>
-                  flashNotice(`Profil usaha & pengaturan dasar untuk ${tenantName} berhasil disimpan.`)
-                }
-              />
+              <div className="space-y-6">
+                <TenantSettings
+                  onSaved={(tenantName) =>
+                    flashNotice(`Profil usaha & pengaturan dasar untuk ${tenantName} berhasil disimpan.`)
+                  }
+                />
+                <CashierSecuritySettingsCard onSaved={(msg) => flashNotice(msg)} />
+              </div>
             ) : (
               <ReceiptDesigner onSaved={(msg) => flashNotice(msg)} />
             )}

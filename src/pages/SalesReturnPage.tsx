@@ -10,9 +10,11 @@ import {
   Search,
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
+import { ManagerPinAuthModal } from '../components/auth/ManagerPinAuthModal';
 import { WaDocShareModal } from '../components/whatsapp/WaDocShareModal';
 import { useApp } from '../context/AppContext';
 import { formatRupiah } from '../lib/pos/checkout-service';
+import { shouldRequireManagerPin } from '../lib/security/manager-pin-guard';
 import {
   getRemainingReturnableQtyMap,
   SALES_RETURN_REASON_LABELS,
@@ -26,8 +28,13 @@ import {
 import type { SalesReturnReason, SalesReturnRecord } from '../types/domain';
 
 export function SalesReturnPage() {
-  const { activeWorkspace, processSalesReturn, navigate } = useApp();
+  const { activeWorkspace, session, processSalesReturn, recordSecurityAuditLog, navigate } = useApp();
   const isSupported = verticalSupportsSalesReturns(activeWorkspace.tenant.vertical);
+  const isFnbVertical =
+    activeWorkspace.tenant.vertical === 'RESTORAN' ||
+    activeWorkspace.tenant.vertical === 'KEDAI_MAKAN';
+  const pageTitle = isFnbVertical ? 'Batal / Refund Nota' : 'Retur Penjualan';
+  const managerPinRequired = shouldRequireManagerPin(activeWorkspace.tenant.settings, session);
 
   const paidOrders = useMemo(
     () =>
@@ -47,6 +54,7 @@ export function SalesReturnPage() {
   const [refundAccountCode, setRefundAccountCode] = useState<'1101' | '1102'>('1101');
   const [notes, setNotes] = useState('');
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [pendingPinConfirm, setPendingPinConfirm] = useState(false);
   const [waReturnShare, setWaReturnShare] = useState<{
     ret: SalesReturnRecord;
     payload: PublicShareDocumentPayload;
@@ -133,8 +141,7 @@ export function SalesReturnPage() {
     setFeedback(null);
   };
 
-  const handleSubmitReturn = (e: React.FormEvent) => {
-    e.preventDefault();
+  const executeSalesReturn = (authorizedByPin: boolean) => {
     if (!selectedOrder) return;
 
     const lines = selectedOrder.items
@@ -144,6 +151,11 @@ export function SalesReturnPage() {
         restockToWarehouse: restockFlags[item.productId] ?? true,
       }))
       .filter((l) => Number(l.qtyToReturn) > 0);
+
+    if (lines.length === 0) {
+      setFeedback({ type: 'err', text: 'Pilih minimal 1 barang yang akan dikembalikan.' });
+      return;
+    }
 
     const res = processSalesReturn({
       orderId: selectedOrder.id,
@@ -158,15 +170,40 @@ export function SalesReturnPage() {
       return;
     }
 
+    if (authorizedByPin && res.record) {
+      recordSecurityAuditLog(
+        'SALES_RETURN',
+        `Otorisasi PIN Pemilik disetujui untuk ${pageTitle} ${res.record.returnNumber} (nota ${selectedOrder.orderNumber}, refund ${formatRupiah(res.record.totalRefundAmount)}).`
+      );
+    }
+
     setFeedback({
       type: 'ok',
-      text: `Retur ${res.record?.returnNumber} berhasil diproses. Stok gudang & jurnal akuntansi pembalik sudah otomatis diperbarui.`,
+      text: `${pageTitle} ${res.record?.returnNumber} berhasil diproses. Stok & jurnal pembukuan otomatis diperbarui.`,
     });
     if (res.record) {
       openShareReturnWa(res.record);
     }
     setQtyInputs({});
     setNotes('');
+  };
+
+  const handleSubmitReturn = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedOrder) return;
+
+    const hasQty = selectedOrder.items.some((item) => Number(qtyInputs[item.productId] || '0') > 0);
+    if (!hasQty) {
+      setFeedback({ type: 'err', text: 'Isi jumlah barang/item yang dikembalikan terlebih dahulu.' });
+      return;
+    }
+
+    if (managerPinRequired) {
+      setPendingPinConfirm(true);
+      return;
+    }
+
+    executeSalesReturn(false);
   };
 
   const totalReturnedNominal = useMemo(
@@ -203,8 +240,12 @@ export function SalesReturnPage() {
 
   return (
     <AppShell
-      title="Retur Penjualan"
-      subtitle="Proses pengembalian barang pelanggan dengan pemulihan stok gudang & jurnal akuntansi otomatis."
+      title={pageTitle}
+      subtitle={
+        isFnbVertical
+          ? 'Proses pembatalan atau pengembalian dana nota dengan penyesuaian kas & pembukuan otomatis.'
+          : 'Proses pengembalian barang pelanggan dengan pemulihan stok gudang & jurnal akuntansi otomatis.'
+      }
       primaryAction={
         <button
           type="button"
@@ -608,6 +649,22 @@ export function SalesReturnPage() {
               })
             : ''
         }
+      />
+      <ManagerPinAuthModal
+        open={pendingPinConfirm}
+        tenantId={activeWorkspace.tenant.id}
+        pinHash={activeWorkspace.tenant.settings?.ownerAuthorizationPinHash}
+        actionTitle={`Otorisasi ${pageTitle}`}
+        actionDescription={
+          selectedOrder
+            ? `Konfirmasi pengembalian dana ${formatRupiah(previewTotals.totalRefund)} untuk nota ${selectedOrder.orderNumber}.`
+            : 'Masukkan PIN Pemilik untuk memproses pengembalian dana.'
+        }
+        onAuthorized={() => {
+          setPendingPinConfirm(false);
+          executeSalesReturn(true);
+        }}
+        onCancel={() => setPendingPinConfirm(false)}
       />
     </AppShell>
   );

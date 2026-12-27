@@ -5,6 +5,7 @@ import {
   getVisibleAddOnDefinitions,
   getVisibleHybridPlans,
   getVisiblePlanComparisonRows,
+  isAddOnRelevantForVertical,
   isQrisDokuFrozen,
   isWhatsAppAutoFrozen,
   normalizeFrozenAddOnCodes,
@@ -74,5 +75,42 @@ describe('Platform Global Module Freeze Controls', () => {
   it('ignores invalid codes during normalization', () => {
     const normalized = normalizeFrozenAddOnCodes(['ADDON_WA_FONNTE', 'INVALID_CODE', 123, 'ADDON_WA_FONNTE']);
     assert.deepEqual(normalized, ['ADDON_WA_FONNTE']);
+  });
+
+  it('filters modular add-ons per UMKM business vertical cleanly', () => {
+    // Kost & Kontrakan / Freelance / Rental Kendaraan: no QR KDS, no Warehouse, no PO/Inventory Pro
+    for (const vertical of ['KOST_KONTRAKAN', 'FREELANCE', 'RENTAL_KENDARAAN', 'HOMESTAY_VILLA', 'SEWA_GARASI'] as const) {
+      const codes = getVisibleAddOnDefinitions(DEFAULT_FROZEN_ADDON_CODES, vertical).map((a) => a.code);
+      assert.equal(codes.includes('ADDON_RESTO_QR_KDS'), false, `${vertical} must not see QR KDS`);
+      assert.equal(codes.includes('ADDON_EXTRA_WAREHOUSE'), false, `${vertical} must not see Extra Warehouse`);
+      assert.equal(codes.includes('ADDON_INVENTORY_PRO'), false, `${vertical} must not see Inventory Pro`);
+      assert.equal(codes.includes('ADDON_PURCHASE_ORDER'), false, `${vertical} must not see PO`);
+      assert.equal(codes.includes('ADDON_ACCOUNTING_PRO'), true, `${vertical} keeps Accounting Pro`);
+      assert.equal(codes.includes('ADDON_TAX_CORETAX'), true, `${vertical} keeps Tax Pro`);
+    }
+
+    // Barbershop & Laundry: no QR KDS and no Extra Warehouse
+    for (const vertical of ['BARBERSHOP', 'LAUNDRY', 'SALON_KECANTIKAN'] as const) {
+      assert.equal(isAddOnRelevantForVertical('ADDON_RESTO_QR_KDS', vertical), false);
+      assert.equal(isAddOnRelevantForVertical('ADDON_EXTRA_WAREHOUSE', vertical), false);
+    }
+
+    // Warung Sembako: sees Warehouse & Inventory, does NOT see QR KDS
+    const sembakoCodes = getVisibleAddOnDefinitions(DEFAULT_FROZEN_ADDON_CODES, 'WARUNG_SEMBAKO').map((a) => a.code);
+    assert.equal(sembakoCodes.includes('ADDON_RESTO_QR_KDS'), false);
+    assert.equal(sembakoCodes.includes('ADDON_EXTRA_WAREHOUSE'), true);
+
+    // Restoran: sees QR KDS & Extra Warehouse
+    const restoCodes = getVisibleAddOnDefinitions(DEFAULT_FROZEN_ADDON_CODES, 'RESTORAN').map((a) => a.code);
+    assert.equal(restoCodes.includes('ADDON_RESTO_QR_KDS'), true);
+    assert.equal(restoCodes.includes('ADDON_EXTRA_WAREHOUSE'), true);
+
+    // Sanitize strips irrelevant add-ons when switching vertical
+    const sanitizedForKost = sanitizeSelectedAddOns(
+      ['ADDON_RESTO_QR_KDS', 'ADDON_EXTRA_WAREHOUSE', 'ADDON_ACCOUNTING_PRO'],
+      DEFAULT_FROZEN_ADDON_CODES,
+      'KOST_KONTRAKAN'
+    );
+    assert.deepEqual(sanitizedForKost, ['ADDON_ACCOUNTING_PRO']);
   });
 });

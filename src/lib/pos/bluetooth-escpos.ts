@@ -9,6 +9,7 @@
 
 import type { Order, Tenant } from '../../types/domain.ts';
 import { buildEscPosReceiptCommands } from './checkout-service.ts';
+import { buildKitchenCheckerEscPosBytes } from './kitchen-checker.ts';
 
 /** Standard GATT service UUIDs exposed by Indonesian 58mm/80mm Bluetooth thermal printers */
 export const THERMAL_PRINTER_SERVICE_UUIDS: string[] = [
@@ -434,3 +435,14 @@ export async function printBarcodeLabelsIfPrinterConnected(
   return printBytesViaBluetooth(bytes);
 }
 
+/**
+ * Sends a price-free Kitchen / Barista Checker ticket to a connected Bluetooth thermal printer.
+ */
+export async function printKitchenCheckerViaBluetooth(
+  order: Order,
+  tenant: Pick<Tenant, 'name'>,
+  paperWidth: '58mm' | '80mm'
+): Promise<BluetoothPrintResult> {
+  const bytes = buildKitchenCheckerEscPosBytes(order, tenant, paperWidth);
+  return printBytesViaBluetooth(bytes);
+}

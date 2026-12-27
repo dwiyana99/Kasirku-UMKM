@@ -31,6 +31,7 @@ import {
 import { AppShell } from '../components/AppShell';
 import { ThermalReceiptModal } from '../components/ThermalReceiptModal';
 import { D3RevenueTrendChart } from '../components/dashboard/D3RevenueTrendChart';
+import { OwnerCashflowRadarCard } from '../components/dashboard/OwnerCashflowRadarCard';
 import { OwnerControlPanel } from '../components/dashboard/OwnerControlPanel';
 import { SalesIntelligencePanel } from '../components/dashboard/SalesIntelligencePanel';
 import { MarketplaceSalesModal } from '../components/pos/MarketplaceSalesModal';
@@ -691,20 +692,40 @@ export function DashboardPage() {
         )}
 
         {/* Panduan 3 Langkah Pertama (Adaptif Paket & Jenis UMKM, hilang otomatis bila selesai atau ditutup) */}
+        {!allQuickStartDone && onboardingDismissed && (
+          <div className="flex justify-end">
+            <button
+              type="button"
+              data-testid="dashboard-onboarding-restore"
+              onClick={() => {
+                setOnboardingDismissed(false);
+                try {
+                  window.localStorage.removeItem(dismissKey);
+                } catch {
+                  // ignore storage errors
+                }
+              }}
+              className="text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline"
+            >
+              Tampilkan panduan mulai cepat ({quickStartDoneCount}/{quickStartSteps.length})
+            </button>
+          </div>
+        )}
+
         {!allQuickStartDone && !onboardingDismissed && (
           <section
             data-testid="dashboard-onboarding-checklist"
-            className="bg-white border border-stone-200 rounded-xl p-5 space-y-4"
+            className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-xl p-5 space-y-4"
           >
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="space-y-1">
-                <p className="text-xs font-semibold text-emerald-700">
+                <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
                   Mulai Cepat · {quickStartDoneCount} dari {quickStartSteps.length} langkah selesai
                 </p>
-                <h2 className="text-base font-bold text-stone-900">
+                <h2 className="text-base font-bold text-stone-900 dark:text-stone-50">
                   3 Langkah Siap Pakai untuk {activeWorkspace.tenant.name}
                 </h2>
-                <p className="text-xs text-stone-500">
+                <p className="text-xs text-stone-500 dark:text-stone-400">
                   Ikuti urutan singkat ini agar operasional {friendlyVertical} dan laporan langsung berjalan rapi.
                 </p>
               </div>
@@ -712,12 +733,12 @@ export function DashboardPage() {
                 type="button"
                 data-testid="dashboard-onboarding-dismiss"
                 onClick={handleDismissOnboarding}
-                className="text-xs font-medium text-stone-500 hover:text-stone-800"
+                className="text-xs font-medium text-stone-500 dark:text-stone-400 hover:text-stone-800 dark:hover:text-stone-200"
               >
                 Sembunyikan
               </button>
             </div>
-            <div className="w-full h-1.5 bg-stone-100 rounded-full overflow-hidden">
+            <div className="w-full h-1.5 bg-stone-100 dark:bg-stone-800 rounded-full overflow-hidden">
               <div
                 className="h-full bg-emerald-600 rounded-full transition-all duration-200"
                 style={{
@@ -733,24 +754,24 @@ export function DashboardPage() {
                   type="button"
                   style={{ '--stagger': idx } as React.CSSProperties}
                   onClick={() => navigate(step.path)}
-                  className={`ka-stagger ka-card-interactive p-3.5 rounded-lg border text-left flex items-start gap-3 ${
+                  className={`ka-stagger ka-card-interactive min-h-[56px] p-3.5 rounded-lg border text-left flex items-start gap-3 ${
                     step.done
-                      ? 'border-emerald-200 bg-emerald-50/40'
-                      : 'border-stone-200 bg-stone-50/60 hover:border-emerald-400'
+                      ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50/40 dark:bg-emerald-950/30'
+                      : 'border-stone-200 dark:border-stone-800 bg-stone-50/60 dark:bg-[#141312] hover:border-emerald-400 dark:hover:border-emerald-700'
                   }`}
                 >
                   <span
                     className={`w-6 h-6 rounded-full text-xs font-bold flex items-center justify-center shrink-0 mt-0.5 ${
                       step.done
                         ? 'bg-emerald-600 text-white'
-                        : 'bg-stone-200 text-stone-700'
+                        : 'bg-stone-200 dark:bg-stone-800 text-stone-700 dark:text-stone-200'
                     }`}
                   >
                     {step.stepNumber}
                   </span>
                   <div className="min-w-0">
-                    <p className="text-xs font-semibold text-stone-900">{step.title}</p>
-                    <p className="text-[11px] text-stone-500 mt-0.5 leading-relaxed">
+                    <p className="text-xs font-semibold text-stone-900 dark:text-stone-100">{step.title}</p>
+                    <p className="text-[11px] text-stone-500 dark:text-stone-400 mt-0.5 leading-relaxed">
                       {step.description}
                     </p>
                   </div>
@@ -1172,6 +1193,15 @@ export function DashboardPage() {
               )}
             </div>
           </section>
+
+          {/* Radar Arus Kas, Piutang, Hutang Tempo & Perbandingan Multi-Cabang (Khusus Pemilik) */}
+          {session.role !== 'STAFF' && (
+            <OwnerCashflowRadarCard
+              workspace={activeWorkspace}
+              currentCashAndBank={report.tier3.endingCashBalance}
+              onNavigate={(path) => navigate(path)}
+            />
+          )}
 
           {/* Target Omzet Harian & Bulanan + Stok Kedaluwarsa/Margin + Pantauan Kebocoran Kasir */}
           <OwnerControlPanel

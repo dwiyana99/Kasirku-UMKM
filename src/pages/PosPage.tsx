@@ -39,8 +39,11 @@ import {
   Maximize2,
   Minimize2,
   SlidersHorizontal,
+  Lock,
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
+import { ManagerPinAuthModal } from '../components/auth/ManagerPinAuthModal';
+import { shouldRequireManagerPin } from '../lib/security/manager-pin-guard';
 import {
   BarcodeScannerModal,
   type BarcodeScanFeedback,
@@ -98,6 +101,10 @@ import {
   formatModifierSummary,
   hasActiveModifierGroups,
 } from '../lib/pos/modifier-engine';
+import {
+  calculateLoyaltyRedemption,
+  resolveLoyaltyConfig,
+} from '../lib/crm/loyalty-engine';
 import {
   calculateManualPosDiscount,
   evaluateAllPromotionsForCart,
@@ -206,6 +213,7 @@ export function PosPage() {
     addCrmCustomer,
     updateTenantProfile,
     updateTenantRegionalAndWa,
+    recordSecurityAuditLog,
     regionalTaxRegistry,
   } = useApp();
 
@@ -306,11 +314,25 @@ export function PosPage() {
   const [selectedPromoId, setSelectedPromoId] = useState('');
   const [promoSelectionMode, setPromoSelectionMode] = useState<'AUTO' | 'MANUAL'>('AUTO');
   const [promoListModalOpen, setPromoListModalOpen] = useState(false);
-  const [selectedTableId, setSelectedTableId] = useState<string>(tables[0]?.id ?? '');
+  const [selectedTableId, setSelectedTableId] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      const qTableId = new URLSearchParams(window.location.search).get('tableId');
+      if (qTableId && tables.some((t) => t.id === qTableId)) {
+        return qTableId;
+      }
+    }
+    return tables[0]?.id ?? '';
+  });
   const [selectedStylistId, setSelectedStylistId] = useState<string>(BARBERSHOP_STYLISTS[0].id);
   const [discountAmount, setDiscountAmount] = useState('0');
   const [manualDiscountMode, setManualDiscountMode] = useState<'FIXED' | 'PERCENT'>('FIXED');
   const [manualDiscountReason, setManualDiscountReason] = useState('');
+  const [manualDiscountAuthorized, setManualDiscountAuthorized] = useState(false);
+  const [manualDiscountPinModalOpen, setManualDiscountPinModalOpen] = useState(false);
+  const [voidPinModalOpen, setVoidPinModalOpen] = useState(false);
+  const managerPinRequired = shouldRequireManagerPin(tenant.settings, session);
+  const [redeemLoyaltyEnabled, setRedeemLoyaltyEnabled] = useState(false);
+  const [redeemLoyaltyPointsInput, setRedeemLoyaltyPointsInput] = useState('');
   const [kasbonPhoneInput, setKasbonPhoneInput] = useState('');
   const [kasbonError, setKasbonError] = useState<string | null>(null);
   const [cashTenderedInput, setCashTenderedInput] = useState('');
@@ -1109,6 +1131,16 @@ export function PosPage() {
     return bestAutoPromo?.promo ?? null;
   }, [promoSelectionMode, activePromos, selectedPromoId, bestAutoPromo]);
 
+  const selectedCrmCustomer = useMemo(
+    () => (selectedCrmId ? crmCustomers.find((c) => c.id === selectedCrmId) ?? null : null),
+    [selectedCrmId, crmCustomers]
+  );
+
+  const loyaltyConfig = useMemo(
+    () => resolveLoyaltyConfig(tenant.settings?.loyaltyProgram),
+    [tenant.settings?.loyaltyProgram]
+  );
+
   const totals = useMemo(() => {
     const subtotal = subtotalDecimal;
     const promoDisc = new Decimal(
@@ -1126,7 +1158,29 @@ export function PosPage() {
         value: discountAmount,
       })
     );
-    const discount = Decimal.min(subtotal, promoDisc.plus(manualDisc));
+    const baseDiscount = Decimal.min(subtotal, promoDisc.plus(manualDisc));
+
+    const loyaltyEval = selectedCrmCustomer
+      ? calculateLoyaltyRedemption({
+          availablePoints: selectedCrmCustomer.loyaltyPoints,
+          requestedPoints:
+            redeemLoyaltyPointsInput.trim() !== ''
+              ? Number(redeemLoyaltyPointsInput)
+              : null,
+          subtotal: subtotal.toFixed(4),
+          existingDiscount: baseDiscount.toFixed(4),
+          config: loyaltyConfig,
+        })
+      : null;
+
+    const loyaltyPointsUsed =
+      redeemLoyaltyEnabled && loyaltyEval?.canRedeem ? loyaltyEval.pointsUsed : 0;
+    const loyaltyDisc =
+      redeemLoyaltyEnabled && loyaltyEval?.canRedeem
+        ? new Decimal(loyaltyEval.discountAmount)
+        : new Decimal(0);
+
+    const discount = Decimal.min(subtotal, baseDiscount.plus(loyaltyDisc));
     const serviceCharge = subtotal
       .minus(discount)
       .times(new Decimal(tenant.serviceChargeRate || '0'))
@@ -1151,6 +1205,9 @@ export function PosPage() {
       subtotal,
       promoDisc,
       manualDisc,
+      loyaltyEval,
+      loyaltyPointsUsed,
+      loyaltyDisc,
       discount,
       serviceCharge,
       tax,
@@ -1163,6 +1220,10 @@ export function PosPage() {
     selectedPromo,
     discountAmount,
     manualDiscountMode,
+    selectedCrmCustomer,
+    loyaltyConfig,
+    redeemLoyaltyEnabled,
+    redeemLoyaltyPointsInput,
     tenant,
     regionalTaxRegistry,
   ]);
@@ -1198,9 +1259,12 @@ export function PosPage() {
     setDiscountAmount('0');
     setManualDiscountMode('FIXED');
     setManualDiscountReason('');
+    setRedeemLoyaltyEnabled(false);
+    setRedeemLoyaltyPointsInput('');
     setCashTenderedInput('');
     setShowCustomerPanel(false);
     setShowDiscountPanel(false);
+    setManualDiscountAuthorized(false);
     setLastScannedProductId(null);
     setOrderCustomAttrs({});
     setOrderMode('DINE_IN');
@@ -1284,12 +1348,17 @@ export function PosPage() {
       tableId: isFnb && orderMode === 'DINE_IN' ? chosenTable?.id ?? null : null,
       tableNumber: isFnb && orderMode === 'DINE_IN' ? chosenTable?.tableNumber : undefined,
       discountAmount: totals.discount.toFixed(4),
+      loyaltyPointsRedeemed: totals.loyaltyPointsUsed,
+      loyaltyDiscountAmount: totals.loyaltyDisc.toFixed(4),
       customAttributes: {
         ...orderCustomAttrs,
         orderMode,
         ...(selectedPromo && totals.promoDisc.gt(0) ? { promoCode: selectedPromo.code ?? selectedPromo.name } : {}),
         ...(totals.manualDisc.gt(0) && manualDiscountReason.trim()
           ? { manualDiscountReason: manualDiscountReason.trim() }
+          : {}),
+        ...(totals.loyaltyPointsUsed > 0
+          ? { loyaltyPointsRedeemed: totals.loyaltyPointsUsed }
           : {}),
         ...(chosenStylist?.name ? { stylistName: chosenStylist.name } : {}),
       },
@@ -1415,10 +1484,17 @@ export function PosPage() {
             paymentCategory: mapped.paymentCategory,
             channelCode: mapped.channelCode,
             baseAmount: totals.grandTotal.toFixed(4),
+            loyaltyPointsRedeemed: totals.loyaltyPointsUsed > 0 ? totals.loyaltyPointsUsed : undefined,
+            loyaltyDiscountAmount: totals.loyaltyDisc.gt(0) ? totals.loyaltyDisc.toFixed(4) : undefined,
             itemsSummary: pricedCart.map((c) => ({
               name: c.product.name,
               qty: c.qty,
               subtotal: new Decimal(c.effectiveUnitPrice).times(c.qty).toFixed(4),
+              modifiersSummary:
+                c.selectedModifiers && c.selectedModifiers.length > 0
+                  ? formatModifierSummary(c.selectedModifiers)
+                  : undefined,
+              notes: c.notes.trim() || undefined,
             })),
           }),
         }),
@@ -1723,7 +1799,7 @@ export function PosPage() {
                 4000
               );
             }}
-            className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-stone-700 dark:text-stone-200 bg-white dark:bg-[#1C1917] hover:bg-stone-50 dark:hover:bg-stone-800 border border-stone-200 dark:border-stone-800 rounded-lg transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+            className="hidden sm:inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-stone-700 dark:text-stone-200 bg-white dark:bg-[#1C1917] hover:bg-stone-50 dark:hover:bg-stone-800 border border-stone-200 dark:border-stone-800 rounded-lg transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
           >
             <span
               aria-hidden="true"
@@ -1744,7 +1820,7 @@ export function PosPage() {
             type="button"
             data-testid="pos-daily-closing-btn"
             onClick={() => setClosingModalOpen(true)}
-            className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium rounded-lg transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 ${
+            className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 py-2 text-xs sm:text-sm font-medium rounded-lg transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 ${
               openShift
                 ? 'text-white bg-emerald-600 hover:bg-emerald-700 font-semibold'
                 : 'text-stone-700 dark:text-stone-200 bg-white dark:bg-[#1C1917] hover:bg-stone-100 dark:hover:bg-stone-800 border border-stone-200 dark:border-stone-800'
@@ -1754,7 +1830,10 @@ export function PosPage() {
               className={`w-4 h-4 ${openShift ? 'text-white' : 'text-emerald-700 dark:text-emerald-400'}`}
               strokeWidth={1.75}
             />
-            <span>
+            <span className="sm:hidden">
+              {openShift ? 'Tutup Kasir' : 'Rekap'}
+            </span>
+            <span className="hidden sm:inline">
               {openShift
                 ? 'Tutup Kasir & Cek Selisih'
                 : shiftModeEnabled
@@ -3478,21 +3557,83 @@ export function PosPage() {
                       value={selectedCrmId}
                       onChange={(val) => {
                         setSelectedCrmId(val);
+                        setRedeemLoyaltyEnabled(false);
+                        setRedeemLoyaltyPointsInput('');
                         const found = crmCustomers.find((c) => c.id === val);
                         if (found) setCustomerName(found.name);
                       }}
                       options={crmCustomers.map((c) => ({
                         value: c.id,
                         label: c.name,
-                        sublabel: hasPromoCrmPro
-                          ? `${c.loyaltyPoints} poin${c.phoneWa ? ` · ${c.phoneWa}` : ''}`
-                          : c.phoneWa || undefined,
+                        sublabel: `${c.loyaltyPoints} poin${c.phoneWa ? ` · ${c.phoneWa}` : ''}`,
                         keywords: `${c.phoneWa ?? ''} ${c.notes ?? ''}`,
                       }))}
                       placeholder="Pelanggan Umum (Opsional)"
                       searchPlaceholder="Cari nama atau no. WA pelanggan..."
                       ariaLabel="Pilih pelanggan opsional"
                     />
+                  )}
+
+                  {selectedCrmCustomer && loyaltyConfig.enabled && (
+                    <div
+                      data-testid="pos-loyalty-redeem-box"
+                      className="p-2.5 rounded-lg bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-700 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-semibold text-stone-800 dark:text-stone-100">
+                            Poin Member: <span className="font-mono tabular-nums text-emerald-700 dark:text-emerald-400">{selectedCrmCustomer.loyaltyPoints} poin</span>
+                          </p>
+                          <p className="text-[10px] text-stone-500 dark:text-stone-400">
+                            {totals.loyaltyEval?.canRedeem
+                              ? `Bisa tukar maks ${totals.loyaltyEval.maxRedeemablePoints} poin (-${formatRupiah(
+                                  new Decimal(totals.loyaltyEval.maxRedeemablePoints).times(loyaltyConfig.pointValueRupiah)
+                                )})`
+                              : totals.loyaltyEval?.reason || `Minimal ${loyaltyConfig.minRedeemPoints} poin untuk ditukar`}
+                          </p>
+                        </div>
+                        {totals.loyaltyEval?.canRedeem && (
+                          <button
+                            type="button"
+                            data-testid="pos-loyalty-redeem-toggle"
+                            onClick={() => setRedeemLoyaltyEnabled((v) => !v)}
+                            className={`px-3 py-1.5 min-h-[36px] text-[11px] font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                              redeemLoyaltyEnabled
+                                ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                                : 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100'
+                            }`}
+                          >
+                            {redeemLoyaltyEnabled ? 'Aktif · Batal' : 'Tukar Poin'}
+                          </button>
+                        )}
+                      </div>
+                      {redeemLoyaltyEnabled && totals.loyaltyEval?.canRedeem && (
+                        <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-stone-100 dark:border-stone-800">
+                          <label
+                            htmlFor="pos-loyalty-points-input"
+                            className="text-[11px] text-stone-600 dark:text-stone-300 whitespace-nowrap"
+                          >
+                            Jumlah poin ditukar:
+                          </label>
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              id="pos-loyalty-points-input"
+                              data-testid="pos-loyalty-points-input"
+                              type="number"
+                              min={loyaltyConfig.minRedeemPoints}
+                              max={totals.loyaltyEval.maxRedeemablePoints}
+                              value={redeemLoyaltyPointsInput}
+                              placeholder={String(totals.loyaltyEval.maxRedeemablePoints)}
+                              onChange={(e) => setRedeemLoyaltyPointsInput(e.target.value)}
+                              className="w-20 px-2 py-1 text-right text-xs font-mono tabular-nums bg-stone-50 dark:bg-[#141312] text-stone-900 dark:text-stone-100 border border-stone-200 dark:border-stone-700 rounded-md"
+                            />
+                            <span className="text-[11px] font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                              -{formatRupiah(totals.loyaltyDisc)}
+                            </span>
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   )}
 
                   <div>
@@ -3505,10 +3646,14 @@ export function PosPage() {
                       value={customerName}
                       onChange={(e) => {
                         setCustomerName(e.target.value);
-                        if (selectedCrmId) setSelectedCrmId('');
+                        if (selectedCrmId) {
+                          setSelectedCrmId('');
+                          setRedeemLoyaltyEnabled(false);
+                          setRedeemLoyaltyPointsInput('');
+                        }
                       }}
                       placeholder="Ketik nama pelanggan (opsional)"
-                      className="w-full px-3 py-1.5 text-xs bg-white border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600"
+                      className="w-full px-3 py-1.5 text-xs bg-white dark:bg-[#1C1917] text-stone-900 dark:text-stone-100 border border-stone-200 dark:border-stone-700 rounded-lg focus:outline-none focus:border-emerald-600"
                     />
                   </div>
                 </div>
@@ -3553,110 +3698,136 @@ export function PosPage() {
                   {/* Diskon Langsung Kasir (Sewaktu-waktu / Ad-hoc) */}
                   <div className="pt-2 border-t border-stone-200 dark:border-stone-800 space-y-2">
                     <div className="flex items-center justify-between gap-2">
-                      <label htmlFor="pos-discount" className="text-xs font-semibold text-stone-800 dark:text-stone-100">
-                        Diskon Langsung Kasir
+                      <label htmlFor="pos-discount" className="text-xs font-semibold text-stone-800 dark:text-stone-100 inline-flex items-center gap-1.5">
+                        <span>Diskon Langsung Kasir</span>
+                        {managerPinRequired && (
+                          <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
+                            {manualDiscountAuthorized ? '· Disetujui' : '· Kunci PIN'}
+                          </span>
+                        )}
                       </label>
-                      <div className="inline-flex items-center p-0.5 bg-stone-200/80 dark:bg-stone-800 rounded-md">
-                        <button
-                          type="button"
-                          data-testid="pos-manual-disc-fixed"
-                          onClick={() => {
-                            setManualDiscountMode('FIXED');
-                            setDiscountAmount('0');
-                          }}
-                          className={`px-2 py-0.5 text-[11px] font-semibold rounded transition-colors ${
-                            manualDiscountMode === 'FIXED'
-                              ? 'bg-white dark:bg-[#1C1917] text-stone-900 dark:text-stone-100 shadow-xs'
-                              : 'text-stone-600 dark:text-stone-400'
-                          }`}
-                        >
-                          Rp
-                        </button>
-                        <button
-                          type="button"
-                          data-testid="pos-manual-disc-percent"
-                          onClick={() => {
-                            setManualDiscountMode('PERCENT');
-                            setDiscountAmount('0');
-                          }}
-                          className={`px-2 py-0.5 text-[11px] font-semibold rounded transition-colors ${
-                            manualDiscountMode === 'PERCENT'
-                              ? 'bg-white dark:bg-[#1C1917] text-stone-900 dark:text-stone-100 shadow-xs'
-                              : 'text-stone-600 dark:text-stone-400'
-                          }`}
-                        >
-                          %
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <input
-                        id="pos-discount"
-                        data-testid="pos-manual-discount-input"
-                        type="number"
-                        min={0}
-                        max={manualDiscountMode === 'PERCENT' ? 100 : undefined}
-                        value={discountAmount}
-                        onChange={(e) => setDiscountAmount(e.target.value)}
-                        placeholder={manualDiscountMode === 'PERCENT' ? 'Mis. 10' : 'Mis. 5000'}
-                        className="flex-1 px-2.5 py-1.5 text-right text-xs font-mono tabular-nums bg-white dark:bg-[#1C1917] text-stone-900 dark:text-stone-100 border border-stone-200 dark:border-stone-700 rounded-md focus:outline-none focus:border-emerald-600"
-                      />
-                      <span className="text-xs font-mono text-stone-500 dark:text-stone-400 w-7 text-center">
-                        {manualDiscountMode === 'PERCENT' ? '%' : 'Rp'}
-                      </span>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-1">
-                      {manualDiscountMode === 'PERCENT'
-                        ? [5, 10, 15, 20].map((pct) => (
-                            <button
-                              key={pct}
-                              type="button"
-                              onClick={() => setDiscountAmount(String(pct))}
-                              className="px-2 py-1 text-[11px] font-mono font-semibold text-stone-700 dark:text-stone-200 bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-700 hover:border-emerald-500 rounded"
-                            >
-                              {pct}%
-                            </button>
-                          ))
-                        : [2000, 5000, 10000].map((rp) => (
-                            <button
-                              key={rp}
-                              type="button"
-                              onClick={() => setDiscountAmount(String(rp))}
-                              className="px-2 py-1 text-[11px] font-mono font-semibold text-stone-700 dark:text-stone-200 bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-700 hover:border-emerald-500 rounded"
-                            >
-                              Rp{rp / 1000}rb
-                            </button>
-                          ))}
-                      {totals.manualDisc.gt(0) && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDiscountAmount('0');
-                            setManualDiscountReason('');
-                          }}
-                          className="px-2 py-1 text-[11px] font-medium text-rose-600 hover:underline ml-auto"
-                        >
-                          Reset
-                        </button>
+                      {(!managerPinRequired || manualDiscountAuthorized) && (
+                        <div className="inline-flex items-center p-0.5 bg-stone-200/80 dark:bg-stone-800 rounded-md">
+                          <button
+                            type="button"
+                            data-testid="pos-manual-disc-fixed"
+                            onClick={() => {
+                              setManualDiscountMode('FIXED');
+                              setDiscountAmount('0');
+                            }}
+                            className={`px-2 py-0.5 text-[11px] font-semibold rounded transition-colors ${
+                              manualDiscountMode === 'FIXED'
+                                ? 'bg-white dark:bg-[#1C1917] text-stone-900 dark:text-stone-100 shadow-xs'
+                                : 'text-stone-600 dark:text-stone-400'
+                            }`}
+                          >
+                            Rp
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="pos-manual-disc-percent"
+                            onClick={() => {
+                              setManualDiscountMode('PERCENT');
+                              setDiscountAmount('0');
+                            }}
+                            className={`px-2 py-0.5 text-[11px] font-semibold rounded transition-colors ${
+                              manualDiscountMode === 'PERCENT'
+                                ? 'bg-white dark:bg-[#1C1917] text-stone-900 dark:text-stone-100 shadow-xs'
+                                : 'text-stone-600 dark:text-stone-400'
+                            }`}
+                          >
+                            %
+                          </button>
+                        </div>
                       )}
                     </div>
 
-                    {totals.manualDisc.gt(0) && (
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between text-[11px] text-emerald-700 dark:text-emerald-400 font-mono font-semibold tabular-nums">
-                          <span>Potongan langsung:</span>
-                          <span>-{formatRupiah(totals.manualDisc)}</span>
-                        </div>
-                        <input
-                          type="text"
-                          value={manualDiscountReason}
-                          onChange={(e) => setManualDiscountReason(e.target.value)}
-                          placeholder="Alasan singkat (opsional, mis. pelanggan tetap)"
-                          className="w-full px-2.5 py-1.5 text-[11px] bg-white dark:bg-[#1C1917] text-stone-900 dark:text-stone-100 border border-stone-200 dark:border-stone-700 rounded-md focus:outline-none focus:border-emerald-600"
-                        />
+                    {managerPinRequired && !manualDiscountAuthorized ? (
+                      <div className="rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900/70 p-2.5 flex items-center justify-between gap-2">
+                        <span className="text-[11px] text-stone-600 dark:text-stone-300 leading-snug">
+                          Perlu PIN Pemilik untuk memberi diskon manual.
+                        </span>
+                        <button
+                          type="button"
+                          data-testid="pos-unlock-manual-discount-btn"
+                          onClick={() => setManualDiscountPinModalOpen(true)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-md whitespace-nowrap shrink-0 transition-colors"
+                        >
+                          <Lock className="w-3 h-3" strokeWidth={1.75} />
+                          <span>Minta PIN</span>
+                        </button>
                       </div>
+                    ) : (
+                      <>
+                        <div className="flex items-center gap-2">
+                          <input
+                            id="pos-discount"
+                            data-testid="pos-manual-discount-input"
+                            type="number"
+                            min={0}
+                            max={manualDiscountMode === 'PERCENT' ? 100 : undefined}
+                            value={discountAmount}
+                            onChange={(e) => setDiscountAmount(e.target.value)}
+                            placeholder={manualDiscountMode === 'PERCENT' ? 'Mis. 10' : 'Mis. 5000'}
+                            className="flex-1 px-2.5 py-1.5 text-right text-xs font-mono tabular-nums bg-white dark:bg-[#1C1917] text-stone-900 dark:text-stone-100 border border-stone-200 dark:border-stone-700 rounded-md focus:outline-none focus:border-emerald-600"
+                          />
+                          <span className="text-xs font-mono text-stone-500 dark:text-stone-400 w-7 text-center">
+                            {manualDiscountMode === 'PERCENT' ? '%' : 'Rp'}
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1">
+                          {manualDiscountMode === 'PERCENT'
+                            ? [5, 10, 15, 20].map((pct) => (
+                                <button
+                                  key={pct}
+                                  type="button"
+                                  onClick={() => setDiscountAmount(String(pct))}
+                                  className="px-2 py-1 text-[11px] font-mono font-semibold text-stone-700 dark:text-stone-200 bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-700 hover:border-emerald-500 rounded"
+                                >
+                                  {pct}%
+                                </button>
+                              ))
+                            : [2000, 5000, 10000].map((rp) => (
+                                <button
+                                  key={rp}
+                                  type="button"
+                                  onClick={() => setDiscountAmount(String(rp))}
+                                  className="px-2 py-1 text-[11px] font-mono font-semibold text-stone-700 dark:text-stone-200 bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-700 hover:border-emerald-500 rounded"
+                                >
+                                  Rp{rp / 1000}rb
+                                </button>
+                              ))}
+                          {totals.manualDisc.gt(0) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDiscountAmount('0');
+                                setManualDiscountReason('');
+                              }}
+                              className="px-2 py-1 text-[11px] font-medium text-rose-600 hover:underline ml-auto"
+                            >
+                              Reset
+                            </button>
+                          )}
+                        </div>
+
+                        {totals.manualDisc.gt(0) && (
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between text-[11px] text-emerald-700 dark:text-emerald-400 font-mono font-semibold tabular-nums">
+                              <span>Potongan langsung:</span>
+                              <span>-{formatRupiah(totals.manualDisc)}</span>
+                            </div>
+                            <input
+                              type="text"
+                              value={manualDiscountReason}
+                              onChange={(e) => setManualDiscountReason(e.target.value)}
+                              placeholder="Alasan singkat (opsional, mis. pelanggan tetap)"
+                              className="w-full px-2.5 py-1.5 text-[11px] bg-white dark:bg-[#1C1917] text-stone-900 dark:text-stone-100 border border-stone-200 dark:border-stone-700 rounded-md focus:outline-none focus:border-emerald-600"
+                            />
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
                 </div>
@@ -3698,11 +3869,15 @@ export function PosPage() {
                 {totals.discount.gt(0) && (
                   <div
                     data-testid="pos-active-promo-row"
-                    className="flex items-center justify-between gap-2 text-emerald-700"
+                    className="flex items-center justify-between gap-2 text-emerald-700 dark:text-emerald-400"
                   >
                     <span className="truncate">
-                      {selectedPromo && totals.promoDisc.gt(0)
-                        ? `Promo ${selectedPromo.code}${promoSelectionMode === 'AUTO' ? ' (Otomatis)' : ''}`
+                      {totals.loyaltyPointsUsed > 0 && totals.promoDisc.eq(0) && totals.manualDisc.eq(0)
+                        ? `Tukar ${totals.loyaltyPointsUsed} Poin Member`
+                        : selectedPromo && totals.promoDisc.gt(0)
+                        ? `Promo ${selectedPromo.code}${promoSelectionMode === 'AUTO' ? ' (Otomatis)' : ''}${totals.loyaltyPointsUsed > 0 ? ` + ${totals.loyaltyPointsUsed} Poin` : ''}`
+                        : totals.loyaltyPointsUsed > 0
+                        ? `Diskon & Tukar ${totals.loyaltyPointsUsed} Poin`
                         : 'Total Diskon / Promo'}
                     </span>
                     <span className="font-mono tabular-nums shrink-0">
@@ -4634,6 +4809,10 @@ export function PosPage() {
                 <button
                   type="button"
                   onClick={() => {
+                    if (managerPinRequired) {
+                      setVoidPinModalOpen(true);
+                      return;
+                    }
                     voidOrderWithAudit(voidTargetOrder.id, voidReason || 'Dibatalkan tamu');
                     setVoidTargetOrder(null);
                   }}
@@ -4829,8 +5008,8 @@ export function PosPage() {
                   )}
                   <span>
                     {paymentVerifying
-                      ? 'Memverifikasi Webhook...'
-                      : 'Verifikasi Pembayaran Otomatis & Selesaikan'}
+                      ? 'Memverifikasi Pembayaran...'
+                      : 'Verifikasi Pembayaran & Selesaikan'}
                   </span>
                 </button>
               </div>
@@ -5086,6 +5265,47 @@ export function PosPage() {
           setSelectedPromoId(promoId);
         }}
         onNavigateManagePromos={() => navigate('/promo-crm')}
+      />
+      <ManagerPinAuthModal
+        open={manualDiscountPinModalOpen}
+        tenantId={tenant.id}
+        pinHash={tenant.settings?.ownerAuthorizationPinHash}
+        actionTitle="Otorisasi Diskon Langsung Kasir"
+        actionDescription="Masukkan PIN Pemilik untuk membuka input diskon manual pada transaksi ini."
+        onAuthorized={() => {
+          setManualDiscountPinModalOpen(false);
+          setManualDiscountAuthorized(true);
+          recordSecurityAuditLog(
+            'POS_SALE',
+            'Otorisasi PIN Pemilik disetujui untuk membuka Diskon Langsung Kasir.'
+          );
+          showTimedToast('Akses Diskon Langsung dibuka untuk transaksi ini.', 3000);
+        }}
+        onCancel={() => setManualDiscountPinModalOpen(false)}
+      />
+      <ManagerPinAuthModal
+        open={voidPinModalOpen}
+        tenantId={tenant.id}
+        pinHash={tenant.settings?.ownerAuthorizationPinHash}
+        actionTitle="Otorisasi Void Open Bill"
+        actionDescription={
+          voidTargetOrder
+            ? `Masukkan PIN Pemilik untuk membatalkan pesanan ${voidTargetOrder.orderNumber}.`
+            : 'Masukkan PIN Pemilik untuk membatalkan transaksi ini.'
+        }
+        onAuthorized={() => {
+          setVoidPinModalOpen(false);
+          if (!voidTargetOrder) return;
+          const reason = voidReason.trim() || 'Dibatalkan tamu (Otorisasi Pemilik)';
+          voidOrderWithAudit(voidTargetOrder.id, reason);
+          recordSecurityAuditLog(
+            'VOID_ORDER',
+            `Otorisasi PIN Pemilik disetujui untuk Void Open Bill ${voidTargetOrder.orderNumber}: ${reason}`
+          );
+          setVoidTargetOrder(null);
+          showTimedToast(`Pesanan ${voidTargetOrder.orderNumber} dibatalkan (Void).`, 3000);
+        }}
+        onCancel={() => setVoidPinModalOpen(false)}
       />
     </AppShell>
   );

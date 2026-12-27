@@ -158,7 +158,26 @@ Dukung 25 jenis usaha UMKM Indonesia secara native dalam registry terpadu (ACTIV
 [FASE 21 - SISTEM MODIFIER & OPSI RACIKAN MENU F&B PREMIUM (UKURAN CUP, SUHU, ES, GULA, PEDAS & TOPPING)]
 - Katalog Menu (AddEditItemModal & MenuModifiersSection) mendukung pengaturan grup modifier (Pilih 1 Wajib/Opsional & Pilih Banyak Add-on/Topping dengan tambahan harga +Rp) serta 4 preset 1-klik: Minuman Kopi/Coffee Shop, Minuman Teh/Boba, Makanan & Level Pedas, dan Sate/Bakar/Kuah.
 - Kasir POS dan QR Self-Order kini membuka ModifierPickerModal otomatis saat memilih menu berkustomisasi, lengkap dengan quick-chips request khusus, pemisahan baris otomatis untuk racikan berbeda dari menu yang sama, tombol Ubah Opsi di keranjang, dan validasi harga modifier server-side di rute QR.
-- Seluruh opsi racikan dan request khusus tampil terstruktur di Layar Dapur/Barista (KDS) Light & Dark Mode, Struk Thermal/ESC-POS, Struk PDF, Struk WhatsApp, dan Riwayat Transaksi.`;
+- Seluruh opsi racikan dan request khusus tampil terstruktur di Layar Dapur/Barista (KDS) Light & Dark Mode, Struk Thermal/ESC-POS, Struk PDF, Struk WhatsApp, dan Riwayat Transaksi.
+
+[FASE 22 - PROGRAM POIN MEMBER, POTONG STOK BAHAN PER TOPPING, REKAP TUTUP HARIAN WA OWNER, DENAH MEJA LIVE & LAYAR PEMBELI]
+- Program Poin Member (loyalty-engine.ts) aktif untuk semua 25 UMKM dengan pengaturan earn/redeem di CRM dan sakelar Tukar Poin instan di Kasir POS + cetak poin pada struk thermal.
+- Opsi modifier/topping F&B dapat ditautkan ke pemotongan stok bahan mentah otomatis (OUT_RECIPE + HPP) saat checkout; DailyClosingModal dilengkapi Dark Mode penuh, Est. Laba Kotor, Kasbon, Tukar Poin, Top 5 Produk Terlaris, dan simpan No. WA Owner 1-klik.
+- Halaman Meja (/tables) bertransformasi menjadi Denah Meja Live dengan tombol Buka di Kasir (/pos?tableId=...), dan Layar Pembeli ikut menampilkan opsi racikan serta potongan poin member.
+
+[FASE 23 - BAHASA RAMAH UMKM, INDIKATOR KONEKSI TENANG, PAKET SESUAI VERTIKAL, PIN OTORISASI PEMILIK & PRIVASI STAF]
+- ConnectionSyncBadge tampil tenang (Online · Aman) tanpa istilah server bagi UMKM, sub-tab ganda /opname diganti tautan langsung, dan deskripsi Paket Basic/Pro beradaptasi otomatis menurut jenis UMKM.
+- PIN Otorisasi Pemilik 4-6 digit (brute-force lockout 5x/60d) mengunci Diskon Langsung Kasir dan Retur/Refund Nota; Est. Laba Kotor otomatis disembunyikan dari akun STAFF pada rekap tutup kasir.
+
+[FASE 24 - FILTER ADD-ON VERTIKAL, PINDAH/GABUNG/SPLIT BILL DI DENAH, CHECKER DAPUR, HUTANG SUPPLIER TEMPO, KERANJANG WA WEB PROFIL, PIN VOID/HARGA & AUDIT 25 UMKM]
+- Filter add-on otomatis per vertikal (isAddOnRelevantForVertical) menyembunyikan add-on Resto/Gudang/PO pada vertikal yang tidak relevan di halaman Paket & Onboarding.
+- Denah Meja (/tables) mendukung Pindah/Gabung Meja dan Split Bill (Pisah per Item / Bagi Rata); F&B dilengkapi cetak Checker Dapur/Barista tanpa harga (Browser & Bluetooth) dari KDS/Struk; PO Supplier (/purchasing/po) dilengkapi Ringkasan Hutang Supplier Tempo (AP), label jatuh tempo, dan riwayat cicilan.
+- Web Profil publik (/toko/:slug) memiliki keranjang pesan multi-item + checkout langsung ke WhatsApp; PIN Otorisasi Pemilik diperluas ke Void/Batalkan Nota & Ubah Harga Jual; audit menyeluruh 25 UMKM merapikan label sidebar (Stok & Belanja, Pajak Pro adaptif), menyembunyikan Catat Marketplace/PB1 pada vertikal non-relevan, dan menghapus sisa kode akun/jargon teknis.
+
+[FASE 25 - LEWATI PIN PEMILIK, RADAR KAS & MULTI-CABANG, PERFORMA/KOMISI PEGAWAI, OPSI VARIAN/RACIKAN KATALOG WA & SAPA PELANGGAN CRM]
+- Pengaturan Keamanan Kasir menambahkan sakelar Lewati PIN otomatis untuk login Pemilik (bypassManagerPinForOwnerLogin) sambil tetap mengunci penuh akun STAFF.
+- Dashboard Pemilik (/dashboard) dilengkapi Radar Kas & Jatuh Tempo Terpusat (Kas/Bank, Piutang Kasbon/Kost/SPP, Hutang Tempo Supplier, Proyeksi Kas Bersih, perbandingan multi-cabang) serta Panduan Mulai Cepat 3 Langkah ber-Dark Mode yang bisa ditampilkan ulang.
+- Halaman Pegawai (/staff?tab=PERFORMANCE) memiliki tab Performa & Komisi berbasis Decimal.js; Web Profil (/toko/:slug) mendukung pilih varian produk & opsi racikan F&B sebelum kirim pesanan WA; dan CRM (/promo-crm?tab=CRM) dilengkapi panel Sapa Pelanggan (30+ hari tidak mampir & VIP) 1-klik WhatsApp + sisipan promo aktif.`;
 
 export const API_KEY_DOCS: ApiKeyDocEntry[] = [
   {
@@ -864,6 +883,30 @@ export const AUDIT_FIXES_LOG = [
     scope: 'Pusat Laporan 6 Sub-Menu, Menu Khusus Stok Opname, Cetak Barcode Rak/Tag + Printer Auto-PDF, Kulakan PDF/WA & Mode Malam Warm Stone',
     issue: 'Jenis laporan pemilik masih terbatas pada Laba Rugi, penyesuaian stok opname masih bercampur lewat tombol -/+ di Daftar Barang, cetak barcode belum memisahkan Label Rak vs Tag Barang + auto-fallback printer/PDF, daftar kulakan masih memakai print browser, dan beberapa kartu/peringatan di Mode Malam tampil kuning terang sehingga sulit dibaca.',
     fix: 'Dibuat menu khusus Laporan (/reports/*) berisi 6 laporan (Penjualan, Sisa Stok Hari Ini, Pergerakan Barang, FMI/SMI/DMI, Stok Opname, Keuangan) dengan ekspor khusus Excel/PDF/Kirim PDF via WA, menu khusus Stok Opname (/stock-opname), Kartu Stok dengan Jumlah Masuk/Keluar/Sisa, Kulakan khusus Unduh PDF & Kirim PDF via WA, Cetak Barcode Universal (Label Rak vs Tag Barang + Printer Barcode Auto-PDF), perbaikan menyeluruh kontras Mode Malam Warm Stone, serta update Web, PWA & Android APK/AAB ke v1.2.0 (versionCode 3).',
+  },
+  {
+    severity: 'LOYALITAS, BOM, CLOSING & DENAH MEJA (FASE 22)',
+    scope: 'Program Poin Member & Tukar Poin Kasir, Potong Stok Bahan per Topping/Racikan, Rekap Tutup Harian 1-Klik ke WA Owner, Denah Meja Live & Sinkronisasi Layar Pembeli',
+    issue: 'Poin member sebelumnya belum bisa ditukar langsung menjadi potongan belanja di kasir, topping/opsi racikan berbahan baku (misal Extra Espresso Shot) belum otomatis memotong stok bahan mentah, modal Tutup Kasir belum menampilkan produk terlaris/kasbon/tukar poin maupun Dark Mode penuh, halaman Meja hanya berisi kartu QR cetak tanpa status denah meja langsung, dan Layar Pembeli belum menampilkan rincian opsi racikan serta potongan poin member.',
+    fix: 'Ditambahkan mesin Program Poin Member (src/lib/crm/loyalty-engine.ts) dengan aturan earn/redeem di CRM seluruh 25 UMKM + penukaran poin instan di POS & struk thermal, tautan potong stok bahan mentah (OUT_RECIPE + HPP) per opsi modifier di Katalog & Checkout, upgrade DailyClosingModal dengan Dark Mode penuh + Top 5 Produk Terlaris + Est. Laba Kotor + Kasbon + Tukar Poin + simpan No. WA Owner 1-klik, Denah Meja Live di /tables dengan status Tersedia/Terisi/Menunggu Bayar + tombol Buka di Kasir (/pos?tableId=...) dan Dark Mode penuh, serta sinkronisasi opsi racikan & tukar poin ke Layar Pembeli (/customer-display/:branchId).',
+  },
+  {
+    severity: 'UX, BAHASA, PAKET & KEAMANAN PIN (FASE 23)',
+    scope: 'Indikator Koneksi Tenang, Pembersihan Jargon Teknis & Duplikasi Menu, Paket Sesuai Jenis UMKM, PIN Otorisasi Pemilik & Privasi Keuangan Staf',
+    issue: 'Indikator koneksi di navbar sebelumnya menampilkan istilah teknis server (Hemat DB, Ably Tidur, SSE Upstash, 0 query) yang membingungkan pemilik/kasir UMKM; beberapa menu memiliki duplikasi tab (FMI & Opname ganda di /opname); deskripsi Paket Pro menampilkan fitur gudang/rak pada usaha non-stok (seperti Kost/Rental); serta belum ada PIN Otorisasi Pemilik + proteksi lockout 5x salah untuk aksi sensitif kasir (diskon manual & retur/refund) maupun penyembunyian Est. Laba Kotor dari akun STAFF.',
+    fix: 'Menyederhanakan ConnectionSyncBadge menjadi Online · Aman yang tenang bagi pengguna UMKM (kuning hanya saat offline/antrean tertunda) sambil mempertahankan diagnostik lengkap bagi MASTER_ADMIN; mengganti jargon Webhook & DATABASE_URL Neon ke Bahasa Indonesia sederhana; merapikan label menu (Denah Meja & QR, Batal / Refund Nota, Barang Laris & Mengendap); mengganti sub-tab ganda di /opname menjadi tautan langsung ke /reports/fmi-smi-dmi & /stock-opname; menambahkan getVerticalAwarePlanCopy agar Paket Basic & Pro menyesuaikan jenis UMKM aktif; membangun manager-pin-guard.ts + ManagerPinAuthModal + CashierSecuritySettingsCard dengan brute-force lockout 5x/60d (juga pada QuickPinLockOverlay) yang mengunci Diskon Langsung Kasir dan Retur/Refund Nota; serta menyembunyikan Est. Laba Kotor di DailyClosingModal bagi role STAFF.',
+  },
+  {
+    severity: 'OPERASIONAL, AUDIT 25 UMKM & PIN LENGKAP (FASE 24)',
+    scope: 'Filter Add-On per Vertikal, Pindah/Gabung/Split Bill Meja, Checker Dapur Tanpa Harga, Hutang Supplier Tempo (AP), Keranjang WA Web Profil, PIN Void/Ubah Harga & Audit Seluruh 25 UMKM',
+    issue: 'Add-on Resto/Gudang/PO masih tampil pada usaha non-relevan (Kost/Freelance/Jasa); kasir belum bisa pindah/gabung meja atau split bill langsung dari Denah Meja; dapur belum punya tiket Checker terpisah tanpa harga; hutang tempo supplier belum punya ringkasan umur jatuh tempo & riwayat cicilan; katalog Web Profil belum mendukung keranjang pesan multi-item ke WhatsApp; PIN Pemilik belum menjaga Void Nota & Ubah Harga Jual; serta masih ada kode akun/jargon teknis dan tombol Marketplace/PB1 yang muncul pada vertikal non-relevan.',
+    fix: 'Menerapkan isAddOnRelevantForVertical di Paket & Onboarding; menambahkan modal Pindah/Gabung Meja & Split Bill (Pisah Item/Bagi Rata) di /tables; membangun kitchen-checker.ts + tombol Checker 1-klik di /kitchen & ThermalReceiptModal; menambahkan supplier-ap-engine.ts + strip KPI Hutang Supplier Tempo & riwayat cicilan di /purchasing/po; menambahkan keranjang pesan WhatsApp multi-item (wa-order-cart.ts) di /toko/:slug; memperluas ManagerPinAuthModal ke Void Nota & Ubah Harga Jual; serta menyelesaikan audit 25 UMKM (Stok & Belanja untuk jasa murni, label Pajak Pro adaptif, sembunyikan Catat Marketplace & kartu PB1 non-relevan, serta bersihkan kode akun & jargon teknis).',
+  },
+  {
+    severity: 'KENDALI PEMILIK, PERFORMA STAF, KATALOG WA & RETENSI CRM (FASE 25)',
+    scope: 'Opsi Lewati PIN Pemilik, Radar Kas & Multi-Cabang, Performa & Komisi Pegawai, Picker Varian/Racikan di Katalog WA & Follow-Up Pelanggan CRM',
+    issue: 'Pemilik yang merangkap kasir di perangkat pribadi tetap diminta memasukkan PIN berulang kali; Dashboard belum menyatukan saldo kas, piutang (Kasbon/Kost/SPP), hutang supplier tempo, dan komparasi multi-cabang dalam satu radar; pemilik belum punya rekap performa penjualan & estimasi komisi per pegawai; katalog WhatsApp /toko/:slug belum bisa memilih varian ukuran/warna atau racikan F&B; dan CRM belum punya deteksi otomatis pelanggan 30+ hari tidak mampir & VIP untuk follow-up 1-klik WA.',
+    fix: 'Menambahkan bypassManagerPinForOwnerLogin di manager-pin-guard.ts & CashierSecuritySettingsCard.tsx (tetap mewajibkan PIN untuk akun STAFF); membangun cashflow-radar-engine.ts + OwnerCashflowRadarCard.tsx serta dukungan Dark Mode + tombol tampilkan ulang Panduan Mulai Cepat di /dashboard; membangun staff-performance-engine.ts + StaffPerformanceTab.tsx di /staff?tab=PERFORMANCE; memproyeksikan varian & modifier aman (tanpa HPP/resep) ke /api/public/toko/:slug dengan StorefrontOptionPickerModal.tsx & wa-order-cart.ts; serta membangun crm-retention-engine.ts + CrmRetentionPanel.tsx untuk follow-up 1-klik WhatsApp di CRM Lite maupun Pro.',
   },
 ];
 

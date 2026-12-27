@@ -10,6 +10,7 @@ import type {
   ActiveSubscriptionPlanCode,
   AddOnModuleCode,
   BillingCycle,
+  BusinessVertical,
   FeatureModule,
   SubscriptionPlanCode,
   Tenant,
@@ -618,3 +619,126 @@ export function enforceWorkspacePlanEntitlements(
     stockTransfers: [],
   };
 }
+
+const PROPERTY_RENTAL_VERTICALS: BusinessVertical[] = [
+  'KOST_KONTRAKAN',
+  'HOMESTAY_VILLA',
+  'RENTAL_KENDARAAN',
+  'SEWA_GARASI',
+  'SEWA_LAPANGAN',
+];
+
+const SERVICE_SKILL_VERTICALS: BusinessVertical[] = [
+  'FREELANCE',
+  'BIMBEL_KURSUS_GYM',
+  'BARBERSHOP',
+  'SALON_KECANTIKAN',
+  'SPA_WELLNESS',
+  'BARBERSHOP_SALON',
+  'LAUNDRY',
+  'CUCI_KENDARAAN',
+];
+
+const FNB_VERTICALS: BusinessVertical[] = [
+  'RESTORAN',
+  'KEDAI_MAKAN',
+  'BAKERY_CATERING',
+];
+
+/**
+ * Tailors Paket Basic and Paket Pro taglines & feature highlights so UMKM owners
+ * only see capabilities genuinely relevant to their active business vertical
+ * (e.g., Kost/Rental owners see Kamar/Unit & Tagihan Sewa instead of Gudang/Rak/Opname).
+ */
+export function getVerticalAwarePlanCopy(
+  plan: HybridPlanDefinition,
+  vertical?: BusinessVertical
+): { tagline: string; highlights: string[] } {
+  if (!vertical) {
+    return { tagline: plan.tagline, highlights: plan.highlights };
+  }
+
+  if (PROPERTY_RENTAL_VERTICALS.includes(vertical)) {
+    if (plan.code === 'BASIC') {
+      return {
+        tagline:
+          'Lengkap untuk operasional sewa & properti: catat kamar/unit/armada, tagihan sewa, uang muka (DP), kuitansi WA & pajak UMKM untuk 2 akun.',
+        highlights: [
+          '1 Lokasi Usaha & hingga 2 Akun (Pemilik + 1 Penjaga/Admin) dengan pengaturan hak akses',
+          'Kelola status kamar/unit/armada, jadwal check-in/out, uang muka (DP), dan pembayaran Tunai atau QRIS',
+          'Kirim kuitansi sewa, tagihan jatuh tempo, dan bukti bayar langsung ke WhatsApp atau PDF',
+          'Data lengkap penyewa/tamu, catatan deposit, dan promo tarif sewa jangka panjang',
+          'Pantau omzet bebas pajak UMKM Rp500 Juta, PPh Final 0,5%, dan laporan kas bulanan',
+        ],
+      };
+    }
+    return {
+      tagline:
+        'Kontrol penuh usaha sewa & properti: pembukuan lengkap (Neraca & Arus Kas), penyusutan aset bangunan/armada, dan pajak sewa/daerah untuk 4 akun.',
+      highlights: [
+        'Semua fitur Paket Basic + hingga 4 Akun (Pemilik + 3 Staf) dengan log aktivitas keamanan',
+        'Pantau seluruh tagihan sewa, piutang tertunggak, dan biaya perawatan unit/armada terukur',
+        'Pembukuan Pro Lengkap: Neraca Usaha, Arus Kas, Buku Besar, Jurnal Umum & Penyusutan Aset otomatis',
+        'Perhitungan Pajak Pro: PPh Final Sewa (Pasal 4 ayat 2), PBJT Hotel/Parkir, PPN 11% & Rekap Coretax',
+        'Siap ekspansi ke multi-lokasi properti/cabang dan pengingat tagihan WA otomatis kapan saja',
+      ],
+    };
+  }
+
+  if (SERVICE_SKILL_VERTICALS.includes(vertical)) {
+    if (plan.code === 'BASIC') {
+      return {
+        tagline:
+          'Lengkap untuk usaha jasa & keahlian: kasir layanan/antrean, invoice klien, cetak nota & WA, data pelanggan & pajak UMKM untuk 2 akun.',
+        highlights: [
+          '1 Lokasi Usaha & hingga 2 Akun (Pemilik + 1 Staf) dengan kontrol hak akses',
+          'Kasir cepat layanan & paket jasa, antrean/jadwal pelanggan, bayar Tunai, Transfer & QRIS Instan',
+          'Cetak nota 58mm/80mm, unduh invoice PDF resmi & bagikan bukti bayar langsung ke WhatsApp',
+          'Atur promo paket hemat, poin member, riwayat kunjungan pelanggan & catatan kasbon',
+          'Pantau omzet bebas pajak Rp500 Juta, PPh Final 0,5%, dan laporan laba usaha bulanan',
+        ],
+      };
+    }
+    return {
+      tagline:
+        'Kontrol penuh bisnis jasa berkembang: pembukuan lengkap, kontrol bahan habis pakai, penyusutan alat kerja & pajak jasa untuk 4 akun.',
+      highlights: [
+        'Semua fitur Paket Basic + hingga 4 Akun (Pemilik + 3 Staf) dengan catatan shift & komisi',
+        'Pantau bahan habis pakai (stok operasional), pembelian supplier & cek barang laris/mengendap',
+        'Pembukuan Pro Lengkap: Neraca Usaha, Arus Kas, Buku Besar, Jurnal Umum & Penyusutan Peralatan',
+        'Perhitungan Pajak Pro: PPh Jasa (Pasal 21/23), PBJT Hiburan/Spa, PPN 11% & Rekap Coretax',
+        'Siap tambah cabang, halaman profil & booking online, serta notifikasi WA otomatis',
+      ],
+    };
+  }
+
+  if (FNB_VERTICALS.includes(vertical)) {
+    if (plan.code === 'BASIC') {
+      return {
+        tagline:
+          'Lengkap untuk restoran, kedai & kafe: kasir menu cepat dengan pilihan gula/es/pedas, cetak struk dapur & pelanggan, promo & pajak UMKM untuk 2 akun.',
+        highlights: [
+          '1 Outlet Usaha & hingga 2 Akun (Pemilik + 1 Kasir) dengan pengaturan hak akses',
+          'Kasir menu cepat dengan opsi ukuran, level pedas, gula/es & catatan dapur, bayar Tunai atau QRIS',
+          'Cetak struk 58mm/80mm, nota PDF & kirim struk pelanggan langsung ke WhatsApp',
+          'Atur promo menu paket bundling, Beli 2 Gratis 1, poin member & hitung modal resep (HPP)',
+          'Pantau omzet bebas pajak Rp500 Juta, PPh Final 0,5%, dan ringkasan kas & laba harian',
+        ],
+      };
+    }
+    return {
+      tagline:
+        'Kontrol penuh dapur & outlet F&B: potong stok bahan baku otomatis per porsi, stok opname dapur, pembukuan lengkap & PB1 10% untuk 4 akun.',
+      highlights: [
+        'Semua fitur Paket Basic + hingga 4 Akun (Pemilik + 3 Staf Kasir/Dapur) dengan tutup shift',
+        'Kontrol Bahan Baku & Resep (BOM): potong stok otomatis tiap porsi terjual, Stok Opname & Pesanan Supplier',
+        'Analisis Menu Laris & Kurang Laku otomatis untuk cegah bahan baku terbuang',
+        'Pembukuan Pro Lengkap: Neraca Usaha, Arus Kas, Buku Besar, Jurnal Umum & Penyusutan Aset Dapur',
+        'Perhitungan Pajak Pro: Pajak Restoran (PB1 10%), Service Charge, PPN 11% & Rekap Coretax siap lapor',
+      ],
+    };
+  }
+
+  return { tagline: plan.tagline, highlights: plan.highlights };
+}
+

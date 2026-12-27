@@ -664,32 +664,43 @@ export function TaxPage() {
           </ul>
         </section>
 
-        {/* Ledger Tax Liabilities Strip */}
-        <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="bg-white border border-slate-200 rounded-xl p-5">
-            <p className="text-xs text-slate-500">Utang PPN Keluaran (Akun 2102)</p>
-            <p className="text-xl font-bold font-mono tabular-nums text-slate-900 mt-1">
-              {formatRupiah(getLedgerBalance('2102'))}
-            </p>
-            <p className="text-xs text-slate-500 mt-1">
-              Status PKP: {tenant.isPkp ? 'Aktif (Wajib e-Faktur)' : 'Non-PKP'}
-            </p>
-          </div>
-          <div className="bg-white border border-slate-200 rounded-xl p-5">
-            <p className="text-xs text-slate-500">Utang Pajak Daerah PB1 10% (Akun 2103)</p>
-            <p className="text-xl font-bold font-mono tabular-nums text-slate-900 mt-1">
-              {formatRupiah(getLedgerBalance('2103'))}
-            </p>
-            <p className="text-xs text-slate-500 mt-1">Pajak Restoran / Kedai (UU HKPD)</p>
-          </div>
-          <div className="bg-white border border-slate-200 rounded-xl p-5">
-            <p className="text-xs text-slate-500">Utang PPh 21 / 23 / 4(2) (Akun 2105)</p>
-            <p className="text-xl font-bold font-mono tabular-nums text-slate-900 mt-1">
-              {formatRupiah(getLedgerBalance('2105'))}
-            </p>
-            <p className="text-xs text-slate-500 mt-1">Pemotongan biaya sewa, jasa &amp; gaji</p>
-          </div>
-        </section>
+        {/* Tax Liabilities Strip (Vertical-Aware, Plain Indonesian) */}
+        {(() => {
+          const pb1Balance = getLedgerBalance('2103');
+          const showPb1Card =
+            ['RESTORAN', 'KEDAI_MAKAN', 'HOMESTAY_VILLA', 'SEWA_LAPANGAN', 'SEWA_GARASI'].includes(
+              tenant.vertical
+            ) || new Decimal(pb1Balance || '0').gt(0);
+          return (
+            <section className={`grid grid-cols-1 ${showPb1Card ? 'md:grid-cols-3' : 'md:grid-cols-2'} gap-4`}>
+              <div className="bg-white border border-stone-200 rounded-xl p-5">
+                <p className="text-xs text-stone-500">Utang PPN Keluaran</p>
+                <p className="text-xl font-bold font-mono tabular-nums text-stone-900 mt-1">
+                  {formatRupiah(getLedgerBalance('2102'))}
+                </p>
+                <p className="text-xs text-stone-500 mt-1">
+                  Status PKP: {tenant.isPkp ? 'Aktif (Wajib e-Faktur)' : 'Non-PKP'}
+                </p>
+              </div>
+              {showPb1Card && (
+                <div className="bg-white border border-stone-200 rounded-xl p-5">
+                  <p className="text-xs text-stone-500">Utang Pajak Daerah PB1 / PBJT</p>
+                  <p className="text-xl font-bold font-mono tabular-nums text-stone-900 mt-1">
+                    {formatRupiah(pb1Balance)}
+                  </p>
+                  <p className="text-xs text-stone-500 mt-1">Pajak daerah restoran, penginapan &amp; hiburan</p>
+                </div>
+              )}
+              <div className="bg-white border border-stone-200 rounded-xl p-5">
+                <p className="text-xs text-stone-500">Utang PPh 21 / 23 / 4(2)</p>
+                <p className="text-xl font-bold font-mono tabular-nums text-stone-900 mt-1">
+                  {formatRupiah(getLedgerBalance('2105'))}
+                </p>
+                <p className="text-xs text-stone-500 mt-1">Pemotongan biaya sewa, jasa &amp; gaji</p>
+              </div>
+            </section>
+          );
+        })()}
 
         {/* PMK 131/2024 PPN Simulator + Coretax NIK/NITKU Identity */}
         <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">

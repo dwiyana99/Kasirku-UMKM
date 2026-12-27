@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import Decimal from 'decimal.js';
 import {
   ArrowLeftRight,
+  ArrowUpRight,
   BarChart3,
   Boxes,
   CheckCircle2,
@@ -183,49 +184,43 @@ export function WarehouseProPanel({
 
   return (
     <div className="space-y-5" data-testid="warehouse-pro-panel">
-      {/* Sub-navigation bar — wraps cleanly on all viewports */}
-      <div className="bg-white border border-stone-200 rounded-xl p-2 flex flex-wrap items-center gap-1.5">
-        <button
-          type="button"
-          data-testid="tab-warehouse-split"
-          onClick={() => onChangeSubTab('GUDANG_RAK')}
-          className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors ${
-            activeSubTab === 'GUDANG_RAK'
-              ? 'bg-emerald-600 text-white'
-              : 'text-stone-700 hover:bg-stone-100'
-          }`}
-        >
-          <Boxes className="w-3.5 h-3.5" strokeWidth={1.75} />
-          <span>Stok Gudang &amp; Rak</span>
-        </button>
+      {/* Focused Warehouse bar + direct links to dedicated Opname & FMI pages (no duplicate tabs) */}
+      <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl p-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            data-testid="tab-warehouse-split"
+            onClick={() => onChangeSubTab('GUDANG_RAK')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-emerald-600 text-white"
+          >
+            <Boxes className="w-3.5 h-3.5" strokeWidth={1.75} />
+            <span>Stok Gudang &amp; Rak</span>
+          </button>
+        </div>
 
-        <button
-          type="button"
-          data-testid="tab-warehouse-fmi"
-          onClick={() => onChangeSubTab('FMI_SMI_DMI')}
-          className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors ${
-            activeSubTab === 'FMI_SMI_DMI'
-              ? 'bg-emerald-600 text-white'
-              : 'text-stone-700 hover:bg-stone-100'
-          }`}
-        >
-          <BarChart3 className="w-3.5 h-3.5" strokeWidth={1.75} />
-          <span>Barang FMI, SMI &amp; DMI</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            data-testid="link-warehouse-fmi"
+            onClick={() => navigate('/reports/fmi-smi-dmi')}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-700 transition-colors"
+          >
+            <BarChart3 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" strokeWidth={1.75} />
+            <span>Barang Laris &amp; Mengendap</span>
+            <ArrowUpRight className="w-3.5 h-3.5 text-stone-400" strokeWidth={1.75} />
+          </button>
 
-        <button
-          type="button"
-          data-testid="tab-warehouse-opname"
-          onClick={() => onChangeSubTab('OPNAME')}
-          className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors ${
-            activeSubTab === 'OPNAME'
-              ? 'bg-emerald-600 text-white'
-              : 'text-stone-700 hover:bg-stone-100'
-          }`}
-        >
-          <ClipboardCheck className="w-3.5 h-3.5" strokeWidth={1.75} />
-          <span>Stok Opname (Cek Fisik)</span>
-        </button>
+          <button
+            type="button"
+            data-testid="link-warehouse-opname"
+            onClick={() => navigate('/stock-opname')}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-700 transition-colors"
+          >
+            <ClipboardCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" strokeWidth={1.75} />
+            <span>Stok Opname (Cek Fisik)</span>
+            <ArrowUpRight className="w-3.5 h-3.5 text-stone-400" strokeWidth={1.75} />
+          </button>
+        </div>
       </div>
 
       {/* TAB A: STOK GUDANG & RAK */}

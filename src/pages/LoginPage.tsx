@@ -444,8 +444,8 @@ export function LoginPage({ initialMode = 'LOGIN' }: LoginPageProps) {
     if (!authConfig.googleAuthConfigured || !authConfig.betterAuthReady) {
       setError(
         isNativeApp
-          ? 'Login Google belum siap atau server belum terjangkau. Pastikan koneksi internet aktif dan GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET / DATABASE_URL sudah terpasang di Vercel.'
-          : 'Login Google belum aktif di server ini. Lengkapi GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, dan DATABASE_URL Neon, atau masuk dengan username/email & kata sandi.'
+          ? 'Masuk dengan Google sedang tidak tersedia. Pastikan koneksi internet aktif atau masuk memakai email/username dan kata sandi.'
+          : 'Masuk dengan Google belum diaktifkan. Silakan masuk menggunakan email/username dan kata sandi Anda.'
       );
       return;
     }

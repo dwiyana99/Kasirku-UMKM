@@ -10,7 +10,11 @@
  * - POS & QR Meja payment methods (falls back cleanly to Tunai only when QRIS/DOKU is frozen)
  */
 
-import type { AddOnModuleCode, SubscriptionPlanCode } from '../../types/domain.ts';
+import type {
+  AddOnModuleCode,
+  BusinessVertical,
+  SubscriptionPlanCode,
+} from '../../types/domain.ts';
 import {
   ADDON_DEFINITIONS,
   HYBRID_PLANS,
@@ -18,6 +22,7 @@ import {
   type HybridPlanDefinition,
 } from './hybrid-pricing.ts';
 import { PLAN_COMPARISON_ROWS, type PlanComparisonRow } from './plan-comparison.ts';
+import { getVerticalMeta } from '../verticals/vertical-registry.ts';
 
 export const DEFAULT_FROZEN_ADDON_CODES: AddOnModuleCode[] = [
   'ADDON_WA_FONNTE',
@@ -25,6 +30,16 @@ export const DEFAULT_FROZEN_ADDON_CODES: AddOnModuleCode[] = [
 ];
 
 export const ALL_ADDON_MODULE_CODES: AddOnModuleCode[] = ADDON_DEFINITIONS.map((a) => a.code);
+
+const NO_EXTRA_WAREHOUSE_VERTICALS = new Set<BusinessVertical>([
+  'BARBERSHOP',
+  'SALON_KECANTIKAN',
+  'SPA_WELLNESS',
+  'BARBERSHOP_SALON',
+  'LAUNDRY',
+  'CUCI_KENDARAAN',
+  'SEWA_LAPANGAN',
+]);
 
 export interface PlatformModuleConfig {
   frozenAddOnCodes: AddOnModuleCode[];
@@ -81,21 +96,52 @@ export function isWhatsAppAutoFrozen(
   return frozenCodes.includes('ADDON_WA_FONNTE');
 }
 
+/**
+ * Determines whether a modular Add-On is relevant for a given UMKM business vertical.
+ * When `vertical` is omitted (e.g. generic public landing page), all non-frozen add-ons remain visible.
+ */
+export function isAddOnRelevantForVertical(
+  code: AddOnModuleCode,
+  vertical?: BusinessVertical
+): boolean {
+  if (!vertical) return true;
+  const meta = getVerticalMeta(vertical);
+
+  switch (code) {
+    case 'ADDON_RESTO_QR_KDS':
+      return meta.supportsQrTablesAndKitchen || vertical === 'BAKERY_CATERING';
+    case 'ADDON_INVENTORY_PRO':
+    case 'ADDON_PURCHASE_ORDER':
+      return meta.supportsStockProcurement && vertical !== 'SEWA_LAPANGAN';
+    case 'ADDON_EXTRA_WAREHOUSE':
+      return meta.supportsStockProcurement && !NO_EXTRA_WAREHOUSE_VERTICALS.has(vertical);
+    default:
+      return true;
+  }
+}
+
 export function getVisibleAddOnDefinitions(
-  frozenCodes: readonly AddOnModuleCode[] = DEFAULT_FROZEN_ADDON_CODES
+  frozenCodes: readonly AddOnModuleCode[] = DEFAULT_FROZEN_ADDON_CODES,
+  vertical?: BusinessVertical
 ): AddOnDefinition[] {
   const frozen = new Set<AddOnModuleCode>(frozenCodes);
-  return ADDON_DEFINITIONS.filter((def) => !def.includedInAllPlans && !frozen.has(def.code));
+  return ADDON_DEFINITIONS.filter(
+    (def) =>
+      !def.includedInAllPlans &&
+      !frozen.has(def.code) &&
+      isAddOnRelevantForVertical(def.code, vertical)
+  );
 }
 
 export function sanitizeSelectedAddOns(
   selectedCodes: readonly AddOnModuleCode[],
-  frozenCodes: readonly AddOnModuleCode[] = DEFAULT_FROZEN_ADDON_CODES
+  frozenCodes: readonly AddOnModuleCode[] = DEFAULT_FROZEN_ADDON_CODES,
+  vertical?: BusinessVertical
 ): AddOnModuleCode[] {
   const frozen = new Set<AddOnModuleCode>(frozenCodes);
   const out: AddOnModuleCode[] = [];
   for (const code of selectedCodes) {
-    if (!frozen.has(code) && !out.includes(code)) {
+    if (!frozen.has(code) && isAddOnRelevantForVertical(code, vertical) && !out.includes(code)) {
       out.push(code);
     }
   }

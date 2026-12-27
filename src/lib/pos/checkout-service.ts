@@ -84,6 +84,10 @@ export interface CheckoutInput {
   salesChannel?: SalesChannelType;
   /** Optional marketplace / platform commission deducted (NUMERIC 19,4) */
   channelCommissionFee?: string;
+  /** Optional loyalty points redeemed & earned attribution */
+  loyaltyPointsRedeemed?: number;
+  loyaltyDiscountAmount?: string;
+  loyaltyPointsEarned?: number;
 }
 
 export interface SplitCashQrisCalculation {
@@ -316,6 +320,51 @@ export function processOrderCheckout(input: CheckoutInput): CheckoutResult {
       unitCogs = new Decimal(0);
     }
 
+    // Automatic BOM Stock & COGS Deduction for Selected Menu Modifiers / Toppings
+    if (cartLine.selectedModifiers && cartLine.selectedModifiers.length > 0) {
+      for (const selMod of cartLine.selectedModifiers) {
+        let linkedIngId = selMod.ingredientProductId ?? null;
+        let linkedIngQty = selMod.ingredientQty ?? null;
+        if ((!linkedIngId || !linkedIngQty) && prod.modifierGroups?.length) {
+          const grp = prod.modifierGroups.find((g) => g.id === selMod.groupId);
+          const opt = grp?.options.find((o) => o.id === selMod.optionId);
+          if (opt?.ingredientProductId && opt?.ingredientQty) {
+            linkedIngId = opt.ingredientProductId;
+            linkedIngQty = opt.ingredientQty;
+          }
+        }
+        if (linkedIngId && linkedIngQty) {
+          const perUnitIngQty = new Decimal(linkedIngQty || '0');
+          const ingProd = productMap.get(linkedIngId);
+          if (ingProd && perUnitIngQty.gt(0)) {
+            const totalIngUsed = perUnitIngQty.times(qtyDec);
+            const nextSplit = applyStockDeltaToSplit({
+              product: ingProd,
+              delta: totalIngUsed.negated().toFixed(4),
+            });
+            ingProd.stockQty = nextSplit.stockQty;
+            ingProd.warehouseQty = nextSplit.warehouseQty;
+            ingProd.shelfQty = nextSplit.shelfQty;
+
+            const ingCostPerUnit = new Decimal(ingProd.costPriceAvg || '0');
+            unitCogs = unitCogs.plus(ingCostPerUnit.times(perUnitIngQty));
+
+            newMovements.push({
+              id: `mov-mod-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              tenantId: input.tenant.id,
+              productId: ingProd.id,
+              movementType: 'OUT_RECIPE',
+              qtyChange: totalIngUsed.negated().toFixed(4),
+              unitCost: ingProd.costPriceAvg,
+              referenceId: orderId,
+              notes: `Modifier ${selMod.groupName}: ${selMod.optionLabel} (${prod.name})`,
+              createdAt: nowIso,
+            });
+          }
+        }
+      }
+    }
+
     totalCogs = totalCogs.plus(unitCogs.times(qtyDec));
 
     const variantLabel = cartLine.variantName || matchedVariant?.name;
@@ -445,6 +494,15 @@ export function processOrderCheckout(input: CheckoutInput): CheckoutResult {
     tableId: input.tableId ?? null,
     tableNumber: input.tableNumber,
     customerName: input.customerName.trim() || 'Pelanggan Umum',
+    ...(input.loyaltyPointsRedeemed && input.loyaltyPointsRedeemed > 0
+      ? {
+          loyaltyPointsRedeemed: input.loyaltyPointsRedeemed,
+          loyaltyDiscountAmount: new Decimal(input.loyaltyDiscountAmount || '0').toFixed(4),
+        }
+      : {}),
+    ...(input.loyaltyPointsEarned && input.loyaltyPointsEarned > 0
+      ? { loyaltyPointsEarned: input.loyaltyPointsEarned }
+      : {}),
     subtotal: subtotal.toFixed(4),
     discountAmount: discountDec.toFixed(4),
     serviceCharge: serviceCharge.toFixed(4),
@@ -547,6 +605,17 @@ export function buildEscPosReceiptCommands(order: Order, tenant: Tenant): Uint8A
   lines.push(padRow('Subtotal', formatRupiah(order.subtotal)));
   if (design.showDiscountLine && new Decimal(order.discountAmount).gt(0)) {
     lines.push(padRow('Diskon', `-${formatRupiah(order.discountAmount)}`));
+  }
+  if (order.loyaltyPointsRedeemed && order.loyaltyPointsRedeemed > 0) {
+    lines.push(
+      padRow(
+        `Tukar Poin (${order.loyaltyPointsRedeemed} pts)`,
+        `-${formatRupiah(order.loyaltyDiscountAmount || '0')}`
+      )
+    );
+  }
+  if (order.loyaltyPointsEarned && order.loyaltyPointsEarned > 0) {
+    lines.push(padRow('Bonus Poin Member', `+${order.loyaltyPointsEarned} pts`));
   }
   if (design.showServiceChargeLine && new Decimal(order.serviceCharge).gt(0)) {
     lines.push(padRow('Service Charge', formatRupiah(order.serviceCharge)));

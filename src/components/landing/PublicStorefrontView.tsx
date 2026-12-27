@@ -21,11 +21,16 @@ import {
   Instagram,
   MapPin,
   MessageCircle,
+  Minus,
   Package,
+  Plus,
   Search,
   Share2,
+  ShoppingBag,
   Store,
   Tag,
+  Trash2,
+  X,
 } from 'lucide-react';
 import {
   getVerticalLandingProfile,
@@ -36,7 +41,16 @@ import {
   sanitizeExternalUrl,
 } from '../../lib/landing/url-helper';
 import { formatRupiah } from '../../lib/pos/checkout-service';
-import type { PublicTenantLandingPayload } from '../../types/domain';
+import {
+  buildStorefrontWhatsAppOrderUrl,
+  computeStorefrontCartSummary,
+  resolveStorefrontLineKey,
+  upsertStorefrontCartLine,
+  type StorefrontCartLine,
+  type StorefrontFulfillmentMode,
+} from '../../lib/storefront/wa-order-cart';
+import { StorefrontOptionPickerModal } from './StorefrontOptionPickerModal';
+import type { PublicLandingCatalogItem, PublicTenantLandingPayload } from '../../types/domain';
 
 interface PublicStorefrontViewProps {
   payload: PublicTenantLandingPayload;
@@ -68,6 +82,55 @@ export function PublicStorefrontView({
   const [searchQuery, setSearchQuery] = useState('');
   const [heroImgError, setHeroImgError] = useState(false);
   const [logoImgError, setLogoImgError] = useState(false);
+
+  // Online WhatsApp Order Cart State
+  const [cartLines, setCartLines] = useState<StorefrontCartLine[]>([]);
+  const [cartOpen, setCartOpen] = useState(false);
+  const [pickingOptionsItem, setPickingOptionsItem] = useState<PublicLandingCatalogItem | null>(
+    null
+  );
+  const [buyerName, setBuyerName] = useState('');
+  const [fulfillmentMode, setFulfillmentMode] = useState<StorefrontFulfillmentMode>('PICKUP');
+  const [deliveryAddress, setDeliveryAddress] = useState('');
+  const [orderNotes, setOrderNotes] = useState('');
+
+  const cartSummary = useMemo(() => computeStorefrontCartSummary(cartLines), [cartLines]);
+  const cartQtyMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const l of cartLines) {
+      map.set(l.productId, (map.get(l.productId) ?? 0) + l.qty);
+    }
+    return map;
+  }, [cartLines]);
+
+  const canUseOnlineWaCart =
+    !compactMobilePreview &&
+    !embeddedPreview &&
+    Boolean(landingPage.whatsappNumber?.trim()) &&
+    profile.catalogMode !== 'KOST_ROOMS' &&
+    profile.catalogMode !== 'ASSET_BOOKING';
+
+  const checkoutWaUrl = useMemo(
+    () =>
+      buildStorefrontWhatsAppOrderUrl(landingPage.whatsappNumber, {
+        businessName: landingPage.heroTitle || tenant.name,
+        lines: cartLines,
+        customerName: buyerName,
+        fulfillmentMode,
+        deliveryAddress,
+        notes: orderNotes,
+      }),
+    [
+      landingPage.whatsappNumber,
+      landingPage.heroTitle,
+      tenant.name,
+      cartLines,
+      buyerName,
+      fulfillmentMode,
+      deliveryAddress,
+      orderNotes,
+    ]
+  );
 
   const safeLogoUrl = !logoImgError
     ? sanitizeExternalUrl(landingPage.logoUrl || tenant.logoUrl, { allowDataImage: true })
@@ -631,7 +694,86 @@ export function PublicStorefrontView({
                                 {showStockMeta && stockNum > 0 ? ` · Stok ${stockNum}` : ''}
                               </p>
                             </div>
-                            {itemWa && (
+                            {canUseOnlineWaCart ? (() => {
+                              const qtyInCart = cartQtyMap.get(item.id) ?? 0;
+                              const hasOptions = Boolean(
+                                (item.variants?.length ?? 0) > 0 ||
+                                  (item.modifierGroups?.length ?? 0) > 0
+                              );
+                              const cartPayload = {
+                                productId: item.id,
+                                name: item.name,
+                                unit: item.unit,
+                                unitPrice: item.sellingPrice,
+                              };
+
+                              if (hasOptions) {
+                                return (
+                                  <button
+                                    type="button"
+                                    data-testid={`storefront-add-cart-${item.id}`}
+                                    onClick={() => setPickingOptionsItem(item)}
+                                    className={`inline-flex items-center gap-1.5 min-h-[38px] px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${theme.accentBgClass} ${theme.accentHoverClass} ${theme.ctaTextClass} shrink-0`}
+                                  >
+                                    <Plus className="w-3.5 h-3.5" strokeWidth={2} />
+                                    <span>
+                                      {qtyInCart > 0 ? `Pilih Lagi (${qtyInCart})` : 'Pilih Opsi'}
+                                    </span>
+                                  </button>
+                                );
+                              }
+
+                              return qtyInCart > 0 ? (
+                                <div
+                                  data-testid={`storefront-qty-stepper-${item.id}`}
+                                  className={`inline-flex items-center gap-1 rounded-lg border ${theme.accentBorderClass} ${theme.accentSoftBgClass} p-0.5 shrink-0`}
+                                >
+                                  <button
+                                    type="button"
+                                    aria-label={`Kurangi ${item.name}`}
+                                    onClick={() =>
+                                      setCartLines((prev) =>
+                                        upsertStorefrontCartLine(prev, cartPayload, -1)
+                                      )
+                                    }
+                                    className={`w-8 h-8 rounded-md flex items-center justify-center ${theme.accentTextClass} hover:bg-white/70 transition-colors`}
+                                  >
+                                    <Minus className="w-3.5 h-3.5" strokeWidth={2} />
+                                  </button>
+                                  <span
+                                    className={`min-w-[24px] text-center text-xs font-mono font-bold tabular-nums ${theme.headingTextClass}`}
+                                  >
+                                    {qtyInCart}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    aria-label={`Tambah ${item.name}`}
+                                    onClick={() =>
+                                      setCartLines((prev) =>
+                                        upsertStorefrontCartLine(prev, cartPayload, 1)
+                                      )
+                                    }
+                                    className={`w-8 h-8 rounded-md flex items-center justify-center ${theme.accentBgClass} ${theme.ctaTextClass} transition-colors`}
+                                  >
+                                    <Plus className="w-3.5 h-3.5" strokeWidth={2} />
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  data-testid={`storefront-add-cart-${item.id}`}
+                                  onClick={() =>
+                                    setCartLines((prev) =>
+                                      upsertStorefrontCartLine(prev, cartPayload, 1)
+                                    )
+                                  }
+                                  className={`inline-flex items-center gap-1.5 min-h-[38px] px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${theme.accentBgClass} ${theme.accentHoverClass} ${theme.ctaTextClass} shrink-0`}
+                                >
+                                  <Plus className="w-3.5 h-3.5" strokeWidth={2} />
+                                  <span>Pesan</span>
+                                </button>
+                              );
+                            })() : itemWa ? (
                               <a
                                 href={itemWa}
                                 target="_blank"
@@ -641,7 +783,7 @@ export function PublicStorefrontView({
                                 <MessageCircle className="w-3.5 h-3.5" strokeWidth={1.75} />
                                 <span>{profile.itemActionLabel}</span>
                               </a>
-                            )}
+                            ) : null}
                           </div>
                         </article>
                       );
@@ -821,7 +963,11 @@ export function PublicStorefrontView({
       )}
 
       {/* Quiet, Dignified Footer */}
-      <footer className={`border-t ${theme.borderClass} ${theme.surfaceBgClass} py-6`}>
+      <footer
+        className={`border-t ${theme.borderClass} ${theme.surfaceBgClass} py-6 ${
+          canUseOnlineWaCart && cartSummary.totalQty > 0 ? 'pb-24' : ''
+        }`}
+      >
         <div className={`${containerPad} flex flex-col sm:flex-row items-center justify-between gap-2 text-xs ${theme.mutedTextClass}`}>
           <p className="font-medium">
             {landingPage.heroTitle || tenant.name}
@@ -829,6 +975,263 @@ export function PublicStorefrontView({
           <p>Dikelola dengan KasirAkun UMKM</p>
         </div>
       </footer>
+
+      {/* Compact Floating WhatsApp Order Cart Bar */}
+      {canUseOnlineWaCart && cartSummary.totalQty > 0 && (
+        <div
+          data-testid="storefront-floating-cart-bar"
+          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 w-[calc(100%-2rem)] max-w-lg"
+        >
+          <button
+            type="button"
+            data-testid="storefront-open-cart-btn"
+            onClick={() => setCartOpen(true)}
+            className={`w-full min-h-[54px] px-4 py-3 rounded-xl shadow-lg flex items-center justify-between gap-3 transition-colors ${theme.accentBgClass} ${theme.accentHoverClass} ${theme.ctaTextClass}`}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-white/15 flex items-center justify-center shrink-0">
+                <ShoppingBag className="w-4 h-4" strokeWidth={1.75} />
+              </div>
+              <div className="text-left min-w-0">
+                <p className="text-xs font-bold leading-tight">
+                  {cartSummary.totalQty} item di keranjang
+                </p>
+                <p className="text-[11px] opacity-90 truncate">
+                  Klik untuk kirim pesanan ke WhatsApp
+                </p>
+              </div>
+            </div>
+            <span className="font-mono font-bold tabular-nums text-sm shrink-0">
+              {formatRupiah(cartSummary.subtotal)}
+            </span>
+          </button>
+        </div>
+      )}
+
+      {/* WhatsApp Order Checkout Modal */}
+      {canUseOnlineWaCart && cartOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-stone-950/50 flex items-end sm:items-center justify-center sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Keranjang Pesan via WhatsApp"
+          data-testid="storefront-wa-checkout-modal"
+        >
+          <div className="bg-white border border-stone-200 rounded-t-2xl sm:rounded-xl w-full max-w-md max-h-[88vh] flex flex-col overflow-hidden shadow-xl text-stone-900">
+            <div className="px-5 py-4 border-b border-stone-200 flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-stone-900">
+                  Ringkasan Pesanan · {landingPage.heroTitle || tenant.name}
+                </h3>
+                <p className="text-xs text-stone-500 mt-0.5">
+                  Pesan langsung ke WhatsApp toko tanpa potongan komisi
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCartOpen(false)}
+                aria-label="Tutup keranjang"
+                className="p-2 text-stone-400 hover:text-stone-900 rounded-lg"
+              >
+                <X className="w-4 h-4" strokeWidth={1.75} />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 overflow-y-auto flex-1">
+              {/* Cart items list */}
+              <div className="divide-y divide-stone-100 border border-stone-200 rounded-lg overflow-hidden">
+                {cartLines.map((line) => {
+                  const key = resolveStorefrontLineKey(line);
+                  const optionSummary = [line.variantLabel, line.modifierSummary]
+                    .filter(Boolean)
+                    .join(' · ');
+                  return (
+                  <div
+                    key={key}
+                    className="px-3 py-2.5 flex items-center justify-between gap-2 bg-white"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-stone-900 truncate">{line.name}</p>
+                      {optionSummary && (
+                        <p className="text-[11px] text-emerald-700 font-medium leading-snug mt-0.5">
+                          {optionSummary}
+                        </p>
+                      )}
+                      {line.itemNotes && (
+                        <p className="text-[11px] text-stone-500 italic leading-snug">
+                          Catatan: {line.itemNotes}
+                        </p>
+                      )}
+                      <p className="text-[11px] font-mono tabular-nums text-stone-500 mt-0.5">
+                        {formatRupiah(line.unitPrice)} / {line.unit}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        aria-label={`Kurangi ${line.name}`}
+                        onClick={() =>
+                          setCartLines((prev) => upsertStorefrontCartLine(prev, line, -1))
+                        }
+                        className="w-7 h-7 rounded border border-stone-200 flex items-center justify-center text-stone-700 hover:bg-stone-100"
+                      >
+                        {line.qty === 1 ? (
+                          <Trash2 className="w-3.5 h-3.5 text-rose-600" strokeWidth={1.75} />
+                        ) : (
+                          <Minus className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        )}
+                      </button>
+                      <span className="min-w-[20px] text-center text-xs font-mono font-bold tabular-nums">
+                        {line.qty}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={`Tambah ${line.name}`}
+                        onClick={() =>
+                          setCartLines((prev) => upsertStorefrontCartLine(prev, line, 1))
+                        }
+                        className="w-7 h-7 rounded bg-emerald-600 text-white flex items-center justify-center hover:bg-emerald-700"
+                      >
+                        <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      </button>
+                    </div>
+                  </div>
+                  );
+                })}
+              </div>
+
+              {/* Buyer Details */}
+              <div className="space-y-3">
+                <div>
+                  <label
+                    htmlFor="storefront-buyer-name"
+                    className="block text-xs font-semibold text-stone-700 mb-1"
+                  >
+                    Nama Pemesan
+                  </label>
+                  <input
+                    id="storefront-buyer-name"
+                    type="text"
+                    value={buyerName}
+                    onChange={(e) => setBuyerName(e.target.value)}
+                    placeholder="Contoh: Ibu Rina"
+                    className="w-full min-h-[42px] px-3 py-2 text-xs bg-white border border-stone-300 rounded-lg focus:outline-none focus:border-emerald-600"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5 p-1 bg-stone-100 rounded-lg">
+                  <button
+                    type="button"
+                    onClick={() => setFulfillmentMode('PICKUP')}
+                    className={`min-h-[38px] text-xs font-semibold rounded-md transition-colors ${
+                      fulfillmentMode === 'PICKUP'
+                        ? 'bg-white text-stone-900 shadow-xs'
+                        : 'text-stone-600'
+                    }`}
+                  >
+                    Ambil di Toko
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFulfillmentMode('DELIVERY')}
+                    className={`min-h-[38px] text-xs font-semibold rounded-md transition-colors ${
+                      fulfillmentMode === 'DELIVERY'
+                        ? 'bg-white text-stone-900 shadow-xs'
+                        : 'text-stone-600'
+                    }`}
+                  >
+                    Minta Diantar
+                  </button>
+                </div>
+
+                {fulfillmentMode === 'DELIVERY' && (
+                  <div>
+                    <label
+                      htmlFor="storefront-delivery-address"
+                      className="block text-xs font-semibold text-stone-700 mb-1"
+                    >
+                      Alamat Pengantaran
+                    </label>
+                    <input
+                      id="storefront-delivery-address"
+                      type="text"
+                      value={deliveryAddress}
+                      onChange={(e) => setDeliveryAddress(e.target.value)}
+                      placeholder="Nama jalan, nomor rumah, patokan..."
+                      className="w-full min-h-[42px] px-3 py-2 text-xs bg-white border border-stone-300 rounded-lg focus:outline-none focus:border-emerald-600"
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label
+                    htmlFor="storefront-order-notes"
+                    className="block text-xs font-semibold text-stone-700 mb-1"
+                  >
+                    Catatan Pesanan (opsional)
+                  </label>
+                  <input
+                    id="storefront-order-notes"
+                    type="text"
+                    value={orderNotes}
+                    onChange={(e) => setOrderNotes(e.target.value)}
+                    placeholder="Contoh: Sambal dipisah, kurang es, ambil jam 12.00"
+                    className="w-full min-h-[42px] px-3 py-2 text-xs bg-white border border-stone-300 rounded-lg focus:outline-none focus:border-emerald-600"
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-lg bg-stone-50 border border-stone-200 px-3.5 py-2.5 flex items-center justify-between text-xs">
+                <span className="font-medium text-stone-600">
+                  Total Estimasi ({cartSummary.totalQty} item)
+                </span>
+                <span className="font-mono font-bold tabular-nums text-base text-emerald-700">
+                  {formatRupiah(cartSummary.subtotal)}
+                </span>
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-stone-200 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setCartLines([]);
+                  setCartOpen(false);
+                }}
+                className="min-h-[44px] px-3.5 py-2 text-xs font-semibold text-stone-600 bg-stone-100 hover:bg-stone-200 rounded-lg"
+              >
+                Kosongkan
+              </button>
+              {checkoutWaUrl && (
+                <a
+                  href={checkoutWaUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="storefront-send-wa-order-link"
+                  className={`flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg transition-colors ${theme.accentBgClass} ${theme.accentHoverClass} ${theme.ctaTextClass}`}
+                >
+                  <MessageCircle className="w-4 h-4" strokeWidth={1.75} />
+                  <span>Kirim Pesanan via WhatsApp</span>
+                </a>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Product Variant & F&B Modifier Option Picker Modal */}
+      {canUseOnlineWaCart && (
+        <StorefrontOptionPickerModal
+          item={pickingOptionsItem}
+          accentBgClass={theme.accentBgClass}
+          accentHoverClass={theme.accentHoverClass}
+          ctaTextClass={theme.ctaTextClass}
+          onClose={() => setPickingOptionsItem(null)}
+          onConfirm={(line, qty) => {
+            setCartLines((prev) => upsertStorefrontCartLine(prev, line, qty));
+          }}
+        />
+      )}
     </div>
   );
 }

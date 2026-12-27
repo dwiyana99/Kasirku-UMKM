@@ -19,7 +19,9 @@ import {
   Users,
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
+import { CrmRetentionPanel } from '../components/crm/CrmRetentionPanel';
 import { LiteSimpleCrmView } from '../components/crm/LiteSimpleCrmView';
+import { LoyaltySettingsCard } from '../components/crm/LoyaltySettingsCard';
 import { FeatureGuard } from '../components/FeatureGuard';
 import { DataTable, type DataTableColumn } from '../components/ui/DataTable';
 import { ModalShell } from '../components/ui/ModalShell';
@@ -736,8 +738,8 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
 
   const pageSubtitle =
     activeTab === 'CRM'
-      ? 'Daftar pelanggan, buku kasbon / piutang otomatis dari Kasir, cicilan, dan pengingat WhatsApp.'
-      : 'Atur promo permanen atau berjangka waktu: Diskon %, Potongan Rp, Beli X Gratis Y, dan Paket Bundling. Diskon sewaktu-waktu bisa diberikan langsung di layar Kasir.';
+      ? 'Daftar pelanggan, poin member, catatan kasbon & pengingat WA.'
+      : 'Atur promo permanen atau berjangka waktu (Diskon %, Rp, Beli X Gratis Y, Bundling).';
 
   return (
     <AppShell title={pageTitle} subtitle={pageSubtitle}>
@@ -1082,11 +1084,17 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
         {/* TAB 3: CRM PRO & PIUTANG (PRO / ADDON_PROMO_CRM) */}
         {activeTab === 'CRM' && (
           <FeatureGuard moduleCode="ADDON_PROMO_CRM">
-            <div className="space-y-3">
-              <div className="px-4 py-3 rounded-xl bg-stone-50 dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 text-xs text-stone-600 dark:text-stone-300 leading-relaxed">
-                <strong className="text-stone-900 dark:text-stone-100">Alur Kasbon / Hutang Pelanggan:</strong>{' '}
-                Pilih metode bayar <strong className="text-stone-900 dark:text-stone-100">Kasbon / Tempo</strong> di layar Kasir (wajib pilih/isi nama pelanggan) agar saldo piutang bertambah otomatis. Pelunasan atau cicilan dicatat dari tombol <strong className="text-stone-900 dark:text-stone-100">Bayar / Cicil Bon</strong> di tabel ini.
-              </div>
+            <div className="space-y-4">
+              <LoyaltySettingsCard />
+              <CrmRetentionPanel
+                businessName={activeWorkspace.tenant.name}
+                customers={crmCustomers}
+                orders={activeWorkspace.orders}
+                promotions={promos}
+              />
+              <p className="text-xs text-stone-500 dark:text-stone-400 px-1">
+                Kasbon baru dicatat otomatis dari metode bayar <strong className="text-stone-700 dark:text-stone-200">Kasbon / Tempo</strong> di Kasir; pelunasan dicatat lewat tombol <strong className="text-stone-700 dark:text-stone-200">Bayar / Cicil Bon</strong>.
+              </p>
               <div className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-xl overflow-hidden">
                 <DataTable
                   data={crmCustomers}

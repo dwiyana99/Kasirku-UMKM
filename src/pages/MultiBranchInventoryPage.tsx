@@ -33,6 +33,10 @@ import {
   downloadStockTransferPdf,
 } from '../lib/pdf/po-pdf-generator';
 import { formatRupiah } from '../lib/pos/checkout-service';
+import {
+  evaluatePurchaseOrderAp,
+  summarizeSupplierApPortfolio,
+} from '../lib/purchasing/supplier-ap-engine';
 import { buildPoPublicDocPayload } from '../lib/whatsapp/doc-payload-builders';
 import {
   formatPoSupplierWaMessage,
@@ -802,11 +806,8 @@ export function MultiBranchInventoryPage({
       csvHeader: 'Status PO',
       csvValue: (po) => po.status,
       render: (po) => {
-        const total = new Decimal(po.totalEstimatedCost || '0').plus(
-          new Decimal(po.landedCostShipping || '0')
-        );
-        const paid = new Decimal(po.paidAmount || po.amountPaid || '0');
-        const rem = Decimal.max(new Decimal(0), total.minus(paid));
+        const ap = evaluatePurchaseOrderAp(po);
+        const rem = new Decimal(ap.remainingAmount);
         const statusText =
           po.status === 'PARTIAL'
             ? 'Sebagian Diterima'
@@ -816,27 +817,43 @@ export function MultiBranchInventoryPage({
             ? 'Dipesan'
             : po.status;
         return (
-          <div className="text-right">
+          <div className="text-right space-y-0.5">
             <p
               data-testid={`po-status-${po.id}`}
               className={`text-xs font-semibold ${
                 po.status === 'RECEIVED'
-                  ? 'text-emerald-700'
+                  ? 'text-emerald-700 dark:text-emerald-400'
                   : po.status === 'PARTIAL'
-                  ? 'text-amber-700'
-                  : 'text-slate-800'
+                  ? 'text-amber-700 dark:text-amber-400'
+                  : 'text-stone-800 dark:text-stone-200'
               }`}
             >
               {statusText}
             </p>
             {(po.status === 'RECEIVED' || po.status === 'PARTIAL') && po.paymentType === 'TEMPO_HUTANG' && (
-              <p
-                className={`text-[11px] font-mono tabular-nums ${
-                  rem.gt(0) ? 'text-rose-700 font-semibold' : 'text-emerald-700'
-                }`}
-              >
-                {rem.gt(0) ? `Sisa: ${formatRupiah(rem.toFixed(4))}` : 'Lunas Tempo'}
-              </p>
+              <>
+                <p
+                  className={`text-[11px] font-mono tabular-nums ${
+                    rem.gt(0) ? 'text-rose-700 dark:text-rose-400 font-semibold' : 'text-emerald-700 dark:text-emerald-400'
+                  }`}
+                >
+                  {rem.gt(0) ? `Sisa: ${formatRupiah(rem.toFixed(4))}` : 'Lunas Tempo'}
+                </p>
+                {rem.gt(0) && (
+                  <p
+                    className={`text-[10px] font-medium ${
+                      ap.agingStatus === 'TERLAMBAT'
+                        ? 'text-rose-700 dark:text-rose-400'
+                        : ap.agingStatus === 'JATUH_TEMPO_SEGERA'
+                        ? 'text-amber-700 dark:text-amber-400'
+                        : 'text-stone-500 dark:text-stone-400'
+                    }`}
+                  >
+                    {ap.statusLabel}
+                    {po.dueDate ? ` (${po.dueDate})` : ''}
+                  </p>
+                )}
+              </>
             )}
           </div>
         );
@@ -908,19 +925,19 @@ export function MultiBranchInventoryPage({
         return {
           title: 'Transfer Stok Antar Cabang',
           subtitle:
-            'Alur mutasi 3 tahap anti-selisih (Diminta → Dalam Perjalanan Akun 1108 → Diterima Fisik) dilengkapi cetak PDF Surat Jalan.',
+            'Alur kirim stok 3 tahap anti-selisih (Diminta → Dalam Perjalanan → Diterima Fisik) lengkap dengan PDF Surat Jalan.',
         };
       case 'PURCHASING':
         return {
-          title: 'Purchase Order (PO Supplier) & Restok',
+          title: 'Pesanan Supplier (PO) & Hutang Tempo',
           subtitle:
-            'Terbitkan dokumen PO PDF resmi ke distributor, catat ongkir masuk modal, hutang tempo (2101), dan saran restok otomatis.',
+            'Terbitkan surat PO PDF ke pemasok, hitung ongkos kirim masuk modal barang, dan pantau jatuh tempo hutang supplier.',
         };
       case 'OPNAME':
         return {
-          title: 'Pergudangan Pro & Stok Opname',
+          title: 'Stok Gudang & Rak',
           subtitle:
-            'Kelola sisa stok gudang dan rak toko, analisis barang FMI / SMI / DMI, serta hitung fisik stok opname otomatis.',
+            'Pantau sisa stok cadangan di gudang vs stok siap jual di rak pajangan, serta pindah stok ke rak dengan cepat.',
         };
       case 'MATRIX':
       default:
@@ -1195,22 +1212,58 @@ export function MultiBranchInventoryPage({
         )}
 
         {/* DEDICATED VIEW 3: SUPPLIERS, PURCHASE ORDERS (PO PDF) & STATISTICAL FORECASTING */}
-        {activeTab === 'PURCHASING' && (
+        {activeTab === 'PURCHASING' && (() => {
+          const apPortfolio = summarizeSupplierApPortfolio(purchaseOrders);
+          return (
           <div className="space-y-6">
-            <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <p className="text-xs text-slate-600 leading-relaxed">
-                <strong className="text-slate-900">Purchase Order (PO Supplier):</strong> gunakan
-                halaman ini untuk membuat dokumen PO resmi (.pdf), melacak ongkir Landed Cost, dan
-                pembayaran tempo hutang supplier. Ingin catat belanja tunai langsung ke pasar?
-              </p>
-              <button
-                type="button"
-                onClick={() => navigate('/purchasing/restock')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-white border border-emerald-200 hover:bg-emerald-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
-              >
-                <span>Buka Kulakan Cepat (Tunai)</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
+            {/* Supplier AP (Hutang Tempo) KPI Strip */}
+            <div
+              data-testid="supplier-ap-summary-strip"
+              className="grid grid-cols-2 lg:grid-cols-4 gap-3"
+            >
+              <div className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-xl px-4 py-3">
+                <p className="text-[11px] text-stone-500 dark:text-stone-400">Total Hutang Supplier Aktif</p>
+                <p className="text-lg font-bold font-mono tabular-nums text-stone-900 dark:text-stone-100 mt-0.5 truncate">
+                  {formatRupiah(apPortfolio.totalOutstandingDebt)}
+                </p>
+                <p className="text-[11px] text-stone-500 dark:text-stone-400 mt-0.5">
+                  {apPortfolio.unpaidPoCount} nota tempo belum lunas
+                </p>
+              </div>
+              <div className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-xl px-4 py-3">
+                <p className="text-[11px] text-stone-500 dark:text-stone-400">Segera Jatuh Tempo (≤ 7 Hari)</p>
+                <p className="text-lg font-bold font-mono tabular-nums text-amber-700 dark:text-amber-400 mt-0.5 truncate">
+                  {formatRupiah(apPortfolio.dueSoonDebt)}
+                </p>
+                <p className="text-[11px] text-stone-500 dark:text-stone-400 mt-0.5">
+                  {apPortfolio.dueSoonPoCount} nota perlu disiapkan
+                </p>
+              </div>
+              <div className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-xl px-4 py-3">
+                <p className="text-[11px] text-stone-500 dark:text-stone-400">Lewat Jatuh Tempo</p>
+                <p className="text-lg font-bold font-mono tabular-nums text-rose-700 dark:text-rose-400 mt-0.5 truncate">
+                  {formatRupiah(apPortfolio.overdueDebt)}
+                </p>
+                <p className="text-[11px] text-stone-500 dark:text-stone-400 mt-0.5">
+                  {apPortfolio.overduePoCount} nota perlu segera dibayar
+                </p>
+              </div>
+              <div className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-xl px-4 py-3 flex flex-col justify-between">
+                <div>
+                  <p className="text-[11px] text-stone-500 dark:text-stone-400">PO Tempo Lunas</p>
+                  <p className="text-lg font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400 mt-0.5">
+                    {apPortfolio.settledTempoPoCount} nota
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => navigate('/purchasing/restock')}
+                  className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline w-fit"
+                >
+                  <span>Kulakan Tunai Cepat</span>
+                  <ArrowRight className="w-3 h-3" strokeWidth={1.75} />
+                </button>
+              </div>
             </div>
 
             {suppliers.length > 0 && (
@@ -1267,7 +1320,8 @@ export function MultiBranchInventoryPage({
               onNotify={(msg) => setFeedback({ type: 'success', text: msg })}
             />
           </div>
-        )}
+          );
+        })()}
 
         {/* TAB 4: PERGUDANGAN PRO (GUDANG/RAK, FMI/SMI/DMI & STOK OPNAME) */}
         {activeTab === 'OPNAME' && (
@@ -1907,24 +1961,108 @@ export function MultiBranchInventoryPage({
       </ModalShell>
 
       {/* Pay Supplier Debt Modal */}
-      <ModalShell open={Boolean(payDebtPo)} onClose={() => setPayDebtPo(null)} headerId="pay-debt-title" title={`Bayar Hutang Supplier ${payDebtPo?.poNumber ?? ''}`} subtitle="Jurnal otomatis: Debit Utang Usaha (2101), Kredit Kas/Bank.">
+      <ModalShell
+        open={Boolean(payDebtPo)}
+        onClose={() => setPayDebtPo(null)}
+        headerId="pay-debt-title"
+        title={`Bayar Hutang Supplier ${payDebtPo?.poNumber ?? ''}`}
+        subtitle="Catat cicilan atau pelunasan tempo ke pemasok — otomatis tercatat di pembukuan kas/bank."
+      >
         <form onSubmit={handlePayDebtSubmit} className="p-6 space-y-4">
+          {payDebtPo && (() => {
+            const snap = evaluatePurchaseOrderAp(payDebtPo);
+            return (
+              <div className="rounded-lg bg-stone-50 dark:bg-[#141312] border border-stone-200 dark:border-stone-800 p-3.5 grid grid-cols-3 gap-2 text-xs">
+                <div>
+                  <p className="text-[11px] text-stone-500 dark:text-stone-400">Total Tagihan</p>
+                  <p className="font-mono font-semibold tabular-nums text-stone-900 dark:text-stone-100">
+                    {formatRupiah(snap.totalWithShipping)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[11px] text-stone-500 dark:text-stone-400">Sudah Dibayar</p>
+                  <p className="font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
+                    {formatRupiah(snap.paidAmount)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[11px] text-stone-500 dark:text-stone-400">Sisa Hutang</p>
+                  <p className="font-mono font-bold tabular-nums text-rose-700 dark:text-rose-400">
+                    {formatRupiah(snap.remainingAmount)}
+                  </p>
+                </div>
+              </div>
+            );
+          })()}
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Nominal Bayar (Rp)</label>
-              <input type="number" min="1" required value={debtPayAmount} onChange={(e) => setDebtPayAmount(e.target.value)} className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg" />
+              <label className="block text-xs font-semibold text-stone-700 dark:text-stone-300 mb-1">
+                Nominal Bayar (Rp)
+              </label>
+              <input
+                type="number"
+                min="1"
+                required
+                value={debtPayAmount}
+                onChange={(e) => setDebtPayAmount(e.target.value)}
+                className="w-full min-h-[42px] px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-[#141312] text-stone-900 dark:text-stone-100 border border-stone-300 dark:border-stone-700 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Dari Akun</label>
-              <select value={debtPayAccount} onChange={(e) => setDebtPayAccount(e.target.value as '1101' | '1102')} className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg">
-                <option value="1102">Bank / Transfer (1102)</option>
-                <option value="1101">Kas Tunai (1101)</option>
+              <label className="block text-xs font-semibold text-stone-700 dark:text-stone-300 mb-1">
+                Sumber Pembayaran
+              </label>
+              <select
+                value={debtPayAccount}
+                onChange={(e) => setDebtPayAccount(e.target.value as '1101' | '1102')}
+                className="w-full min-h-[42px] px-3 py-2 text-sm bg-white dark:bg-[#141312] text-stone-900 dark:text-stone-100 border border-stone-300 dark:border-stone-700 rounded-lg"
+              >
+                <option value="1102">Transfer Bank / Rekening</option>
+                <option value="1101">Kas Tunai Toko</option>
               </select>
             </div>
           </div>
-          <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
-            <button type="button" onClick={() => setPayDebtPo(null)} className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 rounded-lg">Batal</button>
-            <button type="submit" className="px-4 py-2 text-xs font-semibold text-white bg-emerald-600 rounded-lg">Catat Pembayaran Hutang</button>
+
+          {payDebtPo?.debtPayments && payDebtPo.debtPayments.length > 0 && (
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-semibold text-stone-600 dark:text-stone-400">
+                Riwayat Pembayaran Sebelumnya ({payDebtPo.debtPayments.length})
+              </p>
+              <div className="divide-y divide-stone-100 dark:divide-stone-800 border border-stone-200 dark:border-stone-800 rounded-lg max-h-32 overflow-y-auto">
+                {payDebtPo.debtPayments.map((dp) => (
+                  <div
+                    key={dp.id}
+                    className="px-3 py-2 flex items-center justify-between text-xs bg-white dark:bg-[#141312]"
+                  >
+                    <span className="text-stone-600 dark:text-stone-400">
+                      {new Date(dp.paidAt).toLocaleDateString('id-ID')} ·{' '}
+                      {dp.paymentAccountCode === '1101' ? 'Kas Tunai' : 'Transfer Bank'}
+                    </span>
+                    <span className="font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
+                      {formatRupiah(dp.amount)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-3 border-t border-stone-100 dark:border-stone-800">
+            <button
+              type="button"
+              onClick={() => setPayDebtPo(null)}
+              className="min-h-[42px] px-4 py-2 text-xs font-semibold text-stone-700 dark:text-stone-300 bg-stone-100 dark:bg-stone-800 rounded-lg"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              data-testid="confirm-supplier-ap-payment-btn"
+              className="min-h-[42px] px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg"
+            >
+              Simpan Pembayaran Hutang
+            </button>
           </div>
         </form>
       </ModalShell>

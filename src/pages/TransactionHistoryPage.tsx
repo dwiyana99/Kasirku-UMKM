@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import Decimal from 'decimal.js';
 import {
+  Ban,
   CheckCircle2,
   CreditCard,
   Eye,
@@ -14,6 +15,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
+import { ManagerPinAuthModal } from '../components/auth/ManagerPinAuthModal';
 import { ModalShell } from '../components/ui/ModalShell';
 import { MarketplaceSalesModal } from '../components/pos/MarketplaceSalesModal';
 import { DirectWaCustomerModal } from '../components/whatsapp/DirectWaCustomerModal';
@@ -23,6 +25,7 @@ import {
   OwnerWaReminderModal,
 } from '../components/whatsapp/OwnerWaReminderModal';
 import { useApp } from '../context/AppContext';
+import { shouldRequireManagerPin } from '../lib/security/manager-pin-guard';
 import { formatRupiah } from '../lib/pos/checkout-service';
 import { formatModifierSummary } from '../lib/pos/modifier-engine';
 import { canAccessRouteWithStaffPermissions } from '../lib/rbac/staff-rbac';
@@ -69,10 +72,20 @@ function formatDateTimeId(iso: string): string {
 }
 
 export function TransactionHistoryPage() {
-  const { activeWorkspace, navigate, session, hasAddOn, isQrisFrozen, completePosCheckout } = useApp();
+  const {
+    activeWorkspace,
+    navigate,
+    session,
+    hasAddOn,
+    isQrisFrozen,
+    completePosCheckout,
+    voidOrderWithAudit,
+    recordSecurityAuditLog,
+  } = useApp();
   const hasThermalReceipt = hasAddOn('ADDON_THERMAL_RECEIPT');
   const hasNonCash = hasAddOn('ADDON_NON_CASH_PAYMENT');
   const hasWaFonnte = hasAddOn('ADDON_WA_FONNTE');
+  const managerPinRequired = shouldRequireManagerPin(activeWorkspace.tenant.settings, session);
   const canOpenSettings = canAccessRouteWithStaffPermissions('/settings/custom-fields', session);
   const waPolicy = useMemo(
     () =>
@@ -93,6 +106,9 @@ export function TransactionHistoryPage() {
   const [periodFilter, setPeriodFilter] = useState<PeriodFilter>('ALL');
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [directWaOrder, setDirectWaOrder] = useState<Order | null>(null);
+  const [voidFormOpen, setVoidFormOpen] = useState(false);
+  const [voidReasonInput, setVoidReasonInput] = useState('');
+  const [voidPinModalOpen, setVoidPinModalOpen] = useState(false);
   const [fonnteOrder, setFonnteOrder] = useState<Order | null>(null);
   const [waReminderModalOpen, setWaReminderModalOpen] = useState(false);
   const [marketplaceModalOpen, setMarketplaceModalOpen] = useState(false);
@@ -267,14 +283,30 @@ export function TransactionHistoryPage() {
       subtitle="Daftar lengkap transaksi penjualan yang tercatat, rincian barang dibeli, dan metode pembayarannya."
       primaryAction={
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            data-testid="tx-open-marketplace-btn"
-            onClick={() => setMarketplaceModalOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg whitespace-nowrap"
-          >
-            <span>Catat Marketplace</span>
-          </button>
+          {![
+            'KOST_KONTRAKAN',
+            'SEWA_GARASI',
+            'HOMESTAY_VILLA',
+            'RENTAL_KENDARAAN',
+            'SEWA_LAPANGAN',
+            'BIMBEL_KURSUS_GYM',
+            'FREELANCE',
+            'BARBERSHOP',
+            'SALON_KECANTIKAN',
+            'SPA_WELLNESS',
+            'BARBERSHOP_SALON',
+            'CUCI_KENDARAAN',
+            'LAUNDRY',
+          ].includes(activeWorkspace.tenant.vertical) && (
+            <button
+              type="button"
+              data-testid="tx-open-marketplace-btn"
+              onClick={() => setMarketplaceModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 border border-emerald-200 dark:border-emerald-800 rounded-lg whitespace-nowrap"
+            >
+              <span>Catat Marketplace</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -608,9 +640,26 @@ export function TransactionHistoryPage() {
                   <span>Cetak Struk</span>
                 </button>
               )}
+              {selectedOrder.paymentStatus !== 'VOID' && (
+                <button
+                  type="button"
+                  data-testid="tx-detail-void-btn"
+                  onClick={() => {
+                    setVoidFormOpen((prev) => !prev);
+                    setVoidReasonInput('');
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg"
+                >
+                  <Ban className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  <span>Batalkan / Void</span>
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => setSelectedOrder(null)}
+                onClick={() => {
+                  setSelectedOrder(null);
+                  setVoidFormOpen(false);
+                }}
                 className="px-3.5 py-2 text-xs font-medium text-stone-700 bg-stone-100 hover:bg-stone-200 rounded-lg"
               >
                 Tutup
@@ -706,9 +755,82 @@ export function TransactionHistoryPage() {
                 </span>
               </div>
             </div>
+
+            {voidFormOpen && selectedOrder.paymentStatus !== 'VOID' && (
+              <div
+                data-testid="tx-void-confirm-panel"
+                className="rounded-lg bg-rose-50 border border-rose-200 p-3.5 space-y-2.5"
+              >
+                <p className="text-xs font-semibold text-rose-900">
+                  Batalkan (Void) Nota {selectedOrder.orderNumber}
+                </p>
+                <p className="text-[11px] text-rose-800">
+                  Pembukuan penjualan nota ini akan dibalik otomatis agar laporan kas tetap akurat.
+                  {managerPinRequired ? ' Memerlukan PIN Pemilik untuk konfirmasi.' : ''}
+                </p>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    data-testid="tx-void-reason-input"
+                    value={voidReasonInput}
+                    onChange={(e) => setVoidReasonInput(e.target.value)}
+                    placeholder="Alasan pembatalan (contoh: salah input menu)..."
+                    className="flex-1 min-h-[38px] px-3 py-1.5 text-xs bg-white border border-rose-200 rounded-lg focus:outline-none focus:border-rose-500"
+                  />
+                  <button
+                    type="button"
+                    data-testid="tx-void-confirm-btn"
+                    onClick={() => {
+                      if (managerPinRequired) {
+                        setVoidPinModalOpen(true);
+                        return;
+                      }
+                      const reason = voidReasonInput.trim() || 'Pembatalan nota oleh kasir';
+                      voidOrderWithAudit(selectedOrder.id, reason);
+                      recordSecurityAuditLog(
+                        'VOID_ORDER',
+                        `Nota ${selectedOrder.orderNumber} dibatalkan (Void): ${reason}`
+                      );
+                      setVoidFormOpen(false);
+                      setSelectedOrder(null);
+                      showNoticeMessage(`Nota ${selectedOrder.orderNumber} berhasil dibatalkan (Void).`);
+                    }}
+                    className="min-h-[38px] px-3.5 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg whitespace-nowrap"
+                  >
+                    Konfirmasi Void
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </ModalShell>
+
+      <ManagerPinAuthModal
+        open={voidPinModalOpen}
+        tenantId={activeWorkspace.tenant.id}
+        pinHash={activeWorkspace.tenant.settings?.ownerAuthorizationPinHash}
+        actionTitle="Otorisasi Batalkan (Void) Nota"
+        actionDescription={
+          selectedOrder
+            ? `Masukkan PIN Pemilik untuk membatalkan nota ${selectedOrder.orderNumber} (${formatRupiah(selectedOrder.grandTotal)}).`
+            : 'Masukkan PIN Pemilik untuk membatalkan nota ini.'
+        }
+        onAuthorized={() => {
+          setVoidPinModalOpen(false);
+          if (!selectedOrder) return;
+          const reason = voidReasonInput.trim() || 'Pembatalan nota dengan otorisasi Pemilik';
+          voidOrderWithAudit(selectedOrder.id, reason);
+          recordSecurityAuditLog(
+            'VOID_ORDER',
+            `Otorisasi PIN Pemilik disetujui untuk Void nota ${selectedOrder.orderNumber}: ${reason}`
+          );
+          setVoidFormOpen(false);
+          setSelectedOrder(null);
+          showNoticeMessage(`Nota ${selectedOrder.orderNumber} berhasil dibatalkan dengan PIN Pemilik.`);
+        }}
+        onCancel={() => setVoidPinModalOpen(false)}
+      />
 
       <DirectWaCustomerModal
         open={Boolean(directWaOrder)}

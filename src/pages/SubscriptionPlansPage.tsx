@@ -14,6 +14,7 @@ import { AppShell } from '../components/AppShell';
 import { useApp } from '../context/AppContext';
 import {
   calculateHybridPricing,
+  getVerticalAwarePlanCopy,
   normalizeSubscriptionPlanCode,
   resolveWaFonnteMonthlyPrice,
 } from '../lib/saas/hybrid-pricing';
@@ -48,9 +49,10 @@ export function SubscriptionPlansPage() {
     () => getVisibleHybridPlans(frozenAddOnCodes),
     [frozenAddOnCodes]
   );
+  const tenantVertical = activeWorkspace.tenant.vertical;
   const visibleAddOns = useMemo(
-    () => getVisibleAddOnDefinitions(frozenAddOnCodes),
-    [frozenAddOnCodes]
+    () => getVisibleAddOnDefinitions(frozenAddOnCodes, tenantVertical),
+    [frozenAddOnCodes, tenantVertical]
   );
   const isFreeSwitchScope =
     activeWorkspace.tenant.accountScope === 'DEMO' ||
@@ -61,7 +63,7 @@ export function SubscriptionPlansPage() {
     normalizeSubscriptionPlanCode(activeWorkspace.tenant.subscriptionPlan)
   );
   const [selectedAddOns, setSelectedAddOns] = useState<AddOnModuleCode[]>(() =>
-    sanitizeSelectedAddOns(activeWorkspace.tenant.activeAddOns ?? [], frozenAddOnCodes)
+    sanitizeSelectedAddOns(activeWorkspace.tenant.activeAddOns ?? [], frozenAddOnCodes, tenantVertical)
   );
   const [waFonnteQuotaTier, setWaFonnteQuotaTier] = useState<WaFonnteQuotaTier>(
     activeWorkspace.tenant.settings?.waFonnteQuotaTier ?? '1000'
@@ -153,8 +155,8 @@ export function SubscriptionPlansPage() {
   };
 
   const sanitizedSelectedAddOns = useMemo(
-    () => sanitizeSelectedAddOns(selectedAddOns, frozenAddOnCodes),
-    [selectedAddOns, frozenAddOnCodes]
+    () => sanitizeSelectedAddOns(selectedAddOns, frozenAddOnCodes, tenantVertical),
+    [selectedAddOns, frozenAddOnCodes, tenantVertical]
   );
 
   const pricing = useMemo(
@@ -188,7 +190,11 @@ export function SubscriptionPlansPage() {
     }
     switchHybridPlan(
       paidInv.planCode ?? selectedPlan,
-      sanitizeSelectedAddOns(paidInv.selectedAddOns ?? sanitizedSelectedAddOns, frozenAddOnCodes),
+      sanitizeSelectedAddOns(
+        paidInv.selectedAddOns ?? sanitizedSelectedAddOns,
+        frozenAddOnCodes,
+        tenantVertical
+      ),
       {
         waFonnteQuotaTier: paidInv.waFonnteQuotaTier ?? waFonnteQuotaTier,
       }
@@ -414,40 +420,42 @@ export function SubscriptionPlansPage() {
               billingCycle === 'ANNUAL'
                 ? plan.annualMonthlyEquivalent
                 : plan.monthlyPrice;
+            const planCopy = getVerticalAwarePlanCopy(plan, activeWorkspace.tenant.vertical);
             return (
               <div
                 key={plan.code}
-                className={`rounded-2xl p-6 flex flex-col justify-between gap-5 transition-colors border ${
+                data-testid={`plan-card-${plan.code}`}
+                className={`rounded-xl p-6 flex flex-col justify-between gap-5 transition-colors border ${
                   isSelected
-                    ? 'bg-emerald-50/40 border-emerald-600 ring-1 ring-emerald-600'
-                    : 'bg-white border-slate-200'
+                    ? 'bg-emerald-50/40 dark:bg-emerald-950/30 border-emerald-600 ring-1 ring-emerald-600'
+                    : 'bg-white dark:bg-stone-900 border-stone-200 dark:border-stone-800'
                 }`}
               >
                 <div className="space-y-4">
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <p className="text-xs font-semibold text-emerald-700">
+                      <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
                         {plan.badge ?? `Maks ${plan.maxStaff} Staf · ${plan.maxBranches} Cabang`}
                       </p>
-                      <h3 className="text-lg font-bold text-slate-900 mt-0.5">{plan.name}</h3>
+                      <h3 className="text-lg font-bold text-stone-900 dark:text-stone-50 mt-0.5">{plan.name}</h3>
                     </div>
                   </div>
-                  <p className="text-xs text-slate-600 leading-relaxed">{plan.tagline}</p>
+                  <p className="text-xs text-stone-600 dark:text-stone-300 leading-relaxed">{planCopy.tagline}</p>
                   <div>
-                    <p className="text-2xl font-bold font-mono tabular-nums text-slate-900">
+                    <p className="text-2xl font-bold font-mono tabular-nums text-stone-900 dark:text-stone-50">
                       {formatRupiah(displayPrice)}
-                      <span className="text-xs font-sans font-normal text-slate-500">/bulan</span>
+                      <span className="text-xs font-sans font-normal text-stone-500 dark:text-stone-400">/bulan</span>
                     </p>
-                    <p className="text-[11px] font-mono text-slate-500 mt-0.5 tabular-nums">
+                    <p className="text-[11px] font-mono text-stone-500 dark:text-stone-400 mt-0.5 tabular-nums">
                       {billingCycle === 'ANNUAL'
                         ? `Ditagih ${formatRupiah(plan.annualPrice)}/thn (Gratis 2 bulan)`
                         : `Tahunan: ${formatRupiah(plan.annualMonthlyEquivalent)}/bln (Gratis 2 bln)`}
                     </p>
                   </div>
-                  <ul className="space-y-2 pt-3 border-t border-slate-100 text-xs text-slate-700">
-                    {plan.highlights.map((h) => (
+                  <ul className="space-y-2 pt-3 border-t border-stone-100 dark:border-stone-800 text-xs text-stone-700 dark:text-stone-200">
+                    {planCopy.highlights.map((h) => (
                       <li key={h} className="flex items-start gap-2">
-                        <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                        <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" strokeWidth={1.75} />
                         <span>{h}</span>
                       </li>
                     ))}
@@ -463,7 +471,7 @@ export function SubscriptionPlansPage() {
                   className={`w-full py-2.5 text-xs font-semibold rounded-lg transition-colors ${
                     isSelected
                       ? 'bg-emerald-600 text-white'
-                      : 'bg-slate-900 text-white hover:bg-slate-800'
+                      : 'bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 hover:bg-stone-800 dark:hover:bg-stone-200'
                   }`}
                 >
                   {isSelected ? 'Paket Terpilih' : `Pilih ${plan.name}`}

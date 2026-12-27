@@ -101,6 +101,11 @@ import {
 } from '../lib/accounting/journal-engine';
 import { processOrderCheckout, type CartLineInput } from '../lib/pos/checkout-service';
 import {
+  applyCustomerLoyaltyMutation,
+  calculateEarnedLoyaltyPoints,
+} from '../lib/crm/loyalty-engine';
+import type { LoyaltyProgramConfig } from '../types/domain';
+import {
   applyStockDeltaToSplit,
   resolveProductStockSplit,
   transferWarehouseAndShelf,
@@ -311,6 +316,8 @@ interface AppContextValue {
     paymentNote?: string;
     salesChannel?: SalesChannelType;
     channelCommissionFee?: string;
+    loyaltyPointsRedeemed?: number;
+    loyaltyDiscountAmount?: string;
   }) => Order;
   quickAdjustProductStock: (params: {
     productId: string;
@@ -1000,7 +1007,13 @@ interface AppContextValue {
     nightModeDefault?: boolean;
     quickLockPinHash?: string | null;
     enableCashierShiftMode?: boolean;
+    loyaltyProgram?: LoyaltyProgramConfig;
+    ownerClosingPhoneWa?: string;
+    ownerAuthorizationPinHash?: string | null;
+    requireManagerPinForSensitiveActions?: boolean;
+    bypassManagerPinForOwnerLogin?: boolean;
   }) => void;
+  recordSecurityAuditLog: (actionType: ActivityActionType, summary: string) => void;
   triggerManualBackupNow: (options?: { refreshMasterCatalog?: boolean }) => Promise<{
     ok: boolean;
     syncedOrders: number;
@@ -4327,6 +4340,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const completePosCheckout: AppContextValue['completePosCheckout'] = useCallback(
     (params) => {
       const ws = activeWorkspace;
+      const isPayLaterPreview = params.paymentMethod === 'PAY_LATER';
+      const redeemedPts = Math.max(0, Math.floor(params.loyaltyPointsRedeemed || 0));
+      const loyaltyDiscStr = redeemedPts > 0 ? params.loyaltyDiscountAmount || '0' : '0';
+
       const result = processOrderCheckout({
         tenant: ws.tenant,
         products: ws.products,
@@ -4347,10 +4364,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         paymentNote: params.paymentNote,
         salesChannel: params.salesChannel,
         channelCommissionFee: params.channelCommissionFee,
+        loyaltyPointsRedeemed: redeemedPts,
+        loyaltyDiscountAmount: loyaltyDiscStr,
         markPaidImmediately: true,
         journalSeqStart: ws.journalEntries.length + 1,
         regionalTaxRegistry,
       });
+
+      const trimmedCustNameForLoyalty = (params.customerName || '').trim().toLowerCase();
+      const hasRegisteredMember = Boolean(
+        params.customerId ||
+          (trimmedCustNameForLoyalty &&
+            (ws.crmCustomers ?? []).some(
+              (c) => c.name.trim().toLowerCase() === trimmedCustNameForLoyalty
+            ))
+      );
+      const earnedPts =
+        !isPayLaterPreview && hasRegisteredMember
+          ? calculateEarnedLoyaltyPoints(result.order.grandTotal, ws.tenant.settings?.loyaltyProgram)
+          : 0;
+      if (earnedPts > 0) {
+        result.order.loyaltyPointsEarned = earnedPts;
+      }
 
       const discountDec = new Decimal(params.discountAmount || '0');
       const discountNote = discountDec.gt(0)
@@ -4421,13 +4456,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               resolvedMethod === 'PAY_LATER'
                 ? new Decimal(c.receivableBalance || '0').plus(orderGrand).toFixed(4)
                 : c.receivableBalance || '0.0000';
-            return {
+            const withSpend = {
               ...c,
               phoneWa: c.phoneWa || params.customerPhoneWa?.trim() || '',
               totalSpend: nextSpend,
               totalSpent: nextSpend,
               receivableBalance: nextReceivable,
             };
+            return applyCustomerLoyaltyMutation({
+              customer: withSpend,
+              pointsRedeemed: redeemedPts,
+              loyaltyDiscountAmount: loyaltyDiscStr,
+              pointsEarned: earnedPts,
+              orderNumber: result.order.orderNumber,
+              createdAtIso: result.order.createdAt,
+            });
           });
         } else if (resolvedMethod === 'PAY_LATER' && trimmedCustName) {
           // Automatically register customer in Buku Kasbon when Kasir creates a Kasbon for a new customer
@@ -10009,52 +10052,107 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           // ignore
         }
       }
-      const nextWs: TenantWorkspaceData = {
-        ...targetWs,
-        tenant: {
-          ...targetWs.tenant,
-          settings: {
-            ...targetWs.tenant.settings,
-            syncPolicy: nextPolicy,
-          },
-        },
-      };
+      const targetTenantId = activeWorkspace.tenant.id;
+      let latestNextWs: TenantWorkspaceData | null = null;
       setWorkspaces((prev) =>
-        prev.map((w) => (w.tenant.id === targetWs.tenant.id ? nextWs : w))
+        prev.map((w) => {
+          if (w.tenant.id !== targetTenantId) return w;
+          const updated: TenantWorkspaceData = {
+            ...w,
+            tenant: {
+              ...w.tenant,
+              settings: {
+                ...w.tenant.settings,
+                syncPolicy: nextPolicy,
+              },
+            },
+          };
+          latestNextWs = updated;
+          return updated;
+        })
       );
-      if (session.token) {
-        void syncWorkspaceToServer(session.token, nextWs, { forceImmediate: true });
+      if (session.token && latestNextWs) {
+        void syncWorkspaceToServer(session.token, latestNextWs, { forceImmediate: true });
       }
     },
     updateTenantUiPreferences: (patch: {
       nightModeDefault?: boolean;
       quickLockPinHash?: string | null;
       enableCashierShiftMode?: boolean;
+      loyaltyProgram?: LoyaltyProgramConfig;
+      ownerClosingPhoneWa?: string;
+      ownerAuthorizationPinHash?: string | null;
+      requireManagerPinForSensitiveActions?: boolean;
+      bypassManagerPinForOwnerLogin?: boolean;
     }) => {
-      const targetWs = activeWorkspace;
-      const nextWs: TenantWorkspaceData = {
-        ...targetWs,
-        tenant: {
-          ...targetWs.tenant,
-          settings: {
-            ...targetWs.tenant.settings,
-            ...(patch.nightModeDefault !== undefined
-              ? { nightModeDefault: patch.nightModeDefault }
-              : {}),
-            ...(patch.quickLockPinHash !== undefined
-              ? { quickLockPinHash: patch.quickLockPinHash }
-              : {}),
-            ...(patch.enableCashierShiftMode !== undefined
-              ? { enableCashierShiftMode: patch.enableCashierShiftMode }
-              : {}),
-          },
-        },
-      };
+      const targetTenantId = activeWorkspace.tenant.id;
+      let latestNextWs: TenantWorkspaceData | null = null;
       setWorkspaces((prev) =>
-        prev.map((w) => (w.tenant.id === targetWs.tenant.id ? nextWs : w))
+        prev.map((w) => {
+          if (w.tenant.id !== targetTenantId) return w;
+          const updated: TenantWorkspaceData = {
+            ...w,
+            tenant: {
+              ...w.tenant,
+              settings: {
+                ...w.tenant.settings,
+                ...(patch.nightModeDefault !== undefined
+                  ? { nightModeDefault: patch.nightModeDefault }
+                  : {}),
+                ...(patch.quickLockPinHash !== undefined
+                  ? { quickLockPinHash: patch.quickLockPinHash }
+                  : {}),
+                ...(patch.enableCashierShiftMode !== undefined
+                  ? { enableCashierShiftMode: patch.enableCashierShiftMode }
+                  : {}),
+                ...(patch.loyaltyProgram !== undefined
+                  ? { loyaltyProgram: patch.loyaltyProgram }
+                  : {}),
+                ...(patch.ownerClosingPhoneWa !== undefined
+                  ? { ownerClosingPhoneWa: patch.ownerClosingPhoneWa }
+                  : {}),
+                ...(patch.ownerAuthorizationPinHash !== undefined
+                  ? { ownerAuthorizationPinHash: patch.ownerAuthorizationPinHash }
+                  : {}),
+                ...(patch.requireManagerPinForSensitiveActions !== undefined
+                  ? {
+                      requireManagerPinForSensitiveActions:
+                        patch.requireManagerPinForSensitiveActions,
+                    }
+                  : {}),
+                ...(patch.bypassManagerPinForOwnerLogin !== undefined
+                  ? {
+                      bypassManagerPinForOwnerLogin: patch.bypassManagerPinForOwnerLogin,
+                    }
+                  : {}),
+              },
+            },
+          };
+          latestNextWs = updated;
+          return updated;
+        })
       );
-      if (session.token) {
-        void syncWorkspaceToServer(session.token, nextWs);
+      if (session.token && latestNextWs) {
+        void syncWorkspaceToServer(session.token, latestNextWs);
+      }
+    },
+    recordSecurityAuditLog: (actionType: ActivityActionType, summary: string) => {
+      const targetTenantId = activeWorkspace.tenant.id;
+      const entry = makeActivityLog(targetTenantId, actionType, summary);
+      let latestNextWs: TenantWorkspaceData | null = null;
+      setWorkspaces((prev) =>
+        prev.map((w) => {
+          if (w.tenant.id !== targetTenantId) return w;
+          const updated: TenantWorkspaceData = {
+            ...w,
+            activityLogs: [entry, ...(w.activityLogs ?? [])].slice(0, 300),
+          };
+          latestNextWs = updated;
+          return updated;
+        })
+      );
+      if (session.token && latestNextWs) {
+        void syncWorkspaceToServer(session.token, latestNextWs);
       }
     },
     triggerManualBackupNow: async (options?: { refreshMasterCatalog?: boolean }) => {

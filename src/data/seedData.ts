@@ -315,7 +315,18 @@ export function createInitialWorkspaces(): TenantWorkspaceData[] {
       isLuxuryGoods: false,
       isTaxExempt: false,
       isAvailable: true,
-      modifierGroups: clonePresetModifierGroups('COFFEE_DRINK', 'resto-kopi'),
+      modifierGroups: clonePresetModifierGroups('COFFEE_DRINK', 'resto-kopi').map((grp) => ({
+        ...grp,
+        options: grp.options.map((opt) => {
+          if (opt.label.includes('Extra Espresso Shot')) {
+            return { ...opt, ingredientProductId: 'prod-resto-raw-kopi', ingredientQty: '0.0180' };
+          }
+          if (opt.label.includes('Large')) {
+            return { ...opt, ingredientProductId: 'prod-resto-raw-kopi', ingredientQty: '0.0100' };
+          }
+          return opt;
+        }),
+      })),
       customAttributes: {},
       createdAt: now,
     },

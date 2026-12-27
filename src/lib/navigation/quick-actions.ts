@@ -681,7 +681,7 @@ export function buildAdaptiveQuickStartSteps(input: {
           : `Isi ${catalogTarget.label}`,
       description: step1Done
         ? `${productCount} item sudah siap dijual`
-        : 'Tambahkan minimal 3 item atau import cepat dari file CSV.',
+        : 'Tambahkan minimal 3 item atau impor cepat dari file Excel.',
       done: step1Done,
       path: catalogTarget.path,
     },

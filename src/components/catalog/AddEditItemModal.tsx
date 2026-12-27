@@ -18,6 +18,8 @@ import {
   Layers,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { ManagerPinAuthModal } from '../auth/ManagerPinAuthModal';
+import { shouldRequireManagerPin } from '../../lib/security/manager-pin-guard';
 import {
   calculateRecipeFormulationMetrics,
   deriveRecipeTemplatesFromWorkspace,
@@ -112,8 +114,12 @@ export function AddEditItemModal({
     updateProduct,
     saveProductRecipes,
     replaceProductPriceTiers,
+    recordSecurityAuditLog,
     navigate,
   } = useApp();
+  const [priceEditPinOpen, setPriceEditPinOpen] = useState(false);
+  const priceEditAuthorizedRef = useRef(false);
+  const pendingSaveActionRef = useRef<(() => void) | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const receiptFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -1024,6 +1030,12 @@ export function AddEditItemModal({
               label: o.label.trim(),
               priceDelta: new Decimal(o.priceDelta || '0').toFixed(4),
               isAvailable: o.isAvailable !== false,
+              ...(o.ingredientProductId && o.ingredientQty && Number(o.ingredientQty) > 0
+                ? {
+                    ingredientProductId: o.ingredientProductId,
+                    ingredientQty: new Decimal(o.ingredientQty).toFixed(4),
+                  }
+                : { ingredientProductId: undefined, ingredientQty: undefined }),
             }))
             .filter((o) => o.label.length > 0),
         }))
@@ -1083,73 +1095,92 @@ export function AddEditItemModal({
       customAttributes: cleanAttrs,
     };
 
-    try {
-      let targetId: string;
-      if (editingProduct) {
-        updateProduct(editingProduct.id, payload);
-        targetId = editingProduct.id;
-      } else {
-        const created = addProduct(payload);
-        targetId = created.id;
-      }
-
-      if (itemType === 'RETAIL_GOODS') {
-        if (hasQtyWholesale) {
-          const minQtyInt = Math.floor(Number(wholesaleMinQty));
-          replaceProductPriceTiers(targetId, [
-            {
-              label: `Grosir >= ${minQtyInt}`,
-              minQty: String(minQtyInt),
-              tierPrice: wholesaleUnitPrice,
-            },
-          ]);
+    const executeSave = () => {
+      try {
+        let targetId: string;
+        if (editingProduct) {
+          updateProduct(editingProduct.id, payload);
+          targetId = editingProduct.id;
         } else {
-          // Clear any old wholesale tiers when switched to Eceran Saja or qty tier cleared
-          replaceProductPriceTiers(targetId, []);
+          const created = addProduct(payload);
+          targetId = created.id;
         }
-      }
 
-      if (itemType === 'RETAIL_GOODS' && hasBarcode && barcodeQr.trim().length >= 6) {
-        const selectedCategoryName =
-          activeWorkspace.categories.find((c) => c.id === payload.categoryId)?.name ?? '';
-        saveLearnedBarcodeMapping({
-          barcode: payload.barcodeQr,
-          name: payload.name,
-          categoryName: selectedCategoryName,
-          productType: payload.productType,
-          brand: payload.brand,
-          variant: payload.variant,
-          sizeLabel: payload.sizeLabel,
-          unit: payload.unit,
-          isTaxExempt: payload.isTaxExempt,
-          authToken: session.token,
-        });
-      }
+        if (itemType === 'RETAIL_GOODS') {
+          if (hasQtyWholesale) {
+            const minQtyInt = Math.floor(Number(wholesaleMinQty));
+            replaceProductPriceTiers(targetId, [
+              {
+                label: `Grosir >= ${minQtyInt}`,
+                minQty: String(minQtyInt),
+                tierPrice: wholesaleUnitPrice,
+              },
+            ]);
+          } else {
+            // Clear any old wholesale tiers when switched to Eceran Saja or qty tier cleared
+            replaceProductPriceTiers(targetId, []);
+          }
+        }
 
-      if (itemType === 'MENU_ITEM' && validBomRows.length > 0) {
-        const res = saveProductRecipes(
-          targetId,
-          validBomRows.map((row) => ({
-            ingredientProductId: row.ingredientProductId,
-            quantityRequired: new Decimal(row.quantityRequired).toFixed(4),
-          }))
-        );
-        onNotify(
-          `"${payload.name}" tersimpan dengan Resep BOM (${validBomRows.length} bahan, HPP ${formatRupiah(res.unitCost)}).`
-        );
-      } else {
-        onNotify(
-          editingProduct
-            ? `Item "${payload.name}" berhasil diperbarui.`
-            : `Item "${payload.name}" berhasil ditambahkan ke katalog.`
-        );
+        if (itemType === 'RETAIL_GOODS' && hasBarcode && barcodeQr.trim().length >= 6) {
+          const selectedCategoryName =
+            activeWorkspace.categories.find((c) => c.id === payload.categoryId)?.name ?? '';
+          saveLearnedBarcodeMapping({
+            barcode: payload.barcodeQr,
+            name: payload.name,
+            categoryName: selectedCategoryName,
+            productType: payload.productType,
+            brand: payload.brand,
+            variant: payload.variant,
+            sizeLabel: payload.sizeLabel,
+            unit: payload.unit,
+            isTaxExempt: payload.isTaxExempt,
+            authToken: session.token,
+          });
+        }
+
+        if (itemType === 'MENU_ITEM' && validBomRows.length > 0) {
+          const res = saveProductRecipes(
+            targetId,
+            validBomRows.map((row) => ({
+              ingredientProductId: row.ingredientProductId,
+              quantityRequired: new Decimal(row.quantityRequired).toFixed(4),
+            }))
+          );
+          onNotify(
+            `"${payload.name}" tersimpan dengan Resep Bahan (${validBomRows.length} bahan, modal ${formatRupiah(res.unitCost)}).`
+          );
+        } else {
+          onNotify(
+            editingProduct
+              ? `Item "${payload.name}" berhasil diperbarui.`
+              : `Item "${payload.name}" berhasil ditambahkan ke katalog.`
+          );
+        }
+        priceEditAuthorizedRef.current = false;
+        onClose();
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Gagal menyimpan item.';
+        setLocalError(msg);
+        onError(msg);
       }
-      onClose();
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Gagal menyimpan item.';
-      setLocalError(msg);
-      onError(msg);
+    };
+
+    // Gate sellingPrice edits on existing items behind Owner/Manager PIN when active
+    const priceChanged =
+      Boolean(editingProduct) &&
+      !new Decimal(editingProduct!.sellingPrice || '0').eq(sellDec);
+    if (
+      priceChanged &&
+      shouldRequireManagerPin(activeWorkspace.tenant.settings, session) &&
+      !priceEditAuthorizedRef.current
+    ) {
+      pendingSaveActionRef.current = executeSave;
+      setPriceEditPinOpen(true);
+      return;
     }
+
+    executeSave();
   };
 
   const isMenuType = itemType === 'MENU_ITEM';
@@ -2456,6 +2487,11 @@ export function AddEditItemModal({
             groups={modifierGroups}
             onChange={setModifierGroups}
             disabled={isScanOrLookupLocked}
+            ingredientOptions={activeWorkspace.products.filter(
+              (p) =>
+                p.id !== editingProduct?.id &&
+                (p.itemType === 'RAW_MATERIAL' || p.itemType === 'RETAIL_GOODS')
+            )}
           />
         )}
 
@@ -2601,6 +2637,34 @@ export function AddEditItemModal({
           onClose={() => setBarcodeScannerOpen(false)}
         />
       )}
+      <ManagerPinAuthModal
+        open={priceEditPinOpen}
+        tenantId={activeWorkspace.tenant.id}
+        pinHash={activeWorkspace.tenant.settings?.ownerAuthorizationPinHash}
+        actionTitle="Otorisasi Ubah Harga Jual"
+        actionDescription={
+          editingProduct
+            ? `Harga jual "${editingProduct.name}" diubah dari ${formatRupiah(editingProduct.sellingPrice)} menjadi ${formatRupiah(sellingPrice || '0')}. Masukkan PIN Pemilik untuk menyimpan.`
+            : 'Masukkan PIN Pemilik untuk mengubah harga jual produk.'
+        }
+        onAuthorized={() => {
+          setPriceEditPinOpen(false);
+          priceEditAuthorizedRef.current = true;
+          if (editingProduct) {
+            recordSecurityAuditLog(
+              'SETTINGS_UPDATE',
+              `Otorisasi PIN Pemilik disetujui untuk ubah harga jual "${editingProduct.name}" (${formatRupiah(editingProduct.sellingPrice)} → ${formatRupiah(sellingPrice || '0')}).`
+            );
+          }
+          const fn = pendingSaveActionRef.current;
+          pendingSaveActionRef.current = null;
+          fn?.();
+        }}
+        onCancel={() => {
+          setPriceEditPinOpen(false);
+          pendingSaveActionRef.current = null;
+        }}
+      />
     </ModalShell>
   );
 }

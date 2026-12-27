@@ -300,6 +300,11 @@ export interface Tenant {
     dailyRevenueTarget?: string; // Optional NUMERIC(19,4) daily sales goal for Owner Dashboard
     monthlyRevenueTarget?: string; // Optional NUMERIC(19,4) monthly sales goal for Owner Dashboard
     quickOnboardingDismissed?: boolean; // Dismisses the 3-step quick start card on Dashboard
+    loyaltyProgram?: LoyaltyProgramConfig; // Member point earning & POS redemption settings
+    ownerClosingPhoneWa?: string; // Owner WhatsApp number for 1-click daily closing recap
+    ownerAuthorizationPinHash?: string | null; // Optional hashed 4-6 digit Owner/Manager PIN for sensitive cashier actions
+    requireManagerPinForSensitiveActions?: boolean; // Require Manager PIN before manual cashier discount, refund/return, void, or selling price edits
+    bypassManagerPinForOwnerLogin?: boolean; // Optional: skip Manager PIN prompt when logged in directly as Owner (CUSTOMER/MASTER_ADMIN), while keeping PIN mandatory for STAFF
   };
   createdAt: string;
 }
@@ -653,6 +658,29 @@ export interface KasbonPaymentRecord {
   actorName: string;
 }
 
+export interface LoyaltyProgramConfig {
+  enabled: boolean;
+  /** Rupiah spent per 1 point earned (default '10000' -> Rp10.000 = 1 poin) */
+  earnPerRupiah: string;
+  /** Discount value in Rupiah per 1 redeemed point (default '100' -> 1 poin = Rp100) */
+  pointValueRupiah: string;
+  /** Minimum point balance required to redeem at POS (default 10) */
+  minRedeemPoints: number;
+  /** Max percentage of subtotal coverable by loyalty points (default 50%) */
+  maxRedeemPercent: number;
+}
+
+export interface LoyaltyLedgerEntry {
+  id: string;
+  type: 'EARN' | 'REDEEM' | 'ADJUST';
+  pointsDelta: number; // positive for EARN, negative for REDEEM
+  balanceAfter: number;
+  discountValue?: string; // NUMERIC(19,4) when type === 'REDEEM'
+  orderNumber?: string;
+  note: string;
+  createdAt: string;
+}
+
 export interface CustomerCrm {
   id: string;
   tenantId: string;
@@ -662,6 +690,7 @@ export interface CustomerCrm {
   totalSpent?: string; // NUMERIC(19,4)
   totalSpend?: string; // Alias NUMERIC(19,4)
   loyaltyPoints: number;
+  loyaltyHistory?: LoyaltyLedgerEntry[];
   receivableBalance?: string; // Buku Piutang Warung Sembako NUMERIC(19,4)
   kasbonPayments?: KasbonPaymentRecord[];
   notes?: string;
@@ -745,6 +774,10 @@ export interface ProductModifierOption {
   priceDelta: string; // NUMERIC(19,4)
   isDefault?: boolean;
   isAvailable?: boolean;
+  /** Optional raw material / stock product ID deducted automatically when this option is ordered */
+  ingredientProductId?: string | null;
+  /** Optional quantity of ingredientProductId deducted per 1 ordered menu item (NUMERIC 19,4) */
+  ingredientQty?: string | null;
 }
 
 export interface ProductModifierGroup {
@@ -762,6 +795,8 @@ export interface SelectedOrderModifier {
   optionId: string;
   optionLabel: string;
   priceDelta: string; // NUMERIC(19,4)
+  ingredientProductId?: string | null;
+  ingredientQty?: string | null;
 }
 
 export interface Product {
@@ -931,6 +966,9 @@ export interface Order {
   customerPhoneWa?: string;
   customerId?: string | null;
   promoCodeApplied?: string | null;
+  loyaltyPointsEarned?: number;
+  loyaltyPointsRedeemed?: number;
+  loyaltyDiscountAmount?: string; // NUMERIC(19,4)
   subtotal: string;
   discountAmount: string;
   serviceCharge: string;
@@ -1183,6 +1221,7 @@ export type ActivityActionType =
   | 'KOST_BILLING'
   | 'AGRO_HARVEST'
   | 'SALES_RETURN'
+  | 'VOID_ORDER'
   | 'CONTRACT_GENERATED'
   | 'HR_ATTENDANCE'
   | 'HR_PAYROLL';
@@ -1533,7 +1572,16 @@ export interface CustomerDisplaySnapshot {
   branchName: string;
   state: 'IDLE' | 'WAITING_PAYMENT' | 'PAID';
   transaction?: PaymentTransaction | null;
-  itemsSummary?: Array<{ name: string; qty: number; subtotal: string }>;
+  customerName?: string | null;
+  loyaltyPointsRedeemed?: number;
+  loyaltyDiscountAmount?: string;
+  itemsSummary?: Array<{
+    name: string;
+    qty: number;
+    subtotal: string;
+    modifiersSummary?: string;
+    notes?: string;
+  }>;
   updatedAt: string;
 }
 
@@ -2133,6 +2181,29 @@ export interface LandingPageAssistanceRequest {
   updatedAt: string;
 }
 
+export interface PublicLandingVariantItem {
+  id: string;
+  name: string;
+  sellingPrice: string; // NUMERIC(19,4)
+  stockQty: string; // NUMERIC(19,4)
+}
+
+export interface PublicLandingModifierOption {
+  id: string;
+  label: string;
+  priceDelta: string; // NUMERIC(19,4)
+  isDefault?: boolean;
+}
+
+export interface PublicLandingModifierGroup {
+  id: string;
+  name: string;
+  selectionType: 'SINGLE' | 'MULTIPLE';
+  required: boolean;
+  maxSelect?: number;
+  options: PublicLandingModifierOption[];
+}
+
 export interface PublicLandingCatalogItem {
   id: string;
   name: string;
@@ -2146,6 +2217,8 @@ export interface PublicLandingCatalogItem {
   wholesaleBadge?: string | null;
   brand?: string | null;
   sizeLabel?: string | null;
+  variants?: PublicLandingVariantItem[];
+  modifierGroups?: PublicLandingModifierGroup[];
 }
 
 export interface PublicLandingRoomItem {

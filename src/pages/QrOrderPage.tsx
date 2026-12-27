@@ -1082,7 +1082,7 @@ export function QrOrderPage({
               >
                 {loading
                   ? 'Memverifikasi Pembayaran...'
-                  : 'Simulasi Bayar Lunas Sekarang (Webhook)'}
+                  : 'Simulasi Bayar Lunas Sekarang'}
               </button>
 
               <div className="grid grid-cols-2 gap-2">

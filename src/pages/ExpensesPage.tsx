@@ -197,7 +197,7 @@ export function ExpensesPage() {
                 {formatRupiah(totals.wht)}
               </p>
               <p className="text-[11px] text-stone-500 mt-1">
-                Tercatat pada liabilitas Utang PPh (Akun 2105)
+                Tercatat sebagai kewajiban pajak siap disetor
               </p>
             </div>
           )}
@@ -344,7 +344,7 @@ export function ExpensesPage() {
             {hasProAccountingOrTax && effectiveWhtType !== 'NONE' && Number(expAmount) > 0 && (
               <div className="bg-stone-50 border border-stone-200 rounded-lg p-3 text-xs space-y-1">
                 <div className="flex justify-between">
-                  <span className="text-stone-600">Utang PPh Dipotong (Akun 2105)</span>
+                  <span className="text-stone-600">PPh Dipotong (Siap Disetor)</span>
                   <span className="font-mono font-semibold text-amber-700 tabular-nums">
                     {formatRupiah(whtPreview.withheldAmount)}
                   </span>

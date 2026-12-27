@@ -1,7 +1,7 @@
 import React from 'react';
 import Decimal from 'decimal.js';
-import { Plus, SlidersHorizontal, Trash2, Sparkles } from 'lucide-react';
-import type { ProductModifierGroup, ProductModifierOption } from '../../types/domain';
+import { Layers, Plus, SlidersHorizontal, Trash2, Sparkles } from 'lucide-react';
+import type { Product, ProductModifierGroup, ProductModifierOption } from '../../types/domain';
 import {
   clonePresetModifierGroups,
   MODIFIER_PRESET_TEMPLATES,
@@ -12,12 +12,15 @@ interface MenuModifiersSectionProps {
   groups: ProductModifierGroup[];
   onChange: (nextGroups: ProductModifierGroup[]) => void;
   disabled?: boolean;
+  /** Optional list of raw materials / stock products to link automatic BOM deduction per modifier option */
+  ingredientOptions?: Product[];
 }
 
 export function MenuModifiersSection({
   groups,
   onChange,
   disabled = false,
+  ingredientOptions = [],
 }: MenuModifiersSectionProps) {
   const handleApplyPreset = (presetId: ModifierPresetId) => {
     const cloned = clonePresetModifierGroups(presetId);
@@ -256,57 +259,125 @@ export function MenuModifiersSection({
                   const deltaInt = new Decimal(opt.priceDelta || '0')
                     .toDecimalPlaces(0, Decimal.ROUND_HALF_UP)
                     .toString();
+                  const linkedIngredient = opt.ingredientProductId
+                    ? ingredientOptions.find((p) => p.id === opt.ingredientProductId)
+                    : undefined;
                   return (
-                    <div key={opt.id} className="flex flex-wrap sm:flex-nowrap items-center gap-1.5">
-                      <input
-                        type="text"
-                        disabled={disabled}
-                        value={opt.label}
-                        onChange={(e) =>
-                          handleUpdateOption(group.id, opt.id, { label: e.target.value })
-                        }
-                        placeholder={`Pilihan ${oIdx + 1} (mis. Large, Less Ice, Extra Shot)`}
-                        className="flex-1 min-w-[140px] px-2.5 py-1 text-xs bg-white dark:bg-[#1C1917] text-stone-900 dark:text-stone-100 border border-stone-200 dark:border-stone-700 rounded-lg"
-                      />
-                      <div className="flex items-center gap-1 shrink-0">
-                        <span className="text-[11px] text-stone-400">+Rp</span>
+                    <div
+                      key={opt.id}
+                      className="space-y-1.5 rounded-lg p-1.5 bg-white/60 dark:bg-[#1C1917]/60 border border-stone-200/70 dark:border-stone-800/80"
+                    >
+                      <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5">
                         <input
-                          type="number"
-                          min={0}
-                          step={500}
+                          type="text"
                           disabled={disabled}
-                          value={deltaInt === '0' ? '' : deltaInt}
-                          onChange={(e) => {
-                            const raw = e.target.value.trim();
-                            const val = raw && Number.isFinite(Number(raw)) ? new Decimal(raw).toFixed(4) : '0.0000';
-                            handleUpdateOption(group.id, opt.id, { priceDelta: val });
-                          }}
-                          placeholder="0"
-                          className="w-24 px-2 py-1 text-xs font-mono tabular-nums bg-white dark:bg-[#1C1917] text-stone-900 dark:text-stone-100 border border-stone-200 dark:border-stone-700 rounded-lg text-right"
-                        />
-                      </div>
-                      <label className="inline-flex items-center gap-1 text-[11px] text-stone-600 dark:text-stone-400 cursor-pointer shrink-0 whitespace-nowrap">
-                        <input
-                          type={group.selectionType === 'SINGLE' ? 'radio' : 'checkbox'}
-                          name={`def-${group.id}`}
-                          disabled={disabled}
-                          checked={Boolean(opt.isDefault)}
+                          value={opt.label}
                           onChange={(e) =>
-                            handleUpdateOption(group.id, opt.id, { isDefault: e.target.checked })
+                            handleUpdateOption(group.id, opt.id, { label: e.target.value })
                           }
-                          className="text-emerald-600"
+                          placeholder={`Pilihan ${oIdx + 1} (mis. Large, Less Ice, Extra Shot)`}
+                          className="flex-1 min-w-[140px] px-2.5 py-1 text-xs bg-white dark:bg-[#1C1917] text-stone-900 dark:text-stone-100 border border-stone-200 dark:border-stone-700 rounded-lg"
                         />
-                        <span>Default</span>
-                      </label>
-                      <button
-                        type="button"
-                        disabled={disabled || group.options.length <= 1}
-                        onClick={() => handleDeleteOption(group.id, opt.id)}
-                        aria-label={`Hapus pilihan ${opt.label || oIdx + 1}`}
-                        className="p-1 text-stone-400 hover:text-rose-600 disabled:opacity-30 rounded"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-                      </button>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <span className="text-[11px] text-stone-400">+Rp</span>
+                          <input
+                            type="number"
+                            min={0}
+                            step={500}
+                            disabled={disabled}
+                            value={deltaInt === '0' ? '' : deltaInt}
+                            onChange={(e) => {
+                              const raw = e.target.value.trim();
+                              const val = raw && Number.isFinite(Number(raw)) ? new Decimal(raw).toFixed(4) : '0.0000';
+                              handleUpdateOption(group.id, opt.id, { priceDelta: val });
+                            }}
+                            placeholder="0"
+                            className="w-24 px-2 py-1 text-xs font-mono tabular-nums bg-white dark:bg-[#1C1917] text-stone-900 dark:text-stone-100 border border-stone-200 dark:border-stone-700 rounded-lg text-right"
+                          />
+                        </div>
+                        <label className="inline-flex items-center gap-1 text-[11px] text-stone-600 dark:text-stone-400 cursor-pointer shrink-0 whitespace-nowrap">
+                          <input
+                            type={group.selectionType === 'SINGLE' ? 'radio' : 'checkbox'}
+                            name={`def-${group.id}`}
+                            disabled={disabled}
+                            checked={Boolean(opt.isDefault)}
+                            onChange={(e) =>
+                              handleUpdateOption(group.id, opt.id, { isDefault: e.target.checked })
+                            }
+                            className="text-emerald-600"
+                          />
+                          <span>Default</span>
+                        </label>
+                        <button
+                          type="button"
+                          disabled={disabled || group.options.length <= 1}
+                          onClick={() => handleDeleteOption(group.id, opt.id)}
+                          aria-label={`Hapus pilihan ${opt.label || oIdx + 1}`}
+                          className="p-1 text-stone-400 hover:text-rose-600 disabled:opacity-30 rounded"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        </button>
+                      </div>
+
+                      {ingredientOptions.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 pl-0.5 text-[11px]">
+                          <span className="inline-flex items-center gap-1 text-stone-500 dark:text-stone-400 shrink-0">
+                            <Layers className="w-3 h-3 text-emerald-600 dark:text-emerald-400" strokeWidth={1.75} />
+                            <span>Potong Stok Bahan:</span>
+                          </span>
+                          <select
+                            disabled={disabled}
+                            aria-label={`Bahan baku untuk ${opt.label || `pilihan ${oIdx + 1}`}`}
+                            value={opt.ingredientProductId || ''}
+                            onChange={(e) => {
+                              const nextIngId = e.target.value || null;
+                              handleUpdateOption(group.id, opt.id, {
+                                ingredientProductId: nextIngId,
+                                ingredientQty: nextIngId
+                                  ? opt.ingredientQty && Number(opt.ingredientQty) > 0
+                                    ? opt.ingredientQty
+                                    : '1.0000'
+                                  : null,
+                              });
+                            }}
+                            className="flex-1 min-w-[140px] max-w-[230px] px-2 py-1 text-[11px] bg-white dark:bg-[#1C1917] text-stone-700 dark:text-stone-200 border border-stone-200 dark:border-stone-700 rounded-md"
+                          >
+                            <option value="">Tidak potong bahan</option>
+                            {ingredientOptions.map((ing) => (
+                              <option key={ing.id} value={ing.id}>
+                                {ing.name} ({ing.unit})
+                              </option>
+                            ))}
+                          </select>
+                          {opt.ingredientProductId && (
+                            <div className="inline-flex items-center gap-1 shrink-0">
+                              <input
+                                type="number"
+                                min={0.001}
+                                step="any"
+                                disabled={disabled}
+                                aria-label={`Takaran bahan untuk ${opt.label || `pilihan ${oIdx + 1}`}`}
+                                value={opt.ingredientQty ? String(Number(opt.ingredientQty)) : ''}
+                                onChange={(e) => {
+                                  const raw = e.target.value.trim();
+                                  const num = Number(raw);
+                                  handleUpdateOption(group.id, opt.id, {
+                                    ingredientQty:
+                                      raw && Number.isFinite(num) && num > 0
+                                        ? new Decimal(num).toFixed(4)
+                                        : null,
+                                  });
+                                }}
+                                placeholder="0.02"
+                                className="w-20 px-2 py-1 text-[11px] font-mono tabular-nums text-right bg-white dark:bg-[#1C1917] text-stone-900 dark:text-stone-100 border border-stone-200 dark:border-stone-700 rounded-md"
+                              />
+                              <span className="text-stone-500 dark:text-stone-400">
+                                {linkedIngredient?.unit || 'unit'}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   );
                 })}

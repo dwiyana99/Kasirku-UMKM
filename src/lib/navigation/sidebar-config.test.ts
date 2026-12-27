@@ -500,5 +500,78 @@ test('Dedicated LAPORAN group shows all 6 decision reports for stock verticals a
   assert.ok(!kostReportPaths.includes('/reports/stock-opname'));
 });
 
+test('FASE 24 cross-vertical audit: pure service verticals use Stok & Belanja without /opname and Pajak Pro label adapts per vertical', () => {
+  const barberPro = buildSidebarNavGroups({
+    vertical: 'BARBERSHOP',
+    plan: 'PRO',
+    hasAddOn: makeHasAddOn('PRO'),
+    session: OWNER_SESSION,
+    notifBadgeCount: 0,
+  });
+  const barberStok = barberPro.find((g) => g.id === 'STOK_GUDANG');
+  const barberDropdown = barberStok?.items.find((i) => i.path === 'dd-gudang-pembelian');
+  assert.equal(barberDropdown?.label, 'Stok & Belanja');
+  const barberChildPaths = (barberDropdown?.children ?? []).map((c) => c.path);
+  assert.ok(!barberChildPaths.includes('/opname'), 'Barbershop must hide Gudang & Rak (/opname)');
+  const barberTaxLabel = barberPro
+    .find((g) => g.id === 'KEUANGAN')
+    ?.items.find((i) => i.path === 'dd-pajak')
+    ?.children?.find((c) => c.path === '/tax')?.label;
+  assert.equal(barberTaxLabel, 'Pajak Pro (PPN & Coretax)');
+
+  const lapanganPro = buildSidebarNavGroups({
+    vertical: 'SEWA_LAPANGAN',
+    plan: 'PRO',
+    hasAddOn: makeHasAddOn('PRO'),
+    session: OWNER_SESSION,
+    notifBadgeCount: 0,
+  });
+  const lapanganPaths = collectAllPaths(lapanganPro);
+  assert.ok(!lapanganPaths.includes('/opname'), 'Sewa Lapangan must hide /opname');
+  assert.ok(!lapanganPaths.includes('/purchasing/po'), 'Sewa Lapangan must hide /purchasing/po');
+  const lapanganTaxLabel = lapanganPro
+    .find((g) => g.id === 'KEUANGAN')
+    ?.items.find((i) => i.path === 'dd-pajak')
+    ?.children?.find((c) => c.path === '/tax')?.label;
+  assert.equal(lapanganTaxLabel, 'Pajak Pro (PPN, PB1 & Coretax)');
+
+  const kostTaxLabel = buildSidebarNavGroups({
+    vertical: 'KOST_KONTRAKAN',
+    plan: 'PRO',
+    hasAddOn: makeHasAddOn('PRO'),
+    session: OWNER_SESSION,
+    notifBadgeCount: 0,
+  })
+    .find((g) => g.id === 'KEUANGAN')
+    ?.items.find((i) => i.path === 'dd-pajak')
+    ?.children?.find((c) => c.path === '/tax')?.label;
+  assert.equal(kostTaxLabel, 'Pajak Pro (PPh Final & Coretax)');
+
+  const freelanceTaxLabel = buildSidebarNavGroups({
+    vertical: 'FREELANCE',
+    plan: 'PRO',
+    hasAddOn: makeHasAddOn('PRO'),
+    session: OWNER_SESSION,
+    notifBadgeCount: 0,
+  })
+    .find((g) => g.id === 'KEUANGAN')
+    ?.items.find((i) => i.path === 'dd-pajak')
+    ?.children?.find((c) => c.path === '/tax')?.label;
+  assert.equal(freelanceTaxLabel, 'Pajak Pro (PPh & Coretax)');
+
+  const restoTaxLabel = buildSidebarNavGroups({
+    vertical: 'RESTORAN',
+    plan: 'PRO',
+    hasAddOn: makeHasAddOn('PRO'),
+    session: OWNER_SESSION,
+    notifBadgeCount: 0,
+  })
+    .find((g) => g.id === 'KEUANGAN')
+    ?.items.find((i) => i.path === 'dd-pajak')
+    ?.children?.find((c) => c.path === '/tax')?.label;
+  assert.equal(restoTaxLabel, 'Pajak Pro (PPN, PB1 & Coretax)');
+});
+
+
 
 

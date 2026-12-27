@@ -18,6 +18,8 @@ import {
 } from '../../lib/crm/customer-history-engine';
 import { formatRupiah } from '../../lib/pos/checkout-service';
 import { ModalShell } from '../ui/ModalShell';
+import { CrmRetentionPanel } from './CrmRetentionPanel';
+import { LoyaltySettingsCard } from './LoyaltySettingsCard';
 
 /**
  * Clean, layperson-friendly CRM module specifically for Paket LITE (and tenants without Promo/CRM Pro).
@@ -114,6 +116,13 @@ export function LiteSimpleCrmView() {
 
   return (
     <div className="space-y-5" data-testid="lite-simple-crm-view">
+      <LoyaltySettingsCard />
+      <CrmRetentionPanel
+        businessName={activeWorkspace.tenant.name}
+        customers={customers}
+        orders={orders}
+        promotions={activeWorkspace.promotions ?? []}
+      />
       {successNotice && (
         <div
           role="status"

@@ -783,9 +783,13 @@ export function mountPaymentAndWaRoutes(app: express.Express, deps: PaymentRoute
           name: z.string(),
           qty: z.number(),
           subtotal: z.string(),
+          modifiersSummary: z.string().optional(),
+          notes: z.string().optional(),
         })
       )
       .optional(),
+    loyaltyPointsRedeemed: z.number().int().min(0).optional(),
+    loyaltyDiscountAmount: z.string().regex(/^\d+(\.\d+)?$/).optional(),
     pendingOrder: z.record(z.string(), z.unknown()).optional(),
   });
 
@@ -968,6 +972,9 @@ export function mountPaymentAndWaRoutes(app: express.Express, deps: PaymentRoute
         branchName: d.branchName || branchObj?.name || 'Kasir Utama',
         state: 'WAITING_PAYMENT',
         transaction: txn,
+        customerName: d.customerName,
+        loyaltyPointsRedeemed: d.loyaltyPointsRedeemed ?? 0,
+        loyaltyDiscountAmount: d.loyaltyDiscountAmount ?? '0.0000',
         itemsSummary: d.itemsSummary ?? [],
         updatedAt: nowIso,
       };
@@ -1045,6 +1052,9 @@ export function mountPaymentAndWaRoutes(app: express.Express, deps: PaymentRoute
         ...prev,
         state: 'IDLE',
         transaction: null,
+        customerName: undefined,
+        loyaltyPointsRedeemed: 0,
+        loyaltyDiscountAmount: '0.0000',
         itemsSummary: [],
         updatedAt: new Date().toISOString(),
       };

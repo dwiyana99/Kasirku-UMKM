@@ -153,23 +153,59 @@ function buildPublicLandingPayload(params: {
     }
   }
 
-  // Strictly project ONLY public storefront fields (NEVER expose costPriceAvg / HPP, supplierName, purchaseReceiptNumber)
+  // Strictly project ONLY public storefront fields (NEVER expose costPriceAvg / HPP, supplierName, purchaseReceiptNumber, or recipe ingredients)
   const products: PublicLandingCatalogItem[] = (workspace.products ?? [])
     .filter((p) => p.showOnLanding !== false && p.itemType !== 'RAW_MATERIAL')
-    .map((p) => ({
-      id: p.id,
-      name: p.name,
-      description: p.description || '',
-      categoryName: (p.categoryId && categoryMap.get(p.categoryId)) || 'Produk & Layanan',
-      imageUrl: sanitizeExternalUrl(p.imageUrl, { allowDataImage: true }),
-      unit: p.unit || 'pcs',
-      sellingPrice: p.sellingPrice,
-      stockQty: p.stockQty,
-      isAvailable: p.isAvailable,
-      wholesaleBadge: priceTiersByProduct.get(p.id) ?? null,
-      brand: p.brand ?? null,
-      sizeLabel: p.sizeLabel ?? null,
-    }));
+    .map((p) => {
+      const publicVariants =
+        p.variantMatrix && p.variantMatrix.length > 0
+          ? p.variantMatrix.map((v) => ({
+              id: v.id,
+              name: v.name,
+              sellingPrice: v.sellingPrice || p.sellingPrice,
+              stockQty: v.stockQty || '0.0000',
+            }))
+          : undefined;
+
+      const publicModifiers =
+        p.modifierGroups && p.modifierGroups.length > 0
+          ? p.modifierGroups
+              .map((g) => ({
+                id: g.id,
+                name: g.name,
+                selectionType: g.selectionType,
+                required: g.required,
+                maxSelect: g.maxSelect,
+                options: (g.options ?? [])
+                  .filter((opt) => opt.isAvailable !== false)
+                  .map((opt) => ({
+                    id: opt.id,
+                    label: opt.label,
+                    priceDelta: opt.priceDelta || '0.0000',
+                    isDefault: opt.isDefault,
+                  })),
+              }))
+              .filter((g) => g.options.length > 0)
+          : undefined;
+
+      return {
+        id: p.id,
+        name: p.name,
+        description: p.description || '',
+        categoryName: (p.categoryId && categoryMap.get(p.categoryId)) || 'Produk & Layanan',
+        imageUrl: sanitizeExternalUrl(p.imageUrl, { allowDataImage: true }),
+        unit: p.unit || 'pcs',
+        sellingPrice: p.sellingPrice,
+        stockQty: p.stockQty,
+        isAvailable: p.isAvailable,
+        wholesaleBadge: priceTiersByProduct.get(p.id) ?? null,
+        brand: p.brand ?? null,
+        sizeLabel: p.sizeLabel ?? null,
+        variants: publicVariants,
+        modifierGroups:
+          publicModifiers && publicModifiers.length > 0 ? publicModifiers : undefined,
+      };
+    });
 
   const categories = Array.from(new Set(products.map((p) => p.categoryName)));
 

@@ -16,6 +16,14 @@ import {
   QUICK_PIN_MIN_LENGTH,
   verifyQuickPin,
 } from '../../lib/pos/quick-pin';
+import {
+  createInitialPinLockoutState,
+  getPinLockoutRemainingSeconds,
+  MANAGER_PIN_MAX_ATTEMPTS,
+  recordFailedPinAttempt,
+  resetPinLockoutState,
+  type PinLockoutState,
+} from '../../lib/security/manager-pin-guard';
 import { ViewportPortal } from '../ui/ModalShell';
 
 interface QuickPinLockOverlayProps {
@@ -58,6 +66,11 @@ export const QuickPinLockOverlay: React.FC<QuickPinLockOverlayProps> = ({
   const [firstPin, setFirstPin] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [bioBusy, setBioBusy] = useState(false);
+  const [lockout, setLockout] = useState<PinLockoutState>(() => createInitialPinLockoutState());
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const lockoutSeconds = mode === 'LOCKED' ? getPinLockoutRemainingSeconds(lockout, nowMs) : 0;
+  const isLockedOut = lockoutSeconds > 0;
 
   useEffect(() => {
     if (!open) return;
@@ -65,12 +78,20 @@ export const QuickPinLockOverlay: React.FC<QuickPinLockOverlayProps> = ({
     setSetupStep('ENTER');
     setFirstPin('');
     setError(null);
+    setNowMs(Date.now());
   }, [open, mode]);
+
+  useEffect(() => {
+    if (!open || !isLockedOut) return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 500);
+    return () => window.clearInterval(timer);
+  }, [open, isLockedOut]);
 
   // Keyboard support on desktop/tablet
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (isLockedOut) return;
       if (e.key >= '0' && e.key <= '9') {
         e.preventDefault();
         handleDigitPress(e.key);
@@ -91,6 +112,7 @@ export const QuickPinLockOverlay: React.FC<QuickPinLockOverlayProps> = ({
   if (!open) return null;
 
   const handleDigitPress = (d: string) => {
+    if (isLockedOut) return;
     setError(null);
     triggerHaptic('light');
     setDigits((prev) => {
@@ -99,6 +121,7 @@ export const QuickPinLockOverlay: React.FC<QuickPinLockOverlayProps> = ({
       if (mode === 'LOCKED' && next.length >= QUICK_PIN_MIN_LENGTH && pinHash) {
         if (verifyQuickPin(next, pinHash, tenantId)) {
           triggerHaptic('success');
+          setLockout(resetPinLockoutState());
           window.setTimeout(() => onUnlock(), 60);
         }
       }
@@ -107,12 +130,20 @@ export const QuickPinLockOverlay: React.FC<QuickPinLockOverlayProps> = ({
   };
 
   const handleBackspace = () => {
+    if (isLockedOut) return;
     setError(null);
     triggerHaptic('light');
     setDigits((prev) => prev.slice(0, -1));
   };
 
   const handleSubmit = () => {
+    const currentNow = Date.now();
+    setNowMs(currentNow);
+    if (mode === 'LOCKED' && getPinLockoutRemainingSeconds(lockout, currentNow) > 0) {
+      triggerHaptic('error');
+      return;
+    }
+
     if (!isValidQuickPin(digits)) {
       triggerHaptic('warning');
       setError(`Masukkan ${QUICK_PIN_MIN_LENGTH}-${QUICK_PIN_MAX_LENGTH} digit angka.`);
@@ -122,10 +153,19 @@ export const QuickPinLockOverlay: React.FC<QuickPinLockOverlayProps> = ({
     if (mode === 'LOCKED') {
       if (verifyQuickPin(digits, pinHash, tenantId)) {
         triggerHaptic('success');
+        setLockout(resetPinLockoutState());
         onUnlock();
       } else {
+        const nextLock = recordFailedPinAttempt(lockout, currentNow);
+        setLockout(nextLock);
         triggerHaptic('error');
-        setError('PIN salah. Coba lagi.');
+        const remSecs = getPinLockoutRemainingSeconds(nextLock, currentNow);
+        if (remSecs > 0) {
+          setError(`Terlalu banyak salah PIN. Tunggu ${remSecs} detik.`);
+        } else {
+          const left = Math.max(0, MANAGER_PIN_MAX_ATTEMPTS - nextLock.failedAttempts);
+          setError(`PIN salah. Sisa ${left} percobaan sebelum jeda 60 detik.`);
+        }
         setDigits('');
       }
       return;
@@ -241,7 +281,15 @@ export const QuickPinLockOverlay: React.FC<QuickPinLockOverlayProps> = ({
             })}
           </div>
 
-          {error && (
+          {isLockedOut ? (
+            <p
+              role="alert"
+              data-testid="quick-pin-lockout"
+              className="text-center text-xs font-medium text-rose-400 tabular-nums"
+            >
+              Terlalu banyak salah PIN. Coba lagi dalam {lockoutSeconds} detik.
+            </p>
+          ) : error ? (
             <p
               role="alert"
               data-testid="quick-pin-error"
@@ -249,7 +297,7 @@ export const QuickPinLockOverlay: React.FC<QuickPinLockOverlayProps> = ({
             >
               {error}
             </p>
-          )}
+          ) : null}
 
           {/* Numeric Keypad (48px+ tactile touch buttons) */}
           <div className="grid grid-cols-3 gap-2.5">
@@ -310,7 +358,7 @@ export const QuickPinLockOverlay: React.FC<QuickPinLockOverlayProps> = ({
           <button
             type="button"
             data-testid="quick-pin-submit-btn"
-            disabled={digits.length < QUICK_PIN_MIN_LENGTH}
+            disabled={isLockedOut || digits.length < QUICK_PIN_MIN_LENGTH}
             onClick={handleSubmit}
             className="ka-press w-full h-11 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:bg-stone-800 disabled:text-stone-500 text-sm font-semibold text-white inline-flex items-center justify-center gap-2 transition-colors"
           >

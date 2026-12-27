@@ -132,21 +132,21 @@ export const CustomerDisplayPage: React.FC<CustomerDisplayPageProps> = ({ branch
   return (
     <div
       data-testid="customer-display-screen"
-      className="min-h-screen bg-slate-950 text-white flex flex-col justify-between p-5 sm:p-8 select-none"
+      className="min-h-screen bg-[#141312] text-stone-100 flex flex-col justify-between p-5 sm:p-8 select-none"
     >
       {/* Top Bar */}
-      <header className="flex items-center justify-between gap-4 border-b border-slate-800 pb-4">
+      <header className="flex items-center justify-between gap-4 border-b border-stone-800 pb-4">
         <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-2xl bg-emerald-500/20 border border-emerald-400/30 flex items-center justify-center">
-            <Store className="w-6 h-6 text-emerald-400" />
+          <div className="w-11 h-11 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center">
+            <Store className="w-6 h-6 text-emerald-400" strokeWidth={1.75} />
           </div>
           <div>
             <p className="text-xs uppercase tracking-widest text-emerald-400 font-semibold">
-              Layar Pelanggan • KasirAkun UMKM
+              Layar Pelanggan · KasirAkun UMKM
             </p>
             <h1 className="text-xl sm:text-2xl font-bold text-white leading-tight">
               {snapshot?.tenantName || 'KasirAkun UMKM'}{' '}
-              <span className="text-slate-400 font-normal text-base">
+              <span className="text-stone-400 font-normal text-base">
                 · {snapshot?.branchName || 'Kasir Utama'}
               </span>
             </h1>
@@ -155,15 +155,15 @@ export const CustomerDisplayPage: React.FC<CustomerDisplayPageProps> = ({ branch
         <button
           type="button"
           onClick={() => setSoundEnabled((v) => !v)}
-          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-200 hover:bg-slate-800 text-xs font-medium"
+          className="inline-flex items-center gap-2 min-h-[42px] px-3.5 py-2 rounded-lg bg-stone-900 border border-stone-700 text-stone-200 hover:bg-stone-800 text-xs font-medium"
         >
           {soundEnabled ? (
             <>
-              <Volume2 className="w-4 h-4 text-emerald-400" /> Suara Notifikasi Aktif
+              <Volume2 className="w-4 h-4 text-emerald-400" strokeWidth={1.75} /> Suara Notifikasi Aktif
             </>
           ) : (
             <>
-              <VolumeX className="w-4 h-4 text-slate-400" /> Suara Dimatikan
+              <VolumeX className="w-4 h-4 text-stone-400" strokeWidth={1.75} /> Suara Dimatikan
             </>
           )}
         </button>
@@ -180,21 +180,21 @@ export const CustomerDisplayPage: React.FC<CustomerDisplayPageProps> = ({ branch
           </div>
         ) : !snapshot || snapshot.state === 'IDLE' ? (
           <div className="text-center max-w-xl space-y-5">
-            <div className="w-24 h-24 rounded-3xl bg-emerald-500/15 border border-emerald-400/30 mx-auto flex items-center justify-center">
-              <Sparkles className="w-12 h-12 text-emerald-400" />
+            <div className="w-20 h-20 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 mx-auto flex items-center justify-center">
+              <Sparkles className="w-10 h-10 text-emerald-400" strokeWidth={1.75} />
             </div>
-            <h2 className="text-3xl sm:text-4xl font-bold tracking-tight">
+            <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-white">
               Selamat Datang di {snapshot?.tenantName || 'Toko Kami'}
             </h2>
-            <p className="text-slate-400 text-base sm:text-lg">
-              Layar ini akan otomatis menampilkan kode <strong className="text-white">QRIS Dinamis</strong>{' '}
-              (tervalidasi otomatis via DOKU) saat kasir memproses pembayaran non-tunai Anda.
+            <p className="text-stone-400 text-base sm:text-lg leading-relaxed">
+              Layar ini akan otomatis menampilkan rincian pesanan beserta kode{' '}
+              <strong className="text-white">QRIS Dinamis</strong> saat kasir memproses pembayaran Anda.
             </p>
             <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
               {['QRIS Dinamis', 'GoPay', 'OVO', 'DANA', 'ShopeePay', 'Semua m-Banking'].map((b) => (
                 <span
                   key={b}
-                  className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs font-semibold text-slate-300"
+                  className="px-3 py-1.5 rounded-lg bg-stone-900 border border-stone-800 text-xs font-semibold text-stone-300"
                 >
                   {b}
                 </span>
@@ -204,10 +204,10 @@ export const CustomerDisplayPage: React.FC<CustomerDisplayPageProps> = ({ branch
         ) : snapshot.state === 'PAID' && txn ? (
           <div
             data-testid="customer-display-paid"
-            className="w-full max-w-2xl bg-emerald-950/60 border-2 border-emerald-400 rounded-3xl p-8 sm:p-12 text-center space-y-5 shadow-2xl shadow-emerald-950/50"
+            className="w-full max-w-2xl bg-emerald-950/50 border-2 border-emerald-500 rounded-2xl p-8 sm:p-12 text-center space-y-5"
           >
-            <div className="w-24 h-24 rounded-full bg-emerald-500 mx-auto flex items-center justify-center shadow-lg shadow-emerald-500/40 animate-bounce">
-              <CheckCircle2 className="w-14 h-14 text-white" />
+            <div className="w-20 h-20 rounded-full bg-emerald-600 mx-auto flex items-center justify-center">
+              <CheckCircle2 className="w-12 h-12 text-white" strokeWidth={1.75} />
             </div>
             <div className="space-y-2">
               <p className="text-emerald-300 font-bold tracking-widest uppercase text-sm">
@@ -217,12 +217,12 @@ export const CustomerDisplayPage: React.FC<CustomerDisplayPageProps> = ({ branch
                 PEMBAYARAN LUNAS
               </h2>
             </div>
-            <div className="bg-slate-950/70 rounded-2xl p-5 max-w-md mx-auto border border-emerald-500/30 space-y-1">
-              <p className="text-xs text-slate-400">Total Diterima ({txn.channelCode})</p>
-              <p className="text-3xl font-extrabold text-emerald-400 font-mono">
+            <div className="bg-[#141312]/80 rounded-xl p-5 max-w-md mx-auto border border-emerald-500/30 space-y-1">
+              <p className="text-xs text-stone-400">Total Diterima ({txn.channelCode})</p>
+              <p className="text-3xl font-extrabold text-emerald-400 font-mono tabular-nums">
                 {formatIDR(txn.totalPayable)}
               </p>
-              <p className="text-xs text-slate-400 pt-1">
+              <p className="text-xs text-stone-400 pt-1 font-mono">
                 No. Transaksi: {txn.orderNumber || txn.id}
               </p>
             </div>
@@ -236,61 +236,107 @@ export const CustomerDisplayPage: React.FC<CustomerDisplayPageProps> = ({ branch
             className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch"
           >
             {/* Left: Order Summary */}
-            <div className="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-3xl p-6 flex flex-col justify-between">
+            <div className="lg:col-span-5 bg-stone-900 border border-stone-800 rounded-2xl p-6 flex flex-col justify-between">
               <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold uppercase tracking-wider text-emerald-400">
-                    Rincian Tagihan
-                  </span>
-                  <span className="text-xs font-mono text-slate-400">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <span className="text-xs font-bold uppercase tracking-wider text-emerald-400">
+                      Rincian Pesanan
+                    </span>
+                    {(snapshot.customerName || txn.customerName) && (
+                      <p className="text-xs text-stone-300 mt-0.5">
+                        Pelanggan:{' '}
+                        <strong className="text-white">
+                          {snapshot.customerName || txn.customerName}
+                        </strong>
+                      </p>
+                    )}
+                  </div>
+                  <span className="text-xs font-mono tabular-nums text-stone-400">
                     {txn.orderNumber || txn.id}
                   </span>
                 </div>
 
                 {snapshot.itemsSummary && snapshot.itemsSummary.length > 0 ? (
-                  <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
+                  <div
+                    data-testid="customer-display-items-list"
+                    className="space-y-2.5 max-h-72 overflow-y-auto pr-1"
+                  >
                     {snapshot.itemsSummary.map((item, idx) => (
                       <div
                         key={`${item.name}-${idx}`}
-                        className="flex items-center justify-between text-sm border-b border-slate-800 pb-2"
+                        className="flex items-start justify-between gap-3 text-sm border-b border-stone-800 pb-2.5"
                       >
-                        <div>
-                          <p className="font-medium text-white">{item.name}</p>
-                          <p className="text-xs text-slate-400">{item.qty}x</p>
+                        <div className="min-w-0">
+                          <p className="font-semibold text-white leading-snug">
+                            <span className="font-mono tabular-nums text-emerald-400 mr-1.5">
+                              {item.qty}x
+                            </span>
+                            {item.name}
+                          </p>
+                          {item.modifiersSummary && (
+                            <p
+                              data-testid={`customer-display-item-mod-${idx}`}
+                              className="text-xs text-emerald-300/95 mt-0.5 leading-snug"
+                            >
+                              {item.modifiersSummary}
+                            </p>
+                          )}
+                          {item.notes && (
+                            <p className="text-[11px] text-stone-400 italic mt-0.5 leading-snug">
+                              Catatan: {item.notes}
+                            </p>
+                          )}
                         </div>
-                        <span className="font-mono font-semibold text-slate-200">
+                        <span className="font-mono tabular-nums font-semibold text-stone-100 shrink-0">
                           {formatIDR(item.subtotal)}
                         </span>
                       </div>
                     ))}
                   </div>
                 ) : (
-                  <p className="text-sm text-slate-400">
-                    Pelanggan: <strong className="text-white">{txn.customerName || 'Pelanggan Umum'}</strong>
+                  <p className="text-sm text-stone-400">
+                    Pelanggan:{' '}
+                    <strong className="text-white">
+                      {txn.customerName || 'Pelanggan Umum'}
+                    </strong>
                   </p>
                 )}
               </div>
 
-              <div className="pt-4 mt-4 border-t border-slate-800 space-y-2">
-                <div className="flex justify-between text-sm text-slate-300">
-                  <span>Subtotal Belanja</span>
-                  <span className="font-mono">{formatIDR(txn.baseAmount)}</span>
+              <div className="pt-4 mt-4 border-t border-stone-800 space-y-2">
+                <div className="flex justify-between text-sm text-stone-300">
+                  <span>Subtotal Tagihan</span>
+                  <span className="font-mono tabular-nums">{formatIDR(txn.baseAmount)}</span>
                 </div>
+                {Number(snapshot.loyaltyDiscountAmount || 0) > 0 && (
+                  <div
+                    data-testid="customer-display-loyalty-discount"
+                    className="flex justify-between text-sm text-emerald-300"
+                  >
+                    <span>
+                      Tukar Poin Member ({snapshot.loyaltyPointsRedeemed ?? 0} poin)
+                    </span>
+                    <span className="font-mono tabular-nums">
+                      -{formatIDR(snapshot.loyaltyDiscountAmount || '0')}
+                    </span>
+                  </div>
+                )}
                 {Number(txn.customerAdminFee) > 0 && (
                   <div className="flex justify-between text-sm text-amber-300">
                     <span>Biaya Layanan Pembayaran</span>
-                    <span className="font-mono">{formatIDR(txn.customerAdminFee)}</span>
+                    <span className="font-mono tabular-nums">{formatIDR(txn.customerAdminFee)}</span>
                   </div>
                 )}
                 {txn.uniqueCode ? (
                   <div className="flex justify-between text-sm text-sky-300">
                     <span>Kode Unik Verifikasi</span>
-                    <span className="font-mono">+{txn.uniqueCode}</span>
+                    <span className="font-mono tabular-nums">+{txn.uniqueCode}</span>
                   </div>
                 ) : null}
-                <div className="flex justify-between items-baseline pt-2 border-t border-slate-800">
+                <div className="flex justify-between items-baseline pt-2 border-t border-stone-800">
                   <span className="text-base font-bold text-white">TOTAL BAYAR</span>
-                  <span className="text-3xl font-extrabold text-emerald-400 font-mono">
+                  <span className="text-3xl font-extrabold text-emerald-400 font-mono tabular-nums">
                     {formatIDR(txn.totalPayable)}
                   </span>
                 </div>
@@ -298,11 +344,11 @@ export const CustomerDisplayPage: React.FC<CustomerDisplayPageProps> = ({ branch
             </div>
 
             {/* Right: Giant Dynamic QRIS or VA */}
-            <div className="lg:col-span-7 bg-white text-slate-900 rounded-3xl p-6 sm:p-8 flex flex-col items-center justify-center text-center space-y-5 shadow-2xl">
+            <div className="lg:col-span-7 bg-white text-stone-900 rounded-2xl p-6 sm:p-8 flex flex-col items-center justify-center text-center space-y-5 shadow-2xl">
               {txn.paymentCategory === 'VIRTUAL_ACCOUNT' || txn.paymentCategory === 'MANUAL_TRANSFER' ? (
                 <>
-                  <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-xl bg-indigo-50 text-indigo-700 font-bold text-sm">
-                    <CreditCard className="w-4 h-4" />
+                  <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold text-sm">
+                    <CreditCard className="w-4 h-4" strokeWidth={1.75} />
                     {txn.paymentCategory === 'VIRTUAL_ACCOUNT'
                       ? `Virtual Account ${txn.channelCode.replace('VA_', '')}`
                       : 'Transfer Bank (Kode Unik)'}

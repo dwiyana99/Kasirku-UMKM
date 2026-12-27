@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Flame,
   BellRing,
+  Printer,
   QrCode,
   Radio,
   Volume2,
@@ -12,32 +13,37 @@ import {
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
 import { ModuleGate } from '../components/ModuleGate';
+import { ThermalReceiptModal } from '../components/ThermalReceiptModal';
 import { useApp } from '../context/AppContext';
-import type { KitchenStatus } from '../types/domain';
+import type { KitchenStatus, Order } from '../types/domain';
 
 const STATUS_FLOW: KitchenStatus[] = ['PENDING', 'COOKING', 'READY', 'SERVED'];
 
 const STATUS_META: Record<
   KitchenStatus,
-  { label: string; nextAction: string | null; toneClass: string }
+  { label: string; shortLabel: string; nextAction: string | null; toneClass: string }
 > = {
   PENDING: {
     label: 'Menunggu Dapur',
-    nextAction: 'Mulai Masak (COOKING)',
+    shortLabel: 'Menunggu',
+    nextAction: 'Mulai Masak',
     toneClass: 'text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/60 border-amber-200 dark:border-amber-800',
   },
   COOKING: {
     label: 'Sedang Dimasak',
-    nextAction: 'Siap Saji (READY)',
+    shortLabel: 'Dimasak',
+    nextAction: 'Siap Saji',
     toneClass: 'text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/60 border-sky-200 dark:border-sky-800',
   },
   READY: {
     label: 'Siap Diantar',
-    nextAction: 'Tandai Disajikan (SERVED)',
+    shortLabel: 'Siap',
+    nextAction: 'Tandai Disajikan',
     toneClass: 'text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800',
   },
   SERVED: {
     label: 'Sudah Disajikan',
+    shortLabel: 'Disajikan',
     nextAction: null,
     toneClass: 'text-stone-600 dark:text-stone-300 bg-stone-100 dark:bg-stone-800 border-stone-200 dark:border-stone-700',
   },
@@ -79,6 +85,7 @@ export function KitchenPage() {
   } = useApp();
   const [filterStatus, setFilterStatus] = useState<'ACTIVE' | 'ALL' | KitchenStatus>('ACTIVE');
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [checkerOrder, setCheckerOrder] = useState<Order | null>(null);
   const seenPendingIdsRef = useRef<Set<string> | null>(null);
 
   useEffect(() => {
@@ -136,8 +143,8 @@ export function KitchenPage() {
 
   return (
     <AppShell
-      title="Layar Dapur (KDS)"
-      subtitle="Antrean pesanan lunas real-time per meja"
+      title="Layar Dapur & Barista"
+      subtitle="Antrean pesanan masuk per meja lengkap dengan pilihan rasa dan cetak checker"
       primaryAction={
         firstTable ? (
           <button
@@ -145,13 +152,13 @@ export function KitchenPage() {
             onClick={() => navigate(`/order/${activeWorkspace.tenant.slug}/${firstTable.qrToken}`)}
             className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-medium text-white bg-stone-900 dark:bg-emerald-600 hover:bg-stone-800 dark:hover:bg-emerald-500 rounded-lg transition-colors whitespace-nowrap"
           >
-            <QrCode className="w-4 h-4" />
+            <QrCode className="w-4 h-4" strokeWidth={1.75} />
             <span>QR Meja {firstTable.tableNumber}</span>
           </button>
         ) : undefined
       }
     >
-      <ModuleGate requiredModule="QR_TABLE_KITCHEN" featureTitle="Layar Dapur (KDS)">
+      <ModuleGate requiredModule="QR_TABLE_KITCHEN" featureTitle="Layar Dapur & Barista">
       <div className="space-y-6">
         {/* Status Counter & Filter Bar */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-xl p-4">
@@ -159,10 +166,10 @@ export function KitchenPage() {
             {(
               [
                 { id: 'ACTIVE', label: `Antrean Aktif (${counts.PENDING + counts.COOKING + counts.READY})` },
-                { id: 'PENDING', label: `Pending (${counts.PENDING})` },
-                { id: 'COOKING', label: `Cooking (${counts.COOKING})` },
-                { id: 'READY', label: `Ready (${counts.READY})` },
-                { id: 'SERVED', label: `Served (${counts.SERVED})` },
+                { id: 'PENDING', label: `Menunggu (${counts.PENDING})` },
+                { id: 'COOKING', label: `Dimasak (${counts.COOKING})` },
+                { id: 'READY', label: `Siap (${counts.READY})` },
+                { id: 'SERVED', label: `Disajikan (${counts.SERVED})` },
               ] as const
             ).map((tab) => (
               <button
@@ -184,12 +191,12 @@ export function KitchenPage() {
               data-testid="kitchen-sse-status"
               className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold border whitespace-nowrap ${
                 sseConnected
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                  : 'bg-amber-50 border-amber-200 text-amber-800'
+                  ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300'
+                  : 'bg-amber-50 dark:bg-amber-950/60 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300'
               }`}
             >
               <Radio className="w-3.5 h-3.5" strokeWidth={1.75} />
-              {sseConnected ? 'SSE Live Terhubung' : 'Menghubungkan SSE...'}
+              {sseConnected ? 'Terhubung Langsung' : 'Menyambungkan...'}
             </span>
             <button
               type="button"
@@ -264,7 +271,7 @@ export function KitchenPage() {
                               </p>
                             </div>
                             <span className={`text-xs font-semibold px-2.5 py-1 rounded-md border ${meta.toneClass}`}>
-                              {order.kitchenStatus}
+                              {meta.shortLabel}
                             </span>
                           </div>
 
@@ -316,28 +323,40 @@ export function KitchenPage() {
 
                         {/* Status Workflow Action Bar */}
                         <div className="p-3.5 border-t border-stone-100 dark:border-stone-800 bg-stone-50/50 dark:bg-[#141312] space-y-2">
-                          {nextStatus ? (
+                          <div className="flex items-center gap-1.5">
+                            {nextStatus ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateKitchenStatus(
+                                    activeWorkspace.tenant.id,
+                                    order.id,
+                                    nextStatus
+                                  )
+                                }
+                                className="flex-1 min-h-[38px] inline-flex items-center justify-center gap-2 py-2 px-3 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors whitespace-nowrap"
+                              >
+                                {nextStatus === 'COOKING' && <Flame className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                                {nextStatus === 'READY' && <BellRing className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                                {nextStatus === 'SERVED' && <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                                <span>{meta.nextAction}</span>
+                              </button>
+                            ) : (
+                              <div className="flex-1 text-center text-xs font-medium text-stone-500 dark:text-stone-400 py-1.5">
+                                Selesai Disajikan
+                              </div>
+                            )}
                             <button
                               type="button"
-                              onClick={() =>
-                                updateKitchenStatus(
-                                  activeWorkspace.tenant.id,
-                                  order.id,
-                                  nextStatus
-                                )
-                              }
-                              className="w-full inline-flex items-center justify-center gap-2 py-2 px-3 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors whitespace-nowrap"
+                              data-testid={`kds-print-checker-${order.orderNumber}`}
+                              onClick={() => setCheckerOrder(order)}
+                              title="Cetak Checker Dapur / Barista (tanpa harga)"
+                              className="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-stone-800 dark:text-stone-200 bg-white dark:bg-[#1C1917] hover:bg-stone-100 dark:hover:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg transition-colors whitespace-nowrap"
                             >
-                              {nextStatus === 'COOKING' && <Flame className="w-3.5 h-3.5" />}
-                              {nextStatus === 'READY' && <BellRing className="w-3.5 h-3.5" />}
-                              {nextStatus === 'SERVED' && <CheckCircle2 className="w-3.5 h-3.5" />}
-                              <span>{meta.nextAction}</span>
+                              <Printer className="w-3.5 h-3.5" strokeWidth={1.75} />
+                              <span>Checker</span>
                             </button>
-                          ) : (
-                            <div className="text-center text-xs font-medium text-stone-500 dark:text-stone-400 py-1.5">
-                              Selesai Disajikan
-                            </div>
-                          )}
+                          </div>
 
                           <div className="grid grid-cols-4 gap-1">
                             {STATUS_FLOW.map((st) => (
@@ -347,13 +366,13 @@ export function KitchenPage() {
                                 onClick={() =>
                                   updateKitchenStatus(activeWorkspace.tenant.id, order.id, st)
                                 }
-                                className={`py-1 text-[10px] font-mono rounded border transition-colors ${
+                                className={`py-1 text-[10px] font-medium rounded border transition-colors ${
                                   order.kitchenStatus === st
                                     ? 'bg-stone-900 dark:bg-emerald-600 text-white border-stone-900 dark:border-emerald-600'
                                     : 'bg-white dark:bg-[#1C1917] text-stone-500 dark:text-stone-400 border-stone-200 dark:border-stone-700 hover:text-stone-900 dark:hover:text-stone-100'
                                 }`}
                               >
-                                {st}
+                                {STATUS_META[st].shortLabel}
                               </button>
                             ))}
                           </div>
@@ -367,6 +386,15 @@ export function KitchenPage() {
           </div>
         )}
       </div>
+
+      {checkerOrder && (
+        <ThermalReceiptModal
+          order={checkerOrder}
+          tenant={activeWorkspace.tenant}
+          initialMode="CHECKER"
+          onClose={() => setCheckerOrder(null)}
+        />
+      )}
       </ModuleGate>
     </AppShell>
   );

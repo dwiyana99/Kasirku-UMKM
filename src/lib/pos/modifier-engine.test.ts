@@ -166,3 +166,46 @@ test('selecting Hot (Panas) automatically strips and hides Level Es, and switchi
   assert.equal(selected.some((s) => s.groupName === 'Level Es' && s.optionLabel === 'Normal Ice'), true);
 });
 
+test('processOrderCheckout automatically deducts linked raw material BOM stock and increments COGS for selected modifiers', () => {
+  const workspaces = createInitialWorkspaces();
+  const resto = workspaces.find((w) => w.tenant.id === 'tenant-resto-pak-budi')!;
+  const kopi = resto.products.find((p) => p.id === 'prod-resto-kopi')!;
+  const rawKopiBefore = resto.products.find((p) => p.id === 'prod-resto-raw-kopi')!;
+
+  const groups = kopi.modifierGroups!;
+  let selected = getDefaultSelectedModifiers(groups);
+  const addonGroup = groups.find((g) => g.name.includes('Tambahan'))!;
+  const shotOpt = addonGroup.options.find((o) => o.label.includes('Extra Espresso Shot'))!;
+  assert.equal(shotOpt.ingredientProductId, 'prod-resto-raw-kopi');
+  selected = toggleModifierSelection(groups, selected, addonGroup.id, shotOpt);
+
+  const res = processOrderCheckout({
+    tenant: resto.tenant,
+    products: resto.products,
+    recipes: resto.recipes,
+    accounts: resto.accounts,
+    cart: [
+      {
+        productId: kopi.id,
+        qty: 2,
+        unitPriceOverride: calculateEffectiveModifiedUnitPrice(kopi.sellingPrice, selected),
+        selectedModifiers: selected,
+      },
+    ],
+    orderSource: 'POS_CASHIER',
+    paymentMethod: 'CASH',
+    customerName: 'Tamu BOM Test',
+    journalSeqStart: 90,
+  });
+
+  const rawKopiAfter = res.updatedProducts.find((p) => p.id === 'prod-resto-raw-kopi')!;
+  const modMov = res.newInventoryMovements.find((m) => m.notes?.includes('Extra Espresso Shot'));
+  assert.ok(modMov, 'Expected OUT_RECIPE movement for Extra Espresso Shot modifier');
+  assert.equal(modMov?.qtyChange, '-0.0360'); // 0.0180 * 2 cups
+  assert.ok(
+    Number(rawKopiAfter.stockQty) < Number(rawKopiBefore.stockQty),
+    'Raw coffee stock should decrease by base recipe + modifier BOM'
+  );
+});
+
+

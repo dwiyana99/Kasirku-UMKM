@@ -413,7 +413,7 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
         label: 'Meja QR & Dapur',
         iconKey: 'qr',
         children: [
-          { path: '/tables', label: 'QR Meja Pesan Mandiri' },
+          { path: '/tables', label: 'Denah Meja & QR' },
           { path: '/kitchen', label: 'Layar Dapur' },
         ],
       });
@@ -480,9 +480,10 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
 
   // Vertical-gated Transaksi additions: Retur Penjualan (goods verticals) & Kontrak Digital (rental/service/property verticals)
   if (verticalSupportsSalesReturns(vertical) && vertical !== 'TOKO_FASHION') {
+    const isFnbRefund = vertical === 'RESTORAN' || vertical === 'KEDAI_MAKAN';
     transaksiItems.push({
       path: '/returns',
-      label: 'Retur Penjualan',
+      label: isFnbRefund ? 'Batal / Refund Nota' : 'Retur Penjualan',
       iconKey: 'returns',
     });
   }
@@ -656,15 +657,26 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
       ? 'Belanja Pakan & Catatan'
       : 'Kulakan & Catatan Belanja';
 
-    // Always place Monitor Stok, Kulakan, Stok Opname (dedicated), PO, Gudang & Rak, and Multi-Branch inside 'Gudang & Pembelian'
+    const isPureServiceWithConsumables =
+      vertical === 'BARBERSHOP' ||
+      vertical === 'SALON_KECANTIKAN' ||
+      vertical === 'SPA_WELLNESS' ||
+      vertical === 'BARBERSHOP_SALON' ||
+      vertical === 'LAUNDRY' ||
+      vertical === 'CUCI_KENDARAAN' ||
+      vertical === 'SEWA_LAPANGAN';
+
+    // Always place Monitor Stok, Kulakan, Stok Opname (dedicated), PO, Gudang & Rak, and Multi-Branch inside 'Gudang & Pembelian' (or 'Stok & Belanja' for services)
     const gudangPembelianSubItems: SidebarSubItem[] = [
       { path: '/inventory/restock-monitor', label: 'Monitor Stok & Restok' },
       { path: '/purchasing/restock', label: restockLabel },
       { path: '/stock-opname', label: 'Stok Opname' },
-      ...(hasPurchaseOrder
+      ...(hasPurchaseOrder && vertical !== 'SEWA_LAPANGAN'
         ? [{ path: '/purchasing/po', label: 'Pesanan Supplier (PO)' }]
         : []),
-      ...(hasInventoryPro ? [{ path: '/opname', label: 'Gudang & Rak' }] : []),
+      ...(hasInventoryPro && !isPureServiceWithConsumables
+        ? [{ path: '/opname', label: 'Gudang & Rak' }]
+        : []),
       ...(hasExtraBranch && (input.branchCount === undefined || input.branchCount > 1)
         ? [
             { path: '/branches/matrix', label: 'Stok per Cabang' },
@@ -682,7 +694,7 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
       },
       {
         path: 'dd-gudang-pembelian',
-        label: 'Gudang & Pembelian',
+        label: isPureServiceWithConsumables ? 'Stok & Belanja' : 'Gudang & Pembelian',
         iconKey: 'warehouse',
         children: gudangPembelianSubItems,
       }
@@ -712,7 +724,7 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
           ? [
               { path: '/reports/stock-summary', label: 'Sisa Stok Hari Ini' },
               { path: '/reports/stock-movement', label: 'Pergerakan Barang' },
-              { path: '/reports/fmi-smi-dmi', label: 'FMI, SMI & DMI' },
+              { path: '/reports/fmi-smi-dmi', label: 'Barang Laris & Mengendap' },
               { path: '/reports/stock-opname', label: 'Laporan Stok Opname' },
             ]
           : []),
@@ -722,6 +734,19 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
   ];
 
   // 4. KEUANGAN — Active financial & tax tools only (clearly separated from Laporan)
+  const taxProLabel =
+    vertical === 'RESTORAN' ||
+    vertical === 'KEDAI_MAKAN' ||
+    vertical === 'HOMESTAY_VILLA' ||
+    vertical === 'SEWA_LAPANGAN' ||
+    vertical === 'SEWA_GARASI'
+      ? 'Pajak Pro (PPN, PB1 & Coretax)'
+      : vertical === 'FREELANCE'
+      ? 'Pajak Pro (PPh & Coretax)'
+      : vertical === 'KOST_KONTRAKAN'
+      ? 'Pajak Pro (PPh Final & Coretax)'
+      : 'Pajak Pro (PPN & Coretax)';
+
   const taxNavItem: SidebarNavItem = hasTaxCoretax
     ? {
         path: 'dd-pajak',
@@ -729,7 +754,7 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
         iconKey: 'tax',
         children: [
           { path: '/kepatuhan-pajak', label: 'Pajak UMKM (PPh 0,5%)' },
-          { path: '/tax', label: 'Pajak Pro (PPN, PB1 & Coretax)' },
+          { path: '/tax', label: taxProLabel },
         ],
       }
     : { path: '/kepatuhan-pajak', label: 'Pajak UMKM (PPh 0,5%)', iconKey: 'tax' };

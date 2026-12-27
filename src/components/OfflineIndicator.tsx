@@ -36,10 +36,30 @@ import {
 } from '../lib/offline/daily-backup-scheduler';
 
 const FLOATING_POS_CLASS =
-  'fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] lg:bottom-4 left-3 right-3 sm:left-auto sm:right-4 z-50 sm:max-w-sm';
+  'fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] lg:bottom-4 left-3 right-3 sm:left-auto sm:right-4 z-40 sm:max-w-sm';
+
+function isPublicCustomerOrMarketingPath(pathname: string): boolean {
+  const cleanPath = pathname.split('?')[0] || '/';
+  if (
+    cleanPath === '/' ||
+    cleanPath === '/login' ||
+    cleanPath === '/register' ||
+    cleanPath === '/demo' ||
+    cleanPath === '/terms' ||
+    cleanPath === '/privacy'
+  ) {
+    return true;
+  }
+  return (
+    cleanPath.startsWith('/toko/') ||
+    cleanPath.startsWith('/order/') ||
+    cleanPath.startsWith('/menu/') ||
+    cleanPath.startsWith('/qr/')
+  );
+}
 
 export const OfflineIndicator: React.FC = () => {
-  const { activeWorkspace } = useApp();
+  const { route: pathname, activeWorkspace } = useApp();
   const syncPolicy = normalizeWorkspaceSyncPolicy(activeWorkspace?.tenant?.settings?.syncPolicy);
   const isDailyScheduled = syncPolicy.mode === 'DAILY_SCHEDULED';
   const backupTimeLabel = formatBackupScheduleWithZone(syncPolicy);
@@ -193,6 +213,10 @@ export const OfflineIndicator: React.FC = () => {
       </div>
     );
   };
+
+  if (!activeWorkspace || isPublicCustomerOrMarketingPath(pathname)) {
+    return null;
+  }
 
   if (!isOnline) {
     return (

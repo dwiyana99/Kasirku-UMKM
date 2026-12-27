@@ -233,10 +233,6 @@ export function OnboardingPage() {
     () => getVisibleHybridPlans(frozenAddOnCodes),
     [frozenAddOnCodes]
   );
-  const visibleAddOns = useMemo(
-    () => getVisibleAddOnDefinitions(frozenAddOnCodes),
-    [frozenAddOnCodes]
-  );
 
   const initialQuery = useMemo(() => parseInitialOnboardingQuery(), []);
   const isSimulationMode = initialQuery.isSimulationMode;
@@ -258,7 +254,11 @@ export function OnboardingPage() {
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('MONTHLY');
   const [planCode, setPlanCode] = useState<SubscriptionPlanCode>(initialQuery.planCode);
   const [selectedAddOns, setSelectedAddOns] = useState<AddOnModuleCode[]>(() =>
-    sanitizeSelectedAddOns(initialQuery.addOns, frozenAddOnCodes)
+    sanitizeSelectedAddOns(initialQuery.addOns, frozenAddOnCodes, initialQuery.vertical)
+  );
+  const visibleAddOns = useMemo(
+    () => getVisibleAddOnDefinitions(frozenAddOnCodes, vertical),
+    [frozenAddOnCodes, vertical]
   );
   const [waFonnteQuotaTier, setWaFonnteQuotaTier] = useState<WaFonnteQuotaTier>(
     initialQuery.waTier
@@ -507,8 +507,8 @@ export function OnboardingPage() {
   const [finishError, setFinishError] = useState('');
 
   const sanitizedSelectedAddOns = useMemo(
-    () => sanitizeSelectedAddOns(selectedAddOns, frozenAddOnCodes),
-    [selectedAddOns, frozenAddOnCodes]
+    () => sanitizeSelectedAddOns(selectedAddOns, frozenAddOnCodes, vertical),
+    [selectedAddOns, frozenAddOnCodes, vertical]
   );
 
   const pricing = useMemo(

@@ -76,6 +76,12 @@ export function getDefaultSelectedModifiers(
           optionId: opt.id,
           optionLabel: opt.label,
           priceDelta: new Decimal(opt.priceDelta || '0').toFixed(4),
+          ...(opt.ingredientProductId && opt.ingredientQty
+            ? {
+                ingredientProductId: opt.ingredientProductId,
+                ingredientQty: new Decimal(opt.ingredientQty || '0').toFixed(4),
+              }
+            : {}),
         });
       }
     }
@@ -142,6 +148,12 @@ export function toggleModifierSelection(
           optionId: option.id,
           optionLabel: option.label,
           priceDelta: new Decimal(option.priceDelta || '0').toFixed(4),
+          ...(option.ingredientProductId && option.ingredientQty
+            ? {
+                ingredientProductId: option.ingredientProductId,
+                ingredientQty: new Decimal(option.ingredientQty || '0').toFixed(4),
+              }
+            : {}),
         },
       ];
     }
@@ -166,6 +178,12 @@ export function toggleModifierSelection(
         optionId: option.id,
         optionLabel: option.label,
         priceDelta: new Decimal(option.priceDelta || '0').toFixed(4),
+        ...(option.ingredientProductId && option.ingredientQty
+          ? {
+              ingredientProductId: option.ingredientProductId,
+              ingredientQty: new Decimal(option.ingredientQty || '0').toFixed(4),
+            }
+          : {}),
       },
     ];
   }
@@ -191,6 +209,12 @@ export function toggleModifierSelection(
                 optionId: defIce.id,
                 optionLabel: defIce.label,
                 priceDelta: new Decimal(defIce.priceDelta || '0').toFixed(4),
+                ...(defIce.ingredientProductId && defIce.ingredientQty
+                  ? {
+                      ingredientProductId: defIce.ingredientProductId,
+                      ingredientQty: new Decimal(defIce.ingredientQty || '0').toFixed(4),
+                    }
+                  : {}),
               },
             ];
           }

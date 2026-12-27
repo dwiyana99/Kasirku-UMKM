@@ -2643,7 +2643,7 @@ export function KostManagementPage({ section = 'rooms' }: { section?: KostSectio
               )}
               {Number(depositAmount || '0') > 0 && (
                 <div className="flex justify-between">
-                  <span>Uang Jaminan / Deposit (Akun 2106)</span>
+                  <span>Uang Jaminan / Deposit Penghuni</span>
                   <span className="font-mono tabular-nums">{formatRupiah(depositAmount)}</span>
                 </div>
               )}

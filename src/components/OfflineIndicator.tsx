@@ -218,6 +218,10 @@ export const OfflineIndicator: React.FC = () => {
     return null;
   }
 
+  if (!activeWorkspace || isPublicCustomerOrMarketingPath(pathname)) {
+    return null;
+  }
+
   if (!isOnline) {
     return (
       <div className={FLOATING_POS_CLASS}>

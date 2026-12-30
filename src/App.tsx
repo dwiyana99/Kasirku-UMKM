@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useEffect, useLayoutEffect, useState } from 'react';
+import { MotionConfig } from 'motion/react';
 import { Loader2, ShieldAlert } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { IdleTimeoutGuard } from './components/IdleTimeoutGuard';
@@ -6,6 +7,7 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { PostLoginAppHandoffModal } from './components/auth/PostLoginAppHandoffModal';
 import { SessionRevokedGuard } from './components/auth/SessionRevokedGuard';
 import { AppProvider, getAuthenticatedHomeRoute, useApp } from './context/AppContext';
+import { SystemFeedbackProvider } from './context/SystemFeedbackContext';
 import { LandingPage } from './pages/LandingPage';
 import { LoginPage } from './pages/LoginPage';
 import { AppShell } from './components/AppShell';
@@ -426,6 +428,41 @@ function AppRouter() {
       return <ReportsHubPage section="STOCK_OPNAME" />;
     case '/reports/finance':
       return <ReportsHubPage section="FINANCE" />;
+    case '/reports/pnl':
+      return (
+        <AccountingPage
+          initialTab="REPORTS"
+          initialTier="TIER_2"
+          headerTitle="Laporan Laba Rugi"
+          headerSubtitle="Rincian pendapatan, HPP, biaya operasional, dan laba bersih usaha sesuai standar SAK EMKM."
+        />
+      );
+    case '/reports/cashflow':
+      return (
+        <AccountingPage
+          initialTab="REPORTS"
+          initialTier="TIER_3"
+          headerTitle="Laporan Arus Kas & Rasio"
+          headerSubtitle="Pantau kas masuk, kas keluar operasional, investasi, serta rasio kesehatan keuangan usaha."
+        />
+      );
+    case '/reports/balance-sheet':
+      return (
+        <AccountingPage
+          initialTab="REPORTS"
+          initialTier="TIER_2"
+          headerTitle="Laporan Neraca Keuangan"
+          headerSubtitle="Posisi aset, kewajiban, dan modal usaha yang seimbang otomatis dari jurnal pembukuan."
+        />
+      );
+    case '/reports/journal':
+      return (
+        <AccountingPage
+          initialTab="JOURNALS"
+          headerTitle="Buku Besar & Jurnal Umum"
+          headerSubtitle="Audit seluruh catatan debit-kredit otomatis dari transaksi, pembelian, dan biaya operasional."
+        />
+      );
     case '/promo-crm':
       return <PromoCrmPage initialTab="PROMOS" />;
     case '/crm':
@@ -484,16 +521,20 @@ export default function App() {
 
   return (
     <ErrorBoundary>
-      <AppProvider>
-        {showSplash && <MobileSplashScreen onComplete={() => setShowSplash(false)} />}
-        <Suspense fallback={<RouteLoadingFallback />}>
-          <AppRouter />
-        </Suspense>
-        <IdleTimeoutGuard />
-        <SessionRevokedGuard />
-        <PostLoginAppHandoffModal />
-        <OfflineIndicator />
-      </AppProvider>
+      <MotionConfig reducedMotion="user">
+        <SystemFeedbackProvider>
+          <AppProvider>
+            {showSplash && <MobileSplashScreen onComplete={() => setShowSplash(false)} />}
+            <Suspense fallback={<RouteLoadingFallback />}>
+              <AppRouter />
+            </Suspense>
+            <IdleTimeoutGuard />
+            <SessionRevokedGuard />
+            <PostLoginAppHandoffModal />
+            <OfflineIndicator />
+          </AppProvider>
+        </SystemFeedbackProvider>
+      </MotionConfig>
     </ErrorBoundary>
   );
 }

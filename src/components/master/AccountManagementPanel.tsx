@@ -170,6 +170,7 @@ export function AccountManagementPanel({
   onAccountsMutated: () => Promise<void>;
 }) {
   const [loading, setLoading] = useState(true);
+  const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
   const [syncingPg, setSyncingPg] = useState(false);
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState('');
@@ -275,6 +276,7 @@ export function AccountManagementPanel({
     if (data.authInfraStatus) {
       setInfraStatus(data.authInfraStatus);
     }
+    setHasLoadedOnce(true);
   }, []);
 
   const fetchPasskeysDirectory = useCallback(async () => {
@@ -998,6 +1000,23 @@ export function AccountManagementPanel({
           </div>
         </div>
 
+        {!infraStatus && loading && (
+          <div
+            data-testid="auth-infra-status-loading"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-stone-100 text-xs"
+          >
+            {['Neon / PostgreSQL', 'Better Auth Engine', 'Login Google OAuth', 'Redirect URI Google Console'].map(
+              (label) => (
+                <div key={label} className="p-3 rounded-lg bg-stone-50 border border-stone-200 space-y-1.5">
+                  <p className="text-[11px] font-medium text-stone-500">{label}</p>
+                  <div className="h-4 w-28 bg-stone-200 rounded animate-pulse" />
+                  <div className="h-3 w-20 bg-stone-200/80 rounded animate-pulse" />
+                </div>
+              ),
+            )}
+          </div>
+        )}
+
         {infraStatus && (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-stone-100 text-xs">
             <div className="p-3 rounded-lg bg-stone-50 border border-stone-200 space-y-1">
@@ -1096,15 +1115,30 @@ export function AccountManagementPanel({
       {/* Account Directory Table Card */}
       <section className="bg-white border border-stone-200 rounded-xl overflow-hidden">
         <div className="p-4 sm:p-5 border-b border-stone-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          {/* Scope Tabs */}
+          {/* Scope Tabs (never cached in browser storage; shows … while first server fetch runs) */}
           <div className="flex flex-wrap items-center gap-1.5" role="tablist">
             {(
               [
-                { id: 'ALL', label: `Semua (${unifiedRows.length})` },
-                { id: 'REAL', label: `Akun Real (${realAccounts.length})` },
-                { id: 'SIMULATION', label: `Akun Simulasi (${simulationAccounts.length})` },
-                { id: 'DEMO', label: `Akun Demo (${demoAccounts.length})` },
-                { id: 'MASTER', label: `Master Admin (${masterAccounts.length})` },
+                {
+                  id: 'ALL',
+                  label: `Semua (${loading && !hasLoadedOnce ? '…' : unifiedRows.length})`,
+                },
+                {
+                  id: 'REAL',
+                  label: `Akun Real (${loading && !hasLoadedOnce ? '…' : realAccounts.length})`,
+                },
+                {
+                  id: 'SIMULATION',
+                  label: `Akun Simulasi (${loading && !hasLoadedOnce ? '…' : simulationAccounts.length})`,
+                },
+                {
+                  id: 'DEMO',
+                  label: `Akun Demo (${loading && !hasLoadedOnce ? '…' : demoAccounts.length})`,
+                },
+                {
+                  id: 'MASTER',
+                  label: `Master Admin (${loading && !hasLoadedOnce ? '…' : masterAccounts.length})`,
+                },
               ] as const
             ).map((tabItem) => (
               <button
@@ -1187,19 +1221,19 @@ export function AccountManagementPanel({
               [
                 {
                   id: 'ALL' as const,
-                  label: `Semua Sumber (${originCountsForScope.total})`,
+                  label: `Semua Sumber (${loading && !hasLoadedOnce ? '…' : originCountsForScope.total})`,
                 },
                 {
                   id: 'USER_REGISTERED' as const,
-                  label: `Daftar Mandiri User (${originCountsForScope.USER_REGISTERED})`,
+                  label: `Daftar Mandiri User (${loading && !hasLoadedOnce ? '…' : originCountsForScope.USER_REGISTERED})`,
                 },
                 {
                   id: 'ADMIN_CREATED' as const,
-                  label: `Dibuat Master Admin (${originCountsForScope.ADMIN_CREATED})`,
+                  label: `Dibuat Master Admin (${loading && !hasLoadedOnce ? '…' : originCountsForScope.ADMIN_CREATED})`,
                 },
                 {
                   id: 'SYSTEM_BUILT_IN' as const,
-                  label: `Bawaan Sistem / Uji Master (${originCountsForScope.SYSTEM_BUILT_IN})`,
+                  label: `Bawaan Sistem / Uji Master (${loading && !hasLoadedOnce ? '…' : originCountsForScope.SYSTEM_BUILT_IN})`,
                 },
               ]
             ).map((origTab) => (
@@ -1278,9 +1312,17 @@ export function AccountManagementPanel({
         </div>
 
         {loading ? (
-          <div className="p-10 text-center text-xs text-stone-500 flex items-center justify-center gap-2">
-            <Loader2 className="w-4 h-4 animate-spin text-emerald-700" />
-            <span>Memuat direktori akun login...</span>
+          <div
+            data-testid="accounts-directory-loading"
+            className="p-10 text-center text-xs text-stone-500 flex flex-col items-center justify-center gap-1.5"
+          >
+            <span className="inline-flex items-center gap-2 font-medium text-stone-700">
+              <Loader2 className="w-4 h-4 animate-spin text-emerald-700" />
+              <span>Menghubungkan ke database pusat (Neon) &amp; memuat daftar akun...</span>
+            </span>
+            <span className="text-[11px] text-stone-400">
+              Data akun tidak disimpan di cache browser demi keamanan. Proses bangun database biasanya 1–4 detik.
+            </span>
           </div>
         ) : filteredRows.length === 0 ? (
           <div className="p-10 text-center text-xs text-stone-500 space-y-2">

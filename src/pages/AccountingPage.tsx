@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Decimal from 'decimal.js';
 import {
   RotateCcw,
@@ -59,7 +59,17 @@ const ACCOUNTING_TABS: readonly AccountingTab[] = [
 ];
 type ReportTier = 'TIER_1' | 'TIER_2' | 'TIER_3';
 
-export function AccountingPage() {
+export function AccountingPage({
+  initialTab,
+  initialTier,
+  headerTitle,
+  headerSubtitle,
+}: {
+  initialTab?: AccountingTab;
+  initialTier?: ReportTier;
+  headerTitle?: string;
+  headerSubtitle?: string;
+} = {}) {
   const {
     activeWorkspace,
     navigate,
@@ -76,10 +86,20 @@ export function AccountingPage() {
 
   const [tab, setTab] = useUrlSyncedTab<AccountingTab>({
     allowedTabs: ACCOUNTING_TABS,
-    defaultTab: 'REPORTS',
+    defaultTab: initialTab ?? 'REPORTS',
     paramKey: 'tab',
   });
-  const [tier, setTier] = useState<ReportTier>(hasAccountingPro ? 'TIER_2' : 'TIER_1');
+  const [tier, setTier] = useState<ReportTier>(
+    initialTier ?? (hasAccountingPro ? 'TIER_2' : 'TIER_1')
+  );
+
+  useEffect(() => {
+    if (initialTab) setTab(initialTab);
+  }, [initialTab, setTab]);
+
+  useEffect(() => {
+    if (initialTier) setTier(initialTier);
+  }, [initialTier]);
   const [bannerMsg, setBannerMsg] = useState<string | null>(null);
   const [journalSearch, setJournalSearch] = useState('');
   const [journalAccountFilter, setJournalAccountFilter] = useState('');
@@ -450,11 +470,14 @@ export function AccountingPage() {
     });
   };
 
-  if (!hasAccountingPro) {
+  if (!hasAccountingPro && !initialTab && !initialTier) {
     return (
       <AppShell
-        title="Laporan Laba & Kas"
-        subtitle="Pantau uang masuk, modal barang, biaya usaha, dan untung bersih dari harian hingga tahunan."
+        title={headerTitle || 'Laporan Laba & Kas'}
+        subtitle={
+          headerSubtitle ||
+          'Pantau uang masuk, modal barang, biaya usaha, dan untung bersih dari harian hingga tahunan.'
+        }
       >
         <div className="space-y-6">
           <CashOriginReconciliationCard
@@ -470,8 +493,11 @@ export function AccountingPage() {
 
   return (
     <AppShell
-      title="Pembukuan & Laporan Keuangan"
-      subtitle="Pantau laba rugi, neraca, arus kas, catatan jurnal otomatis, biaya usaha, serta daftar aset tetap dengan mudah."
+      title={headerTitle || 'Pembukuan & Laporan Keuangan'}
+      subtitle={
+        headerSubtitle ||
+        'Pantau laba rugi, neraca, arus kas, catatan jurnal otomatis, biaya usaha, serta daftar aset tetap dengan mudah.'
+      }
     >
       <div className="space-y-6">
         {bannerMsg && (

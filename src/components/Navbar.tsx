@@ -106,72 +106,75 @@ export function Navbar({
   }, [branchMenuOpen]);
 
   return (
-    <div className="sticky top-0 z-30 w-full max-w-full">
-      {/* Dedicated Master Admin Banner when inspecting a customer workspace */}
-      {isMaster && (
-        <div
-          data-testid="master-inspection-banner"
-          className="bg-stone-900 text-white px-4 sm:px-6 lg:px-8 py-2 flex flex-wrap items-center justify-between gap-2"
-        >
-          <div className="flex items-center gap-2 text-xs min-w-0">
-            <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
-            <span className="truncate">
-              <strong>Mode Master Admin</strong>
-              {session.impersonatingCustomerName
-                ? ` · Memeriksa akun: ${session.impersonatingCustomerName}`
-                : ` · Memeriksa usaha: ${activeWorkspace.tenant.name}`}
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={exitImpersonation}
-            data-testid="master-return-console-btn"
-            className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-stone-950 bg-emerald-400 hover:bg-emerald-300 rounded-md transition-colors whitespace-nowrap shrink-0"
+    <>
+      <div className="sticky top-0 z-30 w-full max-w-full">
+        {/* Dedicated Master Admin Banner when inspecting a customer workspace */}
+        {isMaster && (
+          <div
+            data-testid="master-inspection-banner"
+            className="bg-stone-900 text-white px-4 sm:px-6 lg:px-8 py-2 flex flex-wrap items-center justify-between gap-2"
           >
-            <ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.75} />
-            <span>Kembali ke Konsol Master</span>
-          </button>
-        </div>
-      )}
-
-      {/* Unified Dashboard Navbar (Single-DOM primaryAction wraps neatly on mobile without duplication) */}
-      <header
-        data-testid="unified-dashboard-navbar"
-        className="min-h-14 sm:min-h-16 bg-white dark:bg-[#1C1917] border-b border-stone-200 dark:border-stone-800 px-3 sm:px-6 lg:px-8 py-2 sm:py-0 flex flex-wrap items-center justify-between gap-x-2 sm:gap-x-4 gap-y-2 w-full max-w-full"
-      >
-        {/* Left Zone: Mobile Toggle + Breadcrumb Title */}
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
-          {onOpenMobileMenu && (
+            <div className="flex items-center gap-2 text-xs min-w-0">
+              <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
+              <span className="truncate">
+                <strong>Mode Master Admin</strong>
+                {session.impersonatingCustomerName
+                  ? ` · Memeriksa akun: ${session.impersonatingCustomerName}`
+                  : ` · Memeriksa usaha: ${activeWorkspace.tenant.name}`}
+              </span>
+            </div>
             <button
               type="button"
-              onClick={onOpenMobileMenu}
-              aria-label="Buka Menu Navigasi"
-              data-testid="mobile-menu-open-btn"
-              className="ka-press lg:hidden p-2 -ml-1 text-stone-700 dark:text-stone-200 hover:text-stone-950 dark:hover:text-white hover:bg-stone-100 dark:hover:bg-stone-800 rounded-lg shrink-0"
+              onClick={exitImpersonation}
+              data-testid="master-return-console-btn"
+              className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-stone-950 bg-emerald-400 hover:bg-emerald-300 rounded-md transition-colors whitespace-nowrap shrink-0"
             >
-              <Menu className="w-5 h-5" strokeWidth={1.75} />
+              <ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <span>Kembali ke Konsol Master</span>
             </button>
-          )}
-          <div className="min-w-0 flex-1">
-            <h1 className="text-sm sm:text-base font-bold text-stone-900 dark:text-stone-100 truncate leading-tight">
-              {title}
-            </h1>
-            {subtitle && (
-              <p className="text-xs text-stone-500 dark:text-stone-400 hidden lg:block truncate">{subtitle}</p>
-            )}
-          </div>
-        </div>
-
-        {/* Single-DOM Primary Action (wraps cleanly to second row on narrow phones, stays inline on sm+) */}
-        {primaryAction && (
-          <div className="order-last basis-full pt-2 border-t border-stone-100 dark:border-stone-800 flex flex-wrap items-center gap-2 sm:order-none sm:basis-auto sm:pt-0 sm:border-t-0">
-            {primaryAction}
           </div>
         )}
 
-        {/* Right Zone: Live Sync Status + Night Mode + Quick PIN Lock + Notification Bell + Branch Selector */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          <ConnectionSyncBadge />
+        {/* Unified Dashboard Navbar (Single-row ~54px on mobile keeps combined sticky chrome under 15% of viewport) */}
+        <header
+          data-testid="unified-dashboard-navbar"
+          className="h-14 sm:min-h-16 sm:h-auto bg-white/95 dark:bg-[#1C1917]/95 backdrop-blur-sm border-b border-stone-200 dark:border-stone-800 px-3 sm:px-6 lg:px-8 flex items-center justify-between gap-2 sm:gap-4 w-full max-w-full"
+        >
+          {/* Left Zone: Mobile Toggle + Breadcrumb Title */}
+          <div className="flex items-center gap-1.5 sm:gap-3 min-w-0 flex-1">
+            {onOpenMobileMenu && (
+              <button
+                type="button"
+                onClick={onOpenMobileMenu}
+                aria-label="Buka Menu Navigasi"
+                data-testid="mobile-menu-open-btn"
+                className="ka-press lg:hidden min-h-[44px] min-w-[44px] -ml-1.5 inline-flex items-center justify-center text-stone-700 dark:text-stone-200 hover:text-stone-950 dark:hover:text-white hover:bg-stone-100 dark:hover:bg-stone-800 rounded-lg shrink-0"
+              >
+                <Menu className="w-5 h-5" strokeWidth={1.75} />
+              </button>
+            )}
+            <div className="min-w-0 flex-1">
+              <h1 className="text-[15px] sm:text-base font-bold tracking-[-0.015em] text-stone-900 dark:text-stone-50 truncate leading-tight">
+                {title}
+              </h1>
+              {subtitle && (
+                <p className="text-xs text-stone-500 dark:text-stone-400 hidden lg:block truncate mt-0.5">{subtitle}</p>
+              )}
+            </div>
+          </div>
+
+          {/* Desktop/Tablet Inline Primary Action (sm+) */}
+          {primaryAction && (
+            <div className="hidden sm:flex items-center gap-2 shrink-0">
+              {primaryAction}
+            </div>
+          )}
+
+          {/* Right Zone: Live Sync Status (sm+) + Night Mode + Quick PIN Lock + Notification Bell + Branch Selector */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <div className="hidden sm:flex">
+              <ConnectionSyncBadge />
+            </div>
           {onToggleDarkMode && (
             <button
               type="button"
@@ -179,7 +182,7 @@ export function Navbar({
               data-testid="navbar-dark-mode-toggle"
               aria-label={isDarkMode ? 'Aktifkan Mode Terang' : 'Aktifkan Mode Malam'}
               title={isDarkMode ? 'Mode Terang' : 'Mode Malam'}
-              className="ka-press inline-flex items-center justify-center min-h-[42px] min-w-[42px] sm:min-h-[38px] sm:min-w-[38px] p-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 text-stone-600 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 shrink-0"
+              className="ka-press inline-flex items-center justify-center min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px] p-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 text-stone-600 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 shrink-0"
             >
               {isDarkMode ? (
                 <Sun className="w-4 h-4 text-amber-400" strokeWidth={1.75} />
@@ -196,7 +199,7 @@ export function Navbar({
               data-testid="navbar-quick-lock-btn"
               aria-label={hasQuickPin ? 'Kunci Layar Kasir (PIN)' : 'Atur PIN Kunci Layar'}
               title={hasQuickPin ? 'Kunci Layar (PIN)' : 'Atur PIN Cepat'}
-              className="ka-press inline-flex items-center justify-center min-h-[42px] min-w-[42px] sm:min-h-[38px] sm:min-w-[38px] p-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 text-stone-600 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 shrink-0"
+              className="ka-press inline-flex items-center justify-center min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px] p-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 text-stone-600 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 shrink-0"
             >
               <Lock className="w-4 h-4" strokeWidth={1.75} />
             </button>
@@ -214,7 +217,7 @@ export function Navbar({
               aria-expanded={notifModalOpen}
               aria-label={`Notifikasi usaha (${totalNotifCount})`}
               data-testid="navbar-stock-notifications-btn"
-              className="ka-press relative inline-flex items-center justify-center min-h-[42px] sm:min-h-[38px] px-2.5 py-2 rounded-lg border shrink-0 bg-amber-50 dark:bg-amber-950/50 hover:bg-amber-100 dark:hover:bg-amber-950 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+              className="ka-press relative inline-flex items-center justify-center min-h-[44px] sm:min-h-[38px] px-2.5 py-2 rounded-lg border shrink-0 bg-amber-50 dark:bg-amber-950/50 hover:bg-amber-100 dark:hover:bg-amber-950 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
             >
               <Bell className="w-4 h-4 shrink-0" strokeWidth={1.75} />
               <span
@@ -326,6 +329,14 @@ export function Navbar({
 
         </div>
       </header>
+      </div>
+
+      {/* Non-sticky Mobile Primary Action Bar (< sm) so scrolling retains full reading viewport */}
+      {primaryAction && (
+        <div className="sm:hidden bg-white dark:bg-[#1C1917] border-b border-stone-200 dark:border-stone-800 px-3 py-2 flex flex-wrap items-center gap-2 w-full max-w-full">
+          {primaryAction}
+        </div>
+      )}
 
       {/* Responsive Centered Notifications Modal (100% readable on 320px-1920px viewports, zero clipping) */}
       <ModalShell
@@ -464,6 +475,6 @@ export function Navbar({
           )}
         </div>
       </ModalShell>
-    </div>
+    </>
   );
 }

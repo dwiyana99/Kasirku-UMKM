@@ -8,6 +8,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { QRCodeCanvas } from 'qrcode.react';
 import {
   AlertCircle,
+  CalendarCheck2,
   Check,
   CheckCircle2,
   Copy,
@@ -16,6 +17,7 @@ import {
   Globe,
   Headphones,
   Loader2,
+  MessageCircle,
   Monitor,
   QrCode,
   RefreshCw,
@@ -46,11 +48,14 @@ import {
   buildTenantLandingUrl,
   isValidIndonesianWhatsapp,
   LANDING_THEME_PRESET_CODES,
+  normalizeIndonesianWhatsapp,
 } from '../lib/landing/url-helper';
+import { mergeStorefrontBookingLists } from '../lib/landing/booking-sync-merge';
 import type {
   LandingAssistanceStatus,
   LandingPageAssistanceRequest,
   LandingThemePreset,
+  PublicStorefrontBookingRecord,
   PublicTenantLandingPayload,
   TenantLandingPageConfig,
 } from '../types/domain';
@@ -85,8 +90,8 @@ export function TenantLandingEditorPage() {
   const tenantId = activeWorkspace.tenant.id;
   const profile = getVerticalLandingProfile(activeWorkspace.tenant.vertical);
 
-  const [activeTab, setActiveTab] = useUrlSyncedTab<'SELF_SERVICE' | 'ASSISTANCE'>({
-    allowedTabs: ['SELF_SERVICE', 'ASSISTANCE'],
+  const [activeTab, setActiveTab] = useUrlSyncedTab<'SELF_SERVICE' | 'BOOKINGS' | 'ASSISTANCE'>({
+    allowedTabs: ['SELF_SERVICE', 'BOOKINGS', 'ASSISTANCE'],
     defaultTab: 'SELF_SERVICE',
     paramKey: 'tab',
   });
@@ -102,6 +107,10 @@ export function TenantLandingEditorPage() {
   const [specializedAssetsCount, setSpecializedAssetsCount] = useState(0);
   const [productVisibilityMap, setProductVisibilityMap] = useState<Record<string, boolean>>({});
   const [roomVisibilityMap, setRoomVisibilityMap] = useState<Record<string, boolean>>({});
+  const [productImageMap, setProductImageMap] = useState<Record<string, string | null>>({});
+  const [roomImageMap, setRoomImageMap] = useState<Record<string, string | null>>({});
+  const [storefrontBookings, setStorefrontBookings] = useState<PublicStorefrontBookingRecord[]>([]);
+  const [updatingBookingId, setUpdatingBookingId] = useState<string | null>(null);
   const [rootDomain, setRootDomain] = useState('kasirakun.id');
   const [urlMode, setUrlMode] = useState<'SUBPATH' | 'SUBDOMAIN'>('SUBPATH');
 
@@ -112,6 +121,10 @@ export function TenantLandingEditorPage() {
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [qrModalOpen, setQrModalOpen] = useState(false);
   const qrCanvasRef = useRef<HTMLDivElement | null>(null);
+  const workspacePublicBookingsRef = useRef<PublicStorefrontBookingRecord[] | undefined>(
+    activeWorkspace.publicBookings,
+  );
+  workspacePublicBookingsRef.current = activeWorkspace.publicBookings;
 
   // Tab 2: Free Master Admin Assistance State
   const [tickets, setTickets] = useState<LandingPageAssistanceRequest[]>([]);
@@ -145,9 +158,10 @@ export function TenantLandingEditorPage() {
       const headers: HeadersInit = session.token
         ? { Authorization: `Bearer ${session.token}` }
         : {};
-      const [meRes, assistRes] = await Promise.all([
+      const [meRes, assistRes, bookingsRes] = await Promise.all([
         fetch(`/api/landing-page/me?tenantId=${encodeURIComponent(tenantId)}`, { headers }),
         fetch(`/api/landing-page/assistance?tenantId=${encodeURIComponent(tenantId)}`, { headers }),
+        fetch(`/api/landing-page/bookings?tenantId=${encodeURIComponent(tenantId)}`, { headers }),
       ]);
 
       if (!meRes.ok) {
@@ -166,12 +180,22 @@ export function TenantLandingEditorPage() {
       setUrlMode(data.urlMode);
 
       const pMap: Record<string, boolean> = {};
-      for (const item of data.catalogItems) pMap[item.id] = item.showOnLanding;
+      const pImgMap: Record<string, string | null> = {};
+      for (const item of data.catalogItems) {
+        pMap[item.id] = item.showOnLanding;
+        if (item.imageUrl) pImgMap[item.id] = item.imageUrl;
+      }
       setProductVisibilityMap(pMap);
+      setProductImageMap(pImgMap);
 
       const rMap: Record<string, boolean> = {};
-      for (const rm of data.rooms) rMap[rm.id] = rm.showOnLanding;
+      const rImgMap: Record<string, string | null> = {};
+      for (const rm of data.rooms) {
+        rMap[rm.id] = rm.showOnLanding;
+        if (rm.imageUrl) rImgMap[rm.id] = rm.imageUrl;
+      }
       setRoomVisibilityMap(rMap);
+      setRoomImageMap(rImgMap);
 
       if (!assistContactWa && data.landingPage.whatsappNumber) {
         setAssistContactWa(data.landingPage.whatsappNumber);
@@ -188,6 +212,20 @@ export function TenantLandingEditorPage() {
         const assistJson = (await assistRes.json()) as { requests?: LandingPageAssistanceRequest[] };
         setTickets(assistJson.requests ?? []);
       }
+      if (bookingsRes.ok) {
+        const bookingsJson = (await bookingsRes.json()) as {
+          bookings?: PublicStorefrontBookingRecord[];
+          items?: PublicStorefrontBookingRecord[];
+        };
+        const fetchedList = bookingsJson.bookings ?? bookingsJson.items ?? [];
+        setStorefrontBookings(
+          mergeStorefrontBookingLists({
+            tenantId,
+            lists: [fetchedList, workspacePublicBookingsRef.current],
+            maxItems: 300,
+          }),
+        );
+      }
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Gagal memuat data Landing Page.');
     } finally {
@@ -198,6 +236,29 @@ export function TenantLandingEditorPage() {
   useEffect(() => {
     void fetchEditorData();
   }, [fetchEditorData]);
+
+  // Live Ably/SSE push listener: new or updated landing page bookings appear immediately
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onLiveBooking = (ev: Event) => {
+      const detail = (ev as CustomEvent<{
+        tenantId?: string;
+        booking?: PublicStorefrontBookingRecord;
+      }>).detail;
+      if (!detail?.booking?.id || detail.tenantId !== tenantId) return;
+      setStorefrontBookings((prev) =>
+        mergeStorefrontBookingLists({
+          tenantId,
+          lists: [[detail.booking!], prev],
+          maxItems: 300,
+        }),
+      );
+    };
+    window.addEventListener('kasirakun-storefront-booking-update', onLiveBooking);
+    return () => {
+      window.removeEventListener('kasirakun-storefront-booking-update', onLiveBooking);
+    };
+  }, [tenantId]);
 
   const handleActivateAddon = async () => {
     setActivating(true);
@@ -258,11 +319,15 @@ export function TenantLandingEditorPage() {
           openingHoursJson: draft.openingHoursJson,
           socialLinksJson: draft.socialLinksJson,
           highlightsJson: draft.highlightsJson.filter((h) => h.trim().length > 0),
+          galleryImagesJson: draft.galleryImagesJson ?? [],
+          bookingEnabled: draft.bookingEnabled !== false,
           sectionsVisibilityJson: draft.sectionsVisibilityJson,
           seoTitle: draft.seoTitle ?? null,
           seoDescription: draft.seoDescription ?? null,
           productVisibilityMap,
           roomVisibilityMap,
+          productImageMap,
+          roomImageMap,
         }),
       });
       const data = (await res.json()) as {
@@ -299,22 +364,61 @@ export function TenantLandingEditorPage() {
 
   const livePreviewPayload = useMemo<PublicTenantLandingPayload | null>(() => {
     if (!previewPayload || !draft) return null;
-    const filteredProducts = previewPayload.products.filter(
-      (p) => productVisibilityMap[p.id] !== false
-    );
-    const filteredRooms = previewPayload.boardingRooms.filter(
-      (r) => roomVisibilityMap[r.id] !== false
-    );
+    const filteredProducts = previewPayload.products
+      .filter((p) => productVisibilityMap[p.id] !== false)
+      .map((p) => ({
+        ...p,
+        imageUrl: p.id in productImageMap ? productImageMap[p.id] : p.imageUrl,
+      }));
+    const filteredRooms = previewPayload.boardingRooms
+      .filter((r) => roomVisibilityMap[r.id] !== false)
+      .map((r) => ({
+        ...r,
+        imageUrl: r.id in roomImageMap ? roomImageMap[r.id] : r.imageUrl,
+      }));
     return {
       ...previewPayload,
       isPreview: !draft.isPublished,
       landingPage: draft,
+      bookingEnabled: draft.bookingEnabled !== false,
       products: filteredProducts,
       categories: Array.from(new Set(filteredProducts.map((p) => p.categoryName))),
       boardingRooms: filteredRooms,
       availableRoomsCount: filteredRooms.filter((r) => r.status === 'AVAILABLE').length,
     };
-  }, [previewPayload, draft, productVisibilityMap, roomVisibilityMap]);
+  }, [previewPayload, draft, productVisibilityMap, roomVisibilityMap, productImageMap, roomImageMap]);
+
+  const handleUpdateBookingStatus = async (
+    bookingId: string,
+    status: 'CONFIRMED' | 'CANCELLED'
+  ) => {
+    setUpdatingBookingId(bookingId);
+    try {
+      const res = await fetch(`/api/landing-page/bookings/${encodeURIComponent(bookingId)}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(session.token ? { Authorization: `Bearer ${session.token}` } : {}),
+        },
+        body: JSON.stringify({ tenantId, status }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { booking?: PublicStorefrontBookingRecord };
+        if (data.booking) {
+          setStorefrontBookings((prev) =>
+            prev.map((b) => (b.id === bookingId ? data.booking! : b))
+          );
+        }
+      }
+    } finally {
+      setUpdatingBookingId(null);
+    }
+  };
+
+  const newBookingsCount = useMemo(
+    () => storefrontBookings.filter((b) => b.status === 'NEW').length,
+    [storefrontBookings]
+  );
 
   const handleCopyUrl = async () => {
     if (!activePublicUrl) return;
@@ -525,7 +629,7 @@ export function TenantLandingEditorPage() {
         <div className="space-y-5">
           {/* Top Tabs */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 pb-3">
-            <div className="inline-flex items-center gap-1 p-1 bg-stone-100 rounded-lg border border-stone-200">
+            <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-stone-100 rounded-lg border border-stone-200">
               <button
                 type="button"
                 data-testid="landing-tab-self-service"
@@ -538,6 +642,30 @@ export function TenantLandingEditorPage() {
               >
                 <Globe className="w-3.5 h-3.5 text-emerald-700" strokeWidth={1.75} />
                 <span>Atur Mandiri &amp; Live Preview</span>
+              </button>
+              <button
+                type="button"
+                data-testid="landing-tab-bookings"
+                onClick={() => setActiveTab('BOOKINGS')}
+                className={`px-3.5 py-2 rounded-md text-xs font-semibold transition-colors flex items-center gap-1.5 ${
+                  activeTab === 'BOOKINGS'
+                    ? 'bg-white text-stone-900 shadow-xs'
+                    : 'text-stone-600 hover:text-stone-900'
+                }`}
+              >
+                <CalendarCheck2 className="w-3.5 h-3.5 text-emerald-700" strokeWidth={1.75} />
+                <span>Booking &amp; Pesan Masuk</span>
+                {storefrontBookings.length > 0 && (
+                  <span
+                    className={`ml-1 px-1.5 py-0.5 rounded font-mono text-[10px] tabular-nums ${
+                      newBookingsCount > 0
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-stone-200 text-stone-700'
+                    }`}
+                  >
+                    {newBookingsCount > 0 ? `${newBookingsCount} baru` : storefrontBookings.length}
+                  </span>
+                )}
               </button>
               <button
                 type="button"
@@ -700,10 +828,18 @@ export function TenantLandingEditorPage() {
                     onToggleProductVisibility={(id, visible) =>
                       setProductVisibilityMap((prev) => ({ ...prev, [id]: visible }))
                     }
+                    productImageMap={productImageMap}
+                    onUpdateProductImage={(id, url) =>
+                      setProductImageMap((prev) => ({ ...prev, [id]: url }))
+                    }
                     rooms={rooms}
                     roomVisibilityMap={roomVisibilityMap}
                     onToggleRoomVisibility={(id, visible) =>
                       setRoomVisibilityMap((prev) => ({ ...prev, [id]: visible }))
+                    }
+                    roomImageMap={roomImageMap}
+                    onUpdateRoomImage={(id, url) =>
+                      setRoomImageMap((prev) => ({ ...prev, [id]: url }))
                     }
                     rootDomain={rootDomain}
                   />
@@ -766,8 +902,164 @@ export function TenantLandingEditorPage() {
                 </div>
               </div>
             </div>
+          ) : activeTab === 'BOOKINGS' ? (
+            /* TAB 2: BOOKING & PESAN MASUK DARI LANDING PAGE PUBLIK */
+            <div className="bg-white border border-stone-200 rounded-xl p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 pb-3">
+                <div>
+                  <h3 className="text-sm font-bold text-stone-900">
+                    Booking Jadwal, Pesanan Kue Custom &amp; Pesan Kamar Masuk
+                  </h3>
+                  <p className="text-xs text-stone-500 mt-0.5">
+                    Booking masuk secara realtime lewat Ably &amp; disimpan aman di Upstash (0 wakeup Neon), lalu otomatis ikut tersimpan permanen ke Neon PostgreSQL saat jadwal backup atau klik <strong>Backup DB</strong>.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void fetchEditorData()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-stone-200 bg-stone-50 hover:bg-stone-100 text-xs font-semibold text-stone-700"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  <span>Segarkan</span>
+                </button>
+              </div>
+
+              {storefrontBookings.length === 0 ? (
+                <div className="py-12 text-center space-y-2">
+                  <CalendarCheck2 className="w-8 h-8 text-stone-300 mx-auto" strokeWidth={1.75} />
+                  <p className="text-sm font-semibold text-stone-800">
+                    Belum ada booking atau pesan masuk
+                  </p>
+                  <p className="text-xs text-stone-500 max-w-md mx-auto">
+                    Bagikan link Landing Page Anda ke pelanggan. Saat mereka mengirim booking jadwal, kustom kue, atau pesan minat kamar kost, datanya otomatis muncul di daftar ini.
+                  </p>
+                </div>
+              ) : (
+                <div className="divide-y divide-stone-100 border border-stone-200 rounded-xl overflow-hidden">
+                  {storefrontBookings.map((bk) => {
+                    const waDigits = normalizeIndonesianWhatsapp(bk.customerPhoneWa);
+                    const replyWaUrl = waDigits
+                      ? `https://wa.me/${waDigits}?text=${encodeURIComponent(
+                          `Halo ${bk.customerName}, terima kasih sudah menghubungi ${activeWorkspace.tenant.name} (Kode ${bk.bookingCode}). Kami ingin mengonfirmasi pesanan/booking Anda.`
+                        )}`
+                      : null;
+                    const typeLabel =
+                      bk.bookingType === 'KOST_INQUIRY'
+                        ? 'Pesan Booking Kamar'
+                        : bk.bookingType === 'CUSTOM_CAKE_ORDER'
+                          ? 'Pesanan Kue Custom'
+                          : 'Booking Jadwal';
+                    const statusBadge =
+                      bk.status === 'CONFIRMED'
+                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                        : bk.status === 'CANCELLED'
+                          ? 'bg-stone-100 text-stone-500 border-stone-200'
+                          : 'bg-amber-50 text-amber-800 border-amber-200';
+                    const statusLabel =
+                      bk.status === 'CONFIRMED'
+                        ? 'Dikonfirmasi'
+                        : bk.status === 'CANCELLED'
+                          ? 'Dibatalkan'
+                          : 'Baru Masuk';
+
+                    return (
+                      <div
+                        key={bk.id}
+                        data-testid={`incoming-booking-row-${bk.bookingCode}`}
+                        className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-stone-50/70"
+                      >
+                        <div className="space-y-1.5 text-xs min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono font-bold text-stone-900">
+                              {bk.bookingCode}
+                            </span>
+                            <span className={`px-2 py-0.5 rounded border text-[11px] font-semibold ${statusBadge}`}>
+                              {statusLabel}
+                            </span>
+                            <span className="px-2 py-0.5 rounded bg-stone-100 text-stone-700 text-[11px] font-medium">
+                              {typeLabel}
+                            </span>
+                          </div>
+                          <p className="text-sm font-bold text-stone-900">
+                            {bk.customerName}{' '}
+                            <span className="font-mono font-normal text-xs text-stone-600">
+                              ({bk.customerPhoneWa})
+                            </span>
+                          </p>
+                          {bk.resourceLabel && (
+                            <p className="text-stone-700">
+                              Pilihan: <strong>{bk.resourceLabel}</strong>
+                            </p>
+                          )}
+                          {(bk.date || bk.timeSlot) && (
+                            <p className="text-stone-600 font-mono tabular-nums">
+                              Jadwal: {bk.date || '-'}
+                              {bk.timeSlot ? ` · ${bk.timeSlot}` : ''}
+                              {bk.durationHours && bk.bookingType === 'SCHEDULE_BOOKING'
+                                ? ` (${bk.durationHours} jam)`
+                                : ''}
+                            </p>
+                          )}
+                          {bk.customOptions && (
+                            <p className="text-amber-900 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1 inline-block">
+                              Kustom: <strong>{bk.customOptions.filling || '-'}</strong> ·{' '}
+                              {bk.customOptions.size || '-'} · Qty {bk.customOptions.qty ?? 1}
+                              {bk.customOptions.greetingText
+                                ? ` · Ucapan: "${bk.customOptions.greetingText}"`
+                                : ''}
+                            </p>
+                          )}
+                          {bk.notes && (
+                            <p className="text-stone-600 italic">Catatan: {bk.notes}</p>
+                          )}
+                          <p className="text-[11px] text-stone-400 font-mono">
+                            Masuk: {new Date(bk.createdAt).toLocaleString('id-ID')}
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          {replyWaUrl && (
+                            <a
+                              href={replyWaUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" strokeWidth={1.75} />
+                              <span>Balas WA</span>
+                            </a>
+                          )}
+                          {bk.status !== 'CONFIRMED' && (
+                            <button
+                              type="button"
+                              disabled={updatingBookingId === bk.id}
+                              onClick={() => void handleUpdateBookingStatus(bk.id, 'CONFIRMED')}
+                              className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold disabled:opacity-50"
+                            >
+                              <Check className="w-3.5 h-3.5" strokeWidth={2} />
+                              <span>Konfirmasi</span>
+                            </button>
+                          )}
+                          {bk.status !== 'CANCELLED' && (
+                            <button
+                              type="button"
+                              disabled={updatingBookingId === bk.id}
+                              onClick={() => void handleUpdateBookingStatus(bk.id, 'CANCELLED')}
+                              className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-stone-200 bg-white hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 text-stone-600 text-xs font-semibold disabled:opacity-50"
+                            >
+                              <X className="w-3.5 h-3.5" strokeWidth={2} />
+                              <span>Batalkan</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           ) : (
-            /* TAB 2: BANTUAN KUSTOMISASI GRATIS (MASTER ADMIN) */
+            /* TAB 3: BANTUAN KUSTOMISASI GRATIS (MASTER ADMIN) */
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
               <div className="lg:col-span-7 space-y-5">
                 {/* Free Service Info Banner */}

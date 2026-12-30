@@ -351,6 +351,7 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
       customerItem
     );
   } else if (vertical === 'KOST_KONTRAKAN') {
+    // Kost already has Penghuni Aktif (/kost/tenants) inside Kelola Kost; never show Warung Kasbon /crm here
     transaksiItems.push(
       {
         path: 'dd-kost',
@@ -358,8 +359,7 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
         iconKey: 'kost',
         children: opsSubMenu!.children,
       },
-      { path: '/transactions', label: 'Riwayat Pembayaran', iconKey: 'history' },
-      customerItem
+      { path: '/transactions', label: 'Riwayat Pembayaran', iconKey: 'history' }
     );
   } else if (vertical === 'PETERNAKAN_PERTANIAN') {
     transaksiItems.push(
@@ -701,7 +701,7 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
     );
   }
 
-  // 3b. LAPORAN — Dedicated owner decision-making reports hub, cleanly tailored per vertical
+  // 4b. LAPORAN — Comprehensive owner reports placed AFTER Keuangan & Biaya
   const isNonStockVertical =
     vertical === 'KOST_KONTRAKAN' ||
     vertical === 'RENTAL_KENDARAAN' ||
@@ -718,7 +718,7 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
       children: [
         {
           path: '/reports/sales',
-          label: isNonStockVertical ? 'Pendapatan & Transaksi' : 'Penjualan & Transaksi',
+          label: isNonStockVertical ? 'Ringkasan & Pendapatan' : 'Ringkasan & Penjualan',
         },
         ...(!isNonStockVertical
           ? [
@@ -728,7 +728,11 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
               { path: '/reports/stock-opname', label: 'Laporan Stok Opname' },
             ]
           : []),
-        { path: '/reports/finance', label: 'Keuangan (Laba Rugi & Kas)' },
+        { path: '/reports/finance', label: 'Keuangan Ringkas' },
+        { path: '/reports/pnl', label: 'Laporan Laba Rugi' },
+        { path: '/reports/cashflow', label: 'Laporan Arus Kas' },
+        { path: '/reports/balance-sheet', label: 'Laporan Neraca' },
+        { path: '/reports/journal', label: 'Buku Besar & Jurnal' },
       ],
     },
   ];
@@ -815,12 +819,25 @@ export function buildSidebarNavGroups(input: BuildSidebarInput): SidebarNavGroup
       })
       .filter((x): x is SidebarNavItem => x !== null);
 
+  const transaksiGroupTitle =
+    vertical === 'KOST_KONTRAKAN'
+      ? 'Operasional & Penghuni'
+      : vertical === 'HOMESTAY_VILLA'
+      ? 'Reservasi & Tamu'
+      : vertical === 'RENTAL_KENDARAAN' || vertical === 'SEWA_GARASI' || vertical === 'SEWA_LAPANGAN'
+      ? 'Operasional & Sewa'
+      : vertical === 'BIMBEL_KURSUS_GYM'
+      ? 'Kelas & Peserta'
+      : vertical === 'FREELANCE'
+      ? 'Proyek & Klien'
+      : 'Transaksi & Pelanggan';
+
   const groups: SidebarNavGroup[] = [
     { id: 'UTAMA', title: 'Utama', items: filterAllowed(utamaItems) },
-    { id: 'TRANSAKSI', title: 'Transaksi & Pelanggan', items: filterAllowed(transaksiItems) },
+    { id: 'TRANSAKSI', title: transaksiGroupTitle, items: filterAllowed(transaksiItems) },
     { id: 'STOK_GUDANG', title: stokGudangTitle, items: filterAllowed(stokGudangItems) },
+    { id: 'KEUANGAN', title: 'Keuangan & Biaya', items: filterAllowed(keuanganItems) },
     { id: 'LAPORAN', title: 'Laporan', items: filterAllowed(laporanItems) },
-    { id: 'KEUANGAN', title: 'Keuangan', items: filterAllowed(keuanganItems) },
     { id: 'PEGAWAI', title: 'Kelola Pegawai', items: filterAllowed(pegawaiItems) },
     { id: 'PENGATURAN', title: 'Pengaturan', items: filterAllowed(pengaturanItems) },
   ];

@@ -461,6 +461,7 @@ export interface BoardingRoom {
   yearlyRate?: string; // Alias NUMERIC(19,4)
   status: BoardingRoomStatus;
   showOnLanding?: boolean;
+  imageUrl?: string | null;
   facilities?: string;
   includedFacilities?: string[]; // Fasilitas standar yang sudah termasuk (include) harga sewa kamar
   notes?: string;
@@ -1292,6 +1293,8 @@ export interface TenantWorkspaceData {
   // Recurring Monthly Expenses & Accounting Period Locks
   recurringExpenses?: RecurringExpenseTemplate[];
   closedAccountingPeriods?: ClosedAccountingPeriod[];
+  // Public Storefront Bookings synced from Upstash Redis into Neon on scheduled/manual backup
+  publicBookings?: PublicStorefrontBookingRecord[];
 }
 
 export interface RecurringExpenseTemplate {
@@ -2129,6 +2132,53 @@ export interface LandingPageRequirementsChecklist {
   agreedToTerms: boolean;
 }
 
+export interface LandingGalleryPhoto {
+  url: string;
+  caption?: string;
+}
+
+export type PublicBookingCapability =
+  | 'KOST_INQUIRY'
+  | 'CUSTOM_CAKE_ORDER'
+  | 'SCHEDULE_BOOKING'
+  | 'CATALOG_ORDER';
+
+export interface PublicBookingSlotSummary {
+  resourceId: string;
+  resourceLabel: string;
+  date: string; // YYYY-MM-DD
+  timeSlot: string; // HH:MM or FULL_DAY
+  status: 'BOOKED' | 'PENDING';
+}
+
+export interface PublicStorefrontBookingRecord {
+  id: string;
+  bookingCode: string;
+  tenantId: string;
+  tenantSlug: string;
+  vertical: BusinessVertical;
+  bookingType: 'SCHEDULE_BOOKING' | 'CUSTOM_CAKE_ORDER' | 'KOST_INQUIRY';
+  customerName: string;
+  customerPhoneWa: string;
+  resourceId?: string | null;
+  resourceLabel?: string | null;
+  date?: string | null; // YYYY-MM-DD
+  timeSlot?: string | null; // HH:MM
+  durationHours?: number | null;
+  customOptions?: {
+    itemName?: string;
+    filling?: string;
+    size?: string;
+    greetingText?: string;
+    deliveryMode?: 'PICKUP' | 'DELIVERY';
+    qty?: number;
+  } | null;
+  notes?: string | null;
+  status: 'NEW' | 'CONFIRMED' | 'CANCELLED';
+  createdAt: string;
+  updatedAt?: string;
+}
+
 export interface TenantLandingPageConfig {
   id: string;
   tenantId: string;
@@ -2140,6 +2190,8 @@ export interface TenantLandingPageConfig {
   heroTitle: string;
   heroSubtitle?: string | null;
   heroImageUrl?: string | null;
+  galleryImagesJson?: LandingGalleryPhoto[];
+  bookingEnabled?: boolean;
   aboutText?: string | null;
   whatsappNumber?: string | null;
   address?: string | null;
@@ -2229,6 +2281,7 @@ export interface PublicLandingRoomItem {
   annualPrice?: string | null;
   status: BoardingRoomStatus;
   facilities?: string | null;
+  imageUrl?: string | null;
 }
 
 export interface PublicLandingAssetItem {
@@ -2239,6 +2292,7 @@ export interface PublicLandingAssetItem {
   rateAmount: string; // NUMERIC(19,4)
   statusLabel: string;
   isAvailable: boolean;
+  imageUrl?: string | null;
 }
 
 export interface PublicTenantLandingPayload {
@@ -2256,6 +2310,9 @@ export interface PublicTenantLandingPayload {
   boardingRooms: PublicLandingRoomItem[];
   availableRoomsCount: number;
   specializedAssets: PublicLandingAssetItem[];
+  bookingCapability?: PublicBookingCapability;
+  bookingEnabled?: boolean;
+  bookedSlots?: PublicBookingSlotSummary[];
 }
 
 // ============================================================================

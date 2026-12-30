@@ -13,6 +13,7 @@ import { AppShell } from '../components/AppShell';
 import { ManagerPinAuthModal } from '../components/auth/ManagerPinAuthModal';
 import { WaDocShareModal } from '../components/whatsapp/WaDocShareModal';
 import { useApp } from '../context/AppContext';
+import { useSystemFeedback } from '../context/SystemFeedbackContext';
 import { formatRupiah } from '../lib/pos/checkout-service';
 import { shouldRequireManagerPin } from '../lib/security/manager-pin-guard';
 import {
@@ -29,6 +30,7 @@ import type { SalesReturnReason, SalesReturnRecord } from '../types/domain';
 
 export function SalesReturnPage() {
   const { activeWorkspace, session, processSalesReturn, recordSecurityAuditLog, navigate } = useApp();
+  const systemFeedback = useSystemFeedback();
   const isSupported = verticalSupportsSalesReturns(activeWorkspace.tenant.vertical);
   const isFnbVertical =
     activeWorkspace.tenant.vertical === 'RESTORAN' ||
@@ -143,49 +145,79 @@ export function SalesReturnPage() {
 
   const executeSalesReturn = (authorizedByPin: boolean) => {
     if (!selectedOrder) return;
+    if (!systemFeedback.acquireActionLock('sales-return-submit')) return;
 
-    const lines = selectedOrder.items
-      .map((item) => ({
-        productId: item.productId,
-        qtyToReturn: qtyInputs[item.productId] || '0',
-        restockToWarehouse: restockFlags[item.productId] ?? true,
-      }))
-      .filter((l) => Number(l.qtyToReturn) > 0);
+    try {
+      const lines = selectedOrder.items
+        .map((item) => ({
+          productId: item.productId,
+          qtyToReturn: qtyInputs[item.productId] || '0',
+          restockToWarehouse: restockFlags[item.productId] ?? true,
+        }))
+        .filter((l) => Number(l.qtyToReturn) > 0);
 
-    if (lines.length === 0) {
-      setFeedback({ type: 'err', text: 'Pilih minimal 1 barang yang akan dikembalikan.' });
-      return;
+      if (lines.length === 0) {
+        setFeedback({ type: 'err', text: 'Pilih minimal 1 barang yang akan dikembalikan.' });
+        return;
+      }
+
+      const res = processSalesReturn({
+        orderId: selectedOrder.id,
+        lines,
+        reason,
+        notes,
+        refundAccountCode,
+      });
+
+      if (!res.ok) {
+        const msg = res.error || 'Retur penjualan gagal diproses.';
+        setFeedback({ type: 'err', text: msg });
+        systemFeedback.notify({ variant: 'error', title: 'Retur gagal diproses', detail: msg });
+        return;
+      }
+
+      if (authorizedByPin && res.record) {
+        recordSecurityAuditLog(
+          'SALES_RETURN',
+          `Otorisasi PIN Pemilik disetujui untuk ${pageTitle} ${res.record.returnNumber} (nota ${selectedOrder.orderNumber}, refund ${formatRupiah(res.record.totalRefundAmount)}).`
+        );
+      }
+
+      const okText = `${pageTitle} ${res.record?.returnNumber} berhasil diproses. Stok & jurnal pembukuan otomatis diperbarui.`;
+      setFeedback({ type: 'ok', text: okText });
+      if (res.record) {
+        systemFeedback.notify({
+          variant: 'success',
+          title: `${pageTitle} ${res.record.returnNumber} selesai`,
+          detail: `Refund ${formatRupiah(res.record.totalRefundAmount)} · Stok & jurnal diperbarui.`,
+          proof: {
+            id: res.record.id,
+            title: `Bukti ${pageTitle}`,
+            subtitle: activeWorkspace.tenant.name,
+            referenceCode: res.record.returnNumber,
+            timestampIso: res.record.createdAt || new Date().toISOString(),
+            statusLabel: 'Stok & Jurnal Pembalik Tercatat',
+            amountLabel: 'Total Pengembalian Dana',
+            amountValue: formatRupiah(res.record.totalRefundAmount),
+            stages: [
+              { id: 'verify', label: 'Diproses', state: 'done' },
+              { id: 'restock', label: 'Stok & Jurnal', state: 'done' },
+              { id: 'done', label: 'Bukti Siap', state: 'done' },
+            ],
+            details: [
+              { label: 'Nota Asal', value: selectedOrder.orderNumber, mono: true },
+              { label: 'Pelanggan', value: selectedOrder.customerName || 'Pelanggan Umum' },
+              { label: 'Jumlah Item', value: `${lines.length} jenis`, mono: true },
+            ],
+          },
+        });
+        openShareReturnWa(res.record);
+      }
+      setQtyInputs({});
+      setNotes('');
+    } finally {
+      systemFeedback.releaseActionLock('sales-return-submit', 700);
     }
-
-    const res = processSalesReturn({
-      orderId: selectedOrder.id,
-      lines,
-      reason,
-      notes,
-      refundAccountCode,
-    });
-
-    if (!res.ok) {
-      setFeedback({ type: 'err', text: res.error || 'Retur penjualan gagal diproses.' });
-      return;
-    }
-
-    if (authorizedByPin && res.record) {
-      recordSecurityAuditLog(
-        'SALES_RETURN',
-        `Otorisasi PIN Pemilik disetujui untuk ${pageTitle} ${res.record.returnNumber} (nota ${selectedOrder.orderNumber}, refund ${formatRupiah(res.record.totalRefundAmount)}).`
-      );
-    }
-
-    setFeedback({
-      type: 'ok',
-      text: `${pageTitle} ${res.record?.returnNumber} berhasil diproses. Stok & jurnal pembukuan otomatis diperbarui.`,
-    });
-    if (res.record) {
-      openShareReturnWa(res.record);
-    }
-    setQtyInputs({});
-    setNotes('');
   };
 
   const handleSubmitReturn = (e: React.FormEvent) => {

@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Apple,
   ArrowRight,
@@ -44,6 +45,13 @@ import {
   type VerticalCategoryGroup,
 } from '../lib/verticals/vertical-registry';
 import { PWAInstallButton } from '../components/PWAInstallButton';
+import { RollingNumber, SharedTabIndicator } from '../components/ui/MotionPrimitives';
+import {
+  MOTION_DURATION,
+  MOTION_EASE_EXIT,
+  MOTION_EASE_OUT,
+  MOTION_SPRING,
+} from '../lib/ui/motion-system';
 import { useSwipeGesture } from '../lib/ui/useSwipeGesture';
 import type { BillingCycle, BusinessVertical } from '../types/domain';
 
@@ -391,9 +399,9 @@ export function LandingPage() {
       </header>
 
       <main>
-        {/* 1. Primary Hero — Editorial Text-Only Layout */}
+        {/* 1. Primary Hero — Editorial Split Layout */}
         <section className="bg-[#FAFAF9] border-b border-stone-200">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 lg:py-20 grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16 lg:py-24 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
             <div className="lg:col-span-7 space-y-6">
               <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-stone-500">
                 <span className="text-emerald-700 font-semibold">
@@ -405,65 +413,74 @@ export function LandingPage() {
                 <span>Bisa tanpa printer</span>
               </div>
 
-              <h1 className="text-[clamp(2.15rem,3.8vw,3.35rem)] font-bold tracking-[-0.03em] text-stone-900 leading-[1.08] text-balance">
+              <h1 className="text-[clamp(2rem,3.8vw,3.45rem)] font-bold tracking-[-0.03em] text-stone-900 leading-[1.08] text-balance">
                 Kasir, Stok, dan Laporan Rapi untuk {ACTIVE_VERTICAL_DEFINITIONS.length} Jenis UMKM
               </h1>
 
-              <p className="text-base text-stone-600 leading-relaxed max-w-[52ch]">
+              <p className="text-[15px] sm:text-base text-stone-600 leading-[1.65] max-w-[54ch]">
                 Pilih jenis usaha Anda saat mendaftar. Menu kasir, catatan stok, nota WhatsApp, sampai hitungan pajak otomatis menyesuaikan kebutuhan usaha Anda.
               </p>
 
-              <div className="flex flex-wrap items-center gap-3 pt-1">
+              <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2.5 sm:gap-3 pt-1">
                 <button
                   type="button"
                   data-testid="landing-hero-demo-btn"
                   onClick={() => navigate('/demo')}
-                  className="inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap transition-colors"
+                  className="ka-press inline-flex items-center justify-center gap-2 min-h-[46px] px-5 py-3 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap"
                 >
                   <span>Coba Demo Gratis</span>
                   <ArrowRight className="w-4 h-4" strokeWidth={1.75} />
                 </button>
-                <button
-                  type="button"
-                  data-testid="landing-hero-onboarding-btn"
-                  onClick={() => navigate('/onboarding?mode=real')}
-                  className="inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold text-stone-800 bg-white hover:bg-stone-100 border border-stone-300 rounded-lg whitespace-nowrap transition-colors"
-                >
-                  <span>Daftar Usaha Baru</span>
-                </button>
-                <PWAInstallButton />
+                <div className="grid grid-cols-2 sm:flex items-center gap-2.5 sm:gap-3">
+                  <button
+                    type="button"
+                    data-testid="landing-hero-onboarding-btn"
+                    onClick={() => navigate('/onboarding?mode=real')}
+                    className="ka-press inline-flex items-center justify-center gap-2 min-h-[46px] px-4 sm:px-5 py-3 text-xs sm:text-sm font-semibold text-stone-800 bg-white hover:bg-stone-100 border border-stone-300 rounded-lg whitespace-nowrap"
+                  >
+                    <span>Daftar Usaha Baru</span>
+                  </button>
+                  <PWAInstallButton
+                    variant="subtle"
+                    className="min-h-[46px] px-3.5 sm:px-4 text-xs sm:text-sm bg-white/70 hover:bg-stone-100 border-stone-300"
+                  />
+                </div>
               </div>
 
-              <div className="pt-4 border-t border-stone-200 grid grid-cols-3 gap-4 text-xs">
+              <div className="pt-5 border-t border-stone-200 grid grid-cols-3 gap-4 sm:gap-6 text-xs">
                 <div>
-                  <p className="font-mono text-base font-bold tabular-nums text-stone-900">
+                  <p className="font-mono text-base sm:text-lg font-bold tracking-[-0.02em] tabular-nums text-stone-900">
                     {ACTIVE_VERTICAL_DEFINITIONS.length}
                   </p>
-                  <p className="text-stone-500 mt-0.5">Jenis usaha siap pakai</p>
+                  <p className="text-stone-500 mt-0.5 leading-snug">Jenis usaha siap pakai</p>
                 </div>
                 <div>
-                  <p className="font-mono text-base font-bold tabular-nums text-stone-900">Rp49rb</p>
-                  <p className="text-stone-500 mt-0.5">Paket Basic per bulan</p>
+                  <p className="font-mono text-base sm:text-lg font-bold tracking-[-0.02em] tabular-nums text-stone-900">
+                    Rp49rb
+                  </p>
+                  <p className="text-stone-500 mt-0.5 leading-snug">Paket Basic per bulan</p>
                 </div>
                 <div>
-                  <p className="font-mono text-base font-bold tabular-nums text-stone-900">Tetap Jalan</p>
-                  <p className="text-stone-500 mt-0.5">Kasir aman saat sinyal putus</p>
+                  <p className="font-mono text-base sm:text-lg font-bold tracking-[-0.02em] tabular-nums text-stone-900">
+                    Tetap Jalan
+                  </p>
+                  <p className="text-stone-500 mt-0.5 leading-snug">Kasir aman saat sinyal putus</p>
                 </div>
               </div>
             </div>
 
             <div
               data-testid="landing-hero-overview"
-              className="lg:col-span-5 bg-white border border-stone-200 rounded-2xl divide-y divide-stone-200 overflow-hidden"
+              className="lg:col-span-5 bg-white border border-stone-200 rounded-xl divide-y divide-stone-200 overflow-hidden"
             >
               {heroSummaryPoints.map((pt) => (
-                <div key={pt.number} className="px-6 py-5 flex items-start gap-4">
+                <div key={pt.number} className="px-5 sm:px-6 py-4 sm:py-5 flex items-start gap-4">
                   <span className="font-mono text-xs font-bold text-emerald-700 pt-0.5 tabular-nums shrink-0">
                     {pt.number}.
                   </span>
                   <div className="space-y-1">
-                    <h2 className="text-sm font-bold text-stone-900">{pt.title}</h2>
-                    <p className="text-xs text-stone-600 leading-relaxed">{pt.detail}</p>
+                    <h2 className="text-sm font-bold tracking-[-0.01em] text-stone-900">{pt.title}</h2>
+                    <p className="text-xs sm:text-[13px] text-stone-600 leading-relaxed">{pt.detail}</p>
                   </div>
                 </div>
               ))}
@@ -521,26 +538,35 @@ export function LandingPage() {
               </span>
             </div>
 
-            {/* Category Filter Buttons */}
+            {/* Category Filter Buttons with Shared-Element Spring Indicator */}
             <div className="flex flex-wrap items-center gap-2">
-              {GROUP_FILTER_OPTIONS.map((grp) => (
-                <button
-                  key={grp.id}
-                  type="button"
-                  data-testid={`landing-group-filter-${grp.id}`}
-                  onClick={() => handleSelectGroup(grp.id)}
-                  className={`px-3.5 py-2 text-xs font-semibold rounded-lg border whitespace-nowrap transition-colors ${
-                    activeGroup === grp.id
-                      ? 'bg-stone-900 text-white border-stone-900'
-                      : 'bg-white text-stone-600 border-stone-200 hover:bg-stone-100 hover:text-stone-900'
-                  }`}
-                >
-                  {grp.label}
-                </button>
-              ))}
+              {GROUP_FILTER_OPTIONS.map((grp) => {
+                const isSelected = activeGroup === grp.id;
+                return (
+                  <button
+                    key={grp.id}
+                    type="button"
+                    data-testid={`landing-group-filter-${grp.id}`}
+                    onClick={() => handleSelectGroup(grp.id)}
+                    className={`ka-press relative px-3.5 py-2 text-xs font-semibold rounded-lg border whitespace-nowrap transition-colors ${
+                      isSelected
+                        ? 'text-white border-stone-900'
+                        : 'bg-white text-stone-600 border-stone-200 hover:bg-stone-100 hover:text-stone-900'
+                    }`}
+                  >
+                    {isSelected && (
+                      <SharedTabIndicator
+                        layoutId="landing-group-filter-bg"
+                        className="absolute inset-0 rounded-lg bg-stone-900"
+                      />
+                    )}
+                    <span className="relative z-10">{grp.label}</span>
+                  </button>
+                );
+              })}
             </div>
 
-            {/* Quick-Jump Selector Grid for all 24 Verticals */}
+            {/* Quick-Jump Selector Grid for all 25 Verticals (Layout Animation on filter) */}
             <div
               role="tablist"
               aria-label="Pilih 25 Jenis Usaha UMKM"
@@ -550,27 +576,35 @@ export function LandingPage() {
                 const Icon = getVerticalIcon(item.id);
                 const isActive = item.id === currentVertical.id;
                 return (
-                  <button
+                  <motion.button
+                    layout
+                    transition={MOTION_SPRING.layout}
                     key={item.id}
                     type="button"
                     role="tab"
                     aria-selected={isActive}
                     data-testid={`landing-vertical-tab-${item.id}`}
                     onClick={() => setActiveVertical(item.id)}
-                    className={`flex items-center gap-2 px-3 py-2 text-left text-xs font-semibold rounded-lg border transition-colors ${
+                    className={`ka-press relative flex items-center gap-2 px-3 py-2 text-left text-xs font-semibold rounded-lg border transition-colors ${
                       isActive
-                        ? 'border-emerald-600 text-emerald-950 bg-emerald-50/80'
+                        ? 'border-emerald-600 text-emerald-950'
                         : 'border-stone-200 text-stone-600 bg-white hover:border-stone-300 hover:text-stone-900'
                     }`}
                   >
+                    {isActive && (
+                      <SharedTabIndicator
+                        layoutId="landing-vertical-active-bg"
+                        className="absolute inset-0 rounded-lg bg-emerald-50/90"
+                      />
+                    )}
                     <Icon
-                      className={`w-4 h-4 shrink-0 ${
+                      className={`relative z-10 w-4 h-4 shrink-0 ${
                         isActive ? 'text-emerald-700' : 'text-stone-400'
                       }`}
                       strokeWidth={1.75}
                     />
-                    <span className="truncate">{item.shortLabel}</span>
-                  </button>
+                    <span className="relative z-10 truncate">{item.shortLabel}</span>
+                  </motion.button>
                 );
               })}
             </div>
@@ -694,7 +728,7 @@ export function LandingPage() {
                 </p>
               </div>
 
-              {/* Billing Cycle Switch */}
+              {/* Billing Cycle Switch with Shared-Element Spring Indicator */}
               <div
                 role="group"
                 aria-label="Pilih siklus tagihan"
@@ -704,25 +738,37 @@ export function LandingPage() {
                   type="button"
                   data-testid="billing-toggle-monthly"
                   onClick={() => setBillingCycle('MONTHLY')}
-                  className={`px-3.5 py-2 text-xs font-semibold rounded-md whitespace-nowrap transition-colors ${
+                  className={`relative px-3.5 py-2 text-xs font-semibold rounded-md whitespace-nowrap transition-colors ${
                     billingCycle === 'MONTHLY'
-                      ? 'bg-white text-stone-900 shadow-sm'
+                      ? 'text-stone-900'
                       : 'text-stone-600 hover:text-stone-900'
                   }`}
                 >
-                  Bulanan
+                  {billingCycle === 'MONTHLY' && (
+                    <SharedTabIndicator
+                      layoutId="landing-billing-cycle-pill"
+                      className="absolute inset-0 rounded-md bg-white shadow-xs"
+                    />
+                  )}
+                  <span className="relative z-10">Bulanan</span>
                 </button>
                 <button
                   type="button"
                   data-testid="billing-toggle-annual"
                   onClick={() => setBillingCycle('ANNUAL')}
-                  className={`px-3.5 py-2 text-xs font-semibold rounded-md whitespace-nowrap transition-colors ${
+                  className={`relative px-3.5 py-2 text-xs font-semibold rounded-md whitespace-nowrap transition-colors ${
                     billingCycle === 'ANNUAL'
-                      ? 'bg-white text-stone-900 shadow-sm'
+                      ? 'text-stone-900'
                       : 'text-stone-600 hover:text-stone-900'
                   }`}
                 >
-                  Tahunan · Hemat 2 Bln
+                  {billingCycle === 'ANNUAL' && (
+                    <SharedTabIndicator
+                      layoutId="landing-billing-cycle-pill"
+                      className="absolute inset-0 rounded-md bg-white shadow-xs"
+                    />
+                  )}
+                  <span className="relative z-10">Tahunan · Hemat 2 Bln</span>
                 </button>
               </div>
             </div>
@@ -777,9 +823,11 @@ export function LandingPage() {
 
                       <div className="pt-1 pb-4 border-b border-stone-200">
                         <div className="flex items-baseline gap-1.5">
-                          <span className="text-3xl sm:text-4xl font-bold font-mono tabular-nums text-stone-900">
-                            {formatRupiah(shownPrice)}
-                          </span>
+                          <RollingNumber
+                            testId={`landing-plan-price-${plan.code}`}
+                            formatted={formatRupiah(shownPrice)}
+                            className="text-3xl sm:text-4xl font-bold text-stone-900"
+                          />
                           <span className="text-sm text-stone-500">/bulan</span>
                         </div>
                         <p className="text-xs text-stone-600 mt-1.5 font-mono tabular-nums">
@@ -875,73 +923,84 @@ export function LandingPage() {
                 </button>
               </div>
 
-              {showComparison && (
-                <div
-                  data-testid="landing-comparison-table"
-                  className="overflow-x-auto rounded-xl border border-stone-200 bg-white"
-                >
-                  <table className="w-full min-w-[600px] border-collapse text-left">
-                    <thead>
-                      <tr className="border-b border-stone-200 bg-[#FAFAF9]">
-                        <th className="w-[52%] px-4 py-3.5 text-xs font-semibold text-stone-600">
-                          Fitur Utama
-                        </th>
-                        {visiblePlans.map((plan) => {
-                          const priceVal =
-                            billingCycle === 'ANNUAL'
-                              ? plan.annualMonthlyEquivalent
-                              : plan.monthlyPrice;
-                          const isPopular = plan.code === 'PRO';
-                          return (
-                            <th
-                              key={plan.code}
-                              className={`w-[24%] px-3 py-3.5 text-center align-top ${
-                                isPopular ? 'bg-emerald-50/60' : ''
-                              }`}
-                            >
-                              <div className="text-xs font-bold text-stone-900">
-                                {plan.name}
-                              </div>
-                              <div className="mt-0.5 font-mono text-xs font-bold tabular-nums text-emerald-700">
-                                {formatRupiah(priceVal)}/bln
-                              </div>
-                            </th>
-                          );
-                        })}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-stone-100">
-                      {comparisonCategories.map((cat) => (
-                        <React.Fragment key={cat}>
-                          <tr className="bg-stone-50/90">
-                            <td colSpan={3} className="px-4 py-2 text-xs font-bold text-stone-700">
-                              {cat}
-                            </td>
-                          </tr>
-                          {visibleComparisonRows.filter((r) => r.category === cat).map((row) => (
-                            <tr key={row.label} className="hover:bg-stone-50/60">
-                              <td className="px-4 py-3">
-                                <div className="text-xs sm:text-sm font-medium text-stone-900">
-                                  {row.label}
+              <AnimatePresence initial={false}>
+                {showComparison && (
+                  <motion.div
+                    key="landing-comparison-table"
+                    data-testid="landing-comparison-table"
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{
+                      opacity: 0,
+                      y: -4,
+                      transition: { duration: MOTION_DURATION.exit, ease: MOTION_EASE_EXIT },
+                    }}
+                    transition={{ duration: MOTION_DURATION.enter, ease: MOTION_EASE_OUT }}
+                    className="overflow-x-auto rounded-xl border border-stone-200 bg-white"
+                  >
+                    <table className="w-full min-w-[600px] border-collapse text-left">
+                      <thead>
+                        <tr className="border-b border-stone-200 bg-[#FAFAF9]">
+                          <th className="w-[52%] px-4 py-3.5 text-xs font-semibold text-stone-600">
+                            Fitur Utama
+                          </th>
+                          {visiblePlans.map((plan) => {
+                            const priceVal =
+                              billingCycle === 'ANNUAL'
+                                ? plan.annualMonthlyEquivalent
+                                : plan.monthlyPrice;
+                            const isPopular = plan.code === 'PRO';
+                            return (
+                              <th
+                                key={plan.code}
+                                className={`w-[24%] px-3 py-3.5 text-center align-top ${
+                                  isPopular ? 'bg-emerald-50/60' : ''
+                                }`}
+                              >
+                                <div className="text-xs font-bold text-stone-900">
+                                  {plan.name}
                                 </div>
-                                {row.hint && (
-                                  <div className="mt-0.5 text-xs text-stone-500">{row.hint}</div>
-                                )}
-                              </td>
-                              <td className="px-3 py-3 text-center">
-                                {renderComparisonCell(row.basic)}
-                              </td>
-                              <td className="bg-emerald-50/25 px-3 py-3 text-center">
-                                {renderComparisonCell(row.pro, true)}
+                                <div className="mt-0.5 font-mono text-xs font-bold tabular-nums text-emerald-700">
+                                  {formatRupiah(priceVal)}/bln
+                                </div>
+                              </th>
+                            );
+                          })}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-stone-100">
+                        {comparisonCategories.map((cat) => (
+                          <React.Fragment key={cat}>
+                            <tr className="bg-stone-50/90">
+                              <td colSpan={3} className="px-4 py-2 text-xs font-bold text-stone-700">
+                                {cat}
                               </td>
                             </tr>
-                          ))}
-                        </React.Fragment>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+                            {visibleComparisonRows.filter((r) => r.category === cat).map((row) => (
+                              <tr key={row.label} className="hover:bg-stone-50/60">
+                                <td className="px-4 py-3">
+                                  <div className="text-xs sm:text-sm font-medium text-stone-900">
+                                    {row.label}
+                                  </div>
+                                  {row.hint && (
+                                    <div className="mt-0.5 text-xs text-stone-500">{row.hint}</div>
+                                  )}
+                                </td>
+                                <td className="px-3 py-3 text-center">
+                                  {renderComparisonCell(row.basic)}
+                                </td>
+                                <td className="bg-emerald-50/25 px-3 py-3 text-center">
+                                  {renderComparisonCell(row.pro, true)}
+                                </td>
+                              </tr>
+                            ))}
+                          </React.Fragment>
+                        ))}
+                      </tbody>
+                    </table>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
 
             {/* Informational Add-On Reference Strip */}
@@ -1021,11 +1080,26 @@ export function LandingPage() {
                         strokeWidth={1.75}
                       />
                     </button>
-                    {open && (
-                      <div className="px-5 pb-4 text-sm text-stone-600 leading-relaxed">
-                        {item.a}
-                      </div>
-                    )}
+                    <AnimatePresence initial={false}>
+                      {open && (
+                        <motion.div
+                          key={`faq-body-${idx}`}
+                          initial={{ opacity: 0, height: 0 }}
+                          animate={{ opacity: 1, height: 'auto' }}
+                          exit={{
+                            opacity: 0,
+                            height: 0,
+                            transition: { duration: MOTION_DURATION.exit, ease: MOTION_EASE_EXIT },
+                          }}
+                          transition={{ duration: MOTION_DURATION.enter, ease: MOTION_EASE_OUT }}
+                          className="overflow-hidden"
+                        >
+                          <div className="px-5 pb-4 text-sm text-stone-600 leading-relaxed">
+                            {item.a}
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                   </div>
                 );
               })}
@@ -1047,25 +1121,25 @@ export function LandingPage() {
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs font-medium">
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-3 text-xs font-medium">
               <button
                 type="button"
                 onClick={() => navigate('/demo')}
-                className="hover:text-white transition-colors"
+                className="hover:text-white transition-colors min-h-[36px] inline-flex items-center"
               >
                 Coba Demo
               </button>
               <button
                 type="button"
                 onClick={() => navigate('/onboarding?mode=real')}
-                className="hover:text-white transition-colors"
+                className="hover:text-white transition-colors min-h-[36px] inline-flex items-center"
               >
                 Daftar Akun
               </button>
               <button
                 type="button"
                 onClick={() => navigate('/login')}
-                className="hover:text-white transition-colors"
+                className="hover:text-white transition-colors min-h-[36px] inline-flex items-center"
               >
                 Masuk
               </button>
@@ -1073,7 +1147,7 @@ export function LandingPage() {
                 type="button"
                 data-testid="footer-terms-link"
                 onClick={() => navigate('/syarat-ketentuan')}
-                className="hover:text-white transition-colors"
+                className="hover:text-white transition-colors min-h-[36px] inline-flex items-center"
               >
                 Syarat &amp; Ketentuan
               </button>
@@ -1081,10 +1155,14 @@ export function LandingPage() {
                 type="button"
                 data-testid="footer-privacy-link"
                 onClick={() => navigate('/kebijakan-privasi')}
-                className="hover:text-white transition-colors"
+                className="hover:text-white transition-colors min-h-[36px] inline-flex items-center"
               >
                 Kebijakan Privasi
               </button>
+              <PWAInstallButton
+                variant="subtle"
+                className="min-h-[38px] px-3.5 py-1.5 text-xs bg-stone-800 hover:bg-stone-700 text-stone-100 border-stone-700"
+              />
             </div>
           </div>
 

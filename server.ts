@@ -27,8 +27,8 @@ import {
 } from './src/lib/db/tenant-db.ts';
 import {
   checkPublicDocRateLimit,
-  createStoredPublicDoc,
-  getStoredPublicDoc,
+  createStoredPublicDocDurable,
+  getStoredPublicDocDurable,
 } from './src/server/public-doc-store.ts';
 import {
   createInitialCustomers,
@@ -86,7 +86,10 @@ import {
   mountMasterEnvSecretsRoutes,
   type MountedEnvSecretsHandle,
 } from './src/server/env-secrets-routes.ts';
-import { mountLandingPageRoutes } from './src/server/landing-routes.ts';
+import {
+  collectMergedPublicBookingsForBackup,
+  mountLandingPageRoutes,
+} from './src/server/landing-routes.ts';
 import { mountUploadRoutes } from './src/server/upload-routes.ts';
 import { mountMasterAccountsRoutes } from './src/server/master-accounts-routes.ts';
 import { mountBarcodeLookupRoutes } from './src/server/barcode-lookup-routes.ts';
@@ -3146,11 +3149,22 @@ export async function createExpressApp(
       existingRecord?.workspace ?? null,
     );
 
+    // Option 2 Hybrid: Fold pending Upstash storefront bookings into Neon workspace snapshot
+    // inside this exact single scheduled/manual backup write (0 extra Neon wakeups).
+    const mergedPublicBookings = await collectMergedPublicBookingsForBackup(
+      tenantId,
+      hashedWorkspace.publicBookings ?? existingRecord?.workspace?.publicBookings,
+    );
+    const workspaceWithBookings =
+      mergedPublicBookings.length > 0
+        ? { ...hashedWorkspace, publicBookings: mergedPublicBookings }
+        : hashedWorkspace;
+
     const commitRes = await commitWorkspaceAcid({
       tenantDb,
       scope: targetScope,
       ownerAccountId: targetOwnerId,
-      incomingWorkspace: hashedWorkspace,
+      incomingWorkspace: workspaceWithBookings,
       expectedVersion,
       idempotencyKey,
       syncToPostgres: (wsToSync, expVer) =>
@@ -3237,7 +3251,18 @@ export async function createExpressApp(
     }
 
     const mergedRaw = applyWorkspaceDelta(existingRecord.workspace, body.delta);
-    const mergedWorkspace = await hashStaffAccountsInWorkspace(mergedRaw, existingRecord.workspace);
+    const hashedMerged = await hashStaffAccountsInWorkspace(mergedRaw, existingRecord.workspace);
+
+    // Option 2 Hybrid: Automatically fold pending Upstash storefront bookings into Neon
+    // inside this exact atomic delta backup write (0 extra Neon wakeups).
+    const mergedPublicBookings = await collectMergedPublicBookingsForBackup(
+      tenantId,
+      hashedMerged.publicBookings ?? existingRecord.workspace.publicBookings,
+    );
+    const mergedWorkspace =
+      mergedPublicBookings.length > 0
+        ? { ...hashedMerged, publicBookings: mergedPublicBookings }
+        : hashedMerged;
 
     const headerIdempotencyKey =
       typeof req.headers['idempotency-key'] === 'string' ? req.headers['idempotency-key'] : null;
@@ -3342,14 +3367,14 @@ export async function createExpressApp(
   });
 
   // 0a-8. Shareable Public Document Links for Zero-API WhatsApp (/dokumen/:token)
-  app.post('/api/public-docs/create', (req, res) => {
+  app.post('/api/public-docs/create', async (req, res) => {
     const ipKey = `pubdoc-create:${req.ip || req.socket.remoteAddress || 'unknown'}`;
     if (!checkPublicDocRateLimit(ipKey, 45)) {
       return res.status(429).json({
         error: 'Terlalu banyak permintaan pembuatan tautan dokumen. Coba lagi sebentar lagi.',
       });
     }
-    const result = createStoredPublicDoc(req.body);
+    const result = await createStoredPublicDocDurable(req.body);
     if (!result.ok) {
       return res.status(400).json({ error: result.error });
     }
@@ -3358,16 +3383,17 @@ export async function createExpressApp(
       token: result.doc.token,
       sharePath: `/dokumen/${result.doc.token}`,
       expiresAt: result.doc.expiresAt,
+      storage: result.storageTier,
     });
   });
 
-  app.get('/api/public-docs/:token', (req, res) => {
+  app.get('/api/public-docs/:token', async (req, res) => {
     const ipKey = `pubdoc-read:${req.ip || req.socket.remoteAddress || 'unknown'}`;
     if (!checkPublicDocRateLimit(ipKey, 120)) {
       return res.status(429).json({ error: 'Terlalu banyak permintaan. Coba lagi sebentar lagi.' });
     }
     const token = String(req.params.token || '').trim();
-    const doc = getStoredPublicDoc(token);
+    const doc = await getStoredPublicDocDurable(token);
     if (!doc) {
       return res.status(404).json({
         error: 'Dokumen tidak ditemukan atau masa berlaku tautan telah berakhir.',

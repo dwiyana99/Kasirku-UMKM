@@ -15,6 +15,7 @@ import { AppShell } from '../components/AppShell';
 import { RecurringExpensesPanel } from '../components/expenses/RecurringExpensesPanel';
 import { SearchableSelect } from '../components/ui/SearchableSelect';
 import { useApp } from '../context/AppContext';
+import { useSystemFeedback } from '../context/SystemFeedbackContext';
 import { calculateWithholdingTax } from '../lib/tax/indonesia-tax-engine';
 import { formatRupiah } from '../lib/pos/checkout-service';
 import { formatDateIndo } from '../lib/date/indonesia-date';
@@ -29,6 +30,7 @@ export function ExpensesPage() {
     hasAddOn,
     navigate,
   } = useApp();
+  const systemFeedback = useSystemFeedback();
 
   const hasProAccountingOrTax =
     hasAddOn('ADDON_ACCOUNTING_PRO') || hasAddOn('ADDON_TAX_CORETAX');
@@ -95,34 +97,68 @@ export function ExpensesPage() {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!expDesc.trim() || !expAmount || Number(expAmount) <= 0) return;
+    if (!systemFeedback.acquireActionLock('expense-submit')) return;
     const chosenExp = expenseAccounts.find((a) => a.id === expAccountId) ?? expenseAccounts[0];
     const chosenPay = paymentAccounts.find((a) => a.id === payAccountId) ?? paymentAccounts[0];
-    if (!chosenExp || !chosenPay) return;
+    if (!chosenExp || !chosenPay) {
+      systemFeedback.releaseActionLock('expense-submit', 0);
+      return;
+    }
 
     try {
+      const descText = expDesc.trim();
+      const amountText = expAmount;
       recordOperationalExpense({
         expenseAccountId: chosenExp.id,
         paymentAccountId: chosenPay.id,
         expenseDate: expDate,
-        description: expDesc,
-        amount: expAmount,
+        description: descText,
+        amount: amountText,
         withholdingTaxType: effectiveWhtType,
         customAttributes: expCustomAttrs,
       });
 
-      flash(
-        hasProAccountingOrTax
-          ? `Biaya operasional "${expDesc.trim()}" berhasil dicatat dan diposting ke Jurnal Umum.`
-          : `Biaya operasional "${expDesc.trim()}" berhasil dicatat dan langsung masuk ke Laporan Laba Rugi.`
-      );
+      const okMsg = hasProAccountingOrTax
+        ? `Biaya operasional "${descText}" berhasil dicatat dan diposting ke Jurnal Umum.`
+        : `Biaya operasional "${descText}" berhasil dicatat dan langsung masuk ke Laporan Laba Rugi.`;
+      flash(okMsg);
+      systemFeedback.notify({
+        variant: 'success',
+        title: `Pengeluaran ${formatRupiah(amountText)} dicatat`,
+        detail: `${descText} · ${chosenPay.name}`,
+        proof: {
+          id: `exp-${Date.now()}`,
+          title: 'Bukti Catatan Pengeluaran',
+          subtitle: activeWorkspace.tenant.name,
+          referenceCode: `EXP-${expDate.replace(/-/g, '')}`,
+          timestampIso: new Date().toISOString(),
+          statusLabel: 'Tercatat & Jurnal Terposting',
+          amountLabel: 'Nominal Biaya',
+          amountValue: formatRupiah(amountText),
+          stages: [
+            { id: 'input', label: 'Diproses', state: 'done' },
+            { id: 'journal', label: 'Kas & Jurnal', state: 'done' },
+            { id: 'done', label: 'Tercatat', state: 'done' },
+          ],
+          details: [
+            { label: 'Keterangan', value: descText },
+            { label: 'Pos Biaya', value: chosenExp.name },
+            { label: 'Sumber Dana', value: chosenPay.name },
+            { label: 'Tanggal', value: formatDateIndo(expDate), mono: true },
+          ],
+        },
+      });
       setExpDesc('');
       setExpAmount('');
       setExpWhtType('NONE');
       setExpCustomAttrs({});
     } catch (err) {
-      flashError(
-        err instanceof Error ? err.message : 'Gagal mencatat biaya. Periksa tanggal periode pembukuan.'
-      );
+      const msg =
+        err instanceof Error ? err.message : 'Gagal mencatat biaya. Periksa tanggal periode pembukuan.';
+      flashError(msg);
+      systemFeedback.notify({ variant: 'error', title: 'Gagal mencatat pengeluaran', detail: msg });
+    } finally {
+      systemFeedback.releaseActionLock('expense-submit', 650);
     }
   };
 

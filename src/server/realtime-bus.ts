@@ -59,6 +59,7 @@ const DAILY_CATCHUP_TYPES = new Set([
   'WORKSPACE_LIVE_DELTA',
   'ORDER_PAYMENT_UPDATE',
   'KITCHEN_TICKET_UPDATE',
+  'STOREFRONT_BOOKING_UPDATE',
 ]);
 
 type ChannelListener = (evt: RealtimeBusEvent) => void;
@@ -406,7 +407,9 @@ export function publishRealtimeEvent(
     if (parsed.scope === 'tenant') {
       const activation = globalTenantPresence.evaluateTenantActivation(parsed.targetId, true);
       const isServerCriticalOrder =
-        (type === 'ORDER_PAYMENT_UPDATE' || type === 'KITCHEN_TICKET_UPDATE') &&
+        (type === 'ORDER_PAYMENT_UPDATE' ||
+          type === 'KITCHEN_TICKET_UPDATE' ||
+          type === 'STOREFRONT_BOOKING_UPDATE') &&
         !payload.originDeviceId;
       shouldPublishAbly = activation.ablyEnabledForTenant || isServerCriticalOrder;
     }

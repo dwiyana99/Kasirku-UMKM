@@ -122,6 +122,11 @@ import {
   removeOfflineTransactionsForTenant,
 } from '../lib/offline/offline-queue';
 import {
+  completeBackupLogEntry,
+  startBackupLogEntry,
+  type BackupTriggerKind,
+} from '../lib/offline/backup-history-log';
+import {
   createIndexedDbOfflineTxRepository,
   deletePendingWorkspaceSnapshot,
   listOfflineTransactionRecords,
@@ -143,6 +148,7 @@ import {
 import {
   computeTenantBackupJitterSeconds,
   normalizeWorkspaceSyncPolicy,
+  resolveBackupSlotBoundsMs,
   shouldRunDailyBackupNow,
 } from '../lib/offline/daily-backup-scheduler';
 import {
@@ -166,6 +172,7 @@ import {
   type SseConnectionState,
   type WorkspaceLiveDeltaPayload,
 } from '../lib/realtime/live-delta-engine';
+import { mergeStorefrontBookingLists } from '../lib/landing/booking-sync-merge';
 import {
   flushPendingMasterContributions,
   listPendingMasterContributions,
@@ -1612,8 +1619,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     async (options?: {
       forceIgnoreBackoff?: boolean;
       skipMasterCatalogPull?: boolean;
+      trigger?: BackupTriggerKind;
     }): Promise<{ syncedTenantIds: string[] }> => {
-      if (typeof navigator !== 'undefined' && !navigator.onLine) return { syncedTenantIds: [] };
+      const trigger: BackupTriggerKind = options?.trigger ?? 'SCHEDULED';
+      const activeWsForLog =
+        workspaces.find((w) => w.tenant.id === activeTenantId) ?? workspaces[0];
+      const logTenantId = activeWsForLog?.tenant.id ?? activeTenantId ?? 'default';
+
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        if (trigger === 'MANUAL') {
+          const offlineEntry = startBackupLogEntry({
+            tenantId: logTenantId,
+            trigger,
+            itemCount: 0,
+            note: 'Perangkat sedang offline',
+          });
+          completeBackupLogEntry({
+            tenantId: logTenantId,
+            entryId: offlineEntry.id,
+            status: 'FAILED',
+            errorMessage: 'Tidak ada koneksi internet saat backup manual dijalankan.',
+          });
+        }
+        return { syncedTenantIds: [] };
+      }
       if (!session.token || session.role === 'GUEST') return { syncedTenantIds: [] };
 
       const [pendingTxRecords, pendingSnapshots, pendingContribs] = await Promise.all([
@@ -1626,6 +1655,94 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         pendingSnapshots.length === 0 &&
         pendingContribs.length === 0
       ) {
+        if (trigger === 'MANUAL' && activeWsForLog) {
+          const manualEntry = startBackupLogEntry({
+            tenantId: logTenantId,
+            trigger: 'MANUAL',
+            itemCount: 1,
+            note: 'Sinkronisasi manual snapshot terbaru',
+          });
+          publishOfflineSyncStatus({
+            state: 'SYNCING',
+            pendingCount: 1,
+            syncedCount: 0,
+            lastError: null,
+          });
+          const backupStampIso = new Date().toISOString();
+          const wsWithStamp: TenantWorkspaceData = {
+            ...activeWsForLog,
+            tenant: {
+              ...activeWsForLog.tenant,
+              settings: {
+                ...activeWsForLog.tenant.settings,
+                syncPolicy: {
+                  ...normalizeWorkspaceSyncPolicy(activeWsForLog.tenant.settings?.syncPolicy),
+                  lastAutoBackupAt: backupStampIso,
+                },
+              },
+            },
+          };
+          const ok = await syncWorkspaceToServer(session.token, wsWithStamp, {
+            forceImmediate: true,
+            preferLocalOnConflict: true,
+            backupStampIso,
+          });
+          if (ok) {
+            setWorkspaces((prev) =>
+              prev.map((w) =>
+                w.tenant.id === activeWsForLog.tenant.id
+                  ? {
+                      ...w,
+                      tenant: {
+                        ...w.tenant,
+                        settings: {
+                          ...w.tenant.settings,
+                          syncPolicy: {
+                            ...normalizeWorkspaceSyncPolicy(w.tenant.settings?.syncPolicy),
+                            lastAutoBackupAt: backupStampIso,
+                          },
+                        },
+                      },
+                    }
+                  : w
+              )
+            );
+            completeBackupLogEntry({
+              tenantId: logTenantId,
+              entryId: manualEntry.id,
+              status: 'SUCCESS',
+              itemCount: 1,
+              note: 'Semua data usaha tersimpan di cloud',
+            });
+            publishOfflineSyncStatus({
+              state: 'SYNCED',
+              pendingCount: 0,
+              syncedCount: 1,
+              lastError: null,
+            });
+            window.setTimeout(() => {
+              publishOfflineSyncStatus({
+                state: 'IDLE',
+                syncedCount: 0,
+                pendingCount: 0,
+                lastError: null,
+              });
+            }, 5000);
+            return { syncedTenantIds: [activeWsForLog.tenant.id] };
+          }
+          completeBackupLogEntry({
+            tenantId: logTenantId,
+            entryId: manualEntry.id,
+            status: 'FAILED',
+            errorMessage: 'Gagal menghubungi server database saat backup manual.',
+          });
+          publishOfflineSyncStatus({
+            state: 'ERROR',
+            pendingCount: 0,
+            syncedCount: 0,
+            lastError: 'Gagal menghubungi server database saat backup manual.',
+          });
+        }
         return { syncedTenantIds: [] };
       }
 
@@ -1637,6 +1754,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         pendingSnapshots.length,
         pendingContribs.length
       );
+      const activeLogEntry = startBackupLogEntry({
+        tenantId: logTenantId,
+        trigger,
+        itemCount: totalPending,
+        note:
+          trigger === 'LOGIN_CATCHUP'
+            ? 'Backup susulan otomatis dari data hari sebelumnya'
+            : undefined,
+      });
       publishOfflineSyncStatus({
         state: 'SYNCING',
         pendingCount: totalPending,
@@ -1724,6 +1850,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         txSyncedCount = txResult.syncedCount + txResult.duplicateCount;
         txLastError = txResult.lastError;
         if (!txResult.serverStable) {
+          completeBackupLogEntry({
+            tenantId: logTenantId,
+            entryId: activeLogEntry.id,
+            status: 'FAILED',
+            errorMessage: txResult.lastError || 'Koneksi server belum stabil saat backup.',
+          });
           publishOfflineSyncStatus({
             state: 'ERROR',
             pendingCount: totalPending,
@@ -1840,6 +1972,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       );
 
       if (remainingCount === 0 && totalSynced > 0) {
+        completeBackupLogEntry({
+          tenantId: logTenantId,
+          entryId: activeLogEntry.id,
+          status: 'SUCCESS',
+          itemCount: totalSynced,
+          note:
+            trigger === 'LOGIN_CATCHUP'
+              ? `${totalSynced} data hari sebelumnya berhasil dibackup`
+              : `${totalSynced} data berhasil dibackup ke cloud`,
+        });
         publishOfflineSyncStatus({
           state: 'SYNCED',
           pendingCount: 0,
@@ -1855,14 +1997,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           });
         }, 6500);
       } else if (remainingCount > 0) {
+        const failMsg =
+          txLastError || snapLastError || 'Gagal menyinkronkan data offline ke server.';
+        completeBackupLogEntry({
+          tenantId: logTenantId,
+          entryId: activeLogEntry.id,
+          status: 'FAILED',
+          itemCount: totalSynced,
+          errorMessage: failMsg,
+        });
         publishOfflineSyncStatus({
           state: 'ERROR',
           pendingCount: remainingCount,
           syncedCount: totalSynced,
-          lastError:
-            txLastError || snapLastError || 'Gagal menyinkronkan data offline ke server.',
+          lastError: failMsg,
         });
       } else {
+        completeBackupLogEntry({
+          tenantId: logTenantId,
+          entryId: activeLogEntry.id,
+          status: 'SUCCESS',
+          itemCount: totalSynced,
+          note: 'Tidak ada perubahan baru yang perlu dikirim',
+        });
         publishOfflineSyncStatus({
           state: 'IDLE',
           pendingCount: 0,
@@ -1956,7 +2113,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const isDailyMode = activeSyncPolicyForEffect.mode === 'DAILY_SCHEDULED';
 
     const handleManualSync = () => {
-      void replayPendingOfflineSnapshots({ forceIgnoreBackoff: true });
+      void replayPendingOfflineSnapshots({ forceIgnoreBackoff: true, trigger: 'MANUAL' });
     };
     window.addEventListener('kasirakun-trigger-offline-sync', handleManualSync);
 
@@ -1994,16 +2151,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           const oldestPendingAt =
             pendingDates.length > 0 ? new Date(Math.min(...pendingDates)).toISOString() : null;
 
+          const nowDate = new Date();
           if (
             shouldRunDailyBackupNow({
               policy: activeSyncPolicyForEffect,
-              now: new Date(),
+              now: nowDate,
               hasPendingChanges: hasPending,
               jitterSeconds: computeTenantBackupJitterSeconds(activeTenantId),
               oldestPendingAt,
             })
           ) {
-            await replayPendingOfflineSnapshots({ forceIgnoreBackoff: true });
+            // Distinguish scheduled nightly run vs next-day login catch-up (>20m past scheduled slot)
+            const { mostRecentSlotMs } = resolveBackupSlotBoundsMs(activeSyncPolicyForEffect, nowDate);
+            const isCatchUp = nowDate.getTime() - mostRecentSlotMs > 20 * 60_000;
+            await replayPendingOfflineSnapshots({
+              forceIgnoreBackoff: true,
+              trigger: isCatchUp ? 'LOGIN_CATCHUP' : 'SCHEDULED',
+            });
           }
         } finally {
           dailyCheckInFlight = false;
@@ -2747,6 +2911,39 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           );
         }
         return applied;
+      }
+
+      if (evt.type === 'STOREFRONT_BOOKING_UPDATE') {
+        const incomingBooking =
+          payload.booking && typeof payload.booking === 'object'
+            ? (payload.booking as import('../types/domain').PublicStorefrontBookingRecord)
+            : null;
+        if (!incomingBooking?.id) return false;
+
+        setWorkspaces((prev) =>
+          prev.map((w) => {
+            if (w.tenant.id !== targetTenantId) return w;
+            const merged = mergeStorefrontBookingLists({
+              tenantId: w.tenant.id,
+              lists: [[incomingBooking], w.publicBookings],
+              maxItems: 300,
+            });
+            return { ...w, publicBookings: merged };
+          }),
+        );
+        setLastLiveEventAt(evt.emittedAt || new Date().toISOString());
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('kasirakun-storefront-booking-update', {
+              detail: {
+                tenantId: targetTenantId,
+                action: typeof payload.action === 'string' ? payload.action : 'CREATED',
+                booking: incomingBooking,
+              },
+            }),
+          );
+        }
+        return true;
       }
 
       return false;

@@ -19,6 +19,14 @@ import type {
   MasterCatalogStats,
 } from '../../lib/catalog/master-catalog-db';
 import type { MasterCatalogVerticalScope } from '../../lib/catalog/master-catalog-seed';
+import {
+  buildMasterCatalogQueryKey,
+  clearMasterAdminCatalogCache,
+  readMasterAdminCatalogCache,
+  upsertMasterAdminCatalogCacheEntry,
+  writeMasterAdminCatalogCache,
+  type MasterAdminCatalogCacheEntry,
+} from '../../lib/offline/master-admin-catalog-cache';
 import { ModalShell } from '../ui/ModalShell';
 import { FieldCharCounter, reportClientActivityLog } from '../ui/FormFieldMeta';
 
@@ -41,17 +49,28 @@ interface MasterCatalogSessionCache {
   tokenKey: string;
   stats: MasterCatalogStats | null;
   pages: Map<string, { items: MasterCatalogRecord[]; total: number; cachedAt: number }>;
+  hydratedFromIdb: boolean;
+  revalidatedStatsOnce: boolean;
 }
 
 const masterCatalogSessionCache: MasterCatalogSessionCache = {
   tokenKey: '',
   stats: null,
   pages: new Map(),
+  hydratedFromIdb: false,
+  revalidatedStatsOnce: false,
 };
 
-function clearMasterCatalogSessionCache() {
+function clearMasterCatalogMemoryCache() {
   masterCatalogSessionCache.stats = null;
   masterCatalogSessionCache.pages.clear();
+  masterCatalogSessionCache.hydratedFromIdb = false;
+  masterCatalogSessionCache.revalidatedStatsOnce = false;
+}
+
+function clearMasterCatalogSessionCache() {
+  clearMasterCatalogMemoryCache();
+  void clearMasterAdminCatalogCache();
 }
 
 const SCOPE_LABELS: Record<MasterCatalogVerticalScope, string> = {
@@ -78,7 +97,8 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
   const tokenKey = authToken || '__cookie__';
   if (masterCatalogSessionCache.tokenKey !== tokenKey) {
     masterCatalogSessionCache.tokenKey = tokenKey;
-    clearMasterCatalogSessionCache();
+    // Reset only in-memory cache when JWT rotates; preserve IndexedDB snapshot for instant next-day paint
+    clearMasterCatalogMemoryCache();
   }
 
   const [stats, setStats] = useState<MasterCatalogStats | null>(
@@ -87,6 +107,7 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
   const [items, setItems] = useState<MasterCatalogRecord[]>([]);
   const [totalMatches, setTotalMatches] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [revalidating, setRevalidating] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [servedFromCache, setServedFromCache] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -101,6 +122,7 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
 
   const requestSeqRef = useRef(0);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const idbSnapshotRef = useRef<MasterAdminCatalogCacheEntry | null>(null);
 
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [csvSummary, setCsvSummary] = useState<CsvImportSummary | null>(null);
@@ -151,14 +173,25 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
   );
 
   const loadData = useCallback(async () => {
-    const queryKey = `${searchQuery.trim()}|${categoryFilter}|${sortBy}|${pageSize}|${page}`;
-    const cachedPage = masterCatalogSessionCache.pages.get(queryKey);
-    if (cachedPage && masterCatalogSessionCache.stats) {
+    const queryKey = buildMasterCatalogQueryKey({
+      searchQuery,
+      categoryFilter,
+      sortBy,
+      pageSize,
+      page,
+    });
+    const memPage = masterCatalogSessionCache.pages.get(queryKey);
+    if (
+      memPage &&
+      masterCatalogSessionCache.stats &&
+      masterCatalogSessionCache.revalidatedStatsOnce
+    ) {
       setStats(masterCatalogSessionCache.stats);
-      setItems(cachedPage.items);
-      setTotalMatches(cachedPage.total);
+      setItems(memPage.items);
+      setTotalMatches(memPage.total);
       setLoadError(null);
       setServedFromCache(true);
+      setRevalidating(false);
       setLoading(false);
       return;
     }
@@ -168,9 +201,41 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
     abortControllerRef.current = controller;
     const reqId = ++requestSeqRef.current;
 
-    setLoading(true);
-    setLoadError(null);
-    setServedFromCache(false);
+    // Hydrate from persistent IndexedDB snapshot (instant next-day paint before Neon wakes up)
+    let paintedFromIdb = false;
+    if (!masterCatalogSessionCache.hydratedFromIdb) {
+      const idbEntry = await readMasterAdminCatalogCache();
+      if (reqId !== requestSeqRef.current) return;
+      masterCatalogSessionCache.hydratedFromIdb = true;
+      idbSnapshotRef.current = idbEntry;
+      if (idbEntry) {
+        if (idbEntry.stats) {
+          masterCatalogSessionCache.stats = idbEntry.stats;
+          setStats(idbEntry.stats);
+        }
+        for (const [k, v] of Object.entries(idbEntry.pages)) {
+          masterCatalogSessionCache.pages.set(k, v);
+        }
+      }
+    }
+
+    const hydratedPage = masterCatalogSessionCache.pages.get(queryKey);
+    if (hydratedPage && masterCatalogSessionCache.stats) {
+      setStats(masterCatalogSessionCache.stats);
+      setItems(hydratedPage.items);
+      setTotalMatches(hydratedPage.total);
+      setLoadError(null);
+      setServedFromCache(true);
+      setLoading(false);
+      setRevalidating(true);
+      paintedFromIdb = true;
+    } else {
+      setLoading(true);
+      setRevalidating(false);
+      setLoadError(null);
+      setServedFromCache(false);
+    }
+
     try {
       const qs = new URLSearchParams({
         q: searchQuery.trim(),
@@ -179,7 +244,8 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
         limit: String(pageSize),
         offset: String(page * pageSize),
       });
-      const needStats = !masterCatalogSessionCache.stats;
+      const needStats =
+        !masterCatalogSessionCache.stats || !masterCatalogSessionCache.revalidatedStatsOnce;
       const [statsRes, itemsRes] = await Promise.all([
         needStats
           ? fetch('/api/master/catalog/stats', {
@@ -199,27 +265,34 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
       if (statsRes && !statsRes.ok) {
         const errPayload = (await statsRes.json().catch(() => ({}))) as { error?: string };
         if (reqId !== requestSeqRef.current) return;
-        setLoadError(
-          errPayload.error ||
-            `Gagal memuat ringkasan Katalog Pusat dari database (HTTP ${statsRes.status}).`,
-        );
+        if (!paintedFromIdb) {
+          setLoadError(
+            errPayload.error ||
+              `Gagal memuat ringkasan Katalog Pusat dari database (HTTP ${statsRes.status}).`,
+          );
+        }
         return;
       }
 
       if (!itemsRes.ok) {
         const errPayload = (await itemsRes.json().catch(() => ({}))) as { error?: string };
         if (reqId !== requestSeqRef.current) return;
-        setLoadError(
-          errPayload.error ||
-            `Gagal memuat daftar barang Katalog Pusat dari database (HTTP ${itemsRes.status}).`,
-        );
+        if (!paintedFromIdb) {
+          setLoadError(
+            errPayload.error ||
+              `Gagal memuat daftar barang Katalog Pusat dari database (HTTP ${itemsRes.status}).`,
+          );
+        }
         return;
       }
 
+      let latestStats = masterCatalogSessionCache.stats;
       if (statsRes) {
         const sData = (await statsRes.json()) as MasterCatalogStats;
         if (reqId !== requestSeqRef.current) return;
         masterCatalogSessionCache.stats = sData;
+        masterCatalogSessionCache.revalidatedStatsOnce = true;
+        latestStats = sData;
         setStats(sData);
       }
 
@@ -230,20 +303,36 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
       if (reqId !== requestSeqRef.current) return;
       const nextItems = iData.items || [];
       const nextTotal = iData.total || 0;
-      masterCatalogSessionCache.pages.set(queryKey, {
+      const pageEntry = {
         items: nextItems,
         total: nextTotal,
         cachedAt: Date.now(),
-      });
+      };
+      masterCatalogSessionCache.pages.set(queryKey, pageEntry);
       setItems(nextItems);
       setTotalMatches(nextTotal);
+      setLoadError(null);
+      setServedFromCache(false);
+
+      // Persist updated catalog snapshot into IndexedDB for instant next-day paint
+      const nextSnapshot = upsertMasterAdminCatalogCacheEntry({
+        prev: idbSnapshotRef.current,
+        stats: latestStats,
+        queryKey,
+        pageData: pageEntry,
+      });
+      idbSnapshotRef.current = nextSnapshot;
+      void writeMasterAdminCatalogCache(nextSnapshot);
     } catch (err) {
       if ((err as { name?: string })?.name === 'AbortError') return;
       if (reqId !== requestSeqRef.current) return;
-      setLoadError('Koneksi ke server Katalog Produk Pusat gagal atau terputus.');
+      if (!paintedFromIdb) {
+        setLoadError('Koneksi ke server Katalog Produk Pusat gagal atau terputus.');
+      }
     } finally {
       if (reqId === requestSeqRef.current) {
         setLoading(false);
+        setRevalidating(false);
       }
     }
   }, [buildHeaders, searchQuery, categoryFilter, sortBy, page]);
@@ -256,7 +345,11 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
   }, [loadData, refreshTick]);
 
   const handleForceReloadFromDb = () => {
+    idbSnapshotRef.current = null;
     clearMasterCatalogSessionCache();
+    setStats(null);
+    setItems([]);
+    setTotalMatches(0);
     setFeedback(null);
     setRefreshTick((t) => t + 1);
   };
@@ -591,19 +684,32 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
               </h2>
               <span
                 className={`text-[11px] font-semibold px-2 py-0.5 rounded border ${
-                  stats?.storageEngine === 'NEON_POSTGRES_INDEXED'
+                  !stats && loading
+                    ? 'bg-amber-50 text-amber-800 border-amber-200'
+                    : stats?.storageEngine === 'NEON_POSTGRES_INDEXED'
                     ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                     : 'bg-stone-100 text-stone-700 border-stone-200'
                 }`}
               >
-                {stats?.storageEngine === 'NEON_POSTGRES_INDEXED'
+                {!stats && loading
+                  ? 'Menghubungkan DB...'
+                  : stats?.storageEngine === 'NEON_POSTGRES_INDEXED'
                   ? 'Database Pusat Aktif'
                   : 'Penyimpanan Cepat Lokal'}
               </span>
+              {servedFromCache && (
+                <span
+                  data-testid="master-catalog-cache-badge"
+                  className="text-[11px] font-medium px-2 py-0.5 rounded border bg-stone-50 text-stone-600 border-stone-200 inline-flex items-center gap-1"
+                >
+                  {revalidating && <Loader2 className="w-3 h-3 animate-spin text-emerald-700" />}
+                  <span>{revalidating ? 'Cache Perangkat · Menyegarkan...' : 'Cache Perangkat'}</span>
+                </span>
+              )}
             </div>
             <p className="text-xs text-stone-500">
-              Daftar produk rujukan bersama untuk kasir &amp; pemilik usaha. Barcode boleh dikosongkan
-              jika barang belum memiliki kode batang.
+              Daftar produk rujukan bersama untuk kasir &amp; pemilik usaha. Ringkasan &amp; halaman
+              katalog disimpan otomatis di perangkat agar cepat tampil saat login berikutnya.
             </p>
           </div>
 
@@ -611,12 +717,15 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
             <button
               type="button"
               data-testid="master-catalog-reload-btn"
-              disabled={loading || syncing}
+              disabled={loading || syncing || revalidating}
               onClick={handleForceReloadFromDb}
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-stone-700 bg-white hover:bg-stone-50 border border-stone-200 rounded-lg disabled:opacity-50"
             >
-              <RefreshCw className={`w-3.5 h-3.5 text-stone-600 ${loading ? 'animate-spin' : ''}`} strokeWidth={1.75} />
-              <span>Muat Ulang</span>
+              <RefreshCw
+                className={`w-3.5 h-3.5 text-stone-600 ${loading || revalidating ? 'animate-spin' : ''}`}
+                strokeWidth={1.75}
+              />
+              <span>{revalidating ? 'Menyegarkan...' : 'Muat Ulang'}</span>
             </button>
             <button
               type="button"
@@ -703,51 +812,92 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
         )}
 
         {/* Capacity & Stats Grid */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-1" data-testid="master-catalog-stats-grid">
           <div className="p-3.5 bg-stone-50 border border-stone-200 rounded-lg">
             <p className="text-[11px] font-medium text-stone-500">Produk Terindeks</p>
-            <p className="text-lg font-bold font-mono tabular-nums text-stone-900 mt-0.5">
-              {(stats?.totalItems ?? items.length).toLocaleString('id-ID')}{' '}
-              <span className="text-xs font-normal text-stone-500">
-                / {(stats?.scaleTarget ?? 50000).toLocaleString('id-ID')}
-              </span>
-            </p>
-            <div className="mt-2 h-1.5 bg-stone-200 rounded-full overflow-hidden">
-              <div
-                className="h-full bg-emerald-600 rounded-full"
-                style={{ width: `${Math.min(100, Math.max(2, stats?.utilizationPct ?? 2))}%` }}
-              />
-            </div>
+            {!stats && loading ? (
+              <div className="mt-1.5 space-y-2" data-testid="master-catalog-stats-loading">
+                <div className="flex items-center gap-1.5 text-xs font-medium text-stone-500">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-700" />
+                  <span>Memuat...</span>
+                </div>
+                <div className="h-1.5 bg-stone-200 rounded-full overflow-hidden">
+                  <div className="h-full w-1/3 bg-emerald-500/60 rounded-full animate-pulse" />
+                </div>
+              </div>
+            ) : (
+              <>
+                <p className="text-lg font-bold font-mono tabular-nums text-stone-900 mt-0.5">
+                  {(stats?.totalItems ?? items.length).toLocaleString('id-ID')}{' '}
+                  <span className="text-xs font-normal text-stone-500">
+                    / {(stats?.scaleTarget ?? 50000).toLocaleString('id-ID')}
+                  </span>
+                </p>
+                <div className="mt-2 h-1.5 bg-stone-200 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-emerald-600 rounded-full"
+                    style={{ width: `${Math.min(100, Math.max(2, stats?.utilizationPct ?? 2))}%` }}
+                  />
+                </div>
+              </>
+            )}
           </div>
 
           <div className="p-3.5 bg-stone-50 border border-stone-200 rounded-lg">
             <p className="text-[11px] font-medium text-stone-500">Estimasi Ukuran Database</p>
-            <p className="text-lg font-bold font-mono tabular-nums text-stone-900 mt-0.5">
-              {stats?.estimatedStorageMb?.toFixed(2) ?? '0.10'} MB
-            </p>
-            <p className="text-[11px] text-stone-500 mt-1">Ringan di Neon Free Tier (512 MB)</p>
+            {!stats && loading ? (
+              <div className="mt-1.5 space-y-1.5">
+                <div className="h-5 w-20 bg-stone-200 rounded animate-pulse" />
+                <p className="text-[11px] text-stone-400">Menghitung ukuran...</p>
+              </div>
+            ) : (
+              <>
+                <p className="text-lg font-bold font-mono tabular-nums text-stone-900 mt-0.5">
+                  {stats?.estimatedStorageMb?.toFixed(2) ?? '0.10'} MB
+                </p>
+                <p className="text-[11px] text-stone-500 mt-1">Ringan di Neon Free Tier (512 MB)</p>
+              </>
+            )}
           </div>
 
           <div className="p-3.5 bg-stone-50 border border-stone-200 rounded-lg">
             <p className="text-[11px] font-medium text-stone-500">Kategori Tersedia</p>
-            <p className="text-lg font-bold font-mono tabular-nums text-stone-900 mt-0.5">
-              {stats?.byCategory?.length ?? 0}
-            </p>
-            <p className="text-[11px] text-stone-500 mt-1 truncate">
-              Sembako, ATK, Obat Bebas, Kesehatan &amp; Rumah
-            </p>
+            {!stats && loading ? (
+              <div className="mt-1.5 space-y-1.5">
+                <div className="h-5 w-12 bg-stone-200 rounded animate-pulse" />
+                <p className="text-[11px] text-stone-400">Memuat kategori...</p>
+              </div>
+            ) : (
+              <>
+                <p className="text-lg font-bold font-mono tabular-nums text-stone-900 mt-0.5">
+                  {stats?.byCategory?.length ?? 0}
+                </p>
+                <p className="text-[11px] text-stone-500 mt-1 truncate">
+                  Sembako, ATK, Obat Bebas, Kesehatan &amp; Rumah
+                </p>
+              </>
+            )}
           </div>
 
           <div className="p-3.5 bg-stone-50 border border-stone-200 rounded-lg">
             <p className="text-[11px] font-medium text-stone-500">Sinkronisasi Terakhir</p>
-            <p className="text-xs font-semibold text-stone-900 mt-1 truncate">
-              {stats?.syncState?.lastSyncAt
-                ? new Date(stats.syncState.lastSyncAt).toLocaleString('id-ID')
-                : 'Belum dijalankan'}
-            </p>
-            <p className="text-[11px] text-emerald-700 mt-1 truncate">
-              {stats?.syncState?.lastSyncSource ?? 'CURATED_ID'}
-            </p>
+            {!stats && loading ? (
+              <div className="mt-1.5 space-y-1.5">
+                <div className="h-4 w-28 bg-stone-200 rounded animate-pulse" />
+                <p className="text-[11px] text-stone-400">Memuat status...</p>
+              </div>
+            ) : (
+              <>
+                <p className="text-xs font-semibold text-stone-900 mt-1 truncate">
+                  {stats?.syncState?.lastSyncAt
+                    ? new Date(stats.syncState.lastSyncAt).toLocaleString('id-ID')
+                    : 'Belum dijalankan'}
+                </p>
+                <p className="text-[11px] text-emerald-700 mt-1 truncate">
+                  {stats?.syncState?.lastSyncSource ?? 'CURATED_ID'}
+                </p>
+              </>
+            )}
           </div>
         </div>
       </section>
@@ -896,10 +1046,12 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
               }}
               className="px-3 py-2 text-xs bg-white border border-stone-200 rounded-lg focus:outline-none focus:border-emerald-600"
             >
-              <option value="ALL">Semua Kategori ({stats?.totalItems ?? totalMatches})</option>
+              <option value="ALL">
+                Semua Kategori ({!stats && loading ? 'Memuat...' : (stats?.totalItems ?? totalMatches).toLocaleString('id-ID')})
+              </option>
               {(stats?.byCategory ?? []).map((cat) => (
                 <option key={cat.categoryName} value={cat.categoryName}>
-                  {cat.categoryName} ({cat.count})
+                  {cat.categoryName} ({cat.count.toLocaleString('id-ID')})
                 </option>
               ))}
             </select>
@@ -919,11 +1071,18 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
               </tr>
             </thead>
             <tbody className="divide-y divide-stone-100 text-xs">
-              {loading ? (
+              {loading && items.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="px-4 py-10 text-center text-stone-500">
-                    <Loader2 className="w-5 h-5 animate-spin inline-block mr-2 text-emerald-700" />
-                    Memuat katalog produk pusat...
+                    <div className="inline-flex flex-col items-center gap-1.5">
+                      <span className="inline-flex items-center gap-2 font-medium text-stone-700">
+                        <Loader2 className="w-4 h-4 animate-spin text-emerald-700" />
+                        Menghubungkan ke database pusat &amp; memuat katalog produk...
+                      </span>
+                      <span className="text-[11px] text-stone-400">
+                        Setelah termuat, ringkasan katalog disimpan di perangkat agar cepat tampil besok.
+                      </span>
+                    </div>
                   </td>
                 </tr>
               ) : loadError ? (
@@ -1009,7 +1168,9 @@ export function MasterCatalogPanel({ authToken }: MasterCatalogPanelProps) {
         {/* Pagination Footer */}
         <div className="px-4 py-3 border-t border-stone-200 bg-stone-50 flex items-center justify-between text-xs text-stone-600">
           <span>
-            Menampilkan {items.length} dari {totalMatches.toLocaleString('id-ID')} produk
+            {loading && items.length === 0
+              ? 'Memuat daftar produk pusat...'
+              : `Menampilkan ${items.length} dari ${totalMatches.toLocaleString('id-ID')} produk`}
           </span>
           <div className="flex items-center gap-2">
             <button

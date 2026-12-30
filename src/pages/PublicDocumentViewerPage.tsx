@@ -37,6 +37,8 @@ export function PublicDocumentViewerPage({ token }: { token: string }) {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
 
+  const [reloadTick, setReloadTick] = useState(0);
+
   useEffect(() => {
     let active = true;
     setLoading(true);
@@ -70,7 +72,7 @@ export function PublicDocumentViewerPage({ token }: { token: string }) {
     return () => {
       active = false;
     };
-  }, [token]);
+  }, [token, reloadTick]);
 
   const handleDownloadPdf = () => {
     if (!doc) return;
@@ -139,8 +141,8 @@ export function PublicDocumentViewerPage({ token }: { token: string }) {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#FAFAF9] flex items-center justify-center p-6">
-        <div className="flex items-center gap-2.5 rounded-xl border border-stone-200 bg-white px-5 py-4 text-xs font-semibold text-stone-700">
+      <div className="min-h-screen bg-[#FAFAF9] dark:bg-stone-950 flex items-center justify-center p-6">
+        <div className="flex items-center gap-2.5 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 px-5 py-4 text-xs font-semibold text-stone-700 dark:text-stone-200">
           <Loader2 className="w-4 h-4 animate-spin text-emerald-600" strokeWidth={1.75} />
           <span>Membuka rincian dokumen...</span>
         </div>
@@ -150,11 +152,24 @@ export function PublicDocumentViewerPage({ token }: { token: string }) {
 
   if (errorMsg || !doc) {
     return (
-      <div className="min-h-screen bg-[#FAFAF9] flex items-center justify-center p-6">
-        <div className="max-w-md w-full bg-white border border-stone-200 rounded-xl p-7 text-center space-y-3">
+      <div className="min-h-screen bg-[#FAFAF9] dark:bg-stone-950 flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl p-7 text-center space-y-3.5">
           <AlertCircle className="w-8 h-8 text-rose-600 mx-auto" strokeWidth={1.75} />
-          <h1 className="text-base font-bold text-stone-900">Tautan Dokumen Tidak Tersedia</h1>
-          <p className="text-xs text-stone-600 leading-relaxed">{errorMsg}</p>
+          <h1 className="text-base font-bold text-stone-900 dark:text-stone-100">
+            Tautan Dokumen Tidak Tersedia
+          </h1>
+          <p className="text-xs text-stone-600 dark:text-stone-400 leading-relaxed">{errorMsg}</p>
+          <p className="text-[11px] text-stone-500 dark:text-stone-400 leading-relaxed">
+            Jika nota dibuat sebelum pembaruan tautan permanen, minta kasir atau pemilik usaha untuk
+            membagikan ulang nota dari menu Riwayat Transaksi.
+          </p>
+          <button
+            type="button"
+            onClick={() => setReloadTick((v) => v + 1)}
+            className="inline-flex items-center justify-center px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg"
+          >
+            Muat Ulang Dokumen
+          </button>
         </div>
       </div>
     );

@@ -7,24 +7,80 @@
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
+:root {
+  /* Semantic Surface & Neutral Tokens (Warm Stone 60-30-10) */
+  --ka-canvas: #fafaf9;
+  --ka-surface: #ffffff;
+  --ka-surface-subtle: #f5f5f4;
+  --ka-border: #e7e5e4;
+  --ka-border-strong: #d6d3d1;
+
+  /* Semantic Ink Hierarchy */
+  --ka-ink-primary: #1c1917;
+  --ka-ink-secondary: #57534e;
+  --ka-ink-muted: #78716c;
+
+  /* Purposeful Semantic Accents (WCAG AA >= 4.5:1) */
+  --ka-accent: #059669;
+  --ka-accent-hover: #047857;
+  --ka-positive: #15803d;
+  --ka-warning: #b45309;
+  --ka-danger: #be123c;
+  --ka-info: #1d4ed8;
+
+  /* Spacing & Radius Math */
+  --ka-space-section: clamp(3.5rem, 6vw, 5.5rem);
+  --ka-space-card: 1.25rem;
+  --ka-radius-outer: 0.75rem;
+  --ka-radius-inner: 0.5rem;
+
+  /* Calibrated Motion Curves (Physical Deceleration — Zero Overshoot) */
+  --ka-ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --ka-ease-subtle: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+html.dark {
+  --ka-canvas: #141312;
+  --ka-surface: #1c1917;
+  --ka-surface-subtle: #24211e;
+  --ka-border: #2e2a27;
+  --ka-border-strong: #3f3a36;
+  --ka-ink-primary: #f5f5f4;
+  --ka-ink-secondary: #a8a29e;
+  --ka-ink-muted: #78716c;
+  --ka-accent: #10b981;
+  --ka-accent-hover: #059669;
+  --ka-positive: #34d399;
+  --ka-warning: #fbbf24;
+  --ka-danger: #fb7185;
+  --ka-info: #60a5fa;
+}
+
 @layer base {
   html {
     font-family: var(--font-sans);
     scroll-behavior: smooth;
-    color: #1c1917;
-    background-color: #fafaf9;
+    color: var(--ka-ink-primary);
+    background-color: var(--ka-canvas);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
   }
 
   body {
-    color: #1c1917;
-    background-color: #fafaf9;
+    color: var(--ka-ink-primary);
+    background-color: var(--ka-canvas);
+    font-size: 0.9375rem;
+    line-height: 1.55;
   }
 
   html.dark,
   html.dark body {
-    color: #f5f5f4;
-    background-color: #141312;
+    color: var(--ka-ink-primary);
+    background-color: var(--ka-canvas);
     color-scheme: dark;
+    /* Subtle optical compensation for light text on dark stone surfaces */
+    letter-spacing: 0.008em;
   }
 
   /* High-contrast Warm Stone inputs in Mode Malam (excluding print/barcode keep-light containers) */
@@ -71,33 +127,15 @@
 }
 
 /* ============================================================================
-   KasirAkun Premium Motion System (Web · PWA · Android APK)
-   1. Easing: ease-out settling, zero linear UI transitions
-   2. Stagger: ~45ms per item in lists/grids via --stagger index
-   3. Press: scale(0.96) down, spring bounce back
-   4. Duration: crisp 180–260ms
-   5. Origin: dropdowns, drawers, modals emerge from tapped source direction
+   KasirAkun Restrained Interaction System (Web · PWA · Mobile Touch)
+   - Routine feedback <= 160ms, compositor-only (transform / opacity)
+   - Grounded surface confirmation (zero cartoonish bounce or floaty drop-shadows)
+   - Instant Product Mode controls (0ms stagger delay)
    ============================================================================ */
-:root {
-  --ka-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  --ka-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
-}
-
-@keyframes kaEnterFadeUp {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 8px, 0);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
 @keyframes kaEnterRoute {
   from {
     opacity: 0;
-    transform: translate3d(0, 6px, 0);
+    transform: translate3d(0, 4px, 0);
   }
   to {
     opacity: 1;
@@ -108,7 +146,7 @@
 @keyframes kaMenuOriginPop {
   from {
     opacity: 0;
-    transform: scale(0.94) translate3d(0, -4px, 0);
+    transform: scale(0.97) translate3d(0, -3px, 0);
   }
   to {
     opacity: 1;
@@ -119,17 +157,17 @@
 @keyframes kaAccordionUnfold {
   from {
     opacity: 0;
-    transform: translate3d(0, -4px, 0) scaleY(0.96);
+    transform: translate3d(0, -3px, 0);
   }
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scaleY(1);
+    transform: translate3d(0, 0, 0);
   }
 }
 
 @keyframes kaDrawerSlideLeft {
   from {
-    opacity: 0.4;
+    opacity: 0.6;
     transform: translate3d(-100%, 0, 0);
   }
   to {
@@ -150,7 +188,7 @@
 @keyframes kaModalEmersion {
   from {
     opacity: 0;
-    transform: translate3d(0, 10px, 0) scale(0.96);
+    transform: translate3d(0, 6px, 0) scale(0.985);
   }
   to {
     opacity: 1;
@@ -167,97 +205,92 @@
   }
 }
 
-/* Tactile Press + Spring Return (Rule 3 & Rule 4) */
+/* Tactile Press — crisp physical click without rubbery spring overshoot */
 .ka-press {
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
-  transition-property: transform, background-color, border-color, color, box-shadow, opacity;
-  transition-duration: 240ms;
-  transition-timing-function: var(--ka-ease-spring);
+  transition-property: transform, background-color, border-color, color, opacity;
+  transition-duration: 140ms;
+  transition-timing-function: var(--ka-ease-out);
 }
 
 .ka-press:not(:disabled):active {
-  transform: scale(0.96);
-  transition-duration: 75ms;
-  transition-timing-function: var(--ka-ease-out);
+  transform: scale(0.982);
+  transition-duration: 60ms;
 }
 
-/* Interactive Surface Elevation (Cards / Tiles) */
+/* Grounded Interactive Card — subtle border/surface shift, zero floaty bounce */
 .ka-card-interactive {
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
-  transition-property: transform, background-color, border-color, box-shadow;
-  transition-duration: 240ms;
-  transition-timing-function: var(--ka-ease-spring);
-}
-
-@media (hover: hover) {
-  .ka-card-interactive:hover {
-    transform: translate3d(0, -2px, 0);
-    box-shadow: 0 8px 20px -10px rgb(28 25 23 / 0.12);
-    transition-timing-function: var(--ka-ease-out);
-  }
-}
-
-.ka-card-interactive:active {
-  transform: scale(0.975);
-  transition-duration: 75ms;
+  transition-property: transform, background-color, border-color;
+  transition-duration: 150ms;
   transition-timing-function: var(--ka-ease-out);
 }
 
-/* Staggered List / Grid Entrance (~45ms per item, Rule 2) */
+.ka-card-interactive:not(:disabled):active {
+  transform: scale(0.99);
+  transition-duration: 60ms;
+}
+
+/* Calibrated 38ms Stagger (capped via inline index) for editorial & list flow */
 .ka-stagger {
-  animation-name: kaEnterFadeUp;
-  animation-duration: 240ms;
-  animation-timing-function: var(--ka-ease-out);
-  animation-fill-mode: backwards;
-  animation-delay: calc(min(var(--stagger, 0), 8) * 45ms);
+  animation: kaEnterRoute 200ms var(--ka-ease-out) backwards;
+  animation-delay: calc(min(var(--stagger, 0), 6) * 38ms);
 }
 
-/* Route / View Transition */
+/* Subtle Route Settle (ease-out 190ms) */
 .ka-route-enter {
-  animation: kaEnterRoute 220ms var(--ka-ease-out) backwards;
+  animation: kaEnterRoute 190ms var(--ka-ease-out) backwards;
 }
 
-/* Origin-Anchored Popovers & Menus (Rule 5) */
+/* Mobile Thumb-Zone Touch Target Guarantee (>= 44px) */
+.ka-thumb-target {
+  min-height: 44px;
+  min-width: 44px;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Origin-Anchored Popovers & Menus (ease-out 170ms) */
 .ka-menu-origin-tr {
   transform-origin: top right;
-  animation: kaMenuOriginPop 210ms var(--ka-ease-out) both;
+  animation: kaMenuOriginPop 170ms var(--ka-ease-out) both;
 }
 
 .ka-menu-origin-tl {
   transform-origin: top left;
-  animation: kaMenuOriginPop 210ms var(--ka-ease-out) both;
+  animation: kaMenuOriginPop 170ms var(--ka-ease-out) both;
 }
 
 .ka-menu-origin-t {
   transform-origin: top center;
-  animation: kaMenuOriginPop 210ms var(--ka-ease-out) both;
+  animation: kaMenuOriginPop 170ms var(--ka-ease-out) both;
 }
 
 .ka-accordion-enter {
   transform-origin: top center;
-  animation: kaAccordionUnfold 210ms var(--ka-ease-out) both;
+  animation: kaAccordionUnfold 170ms var(--ka-ease-out) both;
 }
 
 .ka-drawer-slide-l {
-  animation: kaDrawerSlideLeft 250ms var(--ka-ease-out) both;
+  animation: kaDrawerSlideLeft 220ms var(--ka-ease-subtle) both;
 }
 
 .ka-backdrop-enter {
-  animation: kaBackdropFade 200ms var(--ka-ease-out) both;
+  animation: kaBackdropFade 160ms var(--ka-ease-out) both;
 }
 
 .ka-modal-enter {
   transform-origin: center;
-  animation: kaModalEmersion 230ms var(--ka-ease-out) both;
+  animation: kaModalEmersion 200ms var(--ka-ease-out) both;
 }
 
 /* Crisp Carousel Ease-Out Track */
 .ka-slide-track {
   transition-property: transform;
-  transition-duration: 280ms;
-  transition-timing-function: var(--ka-ease-out);
+  transition-duration: 240ms;
+  transition-timing-function: var(--ka-ease-subtle);
 }
 
 @keyframes kaSheetSlideUp {
@@ -272,14 +305,44 @@
 }
 
 .ka-sheet-slide-up {
-  animation: kaSheetSlideUp 220ms var(--ka-ease-out) both;
+  animation: kaSheetSlideUp 230ms var(--ka-ease-out) both;
 }
 
+@keyframes kaProgressSlide {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+  }
+  50% {
+    transform: translate3d(85%, 0, 0);
+  }
+  100% {
+    transform: translate3d(260%, 0, 0);
+  }
+}
+
+/* Reduced Motion: replace large translations/scales with calm opacity fade */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+  .ka-route-enter,
+  .ka-stagger,
+  .ka-menu-origin-tr,
+  .ka-menu-origin-tl,
+  .ka-menu-origin-t,
+  .ka-accordion-enter,
+  .ka-drawer-slide-l,
+  .ka-modal-enter,
+  .ka-sheet-slide-up {
+    animation-name: kaBackdropFade !important;
+    animation-duration: 120ms !important;
+    animation-delay: 0ms !important;
+    transform: none !important;
+  }
+
+  .ka-press:not(:disabled):active,
+  .ka-card-interactive:not(:disabled):active {
+    transform: none !important;
+  }
+
+  html {
     scroll-behavior: auto !important;
   }
 }

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import Decimal from 'decimal.js';
 import { QRCodeSVG } from 'qrcode.react';
 import {
@@ -86,6 +87,16 @@ import {
 } from '../lib/pdf/pdf-share-service';
 import { canAccessRouteWithStaffPermissions } from '../lib/rbac/staff-rbac';
 import { useApp } from '../context/AppContext';
+import { useSystemFeedback } from '../context/SystemFeedbackContext';
+import { StatusStepper } from '../components/ui/SystemStatusKit';
+import { RollingNumber, SpringSheetOverlay } from '../components/ui/MotionPrimitives';
+import {
+  MOTION_DURATION,
+  MOTION_EASE_EXIT,
+  MOTION_EASE_OUT,
+  MOTION_SPRING,
+} from '../lib/ui/motion-system';
+import type { ProcessStage } from '../lib/ui/system-status';
 import { useOnlineStatus } from '../hooks/usePWAInstall';
 import { useHardwareBarcodeScanner } from '../hooks/useHardwareBarcodeScanner';
 import { calculateOrderTax } from '../lib/tax/indonesia-tax-engine';
@@ -216,6 +227,10 @@ export function PosPage() {
     recordSecurityAuditLog,
     regionalTaxRegistry,
   } = useApp();
+  const systemFeedback = useSystemFeedback();
+  const [checkoutProcessing, setCheckoutProcessing] = useState(false);
+  const [checkoutJustSucceeded, setCheckoutJustSucceeded] = useState(false);
+  const [checkoutStages, setCheckoutStages] = useState<ProcessStage[]>([]);
 
   const { tenant, products, categories, tables, customFields, recipes: productRecipes } =
     activeWorkspace;
@@ -1375,15 +1390,71 @@ export function PosPage() {
       cashChangeInfo.changeAmount.gt(0)
         ? cashChangeInfo.changeAmount.toFixed(4)
         : null;
+    const methodMeta = getPaymentChannelMeta(created.payment?.paymentMethod ?? paymentMethod);
+    const totalItemCount = created.items.reduce((sum, item) => sum + Number(item.qty || 0), 0);
+    const proofPayload = {
+      id: created.id,
+      title: paymentMethod === 'PAY_LATER' ? 'Kasbon Berhasil Dicatat' : 'Pembayaran Berhasil',
+      subtitle: `${tenant.name} · ${methodMeta.label}`,
+      referenceCode: created.orderNumber,
+      timestampIso: created.createdAt || new Date().toISOString(),
+      statusLabel:
+        paymentMethod === 'PAY_LATER'
+          ? 'Piutang & Jurnal Tercatat'
+          : 'Lunas, Stok & Jurnal Tercatat',
+      amountLabel: 'Total Transaksi',
+      amountValue: formatRupiah(created.grandTotal),
+      stages: [
+        { id: 'process', label: 'Diproses', state: 'done' as const },
+        { id: 'ledger', label: 'Stok & Jurnal', state: 'done' as const },
+        { id: 'proof', label: 'Bukti Siap', state: 'done' as const },
+      ],
+      details: [
+        { label: 'Pelanggan', value: created.customerName || 'Pelanggan Umum' },
+        { label: 'Metode', value: methodMeta.label },
+        { label: 'Jumlah Item', value: `${totalItemCount} item`, mono: true },
+        ...(changeToDisplay
+          ? [
+              {
+                label: 'Kembalian',
+                value: formatRupiah(changeToDisplay),
+                mono: true,
+                highlight: 'emerald' as const,
+              },
+            ]
+          : []),
+        ...(created.payment?.gatewayRefId
+          ? [{ label: 'Ref. Pembayaran', value: created.payment.gatewayRefId, mono: true }]
+          : []),
+      ],
+      shareText: buildWhatsappReceiptText(created),
+      whatsappPhone: created.customerPhoneWa || undefined,
+      primaryActionLabel: 'Cetak / Unduh Struk',
+      onPrimaryAction: () => setReceiptOrder(created),
+    };
+
     resetPosForNewTransaction({
       keepCompletedBanner: shouldPrint ? null : created,
       keepChangeAmount: shouldPrint ? null : changeToDisplay,
     });
     if (shouldPrint) {
       setReceiptOrder(created);
+      systemFeedback.notify({
+        variant: 'success',
+        title: `Transaksi ${created.orderNumber} selesai`,
+        detail: `${formatRupiah(created.grandTotal)} · Struk siap dicetak atau dibagikan.`,
+        proof: proofPayload,
+      });
     } else {
       setReceiptOrder(null);
       setScanToast(null);
+      systemFeedback.notify({
+        variant: 'success',
+        title: `Transaksi ${created.orderNumber} tercatat`,
+        detail: `${formatRupiah(created.grandTotal)} · ${methodMeta.label}`,
+        proof: proofPayload,
+      });
+      systemFeedback.showProof(proofPayload, tenant.name);
     }
 
     // Return Customer Facing Display to IDLE after 6 seconds so customer sees PAID animation first
@@ -1421,7 +1492,7 @@ export function PosPage() {
   };
 
   const handleCheckout = async () => {
-    if (!cart.length) return;
+    if (!cart.length || checkoutProcessing) return;
     if (paymentMethod === 'PAY_LATER') {
       const cleanCustomer = customerName.trim();
       if (!cleanCustomer) {
@@ -1429,8 +1500,23 @@ export function PosPage() {
         showTimedToast('Kasbon wajib mencantumkan nama pelanggan.', 3500);
         return;
       }
+      if (!systemFeedback.acquireActionLock('pos-checkout')) return;
       setKasbonError(null);
-      finalizeOrderCheckout(undefined, undefined, `Kasbon / Tempo · ${cleanCustomer}`);
+      setCheckoutProcessing(true);
+      setCheckoutStages([
+        { id: 'process', label: 'Diproses', state: 'done' },
+        { id: 'ledger', label: 'Catat Kasbon', state: 'active' },
+        { id: 'proof', label: 'Bukti Siap', state: 'pending' },
+      ]);
+      try {
+        finalizeOrderCheckout(undefined, undefined, `Kasbon / Tempo · ${cleanCustomer}`);
+        setCheckoutJustSucceeded(true);
+        window.setTimeout(() => setCheckoutJustSucceeded(false), 900);
+      } finally {
+        setCheckoutProcessing(false);
+        setCheckoutStages([]);
+        systemFeedback.releaseActionLock('pos-checkout', 700);
+      }
       return;
     }
     if (paymentMethod === 'CASH') {
@@ -1441,7 +1527,22 @@ export function PosPage() {
         );
         return;
       }
-      finalizeOrderCheckout();
+      if (!systemFeedback.acquireActionLock('pos-checkout')) return;
+      setCheckoutProcessing(true);
+      setCheckoutStages([
+        { id: 'process', label: 'Diproses', state: 'done' },
+        { id: 'ledger', label: 'Stok & Jurnal', state: 'active' },
+        { id: 'proof', label: 'Bukti Siap', state: 'pending' },
+      ]);
+      try {
+        finalizeOrderCheckout();
+        setCheckoutJustSucceeded(true);
+        window.setTimeout(() => setCheckoutJustSucceeded(false), 900);
+      } finally {
+        setCheckoutProcessing(false);
+        setCheckoutStages([]);
+        systemFeedback.releaseActionLock('pos-checkout', 700);
+      }
       return;
     }
     if (paymentMethod === 'SPLIT_CASH_QRIS') {
@@ -1456,11 +1557,18 @@ export function PosPage() {
       setStaticQrisModalOpen(true);
       return;
     }
+    if (!systemFeedback.acquireActionLock('pos-checkout-noncash')) return;
     // Mode 1: Counter Screen + Live Customer Facing Display sync via /api/payments/create
+    setCheckoutProcessing(true);
     setPaymentVerifyError(null);
     setPaymentSessionLoading(true);
     setPaymentModalOpen(true);
     setGatewayTxn(null);
+    const gwTask = systemFeedback.startTask('Menyiapkan sesi pembayaran non-tunai...', [
+      { id: 'prepare', label: 'Diproses', state: 'active' },
+      { id: 'send', label: 'Kirim ke Gateway', state: 'pending' },
+      { id: 'ready', label: 'QR / Tagihan Siap', state: 'pending' },
+    ]);
     try {
       const mapped = mapMethodToGatewayCategory(paymentMethod);
       const orderNumDraft = `POS-${Date.now().toString(36).toUpperCase()}`;
@@ -1518,19 +1626,27 @@ export function PosPage() {
           setGatewayTxn(gwJson.transaction);
         }
       }
+      gwTask.setStage('send');
       const data = await legacyRes.json();
       if (!legacyRes.ok || !data.session) {
         if (!gwRes.ok) {
-          setPaymentVerifyError(data.error || 'Gagal membuat sesi pembayaran non-tunai.');
+          const msg = data.error || 'Gagal membuat sesi pembayaran non-tunai.';
+          setPaymentVerifyError(msg);
+          gwTask.fail('Gagal menyiapkan pembayaran', msg);
           return;
         }
       } else {
         setPaymentSession(data.session as AutoPaymentSession);
       }
+      gwTask.dismiss();
     } catch {
-      setPaymentVerifyError('Tidak dapat terhubung ke layanan verifikasi pembayaran.');
+      const msg = 'Tidak dapat terhubung ke layanan verifikasi pembayaran.';
+      setPaymentVerifyError(msg);
+      gwTask.fail('Koneksi gateway terganggu', msg);
     } finally {
       setPaymentSessionLoading(false);
+      setCheckoutProcessing(false);
+      systemFeedback.releaseActionLock('pos-checkout-noncash', 650);
     }
   };
 
@@ -1803,13 +1919,15 @@ export function PosPage() {
           >
             <span
               aria-hidden="true"
-              className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
+              className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors duration-150 ${
                 shiftModeEnabled ? 'bg-emerald-600' : 'bg-stone-300 dark:bg-stone-700'
               }`}
             >
-              <span
-                className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${
-                  shiftModeEnabled ? 'translate-x-3.5' : 'translate-x-0.5'
+              <motion.span
+                layout
+                transition={MOTION_SPRING.toggle}
+                className={`inline-block h-3 w-3 rounded-full bg-white shadow-xs ${
+                  shiftModeEnabled ? 'ml-auto' : 'mr-auto'
                 }`}
               />
             </span>
@@ -3216,12 +3334,29 @@ export function PosPage() {
                 data-testid="pos-cart-list"
                 className="divide-y divide-stone-100 dark:divide-stone-800 max-h-[280px] overflow-y-auto pr-1"
               >
+                <AnimatePresence mode="popLayout" initial={false}>
                 {pricedCart.map((item, idx) => {
                   const lineTotal = new Decimal(item.effectiveUnitPrice).times(item.qty);
                   const isNewest = idx === 0 && lastScannedProductId === item.product.id;
                   return (
-                    <div
+                    <motion.div
                       key={item.cartKey}
+                      layout="position"
+                      initial={{ opacity: 0, y: -6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{
+                        opacity: 0,
+                        scale: 0.97,
+                        transition: {
+                          duration: MOTION_DURATION.fastExit,
+                          ease: MOTION_EASE_EXIT,
+                        },
+                      }}
+                      transition={{
+                        duration: MOTION_DURATION.micro,
+                        ease: MOTION_EASE_OUT,
+                        layout: MOTION_SPRING.layout,
+                      }}
                       data-testid={`pos-cart-row-${item.cartKey}`}
                       data-product-name={item.product.name}
                       className={`py-2.5 space-y-2 ${
@@ -3386,9 +3521,10 @@ export function PosPage() {
                           className="w-full px-2.5 py-1 text-xs bg-stone-50 dark:bg-[#141312] text-stone-900 dark:text-stone-100 border border-stone-200 dark:border-stone-700 rounded-md focus:outline-none focus:border-emerald-600"
                         />
                       )}
-                    </div>
+                    </motion.div>
                   );
                 })}
+                </AnimatePresence>
               </div>
             )}
 
@@ -3911,14 +4047,13 @@ export function PosPage() {
                     </div>
                   </>
                 )}
-                <div className="flex justify-between items-baseline text-base font-bold text-stone-900 pt-1">
+                <div className="flex justify-between items-baseline text-base font-bold text-stone-900 dark:text-stone-100 pt-1">
                   <span>Total Bayar</span>
-                  <span
-                    data-testid="pos-grand-total"
-                    className="text-lg font-mono tabular-nums text-emerald-700"
-                  >
-                    {formatRupiah(totals.grandTotal)}
-                  </span>
+                  <RollingNumber
+                    testId="pos-grand-total"
+                    formatted={formatRupiah(totals.grandTotal)}
+                    className="text-lg text-emerald-700 dark:text-emerald-400"
+                  />
                 </div>
               </div>
 
@@ -4186,13 +4321,14 @@ export function PosPage() {
                       }`}
                     >
                       <span>{cashChangeInfo.isSufficient ? 'Kembalian' : 'Uang Kurang'}</span>
-                      <span className="font-mono tabular-nums text-sm">
-                        {formatRupiah(
+                      <RollingNumber
+                        formatted={formatRupiah(
                           cashChangeInfo.isSufficient
                             ? cashChangeInfo.changeAmount
                             : cashChangeInfo.shortfallAmount
                         )}
-                      </span>
+                        className="text-sm"
+                      />
                     </div>
                   )}
                 </div>
@@ -4217,30 +4353,101 @@ export function PosPage() {
               )}
 
               <div className="flex flex-col gap-2">
+                {checkoutStages.length > 0 && (
+                  <StatusStepper stages={checkoutStages} testId="pos-checkout-stepper" />
+                )}
                 <button
                   ref={checkoutBtnRef}
                   type="button"
                   data-testid="pos-checkout-btn"
+                  data-morph-state={
+                    checkoutProcessing
+                      ? 'loading'
+                      : checkoutJustSucceeded
+                      ? 'success'
+                      : 'idle'
+                  }
+                  aria-busy={checkoutProcessing || undefined}
                   disabled={
-                    cart.length === 0 ||
+                    checkoutProcessing ||
+                    (!checkoutJustSucceeded && cart.length === 0) ||
                     (paymentMethod === 'CASH' &&
                       cashChangeInfo.hasTenderedInput &&
                       !cashChangeInfo.isSufficient)
                   }
                   onClick={() => void handleCheckout()}
-                  className="w-full min-h-[46px] py-3 px-4 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:bg-stone-200 disabled:text-stone-400 rounded-lg transition-colors whitespace-nowrap"
+                  className={`ka-press w-full min-h-[46px] py-3 px-4 inline-flex items-center justify-center gap-2 text-sm font-semibold text-white rounded-lg transition-colors whitespace-nowrap overflow-hidden ${
+                    checkoutJustSucceeded
+                      ? 'bg-emerald-700'
+                      : 'bg-emerald-600 hover:bg-emerald-700 disabled:bg-stone-200 dark:disabled:bg-stone-800 disabled:text-stone-400 dark:disabled:text-stone-500'
+                  }`}
                 >
-                  {paymentMethod === 'CASH'
-                    ? cart.length > 0
-                      ? `Bayar Tunai · ${formatRupiah(totals.grandTotal)}`
-                      : 'Bayar Tunai'
-                    : paymentMethod === 'PAY_LATER'
-                    ? cart.length > 0
-                      ? `Catat Kasbon · ${formatRupiah(totals.grandTotal)}`
-                      : 'Catat Kasbon'
-                    : cart.length > 0
-                    ? `Bayar ${getPaymentChannelMeta(paymentMethod).shortLabel} · ${formatRupiah(totals.grandTotal)}`
-                    : `Bayar ${getPaymentChannelMeta(paymentMethod).shortLabel}`}
+                  <AnimatePresence mode="wait" initial={false}>
+                    {checkoutProcessing ? (
+                      <motion.span
+                        key="checkout-loading"
+                        initial={{ opacity: 0, y: 5 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{
+                          opacity: 0,
+                          y: -5,
+                          transition: { duration: MOTION_DURATION.fastExit, ease: MOTION_EASE_EXIT },
+                        }}
+                        transition={{ duration: MOTION_DURATION.micro, ease: MOTION_EASE_OUT }}
+                        className="inline-flex items-center justify-center gap-2"
+                      >
+                        <Loader2 className="w-4 h-4 animate-spin shrink-0" strokeWidth={1.75} />
+                        <span>Memproses Transaksi...</span>
+                      </motion.span>
+                    ) : checkoutJustSucceeded ? (
+                      <motion.span
+                        key="checkout-success"
+                        initial={{ opacity: 0, scale: 0.92 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={{
+                          opacity: 0,
+                          scale: 0.96,
+                          transition: { duration: MOTION_DURATION.fastExit, ease: MOTION_EASE_EXIT },
+                        }}
+                        transition={{ duration: MOTION_DURATION.micro, ease: MOTION_EASE_OUT }}
+                        className="inline-flex items-center justify-center gap-2"
+                      >
+                        <CheckCircle2 className="w-4 h-4 shrink-0" strokeWidth={2} />
+                        <span>Transaksi Berhasil</span>
+                      </motion.span>
+                    ) : (
+                      <motion.span
+                        key={`checkout-idle-${paymentMethod}-${cart.length > 0 ? 'has' : 'empty'}`}
+                        initial={{ opacity: 0, y: 3 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{
+                          opacity: 0,
+                          y: -3,
+                          transition: { duration: MOTION_DURATION.fastExit, ease: MOTION_EASE_EXIT },
+                        }}
+                        transition={{ duration: MOTION_DURATION.micro, ease: MOTION_EASE_OUT }}
+                        className="inline-flex items-center justify-center gap-1.5"
+                      >
+                        {paymentMethod === 'CASH' ? (
+                          cart.length > 0 ? (
+                            `Bayar Tunai · ${formatRupiah(totals.grandTotal)}`
+                          ) : (
+                            'Bayar Tunai'
+                          )
+                        ) : paymentMethod === 'PAY_LATER' ? (
+                          cart.length > 0 ? (
+                            `Catat Kasbon · ${formatRupiah(totals.grandTotal)}`
+                          ) : (
+                            'Catat Kasbon'
+                          )
+                        ) : cart.length > 0 ? (
+                          `Bayar ${getPaymentChannelMeta(paymentMethod).shortLabel} · ${formatRupiah(totals.grandTotal)}`
+                        ) : (
+                          `Bayar ${getPaymentChannelMeta(paymentMethod).shortLabel}`
+                        )}
+                      </motion.span>
+                    )}
+                  </AnimatePresence>
                 </button>
                 {!canUseThermalPrint && (
                   <p
@@ -4277,148 +4484,174 @@ export function PosPage() {
         )}
       </div>
 
-      {/* Sticky Mobile Cart Bar -> Opens 1-Tap Bottom Sheet Checkout */}
-      {cart.length > 0 && !isCheckoutBtnVisible && !mobileCartSheetOpen && (
-        <div
-          data-testid="pos-mobile-checkout-bar"
-          className="lg:hidden fixed bottom-[calc(4rem+env(safe-area-inset-bottom))] inset-x-0 z-30 bg-white/95 dark:bg-[#1C1917]/95 backdrop-blur-md border-t border-stone-200 dark:border-stone-800 px-4 py-2.5 flex items-center justify-between gap-3 shadow-md"
+      {/* Sticky Mobile Cart Bar -> Opens 1-Tap Draggable Spring Bottom Sheet Checkout */}
+      <AnimatePresence>
+        {cart.length > 0 && !isCheckoutBtnVisible && !mobileCartSheetOpen && (
+          <motion.div
+            key="pos-mobile-checkout-bar"
+            data-testid="pos-mobile-checkout-bar"
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{
+              opacity: 0,
+              y: 16,
+              transition: { duration: MOTION_DURATION.fastExit, ease: MOTION_EASE_EXIT },
+            }}
+            transition={{ duration: MOTION_DURATION.enter, ease: MOTION_EASE_OUT }}
+            className="lg:hidden fixed bottom-[calc(4rem+env(safe-area-inset-bottom))] inset-x-0 z-30 bg-white/95 dark:bg-[#1C1917]/95 backdrop-blur-md border-t border-stone-200 dark:border-stone-800 px-4 py-2.5 flex items-center justify-between gap-3 shadow-md"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic('light');
+                setMobileCartSheetOpen(true);
+              }}
+              className="min-w-0 text-left flex-1"
+            >
+              <p className="text-[11px] font-medium text-stone-500 dark:text-stone-400">
+                {cart.reduce((s, i) => s + i.qty, 0)} item · Ketuk untuk bayar
+              </p>
+              <RollingNumber
+                formatted={formatRupiah(totals.grandTotal)}
+                className="text-base font-bold text-emerald-700 dark:text-emerald-400 truncate"
+              />
+            </button>
+            <button
+              type="button"
+              data-testid="pos-mobile-open-sheet-btn"
+              onClick={() => {
+                triggerHaptic('light');
+                setMobileCartSheetOpen(true);
+              }}
+              className="ka-press min-h-[44px] px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl whitespace-nowrap shrink-0"
+            >
+              Bayar ({cart.reduce((s, i) => s + i.qty, 0)})
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Mobile Checkout Bottom Sheet (Draggable Spring Physics + Fast Exit) */}
+      <ViewportPortal>
+        <SpringSheetOverlay
+          open={mobileCartSheetOpen && cart.length > 0}
+          onClose={() => setMobileCartSheetOpen(false)}
+          testId="pos-mobile-bottom-sheet"
+          ariaLabelledBy="pos-mobile-sheet-title"
+          maxWidthClass="sm:max-w-lg"
+          allowSwipeDown
         >
-          <button
-            type="button"
-            onClick={() => {
-              triggerHaptic('light');
-              setMobileCartSheetOpen(true);
-            }}
-            className="min-w-0 text-left flex-1"
-          >
-            <p className="text-[11px] font-medium text-stone-500 dark:text-stone-400">
-              {cart.reduce((s, i) => s + i.qty, 0)} item · Ketuk untuk bayar
-            </p>
-            <p className="text-base font-bold font-mono tabular-nums text-emerald-700 dark:text-emerald-400 truncate">
-              {formatRupiah(totals.grandTotal)}
-            </p>
-          </button>
-          <button
-            type="button"
-            data-testid="pos-mobile-open-sheet-btn"
-            onClick={() => {
-              triggerHaptic('light');
-              setMobileCartSheetOpen(true);
-            }}
-            className="ka-press min-h-[44px] px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl whitespace-nowrap shrink-0"
-          >
-            Bayar ({cart.reduce((s, i) => s + i.qty, 0)})
-          </button>
-        </div>
-      )}
+          {/* Drag Handle */}
+          <div className="pt-2.5 pb-1 flex justify-center shrink-0">
+            <span className="w-10 h-1.5 rounded-full bg-stone-300 dark:bg-stone-700" />
+          </div>
 
-      {/* Mobile Checkout Bottom Sheet (1-Tap Cart + Quick Cash Denominations) */}
-      {mobileCartSheetOpen && cart.length > 0 && (
-        <ViewportPortal>
-          <div
-            className="lg:hidden fixed inset-0 z-[90] flex flex-col justify-end"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Keranjang & Pembayaran Cepat"
-            data-testid="pos-mobile-bottom-sheet"
-          >
-            <div
-              className="ka-backdrop-enter fixed inset-0 bg-stone-950/55 backdrop-blur-[1px]"
-              onClick={() => setMobileCartSheetOpen(false)}
-            />
-            <div className="ka-sheet-slide-up relative z-10 max-h-[86vh] flex flex-col rounded-t-3xl bg-white dark:bg-[#1C1917] text-stone-900 dark:text-stone-100 border-t border-stone-200 dark:border-stone-800 shadow-2xl pb-[env(safe-area-inset-bottom)]">
-              {/* Drag Handle */}
-              <div className="pt-2.5 pb-1 flex justify-center shrink-0">
-                <span className="w-10 h-1.5 rounded-full bg-stone-300 dark:bg-stone-700" />
-              </div>
+          {/* Header */}
+          <div className="px-4 pb-3 border-b border-stone-100 dark:border-stone-800 flex items-center justify-between gap-2 shrink-0">
+            <div>
+              <h2
+                id="pos-mobile-sheet-title"
+                className="text-sm font-bold text-stone-900 dark:text-stone-100"
+              >
+                Keranjang ({cart.reduce((s, i) => s + i.qty, 0)} item)
+              </h2>
+              <p className="text-xs font-mono font-bold tabular-nums text-emerald-700 dark:text-emerald-400 inline-flex items-baseline gap-1">
+                <span>Total</span>
+                <RollingNumber formatted={formatRupiah(totals.grandTotal)} />
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="pos-mobile-hold-cart-btn"
+                onClick={handleHoldCurrentCart}
+                className="ka-press inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 rounded-lg"
+              >
+                <PauseCircle className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <span>Tahan</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileCartSheetOpen(false)}
+                aria-label="Tutup keranjang"
+                className="ka-press min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg text-stone-500 dark:text-stone-400 hover:bg-stone-100 dark:hover:bg-stone-800"
+              >
+                <X className="w-5 h-5" strokeWidth={1.75} />
+              </button>
+            </div>
+          </div>
 
-              {/* Header */}
-              <div className="px-4 pb-3 border-b border-stone-100 dark:border-stone-800 flex items-center justify-between gap-2 shrink-0">
-                <div>
-                  <h2 className="text-sm font-bold text-stone-900 dark:text-stone-100">
-                    Keranjang ({cart.reduce((s, i) => s + i.qty, 0)} item)
-                  </h2>
-                  <p className="text-xs font-mono font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
-                    Total {formatRupiah(totals.grandTotal)}
-                  </p>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    data-testid="pos-mobile-hold-cart-btn"
-                    onClick={handleHoldCurrentCart}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 rounded-lg"
+          {/* Scrollable Items + Payment Controls */}
+          <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3.5">
+            <div className="divide-y divide-stone-100 dark:divide-stone-800 border border-stone-200 dark:border-stone-800 rounded-xl overflow-hidden">
+              <AnimatePresence mode="popLayout" initial={false}>
+                {pricedCart.map((item) => (
+                  <motion.div
+                    key={item.cartKey}
+                    layout="position"
+                    initial={{ opacity: 0, y: -4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{
+                      opacity: 0,
+                      scale: 0.96,
+                      transition: { duration: MOTION_DURATION.fastExit, ease: MOTION_EASE_EXIT },
+                    }}
+                    transition={{
+                      duration: MOTION_DURATION.micro,
+                      ease: MOTION_EASE_OUT,
+                      layout: MOTION_SPRING.layout,
+                    }}
+                    className="px-3 py-2.5 flex items-center justify-between gap-2 bg-white dark:bg-[#141312]"
                   >
-                    <PauseCircle className="w-3.5 h-3.5" strokeWidth={1.75} />
-                    <span>Tahan</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMobileCartSheetOpen(false)}
-                    aria-label="Tutup keranjang"
-                    className="p-2 rounded-lg text-stone-500 dark:text-stone-400 hover:bg-stone-100 dark:hover:bg-stone-800"
-                  >
-                    <X className="w-5 h-5" strokeWidth={1.75} />
-                  </button>
-                </div>
-              </div>
-
-              {/* Scrollable Items + Payment Controls */}
-              <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3.5">
-                <div className="divide-y divide-stone-100 dark:divide-stone-800 border border-stone-200 dark:border-stone-800 rounded-xl overflow-hidden">
-                  {pricedCart.map((item) => (
-                    <div
-                      key={item.cartKey}
-                      className="px-3 py-2.5 flex items-center justify-between gap-2 bg-white dark:bg-[#141312]"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <p className="text-xs font-semibold text-stone-900 dark:text-stone-100 truncate">
-                          {item.product.name}
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-semibold text-stone-900 dark:text-stone-100 truncate">
+                        {item.product.name}
+                      </p>
+                      {item.selectedModifiers && item.selectedModifiers.length > 0 && (
+                        <p className="text-[10px] text-emerald-700 dark:text-emerald-400 leading-snug">
+                          {formatModifierSummary(item.selectedModifiers)}
                         </p>
-                        {item.selectedModifiers && item.selectedModifiers.length > 0 && (
-                          <p className="text-[10px] text-emerald-700 dark:text-emerald-400 leading-snug">
-                            {formatModifierSummary(item.selectedModifiers)}
-                          </p>
-                        )}
-                        {item.notes && (
-                          <p className="text-[10px] text-amber-700 dark:text-amber-400">
-                            Catatan: {item.notes}
-                          </p>
-                        )}
-                        <p className="text-[11px] font-mono tabular-nums text-stone-500 dark:text-stone-400">
-                          {formatRupiah(item.effectiveUnitPrice)} × {item.qty}
+                      )}
+                      {item.notes && (
+                        <p className="text-[10px] text-amber-700 dark:text-amber-400">
+                          Catatan: {item.notes}
                         </p>
-                      </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            triggerHaptic('light');
-                            updateQty(item.cartKey, -1);
-                          }}
-                          aria-label={`Kurangi ${item.product.name}`}
-                          className="h-9 w-9 rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 flex items-center justify-center text-stone-700 dark:text-stone-200"
-                        >
-                          <Minus className="w-3.5 h-3.5" strokeWidth={2} />
-                        </button>
-                        <span className="w-7 text-center text-xs font-mono font-bold tabular-nums">
-                          {item.qty}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            triggerHaptic('light');
-                            updateQty(item.cartKey, 1);
-                          }}
-                          aria-label={`Tambah ${item.product.name}`}
-                          className="h-9 w-9 rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 flex items-center justify-center text-stone-700 dark:text-stone-200"
-                        >
-                          <Plus className="w-3.5 h-3.5" strokeWidth={2} />
-                        </button>
-                      </div>
+                      )}
+                      <p className="text-[11px] font-mono tabular-nums text-stone-500 dark:text-stone-400">
+                        {formatRupiah(item.effectiveUnitPrice)} × {item.qty}
+                      </p>
                     </div>
-                  ))}
-                </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          triggerHaptic('light');
+                          updateQty(item.cartKey, -1);
+                        }}
+                        aria-label={`Kurangi ${item.product.name}`}
+                        className="ka-press h-9 w-9 rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 flex items-center justify-center text-stone-700 dark:text-stone-200"
+                      >
+                        <Minus className="w-3.5 h-3.5" strokeWidth={2} />
+                      </button>
+                      <span className="w-7 text-center text-xs font-mono font-bold tabular-nums">
+                        {item.qty}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          triggerHaptic('light');
+                          updateQty(item.cartKey, 1);
+                        }}
+                        aria-label={`Tambah ${item.product.name}`}
+                        className="ka-press h-9 w-9 rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 flex items-center justify-center text-stone-700 dark:text-stone-200"
+                      >
+                        <Plus className="w-3.5 h-3.5" strokeWidth={2} />
+                      </button>
+                    </div>
+                  </motion.div>
+                ))}
+              </AnimatePresence>
+            </div>
 
                 {/* Payment Method */}
                 <div className="space-y-1.5">
@@ -4562,32 +4795,39 @@ export function PosPage() {
               </div>
 
               {/* Fixed Bottom Primary Checkout Button */}
-              <div className="p-4 border-t border-stone-100 dark:border-stone-800 shrink-0">
+              <div className="p-4 border-t border-stone-100 dark:border-stone-800 pb-[max(1rem,env(safe-area-inset-bottom))] shrink-0">
                 <button
                   type="button"
                   data-testid="pos-mobile-sheet-checkout-btn"
+                  aria-busy={checkoutProcessing || undefined}
                   disabled={
-                    paymentMethod === 'CASH' &&
-                    cashChangeInfo.hasTenderedInput &&
-                    !cashChangeInfo.isSufficient
+                    checkoutProcessing ||
+                    (paymentMethod === 'CASH' &&
+                      cashChangeInfo.hasTenderedInput &&
+                      !cashChangeInfo.isSufficient)
                   }
                   onClick={() => {
                     setMobileCartSheetOpen(false);
                     void handleCheckout();
                   }}
-                  className="ka-press w-full h-12 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-stone-300 dark:disabled:bg-stone-800 disabled:text-stone-500 text-sm font-bold text-white"
+                  className="ka-press w-full h-12 inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-stone-300 dark:disabled:bg-stone-800 disabled:text-stone-500 text-sm font-bold text-white"
                 >
-                  {paymentMethod === 'CASH'
-                    ? `Bayar Tunai · ${formatRupiah(totals.grandTotal)}`
-                    : paymentMethod === 'PAY_LATER'
-                    ? `Catat Kasbon · ${formatRupiah(totals.grandTotal)}`
-                    : `Bayar ${getPaymentChannelMeta(paymentMethod).shortLabel} · ${formatRupiah(totals.grandTotal)}`}
+                  {checkoutProcessing ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin shrink-0" strokeWidth={1.75} />
+                      <span>Memproses...</span>
+                    </>
+                  ) : paymentMethod === 'CASH' ? (
+                    `Bayar Tunai · ${formatRupiah(totals.grandTotal)}`
+                  ) : paymentMethod === 'PAY_LATER' ? (
+                    `Catat Kasbon · ${formatRupiah(totals.grandTotal)}`
+                  ) : (
+                    `Bayar ${getPaymentChannelMeta(paymentMethod).shortLabel} · ${formatRupiah(totals.grandTotal)}`
+                  )}
                 </button>
               </div>
-            </div>
-          </div>
-        </ViewportPortal>
-      )}
+        </SpringSheetOverlay>
+      </ViewportPortal>
 
       {/* Simplified 1-Step Buka Kasir Modal (Closing & Variance handled in unified DailyClosingModal) */}
       <ModalShell

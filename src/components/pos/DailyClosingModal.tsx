@@ -23,6 +23,7 @@ import {
 import Decimal from 'decimal.js';
 import { triggerHaptic } from '../../lib/platform/haptics';
 import { useApp } from '../../context/AppContext';
+import { useSystemFeedback } from '../../context/SystemFeedbackContext';
 import {
   computeLiveShiftReconciliation,
   resolveCashierShiftModeEnabled,
@@ -65,6 +66,7 @@ export function DailyClosingModal({ open, onClose, onNotify }: DailyClosingModal
     navigate,
     session,
   } = useApp();
+  const systemFeedback = useSystemFeedback();
   const tenant = activeWorkspace.tenant;
   const savedOwnerWa =
     tenant.settings?.ownerClosingPhoneWa?.trim() ||
@@ -251,46 +253,91 @@ export function DailyClosingModal({ open, onClose, onNotify }: DailyClosingModal
 
   const handleConfirmCloseShift = async (alsoBackupToNeon: boolean) => {
     if (!openShift || frozenAfterClose) return;
-    const effectiveActual = actualCash.trim() !== '' ? actualCash : expectedRoundedStr;
-    const finalRecon = computeLiveShiftReconciliation({
-      tenantName: tenant.name,
-      shift: openShift,
-      orders: activeWorkspace.orders,
-      expenses: activeWorkspace.expenses,
-      actualCashCounted: effectiveActual,
-    });
-    const res = closeActiveCashierShift(
-      new Decimal(finalRecon.actualCashCounted).toFixed(4)
-    );
-    const varianceDec = new Decimal(res.variance || '0');
-    const varianceLabel = varianceDec.eq(0)
-      ? 'PAS'
-      : varianceDec.gt(0)
-        ? `LEBIH ${formatRupiah(varianceDec.toFixed(4))}`
-        : `KURANG ${formatRupiah(varianceDec.abs().toFixed(4))}`;
+    if (!systemFeedback.acquireActionLock('daily-close-shift')) return;
+    const task = systemFeedback.startTask('Menutup shift & merekonsiliasi kas laci...', [
+      { id: 'reconcile', label: 'Hitung Kas', state: 'active' },
+      { id: 'close', label: 'Tutup Shift', state: 'pending' },
+      ...(alsoBackupToNeon ? [{ id: 'backup', label: 'Backup Server', state: 'pending' as const }] : []),
+    ]);
+    try {
+      const effectiveActual = actualCash.trim() !== '' ? actualCash : expectedRoundedStr;
+      const finalRecon = computeLiveShiftReconciliation({
+        tenantName: tenant.name,
+        shift: openShift,
+        orders: activeWorkspace.orders,
+        expenses: activeWorkspace.expenses,
+        actualCashCounted: effectiveActual,
+      });
+      task.setStage('close');
+      const res = closeActiveCashierShift(
+        new Decimal(finalRecon.actualCashCounted).toFixed(4)
+      );
+      const varianceDec = new Decimal(res.variance || '0');
+      const varianceLabel = varianceDec.eq(0)
+        ? 'PAS'
+        : varianceDec.gt(0)
+          ? `LEBIH ${formatRupiah(varianceDec.toFixed(4))}`
+          : `KURANG ${formatRupiah(varianceDec.abs().toFixed(4))}`;
 
-    let statusMsg = `Shift ditutup · Selisih laci: ${varianceLabel}.`;
-    if (alsoBackupToNeon) {
-      setBackingUp(true);
-      try {
-        const backupRes = await triggerManualBackupNow({ refreshMasterCatalog: false });
-        statusMsg = backupRes.ok
-          ? `Shift ditutup (${varianceLabel}) & backup server selesai.`
-          : `Shift ditutup (${varianceLabel}). Backup menyusul saat online.`;
-      } finally {
-        setBackingUp(false);
+      let statusMsg = `Shift ditutup · Selisih laci: ${varianceLabel}.`;
+      if (alsoBackupToNeon) {
+        task.setStage('backup');
+        setBackingUp(true);
+        try {
+          const backupRes = await triggerManualBackupNow({ refreshMasterCatalog: false });
+          statusMsg = backupRes.ok
+            ? `Shift ditutup (${varianceLabel}) & backup server selesai.`
+            : `Shift ditutup (${varianceLabel}). Backup menyusul saat online.`;
+        } finally {
+          setBackingUp(false);
+        }
       }
+      triggerHaptic('success');
+      setFrozenAfterClose({ recon: finalRecon, statusMsg });
+      setCopiedNotice(statusMsg);
+      onNotify?.(statusMsg);
+      task.succeed({
+        title: 'Tutup Kasir Selesai',
+        detail: statusMsg,
+        proof: {
+          id: `shift-close-${Date.now()}`,
+          title: 'Bukti Tutup Kasir Harian',
+          subtitle: tenant.name,
+          referenceCode: `SHIFT-${closing.dateLabel.replace(/\s+/g, '-')}`,
+          timestampIso: new Date().toISOString(),
+          statusLabel: `Selisih Laci: ${varianceLabel}`,
+          amountLabel: 'Uang Tunai Dihitung',
+          amountValue: formatRupiah(finalRecon.actualCashCounted),
+          stages: [
+            { id: 'reconcile', label: 'Hitung Kas', state: 'done' },
+            { id: 'close', label: 'Shift Ditutup', state: 'done' },
+            { id: 'recap', label: 'Rekap WA Siap', state: 'done' },
+          ],
+          details: [
+            { label: 'Seharusnya di Laci', value: formatRupiah(finalRecon.expectedCashInDrawer), mono: true },
+            { label: 'Selisih Laci', value: varianceLabel, mono: true },
+            { label: 'Jumlah Transaksi', value: `${closing.orderCount} nota`, mono: true },
+          ],
+          shareText: enrichedWhatsappMessage,
+          whatsappPhone: effectiveOwnerWa || undefined,
+        },
+      });
+    } finally {
+      systemFeedback.releaseActionLock('daily-close-shift', 800);
     }
-    triggerHaptic('success');
-    setFrozenAfterClose({ recon: finalRecon, statusMsg });
-    setCopiedNotice(statusMsg);
-    onNotify?.(statusMsg);
   };
 
   const handleBackupNowOnly = async () => {
     if (backingUp) return;
+    if (!systemFeedback.acquireActionLock('daily-backup-now')) return;
     setBackingUp(true);
+    const task = systemFeedback.startTask('Menyimpan cadangan data ke server...', [
+      { id: 'pack', label: 'Siapkan Data', state: 'active' },
+      { id: 'upload', label: 'Kirim ke Server', state: 'pending' },
+      { id: 'verified', label: 'Tersimpan', state: 'pending' },
+    ]);
     try {
+      task.setStage('upload');
       const backupRes = await triggerManualBackupNow({ refreshMasterCatalog: false });
       const msg = backupRes.ok
         ? 'Backup data hari ini ke server berhasil.'
@@ -298,8 +345,14 @@ export function DailyClosingModal({ open, onClose, onNotify }: DailyClosingModal
       triggerHaptic(backupRes.ok ? 'success' : 'warning');
       setCopiedNotice(msg);
       onNotify?.(msg);
+      if (backupRes.ok) {
+        task.succeed({ title: 'Backup Server Berhasil', detail: msg });
+      } else {
+        task.fail('Backup Server Tertunda', msg);
+      }
     } finally {
       setBackingUp(false);
+      systemFeedback.releaseActionLock('daily-backup-now', 800);
     }
   };
 

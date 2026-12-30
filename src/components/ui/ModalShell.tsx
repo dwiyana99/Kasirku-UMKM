@@ -1,7 +1,15 @@
 import React, { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Download, FileText, ReceiptText, X } from 'lucide-react';
 import { isPdfMediaSource } from '../../lib/catalog/image-upload';
+import {
+  MOTION_DURATION,
+  MOTION_EASE_EXIT,
+  MOTION_EASE_OUT,
+  MOTION_SPRING,
+  resolveMotionVariant,
+} from '../../lib/ui/motion-system';
 
 export function ViewportPortal({ children }: { children: React.ReactNode }) {
   if (typeof document === 'undefined' || !document.body) {
@@ -85,6 +93,8 @@ export interface ModalShellProps {
   maxWidthClass?: string;
   headerBgClass?: string;
   closeOnEscape?: boolean;
+  /** Optional shared-element layoutId so the tapped card grows smoothly into this modal */
+  layoutId?: string;
   error?: string | null;
   onDismissError?: () => void;
   children: React.ReactNode;
@@ -107,8 +117,9 @@ export function ModalShell({
   headerId,
   testId,
   maxWidthClass = 'max-w-2xl',
-  headerBgClass = 'bg-white',
+  headerBgClass = 'bg-white dark:bg-[#1C1917]',
   closeOnEscape = false,
+  layoutId,
   error,
   onDismissError,
   children,
@@ -116,6 +127,8 @@ export function ModalShell({
 }: ModalShellProps) {
   const headerRef = useRef<HTMLDivElement | null>(null);
   const bodyScrollRef = useRef<HTMLDivElement | null>(null);
+  const prefersReduced = useReducedMotion() ?? false;
+  const modalVariant = resolveMotionVariant('modal', prefersReduced);
 
   useBodyScrollLock(open);
 
@@ -152,27 +165,52 @@ export function ModalShell({
     };
   }, [open, closeOnEscape, onClose]);
 
-  if (!open) return null;
-
   return (
     <ViewportPortal>
-      <div
-        data-testid={testId}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={headerId}
-        className="ka-backdrop-enter fixed inset-0 z-[90] bg-stone-900/60 backdrop-blur-[2px] flex items-center justify-center p-2.5 sm:p-5 overscroll-contain"
-      >
-        <div
-          className={`ka-modal-enter bg-white border border-stone-200 rounded-2xl sm:rounded-xl w-full ${maxWidthClass} max-h-[92dvh] sm:max-h-[90vh] flex flex-col shadow-2xl overflow-hidden`}
-        >
-          {/* Sticky Auto-Focused Header */}
-          <div
-            id={headerId}
-            ref={headerRef}
-            tabIndex={-1}
-            className={`px-4 sm:px-6 py-3.5 sm:py-4 border-b border-stone-200 flex items-start justify-between gap-4 shrink-0 focus:outline-none ${headerBgClass}`}
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            key="modal-shell-backdrop"
+            data-testid={testId}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={headerId}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{
+              duration: prefersReduced ? MOTION_DURATION.reducedFade : MOTION_DURATION.micro,
+              ease: MOTION_EASE_OUT,
+            }}
+            className="fixed inset-0 z-[90] bg-stone-900/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-5 overscroll-contain"
           >
+            <motion.div
+              layoutId={prefersReduced ? undefined : layoutId}
+              initial={modalVariant.initial}
+              animate={modalVariant.animate}
+              exit={{
+                ...modalVariant.exit,
+                transition: {
+                  duration: prefersReduced ? MOTION_DURATION.reducedFade : MOTION_DURATION.exit,
+                  ease: MOTION_EASE_EXIT,
+                },
+              }}
+              transition={
+                prefersReduced
+                  ? { duration: MOTION_DURATION.reducedFade, ease: MOTION_EASE_OUT }
+                  : layoutId
+                    ? MOTION_SPRING.shared
+                    : { duration: MOTION_DURATION.enter, ease: MOTION_EASE_OUT }
+              }
+              className={`bg-white dark:bg-[#1C1917] border-t sm:border border-stone-200 dark:border-stone-800 rounded-t-2xl sm:rounded-xl w-full ${maxWidthClass} max-h-[92dvh] sm:max-h-[90vh] flex flex-col shadow-2xl overflow-hidden`}
+            >
+              {/* Sticky Auto-Focused Header */}
+              <div
+                id={headerId}
+                ref={headerRef}
+                tabIndex={-1}
+                className={`px-4 sm:px-6 py-3.5 sm:py-4 border-b border-stone-200 dark:border-stone-800 flex items-start justify-between gap-4 shrink-0 focus:outline-none ${headerBgClass}`}
+              >
             <div className="min-w-0">
               <h2 className="text-base font-bold text-stone-900 leading-snug">{title}</h2>
               {subtitle && <div className="text-xs text-stone-500 mt-0.5">{subtitle}</div>}
@@ -214,14 +252,16 @@ export function ModalShell({
             {children}
           </div>
 
-          {/* Optional Sticky Footer */}
-          {footer && (
-            <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-t border-stone-200 bg-stone-50 shrink-0">
-              {footer}
-            </div>
-          )}
-        </div>
-      </div>
+              {/* Optional Sticky Footer */}
+              {footer && (
+                <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-t border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-stone-900/80 shrink-0">
+                  {footer}
+                </div>
+              )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </ViewportPortal>
   );
 }

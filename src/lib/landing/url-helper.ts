@@ -588,6 +588,18 @@ export const tenantLandingPageUpdateSchema = z.object({
   heroTitle: z.string().trim().min(3, 'Judul utama minimal 3 karakter.').max(180),
   heroSubtitle: z.string().trim().max(400).optional().nullable(),
   heroImageUrl: safeImageUrlSchema,
+  galleryImagesJson: z
+    .array(
+      z.object({
+        url: safeImageUrlSchema.refine((v) => Boolean(v && v.length > 0), {
+          message: 'URL foto galeri wajib valid.',
+        }),
+        caption: z.string().trim().max(140).optional(),
+      })
+    )
+    .max(8)
+    .optional(),
+  bookingEnabled: z.boolean().optional(),
   aboutText: z.string().trim().max(2500).optional().nullable(),
   whatsappNumber: z
     .string()
@@ -621,9 +633,50 @@ export const tenantLandingPageUpdateSchema = z.object({
   }),
   seoTitle: z.string().trim().max(180).optional().nullable(),
   seoDescription: z.string().trim().max(320).optional().nullable(),
-  // Optional bulk catalog showOnLanding toggles saved atomically alongside landing page config
+  // Optional bulk catalog showOnLanding toggles & image updates saved atomically alongside landing page config
   productVisibilityMap: z.record(z.string(), z.boolean()).optional(),
   roomVisibilityMap: z.record(z.string(), z.boolean()).optional(),
+  productImageMap: z.record(z.string(), safeImageUrlSchema).optional(),
+  roomImageMap: z.record(z.string(), safeImageUrlSchema).optional(),
+});
+
+export const publicStorefrontBookingSchema = z.object({
+  bookingType: z.enum(['SCHEDULE_BOOKING', 'CUSTOM_CAKE_ORDER', 'KOST_INQUIRY']),
+  customerName: z
+    .string()
+    .trim()
+    .min(2, 'Nama pemesan minimal 2 karakter.')
+    .max(100, 'Nama pemesan maksimal 100 karakter.'),
+  customerPhoneWa: z
+    .string()
+    .trim()
+    .min(9, 'Nomor WhatsApp aktif wajib diisi.')
+    .max(30)
+    .refine((v) => isValidIndonesianWhatsapp(v), {
+      message: 'Format nomor WhatsApp tidak valid (contoh: 081234567890).',
+    }),
+  resourceId: z.string().trim().max(100).optional().nullable(),
+  resourceLabel: z.string().trim().max(160).optional().nullable(),
+  date: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Format tanggal wajib YYYY-MM-DD.')
+    .optional()
+    .nullable(),
+  timeSlot: z.string().trim().max(30).optional().nullable(),
+  durationHours: z.number().int().min(1).max(24).optional().nullable(),
+  customOptions: z
+    .object({
+      itemName: z.string().trim().max(140).optional(),
+      filling: z.string().trim().max(120).optional(),
+      size: z.string().trim().max(80).optional(),
+      greetingText: z.string().trim().max(160).optional(),
+      deliveryMode: z.enum(['PICKUP', 'DELIVERY']).optional(),
+      qty: z.number().int().min(1).max(500).optional(),
+    })
+    .optional()
+    .nullable(),
+  notes: z.string().trim().max(600).optional().nullable(),
 });
 
 export const landingAssistanceCreateSchema = z.object({
@@ -660,6 +713,7 @@ export const landingAssistanceAdminPatchSchema = z.object({
 });
 
 export type TenantLandingPageUpdateInput = z.infer<typeof tenantLandingPageUpdateSchema>;
+export type PublicStorefrontBookingInput = z.infer<typeof publicStorefrontBookingSchema>;
 export type LandingAssistanceCreateInput = z.infer<typeof landingAssistanceCreateSchema>;
 export type LandingAssistanceAdminPatchInput = z.infer<typeof landingAssistanceAdminPatchSchema>;
 export type { LandingThemePreset };

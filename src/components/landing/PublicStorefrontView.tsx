@@ -9,10 +9,10 @@
  * - Automatically adapts layout, catalog cards, and WhatsApp CTAs across ALL 22 UMKM verticals
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  ArrowUpRight,
   BedDouble,
+  CalendarCheck2,
   CalendarClock,
   Check,
   Clock,
@@ -27,6 +27,7 @@ import {
   Search,
   Share2,
   ShoppingBag,
+  Sparkles,
   Store,
   Tag,
   Trash2,
@@ -36,6 +37,7 @@ import {
   getVerticalLandingProfile,
   LANDING_THEME_PRESETS,
 } from '../../lib/landing/landing-presets';
+import { resolveLandingBookingCapability } from '../../lib/landing/booking-engine';
 import {
   buildWhatsappDirectUrl,
   sanitizeExternalUrl,
@@ -49,8 +51,17 @@ import {
   type StorefrontCartLine,
   type StorefrontFulfillmentMode,
 } from '../../lib/storefront/wa-order-cart';
+import { StorefrontHeroSlider } from './StorefrontHeroSlider';
+import {
+  StorefrontBookingModal,
+  type StorefrontBookingPrefill,
+} from './StorefrontBookingModal';
 import { StorefrontOptionPickerModal } from './StorefrontOptionPickerModal';
-import type { PublicLandingCatalogItem, PublicTenantLandingPayload } from '../../types/domain';
+import type {
+  PublicBookingSlotSummary,
+  PublicLandingCatalogItem,
+  PublicTenantLandingPayload,
+} from '../../types/domain';
 
 interface PublicStorefrontViewProps {
   payload: PublicTenantLandingPayload;
@@ -80,8 +91,29 @@ export function PublicStorefrontView({
 
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
-  const [heroImgError, setHeroImgError] = useState(false);
   const [logoImgError, setLogoImgError] = useState(false);
+
+  // Synced Storefront Booking / Custom Cake / Kost Inquiry State
+  const [bookingModalOpen, setBookingModalOpen] = useState(false);
+  const [bookingPrefill, setBookingPrefill] = useState<StorefrontBookingPrefill | null>(null);
+  const [liveBookedSlots, setLiveBookedSlots] = useState<PublicBookingSlotSummary[]>(
+    payload.bookedSlots ?? []
+  );
+  useEffect(() => {
+    setLiveBookedSlots(payload.bookedSlots ?? []);
+  }, [payload.bookedSlots]);
+
+  const bookingCapability =
+    payload.bookingCapability ?? resolveLandingBookingCapability(tenant.vertical);
+  const canUseStorefrontBooking =
+    !isCompactFrame &&
+    payload.bookingEnabled !== false &&
+    landingPage.bookingEnabled !== false;
+
+  const openBookingModal = (prefill?: StorefrontBookingPrefill | null) => {
+    setBookingPrefill(prefill ?? null);
+    setBookingModalOpen(true);
+  };
 
   // Online WhatsApp Order Cart State
   const [cartLines, setCartLines] = useState<StorefrontCartLine[]>([]);
@@ -134,9 +166,6 @@ export function PublicStorefrontView({
 
   const safeLogoUrl = !logoImgError
     ? sanitizeExternalUrl(landingPage.logoUrl || tenant.logoUrl, { allowDataImage: true })
-    : null;
-  const safeHeroUrl = !heroImgError
-    ? sanitizeExternalUrl(landingPage.heroImageUrl, { allowDataImage: true })
     : null;
   const safeMapsUrl = sanitizeExternalUrl(landingPage.googleMapsUrl, { allowDataImage: false });
 
@@ -246,7 +275,7 @@ export function PublicStorefrontView({
                 )}
               </nav>
             )}
-            {waPrimaryUrl && (
+            {waPrimaryUrl ? (
               <a
                 href={waPrimaryUrl}
                 target="_blank"
@@ -256,130 +285,30 @@ export function PublicStorefrontView({
                 <MessageCircle className="w-3.5 h-3.5" strokeWidth={1.75} />
                 <span>Hubungi WA</span>
               </a>
-            )}
+            ) : canUseStorefrontBooking ? (
+              <button
+                type="button"
+                onClick={() => openBookingModal(null)}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${theme.accentBgClass} ${theme.accentHoverClass} ${theme.ctaTextClass}`}
+              >
+                <CalendarCheck2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <span>{showKostRooms ? 'Kirim Pesan' : 'Booking'}</span>
+              </button>
+            ) : null}
           </div>
         </div>
       </header>
 
-      {/* 1. Asymmetric Split Hero (Brand Mode) */}
+      {/* 1. Professional Hero Card & Multi-Photo Interactive Slider */}
       {vis.hero && (
-        <section className={`border-b ${theme.borderClass} ${theme.surfaceBgClass}`}>
-          <div
-            className={`${containerPad} ${
-              isCompactFrame ? 'py-7' : 'py-12 lg:py-16'
-            } grid grid-cols-1 ${isCompactFrame ? '' : 'lg:grid-cols-12'} gap-6 ${isCompactFrame ? '' : 'lg:gap-12'} items-center`}
-          >
-            <div className={`${isCompactFrame ? '' : 'lg:col-span-7'} space-y-4`}>
-              <p className={`text-xs font-semibold uppercase tracking-[0.12em] ${theme.accentTextClass}`}>
-                {profile.verticalLabel}
-              </p>
-              <h1
-                className={`${
-                  compactMobilePreview ? 'text-2xl' : embeddedPreview ? 'text-2xl sm:text-3xl' : 'text-3xl sm:text-4xl lg:text-[42px]'
-                } font-bold tracking-[-0.03em] leading-[1.1] text-balance ${theme.headingTextClass}`}
-              >
-                {landingPage.heroTitle || tenant.name}
-              </h1>
-              {landingPage.heroSubtitle && (
-                <p className={`text-sm sm:text-base leading-relaxed max-w-[60ch] text-pretty ${theme.bodyTextClass}`}>
-                  {landingPage.heroSubtitle}
-                </p>
-              )}
-
-              {/* Contextual Live Stat for Kost / Asset / Retail */}
-              {showKostRooms && boardingRooms.length > 0 && (
-                <div
-                  className={`inline-flex items-center gap-2.5 px-3.5 py-2 rounded-lg border ${theme.accentBorderClass} ${theme.accentSoftBgClass} text-xs font-semibold ${theme.accentTextClass}`}
-                >
-                  <BedDouble className="w-4 h-4 shrink-0" strokeWidth={1.75} />
-                  <span className="font-mono tabular-nums">
-                    {availableRoomsCount} kamar tersedia
-                  </span>
-                  <span className="opacity-75">dari {boardingRooms.length} unit tercatat</span>
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center gap-3 pt-1">
-                {waPrimaryUrl ? (
-                  <a
-                    href={waPrimaryUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className={`inline-flex items-center gap-2 px-5 py-3 rounded-lg text-sm font-semibold transition-colors ${theme.accentBgClass} ${theme.accentHoverClass} ${theme.ctaTextClass}`}
-                  >
-                    <MessageCircle className="w-4 h-4" strokeWidth={1.75} />
-                    <span>{profile.primaryCtaLabel}</span>
-                  </a>
-                ) : (
-                  <a
-                    href="#katalog"
-                    className={`inline-flex items-center gap-2 px-5 py-3 rounded-lg text-sm font-semibold transition-colors ${theme.accentBgClass} ${theme.accentHoverClass} ${theme.ctaTextClass}`}
-                  >
-                    <span>
-                      {profile.catalogMode === 'KOST_ROOMS'
-                        ? 'Lihat Daftar Kamar'
-                        : profile.catalogMode === 'CULINARY_MENU'
-                        ? 'Lihat Daftar Menu'
-                        : profile.catalogMode === 'RETAIL_WHOLESALE' ||
-                          profile.catalogMode === 'AGRO_HARVEST' ||
-                          profile.catalogMode === 'PREORDER_PRODUCTION'
-                        ? 'Lihat Daftar Barang'
-                        : profile.catalogMode === 'ASSET_BOOKING'
-                        ? 'Lihat Daftar Unit & Jadwal'
-                        : 'Lihat Daftar Layanan'}
-                    </span>
-                    <ArrowUpRight className="w-4 h-4" strokeWidth={1.75} />
-                  </a>
-                )}
-
-                {vis.catalog && (
-                  <a
-                    href="#katalog"
-                    className={`inline-flex items-center gap-1.5 px-4 py-3 rounded-lg border ${theme.borderClass} ${theme.surfaceBgClass} text-sm font-semibold ${theme.headingTextClass} hover:opacity-90 transition-opacity`}
-                  >
-                    <span>Telusuri Katalog</span>
-                  </a>
-                )}
-              </div>
-
-              {landingPage.address && (
-                <p className={`flex items-start gap-2 text-xs ${theme.mutedTextClass} pt-1`}>
-                  <MapPin className="w-3.5 h-3.5 shrink-0 mt-0.5" strokeWidth={1.75} />
-                  <span>{landingPage.address}</span>
-                </p>
-              )}
-            </div>
-
-            <div className={isCompactFrame ? '' : 'lg:col-span-5'}>
-              <div
-                className={`rounded-xl border ${theme.heroFrameClass} overflow-hidden aspect-[4/3] flex items-center justify-center relative`}
-              >
-                {safeHeroUrl ? (
-                  <img
-                    src={safeHeroUrl}
-                    alt={landingPage.heroTitle}
-                    onError={() => setHeroImgError(true)}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <div className="p-8 text-center space-y-3 max-w-xs">
-                    <div
-                      className={`w-14 h-14 mx-auto rounded-xl ${theme.accentSoftBgClass} border ${theme.accentBorderClass} ${theme.accentTextClass} flex items-center justify-center`}
-                    >
-                      <Store className="w-7 h-7" strokeWidth={1.75} />
-                    </div>
-                    <p className={`text-sm font-bold ${theme.headingTextClass}`}>
-                      {landingPage.heroTitle || tenant.name}
-                    </p>
-                    <p className={`text-xs ${theme.mutedTextClass} leading-relaxed`}>
-                      {profile.verticalLabel} · Pemesanan & informasi resmi langsung dari pengelola.
-                    </p>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        </section>
+        <StorefrontHeroSlider
+          payload={payload}
+          theme={theme}
+          profile={profile}
+          ownerWaLink={waPrimaryUrl}
+          isCompactFrame={isCompactFrame}
+          onOpenBooking={() => openBookingModal(null)}
+        />
       )}
 
       {/* 2. Catalog / Menu / Rooms / Fleet Section (Adapted Across All 22 Verticals) */}
@@ -447,71 +376,133 @@ export function PublicStorefrontView({
                         `${formatRupiah(room.monthlyPrice)}/bln`
                       )
                     );
+                    const safeRoomImg = sanitizeExternalUrl(room.imageUrl, {
+                      allowDataImage: true,
+                    });
                     return (
                       <article
                         key={room.id}
-                        className={`rounded-xl border ${theme.borderClass} ${theme.surfaceBgClass} p-5 flex flex-col justify-between gap-4`}
+                        className={`rounded-xl border ${theme.borderClass} ${theme.surfaceBgClass} overflow-hidden flex flex-col justify-between`}
                       >
-                        <div className="space-y-3">
-                          <div className="flex items-start justify-between gap-3">
-                            <div>
-                              <p className={`text-xs font-mono font-semibold ${theme.mutedTextClass}`}>
-                                Unit {room.roomNumber}
-                              </p>
-                              <h3 className={`text-base font-bold ${theme.headingTextClass}`}>
-                                {room.roomType}
-                              </h3>
-                            </div>
-                            <span
-                              className={`text-[11px] font-semibold px-2.5 py-1 rounded-md border ${
-                                isAvail
-                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                  : 'bg-stone-100 text-stone-600 border-stone-200'
-                              }`}
+                        <div>
+                          {safeRoomImg && (
+                            <div
+                              className={`aspect-[16/10] ${theme.surfaceSubtleClass} border-b ${theme.borderClass} overflow-hidden`}
                             >
-                              {isAvail ? 'Kosong' : room.status === 'OCCUPIED' ? 'Terisi' : 'Perbaikan'}
-                            </span>
-                          </div>
-
-                          {room.facilities && (
-                            <p className={`text-xs ${theme.mutedTextClass} leading-relaxed`}>
-                              {room.facilities}
-                            </p>
+                              <img
+                                src={safeRoomImg}
+                                alt={roomLabel}
+                                className="w-full h-full object-cover"
+                                loading="lazy"
+                              />
+                            </div>
                           )}
-
-                          <div className={`pt-3 border-t ${theme.borderClass}`}>
-                            <p className={`text-lg font-bold font-mono tabular-nums ${theme.headingTextClass}`}>
-                              {formatRupiah(room.monthlyPrice)}
-                              <span className={`text-xs font-sans font-normal ${theme.mutedTextClass}`}>
-                                {' '}
-                                / bulan
+                          <div className="p-5 space-y-3">
+                            <div className="flex items-start justify-between gap-3">
+                              <div>
+                                <p className={`text-xs font-mono font-semibold ${theme.mutedTextClass}`}>
+                                  Unit {room.roomNumber}
+                                </p>
+                                <h3 className={`text-base font-bold ${theme.headingTextClass}`}>
+                                  {room.roomType}
+                                </h3>
+                              </div>
+                              <span
+                                className={`text-[11px] font-semibold px-2.5 py-1 rounded-md border ${
+                                  isAvail
+                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                    : 'bg-stone-100 text-stone-600 border-stone-200'
+                                }`}
+                              >
+                                {isAvail ? 'Kosong' : room.status === 'OCCUPIED' ? 'Terisi' : 'Perbaikan'}
                               </span>
-                            </p>
-                            {room.annualPrice && Number(room.annualPrice) > 0 && (
-                              <p className={`text-xs font-mono tabular-nums ${theme.mutedTextClass} mt-0.5`}>
-                                Tahunan: {formatRupiah(room.annualPrice)}
+                            </div>
+
+                            {room.facilities && (
+                              <p className={`text-xs ${theme.mutedTextClass} leading-relaxed`}>
+                                {room.facilities}
                               </p>
                             )}
+
+                            <div className={`pt-3 border-t ${theme.borderClass}`}>
+                              <p className={`text-lg font-bold font-mono tabular-nums ${theme.headingTextClass}`}>
+                                {formatRupiah(room.monthlyPrice)}
+                                <span className={`text-xs font-sans font-normal ${theme.mutedTextClass}`}>
+                                  {' '}
+                                  / bulan
+                                </span>
+                              </p>
+                              {room.annualPrice && Number(room.annualPrice) > 0 && (
+                                <p className={`text-xs font-mono tabular-nums ${theme.mutedTextClass} mt-0.5`}>
+                                  Tahunan: {formatRupiah(room.annualPrice)}
+                                </p>
+                              )}
+                            </div>
                           </div>
                         </div>
 
-                        {roomWa && (
-                          <a
-                            href={roomWa}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className={`w-full inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-lg text-xs font-semibold transition-colors ${
-                              isAvail
-                                ? `${theme.accentBgClass} ${theme.accentHoverClass} ${theme.ctaTextClass}`
-                                : `border ${theme.borderClass} ${theme.mutedTextClass}`
-                            }`}
-                          >
-                            <MessageCircle className="w-3.5 h-3.5" strokeWidth={1.75} />
-                            <span>
-                              {isAvail ? `Booking Kamar ${room.roomNumber}` : 'Tanya Daftar Tunggu'}
-                            </span>
-                          </a>
-                        )}
+                        <div className="px-5 pb-5 flex flex-col gap-2">
+                          {roomWa ? (
+                            <>
+                              <a
+                                href={roomWa}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className={`w-full inline-flex items-center justify-center gap-1.5 min-h-[42px] py-2.5 px-3 rounded-lg text-xs font-semibold transition-colors ${
+                                  isAvail
+                                    ? `${theme.accentBgClass} ${theme.accentHoverClass} ${theme.ctaTextClass}`
+                                    : `border ${theme.borderClass} ${theme.mutedTextClass}`
+                                }`}
+                              >
+                                <MessageCircle className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                <span>
+                                  {isAvail ? `Hubungi Pemilik via WA` : 'Tanya Daftar Tunggu (WA)'}
+                                </span>
+                              </a>
+                              {canUseStorefrontBooking && (
+                                <button
+                                  type="button"
+                                  data-testid={`kost-room-inquiry-btn-${room.id}`}
+                                  onClick={() =>
+                                    openBookingModal({
+                                      bookingType: 'KOST_INQUIRY',
+                                      resourceId: room.id,
+                                      resourceLabel: roomLabel,
+                                    })
+                                  }
+                                  className={`w-full inline-flex items-center justify-center gap-1.5 min-h-[38px] py-2 px-3 rounded-lg text-xs font-semibold border ${theme.borderClass} ${theme.surfaceSubtleClass} ${theme.headingTextClass} hover:opacity-90 transition-opacity`}
+                                >
+                                  <CalendarCheck2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                  <span>Kirim Pesan Booking Kamar</span>
+                                </button>
+                              )}
+                            </>
+                          ) : canUseStorefrontBooking ? (
+                            <button
+                              type="button"
+                              data-testid={`kost-room-inquiry-btn-${room.id}`}
+                              onClick={() =>
+                                openBookingModal({
+                                  bookingType: 'KOST_INQUIRY',
+                                  resourceId: room.id,
+                                  resourceLabel: roomLabel,
+                                })
+                              }
+                              className={`w-full inline-flex items-center justify-center gap-1.5 min-h-[42px] py-2.5 px-3 rounded-lg text-xs font-semibold transition-colors ${
+                                isAvail
+                                  ? `${theme.accentBgClass} ${theme.accentHoverClass} ${theme.ctaTextClass}`
+                                  : `border ${theme.borderClass} ${theme.headingTextClass}`
+                              }`}
+                            >
+                              <CalendarCheck2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                              <span>
+                                {isAvail
+                                  ? `Kirim Pesan Booking Kamar ${room.roomNumber}`
+                                  : 'Kirim Pesan Daftar Tunggu'}
+                              </span>
+                            </button>
+                          ) : null}
+                        </div>
                       </article>
                     );
                   })}
@@ -533,48 +524,88 @@ export function PublicStorefrontView({
                       `${formatRupiah(asset.rateAmount)} ${asset.rateLabel}`
                     )
                   );
+                  const safeAssetImg = sanitizeExternalUrl(asset.imageUrl, {
+                    allowDataImage: true,
+                  });
                   return (
                     <article
                       key={asset.id}
-                      className={`rounded-xl border ${theme.borderClass} ${theme.surfaceBgClass} p-5 flex flex-col justify-between gap-4`}
+                      className={`rounded-xl border ${theme.borderClass} ${theme.surfaceBgClass} overflow-hidden flex flex-col justify-between`}
                     >
-                      <div className="space-y-2.5">
-                        <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <h3 className={`text-base font-bold ${theme.headingTextClass}`}>
-                              {asset.title}
-                            </h3>
-                            <p className={`text-xs ${theme.mutedTextClass}`}>{asset.subtitle}</p>
+                      <div>
+                        {safeAssetImg && (
+                          <div
+                            className={`aspect-[16/10] ${theme.surfaceSubtleClass} border-b ${theme.borderClass} overflow-hidden`}
+                          >
+                            <img
+                              src={safeAssetImg}
+                              alt={asset.title}
+                              className="w-full h-full object-cover"
+                              loading="lazy"
+                            />
                           </div>
-                          <span
-                            className={`text-[11px] font-semibold px-2 py-0.5 rounded-md border shrink-0 ${
-                              asset.isAvailable
-                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                : 'bg-stone-100 text-stone-600 border-stone-200'
+                        )}
+                        <div className="p-5 space-y-2.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <h3 className={`text-base font-bold ${theme.headingTextClass}`}>
+                                {asset.title}
+                              </h3>
+                              <p className={`text-xs ${theme.mutedTextClass}`}>{asset.subtitle}</p>
+                            </div>
+                            <span
+                              className={`text-[11px] font-semibold px-2 py-0.5 rounded-md border shrink-0 ${
+                                asset.isAvailable
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                  : 'bg-stone-100 text-stone-600 border-stone-200'
+                              }`}
+                            >
+                              {asset.statusLabel}
+                            </span>
+                          </div>
+                          <p className={`text-lg font-bold font-mono tabular-nums ${theme.headingTextClass} pt-2 border-t ${theme.borderClass}`}>
+                            {formatRupiah(asset.rateAmount)}
+                            <span className={`text-xs font-sans font-normal ${theme.mutedTextClass}`}>
+                              {' '}
+                              {asset.rateLabel}
+                            </span>
+                          </p>
+                        </div>
+                      </div>
+                      <div className="px-5 pb-5 flex flex-col gap-2">
+                        {canUseStorefrontBooking && (
+                          <button
+                            type="button"
+                            data-testid={`asset-booking-btn-${asset.id}`}
+                            onClick={() =>
+                              openBookingModal({
+                                bookingType: 'SCHEDULE_BOOKING',
+                                resourceId: asset.id,
+                                resourceLabel: asset.title,
+                              })
+                            }
+                            className={`w-full inline-flex items-center justify-center gap-1.5 min-h-[42px] py-2.5 px-3 rounded-lg text-xs font-semibold transition-colors ${theme.accentBgClass} ${theme.accentHoverClass} ${theme.ctaTextClass}`}
+                          >
+                            <CalendarClock className="w-3.5 h-3.5" strokeWidth={1.75} />
+                            <span>Booking Jadwal Online</span>
+                          </button>
+                        )}
+                        {assetWa && (
+                          <a
+                            href={assetWa}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className={`w-full inline-flex items-center justify-center gap-1.5 min-h-[38px] py-2 px-3 rounded-lg text-xs font-semibold transition-colors ${
+                              canUseStorefrontBooking
+                                ? `border ${theme.borderClass} ${theme.surfaceSubtleClass} ${theme.headingTextClass}`
+                                : `${theme.accentBgClass} ${theme.accentHoverClass} ${theme.ctaTextClass}`
                             }`}
                           >
-                            {asset.statusLabel}
-                          </span>
-                        </div>
-                        <p className={`text-lg font-bold font-mono tabular-nums ${theme.headingTextClass} pt-2 border-t ${theme.borderClass}`}>
-                          {formatRupiah(asset.rateAmount)}
-                          <span className={`text-xs font-sans font-normal ${theme.mutedTextClass}`}>
-                            {' '}
-                            {asset.rateLabel}
-                          </span>
-                        </p>
+                            <MessageCircle className="w-3.5 h-3.5" strokeWidth={1.75} />
+                            <span>{canUseStorefrontBooking ? 'Tanya via WhatsApp' : profile.itemActionLabel}</span>
+                          </a>
+                        )}
                       </div>
-                      {assetWa && (
-                        <a
-                          href={assetWa}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className={`w-full inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-lg text-xs font-semibold transition-colors ${theme.accentBgClass} ${theme.accentHoverClass} ${theme.ctaTextClass}`}
-                        >
-                          <CalendarClock className="w-3.5 h-3.5" strokeWidth={1.75} />
-                          <span>{profile.itemActionLabel}</span>
-                        </a>
-                      )}
                     </article>
                   );
                 })}
@@ -684,106 +715,146 @@ export function PublicStorefrontView({
                             </div>
                           </div>
 
-                          <div className={`px-4 pb-4 pt-3 border-t ${theme.borderClass} flex items-center justify-between gap-3`}>
-                            <div>
-                              <p className={`text-base font-bold font-mono tabular-nums ${theme.headingTextClass}`}>
-                                {formatRupiah(item.sellingPrice)}
-                              </p>
-                              <p className={`text-[11px] ${theme.mutedTextClass} font-mono tabular-nums`}>
-                                per {item.unit}
-                                {showStockMeta && stockNum > 0 ? ` · Stok ${stockNum}` : ''}
-                              </p>
-                            </div>
-                            {canUseOnlineWaCart ? (() => {
-                              const qtyInCart = cartQtyMap.get(item.id) ?? 0;
-                              const hasOptions = Boolean(
-                                (item.variants?.length ?? 0) > 0 ||
-                                  (item.modifierGroups?.length ?? 0) > 0
-                              );
-                              const cartPayload = {
-                                productId: item.id,
-                                name: item.name,
-                                unit: item.unit,
-                                unitPrice: item.sellingPrice,
-                              };
+                          <div className={`px-4 pb-4 pt-3 border-t ${theme.borderClass} space-y-2.5`}>
+                            <div className="flex items-center justify-between gap-3">
+                              <div>
+                                <p className={`text-base font-bold font-mono tabular-nums ${theme.headingTextClass}`}>
+                                  {formatRupiah(item.sellingPrice)}
+                                </p>
+                                <p className={`text-[11px] ${theme.mutedTextClass} font-mono tabular-nums`}>
+                                  per {item.unit}
+                                  {showStockMeta && stockNum > 0 ? ` · Stok ${stockNum}` : ''}
+                                </p>
+                              </div>
+                              {canUseOnlineWaCart ? (() => {
+                                const qtyInCart = cartQtyMap.get(item.id) ?? 0;
+                                const hasOptions = Boolean(
+                                  (item.variants?.length ?? 0) > 0 ||
+                                    (item.modifierGroups?.length ?? 0) > 0
+                                );
+                                const cartPayload = {
+                                  productId: item.id,
+                                  name: item.name,
+                                  unit: item.unit,
+                                  unitPrice: item.sellingPrice,
+                                };
 
-                              if (hasOptions) {
-                                return (
+                                if (hasOptions) {
+                                  return (
+                                    <button
+                                      type="button"
+                                      data-testid={`storefront-add-cart-${item.id}`}
+                                      onClick={() => setPickingOptionsItem(item)}
+                                      className={`inline-flex items-center gap-1.5 min-h-[38px] px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${theme.accentBgClass} ${theme.accentHoverClass} ${theme.ctaTextClass} shrink-0`}
+                                    >
+                                      <Plus className="w-3.5 h-3.5" strokeWidth={2} />
+                                      <span>
+                                        {qtyInCart > 0 ? `Pilih Lagi (${qtyInCart})` : 'Pilih Opsi'}
+                                      </span>
+                                    </button>
+                                  );
+                                }
+
+                                return qtyInCart > 0 ? (
+                                  <div
+                                    data-testid={`storefront-qty-stepper-${item.id}`}
+                                    className={`inline-flex items-center gap-1 rounded-lg border ${theme.accentBorderClass} ${theme.accentSoftBgClass} p-0.5 shrink-0`}
+                                  >
+                                    <button
+                                      type="button"
+                                      aria-label={`Kurangi ${item.name}`}
+                                      onClick={() =>
+                                        setCartLines((prev) =>
+                                          upsertStorefrontCartLine(prev, cartPayload, -1)
+                                        )
+                                      }
+                                      className={`w-8 h-8 rounded-md flex items-center justify-center ${theme.accentTextClass} hover:bg-white/70 transition-colors`}
+                                    >
+                                      <Minus className="w-3.5 h-3.5" strokeWidth={2} />
+                                    </button>
+                                    <span
+                                      className={`min-w-[24px] text-center text-xs font-mono font-bold tabular-nums ${theme.headingTextClass}`}
+                                    >
+                                      {qtyInCart}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      aria-label={`Tambah ${item.name}`}
+                                      onClick={() =>
+                                        setCartLines((prev) =>
+                                          upsertStorefrontCartLine(prev, cartPayload, 1)
+                                        )
+                                      }
+                                      className={`w-8 h-8 rounded-md flex items-center justify-center ${theme.accentBgClass} ${theme.ctaTextClass} transition-colors`}
+                                    >
+                                      <Plus className="w-3.5 h-3.5" strokeWidth={2} />
+                                    </button>
+                                  </div>
+                                ) : (
                                   <button
                                     type="button"
                                     data-testid={`storefront-add-cart-${item.id}`}
-                                    onClick={() => setPickingOptionsItem(item)}
-                                    className={`inline-flex items-center gap-1.5 min-h-[38px] px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${theme.accentBgClass} ${theme.accentHoverClass} ${theme.ctaTextClass} shrink-0`}
-                                  >
-                                    <Plus className="w-3.5 h-3.5" strokeWidth={2} />
-                                    <span>
-                                      {qtyInCart > 0 ? `Pilih Lagi (${qtyInCart})` : 'Pilih Opsi'}
-                                    </span>
-                                  </button>
-                                );
-                              }
-
-                              return qtyInCart > 0 ? (
-                                <div
-                                  data-testid={`storefront-qty-stepper-${item.id}`}
-                                  className={`inline-flex items-center gap-1 rounded-lg border ${theme.accentBorderClass} ${theme.accentSoftBgClass} p-0.5 shrink-0`}
-                                >
-                                  <button
-                                    type="button"
-                                    aria-label={`Kurangi ${item.name}`}
-                                    onClick={() =>
-                                      setCartLines((prev) =>
-                                        upsertStorefrontCartLine(prev, cartPayload, -1)
-                                      )
-                                    }
-                                    className={`w-8 h-8 rounded-md flex items-center justify-center ${theme.accentTextClass} hover:bg-white/70 transition-colors`}
-                                  >
-                                    <Minus className="w-3.5 h-3.5" strokeWidth={2} />
-                                  </button>
-                                  <span
-                                    className={`min-w-[24px] text-center text-xs font-mono font-bold tabular-nums ${theme.headingTextClass}`}
-                                  >
-                                    {qtyInCart}
-                                  </span>
-                                  <button
-                                    type="button"
-                                    aria-label={`Tambah ${item.name}`}
                                     onClick={() =>
                                       setCartLines((prev) =>
                                         upsertStorefrontCartLine(prev, cartPayload, 1)
                                       )
                                     }
-                                    className={`w-8 h-8 rounded-md flex items-center justify-center ${theme.accentBgClass} ${theme.ctaTextClass} transition-colors`}
+                                    className={`inline-flex items-center gap-1.5 min-h-[38px] px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${theme.accentBgClass} ${theme.accentHoverClass} ${theme.ctaTextClass} shrink-0`}
                                   >
                                     <Plus className="w-3.5 h-3.5" strokeWidth={2} />
+                                    <span>Pesan</span>
                                   </button>
-                                </div>
-                              ) : (
-                                <button
-                                  type="button"
-                                  data-testid={`storefront-add-cart-${item.id}`}
-                                  onClick={() =>
-                                    setCartLines((prev) =>
-                                      upsertStorefrontCartLine(prev, cartPayload, 1)
-                                    )
-                                  }
-                                  className={`inline-flex items-center gap-1.5 min-h-[38px] px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${theme.accentBgClass} ${theme.accentHoverClass} ${theme.ctaTextClass} shrink-0`}
+                                );
+                              })() : itemWa ? (
+                                <a
+                                  href={itemWa}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${theme.accentBgClass} ${theme.accentHoverClass} ${theme.ctaTextClass} shrink-0`}
                                 >
-                                  <Plus className="w-3.5 h-3.5" strokeWidth={2} />
-                                  <span>Pesan</span>
-                                </button>
-                              );
-                            })() : itemWa ? (
-                              <a
-                                href={itemWa}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors ${theme.accentBgClass} ${theme.accentHoverClass} ${theme.ctaTextClass} shrink-0`}
+                                  <MessageCircle className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                  <span>{profile.itemActionLabel}</span>
+                                </a>
+                              ) : null}
+                            </div>
+
+                            {/* Custom Cake / Food Builder CTA */}
+                            {canUseStorefrontBooking && bookingCapability === 'CUSTOM_CAKE_ORDER' && (
+                              <button
+                                type="button"
+                                data-testid={`bakery-custom-order-btn-${item.id}`}
+                                onClick={() =>
+                                  openBookingModal({
+                                    bookingType: 'CUSTOM_CAKE_ORDER',
+                                    resourceId: item.id,
+                                    resourceLabel: item.name,
+                                  })
+                                }
+                                className={`w-full inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 py-2 rounded-lg border ${theme.accentBorderClass} ${theme.accentSoftBgClass} ${theme.accentTextClass} text-xs font-semibold hover:opacity-90 transition-opacity`}
                               >
-                                <MessageCircle className="w-3.5 h-3.5" strokeWidth={1.75} />
-                                <span>{profile.itemActionLabel}</span>
-                              </a>
-                            ) : null}
+                                <Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                <span>Pesan &amp; Kustom Isian</span>
+                              </button>
+                            )}
+
+                            {/* Synced Schedule Booking CTA for Service Verticals */}
+                            {canUseStorefrontBooking && bookingCapability === 'SCHEDULE_BOOKING' && (
+                              <button
+                                type="button"
+                                data-testid={`service-booking-btn-${item.id}`}
+                                onClick={() =>
+                                  openBookingModal({
+                                    bookingType: 'SCHEDULE_BOOKING',
+                                    resourceId: item.id,
+                                    resourceLabel: item.name,
+                                  })
+                                }
+                                className={`w-full inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 py-2 rounded-lg border ${theme.accentBorderClass} ${theme.accentSoftBgClass} ${theme.accentTextClass} text-xs font-semibold hover:opacity-90 transition-opacity`}
+                              >
+                                <CalendarClock className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                <span>Booking Jadwal Layanan</span>
+                              </button>
+                            )}
                           </div>
                         </article>
                       );
@@ -918,7 +989,7 @@ export function PublicStorefrontView({
                   <p className={`text-xs leading-relaxed ${theme.mutedTextClass}`}>
                     Ada pertanyaan mengenai harga, ketersediaan, atau pesanan khusus? Kirim pesan WhatsApp langsung ke pengelola.
                   </p>
-                  {waPrimaryUrl && (
+                  {waPrimaryUrl ? (
                     <a
                       href={waPrimaryUrl}
                       target="_blank"
@@ -928,6 +999,26 @@ export function PublicStorefrontView({
                       <MessageCircle className="w-4 h-4" strokeWidth={1.75} />
                       <span>{profile.primaryCtaLabel}</span>
                     </a>
+                  ) : null}
+                  {canUseStorefrontBooking && (
+                    <button
+                      type="button"
+                      onClick={() => openBookingModal(null)}
+                      className={`w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-lg text-sm font-semibold transition-colors ${
+                        waPrimaryUrl
+                          ? `border ${theme.borderClass} ${theme.surfaceSubtleClass} ${theme.headingTextClass} hover:opacity-90`
+                          : `${theme.accentBgClass} ${theme.accentHoverClass} ${theme.ctaTextClass}`
+                      }`}
+                    >
+                      <CalendarCheck2 className="w-4 h-4" strokeWidth={1.75} />
+                      <span>
+                        {showKostRooms
+                          ? 'Kirim Pesan Booking ke Pemilik'
+                          : bookingCapability === 'CUSTOM_CAKE_ORDER'
+                            ? 'Buat Pesanan Kue Custom'
+                            : 'Booking Jadwal Online'}
+                      </span>
+                    </button>
                   )}
                 </div>
 
@@ -1229,6 +1320,20 @@ export function PublicStorefrontView({
           onClose={() => setPickingOptionsItem(null)}
           onConfirm={(line, qty) => {
             setCartLines((prev) => upsertStorefrontCartLine(prev, line, qty));
+          }}
+        />
+      )}
+
+      {/* Synced Storefront Booking / Custom Cake / Kost Inquiry Modal */}
+      {canUseStorefrontBooking && (
+        <StorefrontBookingModal
+          open={bookingModalOpen}
+          payload={payload}
+          bookedSlots={liveBookedSlots}
+          prefill={bookingPrefill}
+          onClose={() => setBookingModalOpen(false)}
+          onBookingSuccess={(_booking, nextSlots) => {
+            setLiveBookedSlots(nextSlots);
           }}
         />
       )}

@@ -240,6 +240,10 @@ export function canAccessRouteWithStaffPermissions(
         hasStaffPermission(session, 'ACCOUNTING_TAX')
       );
     case '/reports/finance':
+    case '/reports/pnl':
+    case '/reports/cashflow':
+    case '/reports/balance-sheet':
+    case '/reports/journal':
       return hasStaffPermission(session, 'ACCOUNTING_TAX');
     case '/expenses':
       return hasStaffPermission(session, 'EXPENSE_INPUT');

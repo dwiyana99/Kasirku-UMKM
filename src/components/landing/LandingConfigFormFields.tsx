@@ -7,8 +7,11 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
+  CalendarCheck2,
+  Camera,
   Check,
   CheckCircle2,
+  Images,
   Loader2,
   Plus,
   Trash2,
@@ -34,6 +37,7 @@ export interface CatalogVisibilityItem {
   sellingPrice: string;
   unit: string;
   stockQty: string;
+  imageUrl?: string | null;
   showOnLanding: boolean;
 }
 
@@ -43,6 +47,7 @@ export interface RoomVisibilityItem {
   roomType: string;
   monthlyPrice: string;
   status: string;
+  imageUrl?: string | null;
   showOnLanding: boolean;
 }
 
@@ -54,9 +59,13 @@ interface LandingConfigFormFieldsProps {
   catalogItems: CatalogVisibilityItem[];
   productVisibilityMap: Record<string, boolean>;
   onToggleProductVisibility: (id: string, visible: boolean) => void;
+  productImageMap?: Record<string, string | null>;
+  onUpdateProductImage?: (id: string, url: string | null) => void;
   rooms: RoomVisibilityItem[];
   roomVisibilityMap: Record<string, boolean>;
   onToggleRoomVisibility: (id: string, visible: boolean) => void;
+  roomImageMap?: Record<string, string | null>;
+  onUpdateRoomImage?: (id: string, url: string | null) => void;
   rootDomain?: string;
 }
 
@@ -99,14 +108,18 @@ export function LandingConfigFormFields({
   catalogItems,
   productVisibilityMap,
   onToggleProductVisibility,
+  productImageMap,
+  onUpdateProductImage,
   rooms,
   roomVisibilityMap,
   onToggleRoomVisibility,
+  roomImageMap,
+  onUpdateRoomImage,
   rootDomain = 'kasirakun.id',
 }: LandingConfigFormFieldsProps) {
   const [slugStatus, setSlugStatus] = useState<'idle' | 'checking' | 'available' | 'taken' | 'invalid'>('idle');
   const [slugMessage, setSlugMessage] = useState('');
-  const [uploadingField, setUploadingField] = useState<'logo' | 'hero' | null>(null);
+  const [uploadingField, setUploadingField] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState('');
 
   useEffect(() => {
@@ -169,6 +182,71 @@ export function LandingConfigFormFields({
       }
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : 'Gagal memproses gambar.');
+    } finally {
+      setUploadingField(null);
+    }
+  };
+
+  const handleGalleryFilesUpload = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const current = draft.galleryImagesJson ?? [];
+    const remaining = Math.max(0, 8 - current.length);
+    if (remaining === 0) {
+      setUploadError('Maksimal 8 foto galeri slide per landing page.');
+      return;
+    }
+    setUploadError('');
+    setUploadingField('gallery');
+    try {
+      const uploadedItems: Array<{ url: string; caption?: string }> = [];
+      const slice = Array.from(files).slice(0, remaining);
+      for (const file of slice) {
+        const uploaded = await uploadImageWithS3Fallback(file, {
+          tenantId,
+          folder: 'landing',
+          authToken,
+          maxDim: 1200,
+          quality: 0.8,
+        });
+        uploadedItems.push({
+          url: uploaded.url,
+          caption: file.name.replace(/\.[^.]+$/, '').slice(0, 60),
+        });
+      }
+      onChange({
+        ...draft,
+        galleryImagesJson: [...current, ...uploadedItems].slice(0, 8),
+      });
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Gagal mengunggah foto galeri.');
+    } finally {
+      setUploadingField(null);
+    }
+  };
+
+  const handleItemPhotoUpload = async (
+    kind: 'room' | 'product',
+    id: string,
+    file: File | undefined
+  ) => {
+    if (!file) return;
+    setUploadError('');
+    setUploadingField(`${kind}-${id}`);
+    try {
+      const uploaded = await uploadImageWithS3Fallback(file, {
+        tenantId,
+        folder: kind === 'room' ? 'landing' : 'products',
+        authToken,
+        maxDim: 960,
+        quality: 0.8,
+      });
+      if (kind === 'room') {
+        onUpdateRoomImage?.(id, uploaded.url);
+      } else {
+        onUpdateProductImage?.(id, uploaded.url);
+      }
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Gagal mengunggah foto item.');
     } finally {
       setUploadingField(null);
     }
@@ -433,6 +511,105 @@ export function LandingConfigFormFields({
             className="w-full px-3 py-2 text-xs rounded-lg border border-stone-300 text-stone-900 focus:outline-none focus:ring-2 focus:ring-emerald-600/30"
           />
         </div>
+
+        {/* Galeri Foto Slide & Fasilitas (Maks. 8 Foto) */}
+        <div className="pt-3 border-t border-stone-100 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-semibold text-stone-800 inline-flex items-center gap-1.5">
+                <Images className="w-3.5 h-3.5 text-emerald-700" strokeWidth={1.75} />
+                <span>Galeri Foto Slide &amp; Fasilitas ({(draft.galleryImagesJson ?? []).length}/8)</span>
+              </p>
+              <p className="text-[11px] text-stone-500 mt-0.5">
+                Foto fasilitas kamar kost, etalase kue, ruangan, atau hasil layanan akan tampil otomatis di Hero Slider halaman publik.
+              </p>
+            </div>
+            <label
+              data-testid="landing-gallery-upload-label"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-xs font-semibold text-emerald-800 cursor-pointer shrink-0"
+            >
+              {uploadingField === 'gallery' ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Upload className="w-3.5 h-3.5" strokeWidth={1.75} />
+              )}
+              <span>Tambah Foto Slide</span>
+              <input
+                type="file"
+                multiple
+                accept="image/png,image/jpeg,image/webp"
+                className="sr-only"
+                onChange={(e) => {
+                  void handleGalleryFilesUpload(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+            </label>
+          </div>
+
+          {(draft.galleryImagesJson ?? []).length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {(draft.galleryImagesJson ?? []).map((photo, idx) => (
+                <div
+                  key={`${photo.url.slice(0, 32)}-${idx}`}
+                  className="flex items-center gap-2.5 p-2 rounded-lg border border-stone-200 bg-stone-50/70"
+                >
+                  <img
+                    src={photo.url}
+                    alt={photo.caption || `Foto slide ${idx + 1}`}
+                    className="w-14 h-12 rounded-md object-cover border border-stone-200 shrink-0"
+                  />
+                  <input
+                    type="text"
+                    value={photo.caption || ''}
+                    aria-label={`Keterangan foto galeri ${idx + 1}`}
+                    onChange={(e) => {
+                      const next = (draft.galleryImagesJson ?? []).map((g, i) =>
+                        i === idx ? { ...g, caption: e.target.value } : g
+                      );
+                      onChange({ ...draft, galleryImagesJson: next });
+                    }}
+                    placeholder="Keterangan singkat (mis: Kamar AC Lt.2)"
+                    className="flex-1 min-w-0 px-2.5 py-1.5 text-xs rounded-md border border-stone-300 bg-white text-stone-900"
+                  />
+                  <button
+                    type="button"
+                    aria-label={`Hapus foto galeri ${idx + 1}`}
+                    onClick={() =>
+                      onChange({
+                        ...draft,
+                        galleryImagesJson: (draft.galleryImagesJson ?? []).filter((_, i) => i !== idx),
+                      })
+                    }
+                    className="p-1.5 text-stone-400 hover:text-rose-600 shrink-0"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Online Booking & Inquiry Toggle */}
+        <label className="flex items-start gap-2.5 p-3 rounded-lg border border-emerald-200 bg-emerald-50/50 cursor-pointer">
+          <input
+            type="checkbox"
+            data-testid="landing-booking-enabled-toggle"
+            checked={draft.bookingEnabled !== false}
+            onChange={(e) => onChange({ ...draft, bookingEnabled: e.target.checked })}
+            className="mt-0.5 rounded border-stone-300 text-emerald-600 focus:ring-emerald-600"
+          />
+          <div className="text-xs">
+            <p className="font-semibold text-stone-900 inline-flex items-center gap-1.5">
+              <CalendarCheck2 className="w-3.5 h-3.5 text-emerald-700" strokeWidth={1.75} />
+              <span>Aktifkan Booking Online / Pesan Kue Custom / Pesan Booking Kamar</span>
+            </p>
+            <p className="text-[11px] text-stone-600 mt-0.5 leading-relaxed">
+              Pengunjung dapat memilih jadwal tersinkron, kustom isian kue, atau mengirim pesan booking kamar langsung ke tab <strong>Booking &amp; Pesan Masuk</strong> tanpa membangunkan database utama.
+            </p>
+          </div>
+        </label>
       </section>
 
       {/* 3. Lokasi, Jam Buka & Media Sosial */}
@@ -625,35 +802,77 @@ export function LandingConfigFormFields({
           </div>
         </div>
 
-        {/* Catalog / Room Selection */}
+        {/* Catalog / Room Selection + Per-Item Photo Upload */}
         {rooms.length > 0 && (
           <div className="space-y-2 pt-2 border-t border-stone-100">
             <p className="text-xs font-semibold text-stone-800">
-              Pilih Kamar Kost yang Tampil di Landing Page ({rooms.length} Unit)
+              Pilih Kamar Kost &amp; Foto Fasilitas per Kamar ({rooms.length} Unit)
             </p>
-            <div className="max-h-48 overflow-y-auto divide-y divide-stone-100 border border-stone-200 rounded-lg">
+            <div className="max-h-60 overflow-y-auto divide-y divide-stone-100 border border-stone-200 rounded-lg">
               {rooms.map((room) => {
                 const checked = roomVisibilityMap[room.id] ?? room.showOnLanding;
+                const currentImg =
+                  roomImageMap && room.id in roomImageMap
+                    ? roomImageMap[room.id]
+                    : room.imageUrl ?? null;
                 return (
-                  <label
+                  <div
                     key={room.id}
-                    className="px-3 py-2 flex items-center justify-between gap-3 text-xs cursor-pointer hover:bg-stone-50"
+                    className="px-3 py-2 flex items-center justify-between gap-2.5 text-xs hover:bg-stone-50"
                   >
-                    <span className="flex items-center gap-2.5 min-w-0">
+                    <label className="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer">
                       <input
                         type="checkbox"
                         checked={checked}
                         onChange={(e) => onToggleRoomVisibility(room.id, e.target.checked)}
-                        className="rounded border-stone-300 text-emerald-600"
+                        className="rounded border-stone-300 text-emerald-600 shrink-0"
                       />
+                      {currentImg && (
+                        <img
+                          src={currentImg}
+                          alt={`Foto Kamar ${room.roomNumber}`}
+                          className="w-9 h-7 rounded object-cover border border-stone-200 shrink-0"
+                        />
+                      )}
                       <span className="font-medium text-stone-900 truncate">
                         Kamar {room.roomNumber} ({room.roomType})
                       </span>
-                    </span>
-                    <span className="font-mono tabular-nums text-stone-600 shrink-0">
+                    </label>
+                    <span className="font-mono tabular-nums text-stone-600 shrink-0 hidden sm:inline">
                       {formatRupiah(room.monthlyPrice)}
                     </span>
-                  </label>
+                    {onUpdateRoomImage && (
+                      <div className="flex items-center gap-1 shrink-0">
+                        <label className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-stone-200 bg-white hover:bg-stone-100 text-[11px] font-semibold text-stone-700 cursor-pointer">
+                          {uploadingField === `room-${room.id}` ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <Camera className="w-3 h-3" strokeWidth={1.75} />
+                          )}
+                          <span>{currentImg ? 'Ganti' : 'Foto'}</span>
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp"
+                            className="sr-only"
+                            onChange={(e) => {
+                              void handleItemPhotoUpload('room', room.id, e.target.files?.[0]);
+                              e.target.value = '';
+                            }}
+                          />
+                        </label>
+                        {currentImg && (
+                          <button
+                            type="button"
+                            aria-label={`Hapus foto Kamar ${room.roomNumber}`}
+                            onClick={() => onUpdateRoomImage(room.id, null)}
+                            className="p-1 text-stone-400 hover:text-rose-600"
+                          >
+                            <Trash2 className="w-3 h-3" strokeWidth={1.75} />
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 );
               })}
             </div>
@@ -663,29 +882,71 @@ export function LandingConfigFormFields({
         {catalogItems.length > 0 && (
           <div className="space-y-2 pt-2 border-t border-stone-100">
             <p className="text-xs font-semibold text-stone-800">
-              Pilih Produk / Layanan Tampil di Landing Page ({catalogItems.length} Item)
+              Pilih Produk / Kue / Layanan &amp; Unggah Foto Produk ({catalogItems.length} Item)
             </p>
-            <div className="max-h-52 overflow-y-auto divide-y divide-stone-100 border border-stone-200 rounded-lg">
+            <div className="max-h-60 overflow-y-auto divide-y divide-stone-100 border border-stone-200 rounded-lg">
               {catalogItems.map((item) => {
                 const checked = productVisibilityMap[item.id] ?? item.showOnLanding;
+                const currentImg =
+                  productImageMap && item.id in productImageMap
+                    ? productImageMap[item.id]
+                    : item.imageUrl ?? null;
                 return (
-                  <label
+                  <div
                     key={item.id}
-                    className="px-3 py-2 flex items-center justify-between gap-3 text-xs cursor-pointer hover:bg-stone-50"
+                    className="px-3 py-2 flex items-center justify-between gap-2.5 text-xs hover:bg-stone-50"
                   >
-                    <span className="flex items-center gap-2.5 min-w-0">
+                    <label className="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer">
                       <input
                         type="checkbox"
                         checked={checked}
                         onChange={(e) => onToggleProductVisibility(item.id, e.target.checked)}
-                        className="rounded border-stone-300 text-emerald-600"
+                        className="rounded border-stone-300 text-emerald-600 shrink-0"
                       />
+                      {currentImg && (
+                        <img
+                          src={currentImg}
+                          alt={item.name}
+                          className="w-9 h-7 rounded object-cover border border-stone-200 shrink-0"
+                        />
+                      )}
                       <span className="font-medium text-stone-900 truncate">{item.name}</span>
-                    </span>
-                    <span className="font-mono tabular-nums text-stone-600 shrink-0">
+                    </label>
+                    <span className="font-mono tabular-nums text-stone-600 shrink-0 hidden sm:inline">
                       {formatRupiah(item.sellingPrice)}/{item.unit}
                     </span>
-                  </label>
+                    {onUpdateProductImage && (
+                      <div className="flex items-center gap-1 shrink-0">
+                        <label className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-stone-200 bg-white hover:bg-stone-100 text-[11px] font-semibold text-stone-700 cursor-pointer">
+                          {uploadingField === `product-${item.id}` ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <Camera className="w-3 h-3" strokeWidth={1.75} />
+                          )}
+                          <span>{currentImg ? 'Ganti' : 'Foto'}</span>
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp"
+                            className="sr-only"
+                            onChange={(e) => {
+                              void handleItemPhotoUpload('product', item.id, e.target.files?.[0]);
+                              e.target.value = '';
+                            }}
+                          />
+                        </label>
+                        {currentImg && (
+                          <button
+                            type="button"
+                            aria-label={`Hapus foto ${item.name}`}
+                            onClick={() => onUpdateProductImage(item.id, null)}
+                            className="p-1 text-stone-400 hover:text-rose-600"
+                          >
+                            <Trash2 className="w-3 h-3" strokeWidth={1.75} />
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 );
               })}
             </div>

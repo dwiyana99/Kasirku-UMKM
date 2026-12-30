@@ -720,8 +720,92 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
     },
   ];
 
-  // Lite/Basic direct CRM view (no FeatureGuard paywall)
-  if (initialTab === 'CRM' && !hasPromoCrmPro) {
+  const vertical = activeWorkspace.tenant.vertical;
+  const isNonKasbonVertical =
+    vertical === 'KOST_KONTRAKAN' ||
+    vertical === 'HOMESTAY_VILLA' ||
+    vertical === 'RENTAL_KENDARAAN' ||
+    vertical === 'SEWA_GARASI' ||
+    vertical === 'BIMBEL_KURSUS_GYM' ||
+    vertical === 'FREELANCE';
+
+  // Kost & Kontrakan: if /crm is opened directly, show real Penghuni Kost directory (NEVER Warung Kasbon!)
+  if (initialTab === 'CRM' && vertical === 'KOST_KONTRAKAN') {
+    const roomsById = new Map((activeWorkspace.boardingRooms ?? []).map((r) => [r.id, r]));
+    const activeTenants = (activeWorkspace.boardingTenants ?? []).filter((t) => t.isActive);
+    return (
+      <AppShell
+        title="Daftar Penghuni Kost"
+        subtitle="Data penghuni kamar aktif, nomor WhatsApp, dan status sewa bulanan."
+      >
+        <div className="space-y-4">
+          <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-stone-900 dark:text-stone-100">
+                Penghuni Aktif ({activeTenants.length})
+              </h2>
+              <p className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">
+                Untuk tambah penghuni baru (check-in), pindah kamar, atau catat tagihan sewa, buka menu Kelola Kost.
+              </p>
+            </div>
+            <a
+              href="/kost/tenants"
+              className="inline-flex items-center justify-center px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shrink-0"
+            >
+              Kelola Penghuni &amp; Check-In
+            </a>
+          </div>
+          {activeTenants.length === 0 ? (
+            <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl p-8 text-center text-xs text-stone-500">
+              Belum ada penghuni aktif terdaftar. Tambahkan penghuni dari menu Kelola Kost → Penghuni Aktif.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {activeTenants.map((tenant) => {
+                const room = tenant.roomId ? roomsById.get(tenant.roomId) : undefined;
+                const cleanWa = (tenant.phoneWa || '').replace(/\D/g, '');
+                const waUrl = cleanWa
+                  ? `https://wa.me/${cleanWa.startsWith('0') ? `62${cleanWa.slice(1)}` : cleanWa}`
+                  : null;
+                return (
+                  <div
+                    key={tenant.id}
+                    className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl p-4 flex items-start justify-between gap-3"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <p className="text-sm font-bold text-stone-900 dark:text-stone-100 truncate">
+                        {tenant.fullName}
+                      </p>
+                      <p className="text-xs text-stone-500 dark:text-stone-400">
+                        Kamar {room?.roomNumber ?? '-'} · Masuk {tenant.checkInDate}
+                      </p>
+                      <p className="text-xs font-mono font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                        {formatRupiah(room?.monthlyPrice ?? tenant.depositAmount)} / bulan
+                      </p>
+                    </div>
+                    {waUrl && (
+                      <a
+                        href={waUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs font-semibold shrink-0"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        <span>WA</span>
+                      </a>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </AppShell>
+    );
+  }
+
+  // Non-kasbon service/rental/property verticals & Lite/Basic plans: clean domain directory without Warung Kasbon
+  if (initialTab === 'CRM' && (!hasPromoCrmPro || isNonKasbonVertical)) {
     return (
       <AppShell title={liteCrmCopy.pageTitle} subtitle={liteCrmCopy.pageSubtitle}>
         <LiteSimpleCrmView />
@@ -731,14 +815,14 @@ export function PromoCrmPage({ initialTab = 'PROMOS' }: { initialTab?: PromoTab 
 
   const pageTitle =
     activeTab === 'CRM'
-      ? 'Manajemen Pelanggan & Piutang'
+      ? liteCrmCopy.pageTitle
       : hasPromoCrmPro
       ? 'Promo, Diskon & Harga Grosir'
       : 'Pengaturan Promo & Diskon';
 
   const pageSubtitle =
     activeTab === 'CRM'
-      ? 'Daftar pelanggan, poin member, catatan kasbon & pengingat WA.'
+      ? liteCrmCopy.pageSubtitle
       : 'Atur promo permanen atau berjangka waktu (Diskon %, Rp, Beli X Gratis Y, Bundling).';
 
   return (

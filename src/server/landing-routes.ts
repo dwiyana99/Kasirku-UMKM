@@ -29,11 +29,23 @@ import {
   landingAssistanceAdminPatchSchema,
   landingAssistanceCreateSchema,
   normalizeIndonesianWhatsapp,
+  publicStorefrontBookingSchema,
   resolveLandingUrlConfig,
   sanitizeExternalUrl,
   tenantLandingPageUpdateSchema,
   validateLandingSlug,
 } from '../lib/landing/url-helper.ts';
+import {
+  extractPublicBusySlots,
+  hasScheduleSlotConflict,
+  resolveLandingBookingCapability,
+} from '../lib/landing/booking-engine.ts';
+import {
+  DEFAULT_MAX_STOREFRONT_BOOKINGS,
+  UPSTASH_BOOKING_TTL_SECONDS,
+  mergeStorefrontBookingLists,
+} from '../lib/landing/booking-sync-merge.ts';
+import { isUpstashRealtimeConfigured, publishRealtimeEvent } from './realtime-bus.ts';
 export { createSubdomainRewriteMiddleware as createLandingSubdomainMiddleware } from '../middleware.ts';
 import type {
   AuditLog,
@@ -41,6 +53,7 @@ import type {
   PublicLandingAssetItem,
   PublicLandingCatalogItem,
   PublicLandingRoomItem,
+  PublicStorefrontBookingRecord,
   PublicTenantLandingPayload,
   TenantLandingPageConfig,
   TenantWorkspaceData,
@@ -52,6 +65,32 @@ export interface LandingRoutesDeps {
   DATA_ROOT: string;
   loadJsonFile: <T>(filePath: string, fallback: T) => T;
   saveJsonFile: (filePath: string, data: unknown) => void;
+}
+
+/**
+ * Module-level hook registered by `mountLandingPageRoutes` so `server.ts` backup endpoints
+ * (`PUT /api/db/workspace/:tenantId` and `POST /api/db/workspace/:tenantId/delta`) can
+ * automatically merge pending Upstash/local storefront bookings into `workspace.publicBookings`
+ * right before committing the single Neon PostgreSQL backup write (0 extra Neon wakeups).
+ */
+let activePublicBookingCollector:
+  | ((
+      tenantId: string,
+      workspaceBookings?: PublicStorefrontBookingRecord[],
+    ) => Promise<PublicStorefrontBookingRecord[]>)
+  | null = null;
+
+export async function collectMergedPublicBookingsForBackup(
+  tenantId: string,
+  workspaceBookings?: PublicStorefrontBookingRecord[],
+): Promise<PublicStorefrontBookingRecord[]> {
+  if (activePublicBookingCollector) {
+    return activePublicBookingCollector(tenantId, workspaceBookings);
+  }
+  return mergeStorefrontBookingLists({
+    tenantId,
+    lists: [workspaceBookings],
+  });
 }
 
 
@@ -136,8 +175,9 @@ function buildPublicLandingPayload(params: {
   workspace: TenantWorkspaceData;
   landingPage: TenantLandingPageConfig;
   isPreview: boolean;
+  publicBookings?: PublicStorefrontBookingRecord[];
 }): PublicTenantLandingPayload {
-  const { workspace, landingPage, isPreview } = params;
+  const { workspace, landingPage, isPreview, publicBookings = [] } = params;
   const categoryMap = new Map<string, string>();
   for (const cat of workspace.categories ?? []) {
     categoryMap.set(cat.id, cat.name);
@@ -219,10 +259,14 @@ function buildPublicLandingPayload(params: {
       annualPrice: r.annualPrice ?? r.yearlyRate ?? null,
       status: r.status,
       facilities: r.facilities ?? null,
+      imageUrl: sanitizeExternalUrl(r.imageUrl, { allowDataImage: true }),
     }));
 
   const availableRoomsCount = boardingRooms.filter((r) => r.status === 'AVAILABLE').length;
   const specializedAssets = buildSpecializedPublicAssets(workspace);
+  const bookingCapability = resolveLandingBookingCapability(workspace.tenant.vertical);
+  const bookingEnabled = landingPage.bookingEnabled !== false;
+  const bookedSlots = extractPublicBusySlots(workspace, publicBookings);
 
   return {
     isPreview,
@@ -239,6 +283,9 @@ function buildPublicLandingPayload(params: {
     boardingRooms,
     availableRoomsCount,
     specializedAssets,
+    bookingCapability,
+    bookingEnabled,
+    bookedSlots,
   };
 }
 
@@ -261,6 +308,7 @@ function appendAuditLogToWorkspace(
 export function mountLandingPageRoutes(app: express.Express, deps: LandingRoutesDeps): void {
   const LANDING_PAGES_PATH = path.join(deps.DATA_ROOT, '_tenant_landing_pages.json');
   const LANDING_ASSISTANCE_PATH = path.join(deps.DATA_ROOT, '_landing_assistance_requests.json');
+  const PUBLIC_BOOKINGS_PATH = path.join(deps.DATA_ROOT, '_public_storefront_bookings.json');
 
   let landingPages: TenantLandingPageConfig[] = deps.loadJsonFile<TenantLandingPageConfig[]>(
     LANDING_PAGES_PATH,
@@ -269,9 +317,119 @@ export function mountLandingPageRoutes(app: express.Express, deps: LandingRoutes
   let assistanceRequests: LandingPageAssistanceRequest[] = deps.loadJsonFile<
     LandingPageAssistanceRequest[]
   >(LANDING_ASSISTANCE_PATH, []);
+  let publicBookings: PublicStorefrontBookingRecord[] = deps.loadJsonFile<
+    PublicStorefrontBookingRecord[]
+  >(PUBLIC_BOOKINGS_PATH, []);
 
   const persistPages = () => deps.saveJsonFile(LANDING_PAGES_PATH, landingPages);
   const persistRequests = () => deps.saveJsonFile(LANDING_ASSISTANCE_PATH, assistanceRequests);
+  const persistBookings = () => deps.saveJsonFile(PUBLIC_BOOKINGS_PATH, publicBookings);
+
+  // Per-IP rate limiter for public booking submissions (25 requests / 5 minutes)
+  const bookingRateMap = new Map<string, { count: number; resetAt: number }>();
+  function checkPublicBookingRateLimit(ipKey: string, limit = 25): boolean {
+    const now = Date.now();
+    const cur = bookingRateMap.get(ipKey);
+    if (!cur || now > cur.resetAt) {
+      bookingRateMap.set(ipKey, { count: 1, resetAt: now + 5 * 60_000 });
+      return true;
+    }
+    if (cur.count >= limit) return false;
+    cur.count += 1;
+    return true;
+  }
+
+  // Option 2 Upstash Redis Locker for public bookings (60-day TTL, max 300 items, ZERO Neon DB wakeups)
+  function getUpstashCredentials(): { url: string; token: string } | null {
+    const url = (process.env.UPSTASH_REDIS_REST_URL || '').trim().replace(/\/+$/, '');
+    const token = (process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
+    if (!url || !token || !url.startsWith('https://')) return null;
+    return { url, token };
+  }
+
+  async function mirrorPublicBookingsToUpstash(
+    tenantId: string,
+    mergedItems?: PublicStorefrontBookingRecord[],
+  ): Promise<boolean> {
+    const cfg = getUpstashCredentials();
+    if (!cfg) return false;
+    const tenantItems = (
+      mergedItems ?? publicBookings.filter((b) => b.tenantId === tenantId)
+    ).slice(0, DEFAULT_MAX_STOREFRONT_BOOKINGS);
+    try {
+      const resp = await fetch(`${cfg.url}/pipeline`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${cfg.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify([
+          [
+            'SET',
+            `ka:pubbookings:${tenantId}`,
+            JSON.stringify(tenantItems),
+            'EX',
+            UPSTASH_BOOKING_TTL_SECONDS,
+          ],
+        ]),
+        signal: AbortSignal.timeout(4000),
+      });
+      return resp.ok;
+    } catch {
+      // non-fatal best-effort mirror
+      return false;
+    }
+  }
+
+  async function hydrateTenantBookingsFromUpstash(
+    tenantId: string,
+    workspaceBookings?: PublicStorefrontBookingRecord[],
+  ): Promise<PublicStorefrontBookingRecord[]> {
+    const localList = publicBookings.filter((b) => b.tenantId === tenantId);
+    const cfg = getUpstashCredentials();
+    let upstashList: PublicStorefrontBookingRecord[] = [];
+    if (cfg) {
+      try {
+        const resp = await fetch(
+          `${cfg.url}/get/${encodeURIComponent(`ka:pubbookings:${tenantId}`)}`,
+          {
+            method: 'GET',
+            headers: { Authorization: `Bearer ${cfg.token}` },
+            signal: AbortSignal.timeout(4000),
+          },
+        );
+        if (resp.ok) {
+          const json = (await resp.json().catch(() => null)) as { result?: string | null } | null;
+          if (json?.result && typeof json.result === 'string') {
+            const parsed = JSON.parse(json.result);
+            if (Array.isArray(parsed)) {
+              upstashList = parsed as PublicStorefrontBookingRecord[];
+            }
+          }
+        }
+      } catch {
+        // non-fatal fallback to local + workspace backup bookings
+      }
+    }
+    return mergeStorefrontBookingLists({
+      tenantId,
+      lists: [workspaceBookings, upstashList, localList],
+      maxItems: DEFAULT_MAX_STOREFRONT_BOOKINGS,
+    });
+  }
+
+  // Register collector so Neon scheduled/manual backup merges Upstash bookings in the same single write
+  activePublicBookingCollector = async (tenantId, workspaceBookings) => {
+    const merged = await hydrateTenantBookingsFromUpstash(tenantId, workspaceBookings);
+    if (merged.length > 0) {
+      // Keep server memory & Upstash in sync with any confirmed/historical records from Neon workspace
+      const otherTenants = publicBookings.filter((b) => b.tenantId !== tenantId);
+      publicBookings = [...merged, ...otherTenants].slice(0, 3000);
+      persistBookings();
+      void mirrorPublicBookingsToUpstash(tenantId, merged);
+    }
+    return merged;
+  };
 
   function ensureUniqueSlug(desiredSlug: string, excludeTenantId?: string): string {
     let candidate = desiredSlug;
@@ -328,6 +486,19 @@ export function mountLandingPageRoutes(app: express.Express, deps: LandingRoutes
       heroTitle: input.heroTitle,
       heroSubtitle: input.heroSubtitle ?? null,
       heroImageUrl: sanitizeExternalUrl(input.heroImageUrl, { allowDataImage: true }),
+      galleryImagesJson:
+        input.galleryImagesJson !== undefined
+          ? input.galleryImagesJson
+              .map((g) => ({
+                url: sanitizeExternalUrl(g.url, { allowDataImage: true }) || '',
+                caption: g.caption?.trim() || undefined,
+              }))
+              .filter((g) => Boolean(g.url))
+          : current.galleryImagesJson ?? [],
+      bookingEnabled:
+        typeof input.bookingEnabled === 'boolean'
+          ? input.bookingEnabled
+          : current.bookingEnabled ?? true,
       aboutText: input.aboutText ?? null,
       whatsappNumber: input.whatsappNumber ? normalizeIndonesianWhatsapp(input.whatsappNumber) : null,
       address: input.address ?? null,
@@ -356,24 +527,54 @@ export function mountLandingPageRoutes(app: express.Express, deps: LandingRoutes
     }
     persistPages();
 
-    // Persist catalog showOnLanding flags on Product & BoardingRoom atomically if provided
+    // Persist catalog showOnLanding flags & images on Product & BoardingRoom atomically if provided
     let workspaceMutated = false;
-    if (input.productVisibilityMap && rec.workspace.products) {
+    if ((input.productVisibilityMap || input.productImageMap) && rec.workspace.products) {
       rec.workspace.products = rec.workspace.products.map((prod) => {
-        if (Object.prototype.hasOwnProperty.call(input.productVisibilityMap!, prod.id)) {
+        let nextProd = prod;
+        if (
+          input.productVisibilityMap &&
+          Object.prototype.hasOwnProperty.call(input.productVisibilityMap, prod.id)
+        ) {
           workspaceMutated = true;
-          return { ...prod, showOnLanding: Boolean(input.productVisibilityMap![prod.id]) };
+          nextProd = { ...nextProd, showOnLanding: Boolean(input.productVisibilityMap[prod.id]) };
         }
-        return prod;
+        if (
+          input.productImageMap &&
+          Object.prototype.hasOwnProperty.call(input.productImageMap, prod.id)
+        ) {
+          workspaceMutated = true;
+          nextProd = {
+            ...nextProd,
+            imageUrl:
+              sanitizeExternalUrl(input.productImageMap[prod.id], { allowDataImage: true }) ??
+              undefined,
+          };
+        }
+        return nextProd;
       });
     }
-    if (input.roomVisibilityMap && rec.workspace.boardingRooms) {
+    if ((input.roomVisibilityMap || input.roomImageMap) && rec.workspace.boardingRooms) {
       rec.workspace.boardingRooms = rec.workspace.boardingRooms.map((room) => {
-        if (Object.prototype.hasOwnProperty.call(input.roomVisibilityMap!, room.id)) {
+        let nextRoom = room;
+        if (
+          input.roomVisibilityMap &&
+          Object.prototype.hasOwnProperty.call(input.roomVisibilityMap, room.id)
+        ) {
           workspaceMutated = true;
-          return { ...room, showOnLanding: Boolean(input.roomVisibilityMap![room.id]) };
+          nextRoom = { ...nextRoom, showOnLanding: Boolean(input.roomVisibilityMap[room.id]) };
         }
-        return room;
+        if (
+          input.roomImageMap &&
+          Object.prototype.hasOwnProperty.call(input.roomImageMap, room.id)
+        ) {
+          workspaceMutated = true;
+          nextRoom = {
+            ...nextRoom,
+            imageUrl: sanitizeExternalUrl(input.roomImageMap[room.id], { allowDataImage: true }),
+          };
+        }
+        return nextRoom;
       });
     }
     if (workspaceMutated) {
@@ -386,7 +587,7 @@ export function mountLandingPageRoutes(app: express.Express, deps: LandingRoutes
   // =========================================================================
   // 1. PUBLIC STOREFRONT DATA ENDPOINT (GET /api/public/toko/:slug)
   // =========================================================================
-  app.get('/api/public/toko/:slug', (req, res) => {
+  app.get('/api/public/toko/:slug', async (req, res) => {
     const rawSlug = String(req.params.slug || '').trim().toLowerCase();
     const isPreviewRequested = req.query.preview === '1' || req.query.preview === 'true';
 
@@ -431,13 +632,220 @@ export function mountLandingPageRoutes(app: express.Express, deps: LandingRoutes
       });
     }
 
+    const tenantBookings = await hydrateTenantBookingsFromUpstash(
+      rec.workspace.tenant.id,
+      rec.workspace.publicBookings,
+    );
     const payload = buildPublicLandingPayload({
       workspace: rec.workspace,
       landingPage: pageConfig,
       isPreview: canPreview && !pageConfig.isPublished,
+      publicBookings: tenantBookings,
     });
 
     return res.status(200).json(payload);
+  });
+
+  // 1b. PUBLIC STOREFRONT BOOKING / CUSTOM CAKE ORDER / KOST INQUIRY SUBMISSION
+  // Option 2 Hybrid: Stored in Upstash Redis Locker (30d TTL, ZERO Neon DB wakeup) +
+  // Pushed immediately in real-time via Ably Push to online owner devices +
+  // Automatically merged into Neon PostgreSQL on scheduled/manual Backup DB.
+  app.post('/api/public/toko/:slug/booking', async (req, res) => {
+    const ipKey = `pubbook:${req.ip || req.socket.remoteAddress || 'unknown'}`;
+    if (!checkPublicBookingRateLimit(ipKey, 25)) {
+      return res.status(429).json({
+        error: 'Terlalu banyak permintaan booking dari perangkat ini. Silakan tunggu sebentar.',
+      });
+    }
+
+    const rawSlug = String(req.params.slug || '').trim().toLowerCase();
+    let pageConfig = landingPages.find((lp) => lp.slug.toLowerCase() === rawSlug);
+    let rec = pageConfig ? deps.tenantDb.findWorkspaceByTenantId(pageConfig.tenantId) : null;
+    if (!rec) {
+      const wsBySlug = deps.tenantDb.findWorkspaceBySlug(rawSlug);
+      if (wsBySlug) {
+        rec = deps.tenantDb.findWorkspaceByTenantId(wsBySlug.tenant.id);
+        if (rec) pageConfig = getOrCreateTenantLandingPage(rec.workspace);
+      }
+    }
+    if (!rec || !pageConfig) {
+      return res.status(404).json({ error: 'Halaman usaha tidak ditemukan.' });
+    }
+    if (pageConfig.bookingEnabled === false) {
+      return res.status(400).json({ error: 'Booking online sedang dinonaktifkan oleh pemilik usaha.' });
+    }
+
+    const parsed = publicStorefrontBookingSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: parsed.error.issues[0]?.message || 'Data booking tidak valid.',
+      });
+    }
+
+    const input = parsed.data;
+    const tenantId = rec.workspace.tenant.id;
+    const tenantBookings = await hydrateTenantBookingsFromUpstash(
+      tenantId,
+      rec.workspace.publicBookings,
+    );
+    const existingBusySlots = extractPublicBusySlots(rec.workspace, tenantBookings);
+
+    if (
+      input.bookingType === 'SCHEDULE_BOOKING' &&
+      input.date &&
+      hasScheduleSlotConflict(existingBusySlots, {
+        resourceId: input.resourceId,
+        date: input.date,
+        timeSlot: input.timeSlot,
+        durationHours: input.durationHours,
+      })
+    ) {
+      return res.status(409).json({
+        error: 'Maaf, jadwal pada tanggal & jam tersebut baru saja terisi. Silakan pilih jam lain.',
+        bookedSlots: existingBusySlots,
+      });
+    }
+
+    const nowIso = new Date().toISOString();
+    const bookingCode = `BK-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const record: PublicStorefrontBookingRecord = {
+      id: `pbook-${crypto.randomUUID().slice(0, 10)}`,
+      bookingCode,
+      tenantId,
+      tenantSlug: pageConfig.slug,
+      vertical: rec.workspace.tenant.vertical,
+      bookingType: input.bookingType,
+      customerName: input.customerName,
+      customerPhoneWa: normalizeIndonesianWhatsapp(input.customerPhoneWa),
+      resourceId: input.resourceId ?? null,
+      resourceLabel: input.resourceLabel ?? null,
+      date: input.date ?? null,
+      timeSlot: input.timeSlot ?? null,
+      durationHours: input.durationHours ?? 1,
+      customOptions: input.customOptions ?? null,
+      notes: input.notes ?? null,
+      status: 'NEW',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    const nextTenantBookings = mergeStorefrontBookingLists({
+      tenantId,
+      lists: [[record], tenantBookings],
+      maxItems: DEFAULT_MAX_STOREFRONT_BOOKINGS,
+    });
+    const otherTenants = publicBookings.filter((b) => b.tenantId !== tenantId);
+    publicBookings = [...nextTenantBookings, ...otherTenants].slice(0, 3000);
+    persistBookings();
+
+    // Update local in-memory workspace cache WITHOUT waking Neon PostgreSQL
+    rec.workspace.publicBookings = nextTenantBookings;
+    deps.tenantDb.saveWorkspace(rec.scope, rec.ownerAccountId, rec.workspace);
+
+    // 1. Persist to Upstash Redis locker (60d TTL, max 300 items, ZERO Neon DB wakeup)
+    const upstashSynced = await mirrorPublicBookingsToUpstash(tenantId, nextTenantBookings);
+
+    // 2. Push real-time notification via Ably (server-critical: fires even on 1-device solo mode)
+    publishRealtimeEvent(`tenant:${tenantId}`, 'STOREFRONT_BOOKING_UPDATE', {
+      action: 'CREATED',
+      tenantId,
+      booking: record,
+    });
+
+    const updatedBusySlots = extractPublicBusySlots(rec.workspace, nextTenantBookings);
+    return res.status(201).json({
+      ok: true,
+      booking: record,
+      bookedSlots: updatedBusySlots,
+      storage: upstashSynced ? 'upstash_and_ably' : 'local_and_ably',
+    });
+  });
+
+  // 1c. OWNER BOOKING INBOX (AUTH + BOLA ENFORCED, ZERO NEON WAKEUP)
+  app.get('/api/landing-page/bookings', async (req, res) => {
+    const session = deps.extractSessionFromRequest(req);
+    if (!session) return res.status(401).json({ error: 'Silakan login terlebih dahulu.' });
+    const tenantId = String(req.query.tenantId || session.allowedTenantIds?.[0] || '').trim();
+    const rec = deps.tenantDb.findWorkspaceByTenantId(tenantId);
+    if (!rec) return res.status(404).json({ error: 'Workspace UMKM tidak ditemukan.' });
+    if (!assertTenantAccess(session, tenantId, rec.scope)) {
+      return res.status(403).json({ error: 'Akses ditolak untuk UMKM ini.' });
+    }
+    const items = await hydrateTenantBookingsFromUpstash(tenantId, rec.workspace.publicBookings);
+    return res.status(200).json({
+      ok: true,
+      bookings: items,
+      items,
+      upstashEnabled: isUpstashRealtimeConfigured(),
+    });
+  });
+
+  app.patch('/api/landing-page/bookings/:id', async (req, res) => {
+    const session = deps.extractSessionFromRequest(req);
+    if (!session) return res.status(401).json({ error: 'Silakan login terlebih dahulu.' });
+    const id = String(req.params.id || '').trim();
+    const status = req.body?.status;
+    if (status !== 'NEW' && status !== 'CONFIRMED' && status !== 'CANCELLED') {
+      return res.status(400).json({ error: 'Status booking tidak valid.' });
+    }
+
+    const reqTenantId = String(
+      req.body?.tenantId || req.query.tenantId || session.allowedTenantIds?.[0] || '',
+    ).trim();
+
+    let existing = publicBookings.find((b) => b.id === id);
+    let rec = existing ? deps.tenantDb.findWorkspaceByTenantId(existing.tenantId) : null;
+
+    // Serverless cold-start hydration from Upstash + workspace backup if not in local RAM yet
+    if (!existing && reqTenantId) {
+      rec = deps.tenantDb.findWorkspaceByTenantId(reqTenantId);
+      if (rec && assertTenantAccess(session, reqTenantId, rec.scope)) {
+        const hydrated = await hydrateTenantBookingsFromUpstash(
+          reqTenantId,
+          rec.workspace.publicBookings,
+        );
+        existing = hydrated.find((b) => b.id === id);
+      }
+    }
+
+    if (!existing) return res.status(404).json({ error: 'Data booking tidak ditemukan.' });
+    if (!rec) rec = deps.tenantDb.findWorkspaceByTenantId(existing.tenantId);
+    if (!rec || !assertTenantAccess(session, existing.tenantId, rec.scope)) {
+      return res.status(403).json({ error: 'Akses ditolak.' });
+    }
+
+    const updated: PublicStorefrontBookingRecord = {
+      ...existing,
+      status,
+      updatedAt: new Date().toISOString(),
+    };
+    const currentTenantList = await hydrateTenantBookingsFromUpstash(
+      existing.tenantId,
+      rec.workspace.publicBookings,
+    );
+    const nextTenantBookings = mergeStorefrontBookingLists({
+      tenantId: existing.tenantId,
+      lists: [[updated], currentTenantList],
+      maxItems: DEFAULT_MAX_STOREFRONT_BOOKINGS,
+    });
+    const otherTenants = publicBookings.filter((b) => b.tenantId !== existing.tenantId);
+    publicBookings = [...nextTenantBookings, ...otherTenants].slice(0, 3000);
+    persistBookings();
+
+    // Update local workspace snapshot (persists to Neon on next scheduled/manual backup)
+    rec.workspace.publicBookings = nextTenantBookings;
+    deps.tenantDb.saveWorkspace(rec.scope, rec.ownerAccountId, rec.workspace);
+
+    await mirrorPublicBookingsToUpstash(existing.tenantId, nextTenantBookings);
+
+    // Broadcast status update via Ably to other owner/staff devices
+    publishRealtimeEvent(`tenant:${existing.tenantId}`, 'STOREFRONT_BOOKING_UPDATE', {
+      action: 'STATUS_UPDATED',
+      tenantId: existing.tenantId,
+      booking: updated,
+    });
+
+    return res.status(200).json({ ok: true, booking: updated });
   });
 
   // =========================================================================
@@ -508,6 +916,7 @@ export function mountLandingPageRoutes(app: express.Express, deps: LandingRoutes
         sellingPrice: p.sellingPrice,
         unit: p.unit,
         stockQty: p.stockQty,
+        imageUrl: sanitizeExternalUrl(p.imageUrl, { allowDataImage: true }),
         showOnLanding: p.showOnLanding !== false,
       }));
 
@@ -517,6 +926,7 @@ export function mountLandingPageRoutes(app: express.Express, deps: LandingRoutes
       roomType: r.roomType,
       monthlyPrice: r.monthlyPrice ?? r.monthlyRate ?? '0.0000',
       status: r.status,
+      imageUrl: sanitizeExternalUrl(r.imageUrl, { allowDataImage: true }),
       showOnLanding: r.showOnLanding !== false,
     }));
 

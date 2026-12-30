@@ -29,6 +29,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
+import { RollingNumber } from '../components/ui/MotionPrimitives';
 import { ThermalReceiptModal } from '../components/ThermalReceiptModal';
 import { D3RevenueTrendChart } from '../components/dashboard/D3RevenueTrendChart';
 import { OwnerCashflowRadarCard } from '../components/dashboard/OwnerCashflowRadarCard';
@@ -637,7 +638,7 @@ export function DashboardPage() {
           <section
             data-testid="dashboard-primary-actions"
             aria-label="Menu Aksi Utama"
-            className="grid grid-cols-3 gap-2 md:gap-3"
+            className="grid grid-cols-3 gap-2.5 md:gap-3"
           >
             {dashboardQuickActions.map((action, idx) => {
               const Icon = QUICK_ACTION_ICON_MAP[action.iconKey];
@@ -646,13 +647,13 @@ export function DashboardPage() {
                 <button
                   key={action.id}
                   type="button"
-                  data-testid={`dashboard-action-${action.id}`}
                   style={{ '--stagger': idx } as React.CSSProperties}
+                  data-testid={`dashboard-action-${action.id}`}
                   onClick={() => navigate(action.path)}
-                  className={`ka-stagger ka-card-interactive group p-3 md:p-4 rounded-xl border text-center md:text-left flex flex-col md:flex-row items-center justify-center md:justify-between gap-2 md:gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 ${
+                  className={`ka-stagger ka-card-interactive group min-h-[72px] sm:min-h-[68px] p-3 md:p-4 rounded-xl border text-center md:text-left flex flex-col md:flex-row items-center justify-center md:justify-between gap-2 md:gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 ${
                     isPrimary
-                      ? 'bg-emerald-50/60 border-emerald-300 hover:bg-emerald-50 hover:border-emerald-500'
-                      : 'bg-white border-stone-200 hover:bg-stone-50 hover:border-stone-300'
+                      ? 'bg-emerald-50/70 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/60 hover:border-emerald-500 dark:hover:border-emerald-600'
+                      : 'bg-white dark:bg-[#1C1917] border-stone-200 dark:border-stone-800 hover:bg-stone-50 dark:hover:bg-stone-800/70 hover:border-stone-300 dark:hover:border-stone-700'
                   }`}
                 >
                   <div className="flex flex-col md:flex-row items-center md:items-start gap-1.5 md:gap-3 min-w-0 w-full md:w-auto">
@@ -660,28 +661,28 @@ export function DashboardPage() {
                       className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 md:mt-0.5 ${
                         isPrimary
                           ? 'bg-emerald-600 text-white'
-                          : 'bg-stone-100 text-stone-700 group-hover:bg-stone-200/80'
+                          : 'bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-200 group-hover:bg-stone-200/80 dark:group-hover:bg-stone-700'
                       }`}
                     >
                       <Icon className="w-4 h-4" strokeWidth={1.75} />
                     </div>
                     <div className="min-w-0 w-full">
-                      <p className="text-xs md:text-sm font-semibold text-stone-900 truncate md:hidden">
+                      <p className="text-xs md:text-sm font-semibold text-stone-900 dark:text-stone-50 truncate md:hidden">
                         {action.shortLabel}
                       </p>
-                      <p className="hidden md:block text-sm font-semibold text-stone-900 truncate">
+                      <p className="hidden md:block text-sm font-semibold tracking-[-0.01em] text-stone-900 dark:text-stone-50 truncate">
                         {action.label}
                       </p>
-                      <p className="hidden md:block text-xs text-stone-500 mt-0.5 line-clamp-2 leading-relaxed">
+                      <p className="hidden md:block text-xs text-stone-500 dark:text-stone-400 mt-0.5 line-clamp-2 leading-relaxed">
                         {action.description}
                       </p>
                     </div>
                   </div>
                   <ArrowRight
-                    className={`hidden md:block w-4 h-4 shrink-0 transition-transform duration-200 ease-out group-hover:translate-x-0.5 ${
+                    className={`hidden md:block w-4 h-4 shrink-0 transition-transform duration-150 ease-out group-hover:translate-x-0.5 ${
                       isPrimary
-                        ? 'text-emerald-700'
-                        : 'text-stone-400 group-hover:text-stone-700'
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : 'text-stone-400 dark:text-stone-500 group-hover:text-stone-700 dark:group-hover:text-stone-200'
                     }`}
                     strokeWidth={1.75}
                   />
@@ -922,53 +923,70 @@ export function DashboardPage() {
             </p>
           </div>
 
-          {/* Unified Hairline-Divided 4-Column KPI Strip (Warm Stone) */}
+          {/* Unified Hairline-Divided 4-Column KPI Strip (Clean 2x2 grid on phones, 4-col on desktop) */}
           <section
             aria-label="Ringkasan Keuangan"
-            className="bg-white border border-stone-200 rounded-xl grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-stone-200"
+            className="bg-stone-200 dark:bg-stone-800 border border-stone-200 dark:border-stone-800 rounded-xl overflow-hidden grid grid-cols-2 lg:grid-cols-4 gap-px"
           >
-            <div className="ka-stagger p-5" style={{ '--stagger': 0 } as React.CSSProperties}>
-              <p className="text-xs font-medium text-stone-500">Total Penjualan</p>
-              <p className="text-2xl font-bold font-mono tabular-nums text-stone-900 mt-1.5">
-                {formatRupiah(report.tier1.grossSales)}
-              </p>
-              <div className="flex flex-wrap items-center justify-between gap-2 mt-2">
-                <p className="text-xs text-stone-500">
+            <div className="bg-white dark:bg-[#1C1917] p-4 sm:p-5 flex flex-col justify-between">
+              <div>
+                <p className="text-xs font-medium text-stone-500 dark:text-stone-400">Total Penjualan</p>
+                <p className="text-lg sm:text-xl lg:text-2xl font-bold tracking-[-0.02em] text-stone-900 dark:text-stone-50 mt-1.5 break-all">
+                  <RollingNumber
+                    testId="dashboard-kpi-gross-sales"
+                    formatted={formatRupiah(report.tier1.grossSales)}
+                  />
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 mt-2.5">
+                <p className="text-[11px] sm:text-xs text-stone-500 dark:text-stone-400">
                   {filteredOrders.filter((o) => o.paymentStatus === 'PAID').length} transaksi lunas
                 </p>
                 <button
                   type="button"
                   data-testid="dashboard-view-sales-breakdown"
                   onClick={() => navigate('/transactions')}
-                  className="ka-press text-xs font-semibold text-emerald-700 hover:text-emerald-800 hover:underline whitespace-nowrap"
+                  className="ka-press text-[11px] sm:text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:text-emerald-800 dark:hover:text-emerald-300 hover:underline whitespace-nowrap"
                 >
                   Lihat rincian →
                 </button>
               </div>
             </div>
 
-            <div className="ka-stagger p-5" style={{ '--stagger': 1 } as React.CSSProperties}>
-              <p className="text-xs font-medium text-stone-500">Untung Bersih</p>
-              <p
-                className={`text-2xl font-bold font-mono tabular-nums mt-1.5 ${
-                  new Decimal(report.tier1.netProfit).lt(0) ? 'text-rose-600' : 'text-emerald-700'
-                }`}
-              >
-                {formatRupiah(report.tier1.netProfit)}
-              </p>
-              <p className="text-xs text-stone-500 mt-2">
-                Margin kotor {report.tier3.ratios.grossProfitMarginPct}% · Modal barang{' '}
+            <div className="bg-white dark:bg-[#1C1917] p-4 sm:p-5 flex flex-col justify-between">
+              <div>
+                <p className="text-xs font-medium text-stone-500 dark:text-stone-400">Untung Bersih</p>
+                <p
+                  className={`text-lg sm:text-xl lg:text-2xl font-bold tracking-[-0.02em] mt-1.5 break-all ${
+                    new Decimal(report.tier1.netProfit).lt(0)
+                      ? 'text-rose-600 dark:text-rose-400'
+                      : 'text-emerald-700 dark:text-emerald-400'
+                  }`}
+                >
+                  <RollingNumber
+                    testId="dashboard-kpi-net-profit"
+                    formatted={formatRupiah(report.tier1.netProfit)}
+                  />
+                </p>
+              </div>
+              <p className="text-[11px] sm:text-xs text-stone-500 dark:text-stone-400 mt-2.5 leading-snug">
+                Margin kotor {report.tier3.ratios.grossProfitMarginPct}% · Modal{' '}
                 {formatRupiah(report.tier1.totalHpp)}
               </p>
             </div>
 
-            <div className="ka-stagger p-5" style={{ '--stagger': 2 } as React.CSSProperties}>
-              <p className="text-xs font-medium text-stone-500">Saldo Uang &amp; Rekening</p>
-              <p className="text-2xl font-bold font-mono tabular-nums text-stone-900 mt-1.5">
-                {formatRupiah(report.tier3.endingCashBalance)}
-              </p>
-              <div className="mt-2 space-y-1.5">
-                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-stone-500 font-mono tabular-nums leading-relaxed">
+            <div className="bg-white dark:bg-[#1C1917] p-4 sm:p-5 flex flex-col justify-between">
+              <div>
+                <p className="text-xs font-medium text-stone-500 dark:text-stone-400">Saldo Uang &amp; Rekening</p>
+                <p className="text-lg sm:text-xl lg:text-2xl font-bold tracking-[-0.02em] text-stone-900 dark:text-stone-50 mt-1.5 break-all">
+                  <RollingNumber
+                    testId="dashboard-kpi-ending-cash"
+                    formatted={formatRupiah(report.tier3.endingCashBalance)}
+                  />
+                </p>
+              </div>
+              <div className="mt-2.5 space-y-1.5">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-stone-500 dark:text-stone-400 font-mono tabular-nums leading-relaxed">
                   <span>Kas {formatRupiah(cashRecon.endingKas)}</span>
                   <span aria-hidden="true">·</span>
                   <span>Bank {formatRupiah(cashRecon.endingBank)}</span>
@@ -983,19 +1001,23 @@ export function DashboardPage() {
                   type="button"
                   data-testid="dashboard-view-cash-origin"
                   onClick={() => navigate('/accounting')}
-                  className="ka-press text-xs font-semibold text-emerald-700 hover:text-emerald-800 hover:underline"
+                  className="ka-press inline-flex items-center min-h-[32px] text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:text-emerald-800 dark:hover:text-emerald-300 hover:underline"
                 >
                   Asal saldo →
                 </button>
               </div>
             </div>
 
-            <div className="ka-stagger p-5" style={{ '--stagger': 3 } as React.CSSProperties}>
-              <p className="text-xs font-medium text-stone-500">Perkiraan Pajak Bulan Ini</p>
-              <p className="text-2xl font-bold font-mono tabular-nums text-stone-900 mt-1.5">
-                {formatRupiah(taxSummary.estimatedTaxPayable)}
+            <div className="bg-white dark:bg-[#1C1917] p-4 sm:p-5 flex flex-col justify-between">
+              <div>
+                <p className="text-xs font-medium text-stone-500 dark:text-stone-400">Perkiraan Pajak Bulan Ini</p>
+                <p className="text-lg sm:text-xl lg:text-2xl font-bold font-mono tracking-[-0.02em] tabular-nums text-stone-900 dark:text-stone-50 mt-1.5 break-all">
+                  {formatRupiah(taxSummary.estimatedTaxPayable)}
+                </p>
+              </div>
+              <p className="text-[11px] sm:text-xs text-stone-500 dark:text-stone-400 mt-2.5 truncate">
+                {taxSummary.regimeTitle}
               </p>
-              <p className="text-xs text-stone-500 mt-2 truncate">{taxSummary.regimeTitle}</p>
             </div>
           </section>
 
@@ -1068,7 +1090,70 @@ export function DashboardPage() {
               )}
             </div>
 
-            {/* 2. Kasbon Pelanggan & Tagih WA 1-Klik */}
+            {/* 2. Tagihan Sewa Kost (KOST_KONTRAKAN) atau Kasbon Pelanggan & Tagih WA 1-Klik */}
+            {activeWorkspace.tenant.vertical === 'KOST_KONTRAKAN' ? (() => {
+              const unpaidKostInvoices = (activeWorkspace.boardingInvoices ?? []).filter(
+                (inv) => inv.paymentStatus !== 'PAID'
+              );
+              const totalUnpaidKost = unpaidKostInvoices.reduce(
+                (sum, inv) => sum + Number(inv.totalAmount || 0),
+                0
+              );
+              const roomMap = new Map(
+                (activeWorkspace.boardingRooms ?? []).map((r) => [r.id, r.roomNumber])
+              );
+              const tenantMap = new Map(
+                (activeWorkspace.boardingTenants ?? []).map((t) => [t.id, t.fullName])
+              );
+              return (
+                <div className="p-5 space-y-2.5 flex flex-col justify-between">
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-semibold text-stone-900">
+                        Tagihan Sewa Kost ({unpaidKostInvoices.length})
+                      </p>
+                      {totalUnpaidKost > 0 && (
+                        <span className="text-xs font-mono font-bold tabular-nums text-amber-700">
+                          {formatRupiah(String(totalUnpaidKost))}
+                        </span>
+                      )}
+                    </div>
+                    {unpaidKostInvoices.length === 0 ? (
+                      <p className="text-xs text-stone-500 leading-relaxed">
+                        Semua tagihan sewa kamar periode ini sudah lunas.
+                      </p>
+                    ) : (
+                      <ul className="space-y-1.5">
+                        {unpaidKostInvoices.slice(0, 3).map((inv) => (
+                          <li
+                            key={inv.id}
+                            className="flex items-center justify-between gap-2 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <p className="font-medium text-stone-800 truncate">
+                                {tenantMap.get(inv.boardingTenantId) ?? 'Penghuni'} · Kamar{' '}
+                                {roomMap.get(inv.roomId) ?? '-'}
+                              </p>
+                              <p className="text-[11px] font-mono tabular-nums text-amber-700">
+                                {formatRupiah(inv.totalAmount)} · Jatuh tempo {inv.dueDate}
+                              </p>
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => navigate('/kost/billing')}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:text-emerald-800 hover:underline w-fit pt-1"
+                  >
+                    <span>Kelola Tagihan Sewa Kost</span>
+                    <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  </button>
+                </div>
+              );
+            })() : (
             <div className="p-5 space-y-2.5 flex flex-col justify-between">
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
@@ -1134,6 +1219,7 @@ export function DashboardPage() {
                 <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.75} />
               </button>
             </div>
+            )}
 
             {/* 3. Jadwal Setor Pajak + Ringkasan Pegawai Kondisional */}
             <div className="p-5 space-y-3 flex flex-col justify-between">

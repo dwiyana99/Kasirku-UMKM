@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion, type PanInfo } from 'motion/react';
 import Decimal from 'decimal.js';
 import {
   Activity,
@@ -15,11 +16,13 @@ import {
   Menu,
   MessageCircle,
   MessageSquareText,
+  Moon,
   Package,
   Play,
   Radio,
   Settings2,
   ShieldCheck,
+  Sun,
   UserCheck,
   UserCog,
   Users,
@@ -28,6 +31,15 @@ import {
 } from 'lucide-react';
 import { AccountModal } from '../components/AccountModal';
 import { PasskeySetupPromptBanner } from '../components/PasskeySetupPromptBanner';
+import { PWAInstallButton } from '../components/PWAInstallButton';
+import { ActionButton, StatusStepper } from '../components/ui/SystemStatusKit';
+import { RollingNumber, SharedTabIndicator } from '../components/ui/MotionPrimitives';
+import {
+  MOTION_DURATION,
+  MOTION_EASE_EXIT,
+  MOTION_EASE_OUT,
+  MOTION_SPRING,
+} from '../lib/ui/motion-system';
 import { AccountManagementPanel } from '../components/master/AccountManagementPanel';
 import { ContractTemplatesPanel } from '../components/master/ContractTemplatesPanel';
 import { DemoControlPanel } from '../components/master/DemoControlPanel';
@@ -47,6 +59,9 @@ import { LifetimeMaintenanceAdminPanel } from '../components/master/LifetimeMain
 import { RealtimeAblyMonitorPanel } from '../components/master/RealtimeAblyMonitorPanel';
 import { DataTable, type DataTableColumn } from '../components/ui/DataTable';
 import { getAuthenticatedHomeRoute, useApp } from '../context/AppContext';
+import { useSystemFeedback } from '../context/SystemFeedbackContext';
+import { triggerHaptic } from '../lib/platform/haptics';
+import type { ProcessStage } from '../lib/ui/system-status';
 import { FEATURE_MODULES } from '../data/seedData';
 import { formatRupiah } from '../lib/pos/checkout-service';
 import {
@@ -171,9 +186,31 @@ export function MasterConsolePage() {
   const [statusFilter, setStatusFilter] = useState<'ALL' | CustomerAccountStatus>('ALL');
   const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
   const [saveFeedback, setSaveFeedback] = useState('');
+  const [savingCustomer, setSavingCustomer] = useState(false);
+  const [saveJustSucceeded, setSaveJustSucceeded] = useState(false);
+  const [saveStages, setSaveStages] = useState<ProcessStage[]>([]);
   const [confirmDeactivateId, setConfirmDeactivateId] = useState<string | null>(null);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [accountSearchPrefill, setAccountSearchPrefill] = useState('');
+  const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
+    if (typeof document === 'undefined') return false;
+    return document.documentElement.classList.contains('dark');
+  });
+  const systemFeedback = useSystemFeedback();
+
+  const handleToggleDarkMode = () => {
+    const next = !isDarkMode;
+    setIsDarkMode(next);
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('dark', next);
+    }
+    try {
+      window.localStorage.setItem('kasirakun_ui_dark_mode', next ? '1' : '0');
+    } catch {
+      // Ignore storage error
+    }
+    triggerHaptic('light');
+  };
 
   // Editable per-user form state
   const [editFullName, setEditFullName] = useState('');
@@ -276,56 +313,104 @@ export function MasterConsolePage() {
 
   const handleSaveUserSettings = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedCustomer) return;
-    const mdrRateDec = Decimal.max(
-      new Decimal(0),
-      Decimal.min(new Decimal('0.1'), new Decimal(editMdrPct || '0.7').div(100))
-    );
-    const serviceRateDec = Decimal.max(
-      new Decimal(0),
-      Decimal.min(new Decimal('0.25'), new Decimal(editServicePct || '0').div(100))
-    );
+    if (!selectedCustomer || savingCustomer) return;
+    if (!systemFeedback.acquireActionLock(`master-save-user-${selectedCustomer.id}`)) return;
 
-    const parsedBackupTime = parseBackupTimeInput(editBackupTime);
+    setSavingCustomer(true);
+    setSaveStages([
+      { id: 'validate', label: 'Validasi', state: 'done' },
+      { id: 'save', label: 'Simpan Perubahan', state: 'active' },
+      { id: 'active', label: 'Aktif di Tenant', state: 'pending' },
+    ]);
 
-    updateManagedCustomer(
-      selectedCustomer.id,
-      {
-        fullName: editFullName,
-        phone: editPhone,
-        status: editStatus,
-        billingCycle: editBillingCycle,
-        activeModules: editModules,
-        maxTenantsAllowed: Number(editMaxTenants) || 1,
-        idleTimeoutMinutes: editIdleTimeoutMinutes,
-        adminNotes: editNotes,
-      },
-      {
-        taxEntity: editTaxEntity,
-        isPkp: editIsPkp,
-        thermalPaperWidth: editThermalWidth,
-        autoPrintQrOrders: editAutoPrint,
-        qrisMdrRate: mdrRateDec.toFixed(4),
-        serviceChargeRate: serviceRateDec.toFixed(4),
-        syncPolicy: {
-          mode: editSyncMode,
-          dailyBackupHour: parsedBackupTime.hour,
-          dailyBackupMinute: parsedBackupTime.minute,
-          timezone: editBackupTimezone,
-          syncMasterCatalogOnLogin: editSyncCatalogOnLogin,
+    try {
+      const mdrRateDec = Decimal.max(
+        new Decimal(0),
+        Decimal.min(new Decimal('0.1'), new Decimal(editMdrPct || '0.7').div(100))
+      );
+      const serviceRateDec = Decimal.max(
+        new Decimal(0),
+        Decimal.min(new Decimal('0.25'), new Decimal(editServicePct || '0').div(100))
+      );
+
+      const parsedBackupTime = parseBackupTimeInput(editBackupTime);
+
+      updateManagedCustomer(
+        selectedCustomer.id,
+        {
+          fullName: editFullName,
+          phone: editPhone,
+          status: editStatus,
+          billingCycle: editBillingCycle,
+          activeModules: editModules,
+          maxTenantsAllowed: Number(editMaxTenants) || 1,
+          idleTimeoutMinutes: editIdleTimeoutMinutes,
+          adminNotes: editNotes,
         },
-        nightModeDefault: editNightModeDefault,
-        enableCashierShiftMode: editEnableShiftMode,
-        ...(editResetQuickPin ? { quickLockPinHash: null } : {}),
+        {
+          taxEntity: editTaxEntity,
+          isPkp: editIsPkp,
+          thermalPaperWidth: editThermalWidth,
+          autoPrintQrOrders: editAutoPrint,
+          qrisMdrRate: mdrRateDec.toFixed(4),
+          serviceChargeRate: serviceRateDec.toFixed(4),
+          syncPolicy: {
+            mode: editSyncMode,
+            dailyBackupHour: parsedBackupTime.hour,
+            dailyBackupMinute: parsedBackupTime.minute,
+            timezone: editBackupTimezone,
+            syncMasterCatalogOnLogin: editSyncCatalogOnLogin,
+          },
+          nightModeDefault: editNightModeDefault,
+          enableCashierShiftMode: editEnableShiftMode,
+          ...(editResetQuickPin ? { quickLockPinHash: null } : {}),
+        }
+      );
+
+      if (editResetQuickPin) {
+        setEditHasQuickPin(false);
+        setEditResetQuickPin(false);
       }
-    );
 
-    if (editResetQuickPin) {
-      setEditHasQuickPin(false);
-      setEditResetQuickPin(false);
+      const msg = `Pengaturan akun ${editFullName} berhasil disimpan dan langsung aktif.`;
+      setSaveFeedback(msg);
+      setSaveJustSucceeded(true);
+      window.setTimeout(() => setSaveJustSucceeded(false), 1200);
+      setSaveStages([
+        { id: 'validate', label: 'Validasi', state: 'done' },
+        { id: 'save', label: 'Simpan Perubahan', state: 'done' },
+        { id: 'active', label: 'Aktif di Tenant', state: 'done' },
+      ]);
+      systemFeedback.notify({
+        variant: 'success',
+        title: `Pengaturan ${editFullName} tersimpan`,
+        detail: `${editModules.length} modul aktif · Status ${STATUS_META[editStatus].label}`,
+        proof: {
+          id: `master-save-${Date.now()}`,
+          title: 'Bukti Pembaruan Akun Pelanggan',
+          subtitle: 'Konsol Master Admin · KasirAkun UMKM',
+          referenceCode: `ADM-${selectedCustomer.id.slice(0, 8).toUpperCase()}`,
+          timestampIso: new Date().toISOString(),
+          statusLabel: 'Tersimpan & Aktif di Tenant',
+          stages: [
+            { id: 'validate', label: 'Validasi', state: 'done' },
+            { id: 'save', label: 'Tersimpan', state: 'done' },
+            { id: 'active', label: 'Aktif di Tenant', state: 'done' },
+          ],
+          details: [
+            { label: 'Nama Pelanggan', value: editFullName },
+            { label: 'Status Akun', value: STATUS_META[editStatus].label, highlight: 'emerald' },
+            { label: 'Siklus Tagihan', value: editBillingCycle === 'ANNUAL' ? 'Tahunan' : 'Bulanan' },
+            { label: 'Modul Aktif', value: `${editModules.length} modul`, mono: true },
+            { label: 'Estimasi Tagihan', value: formatRupiah(previewPricing.effectiveMonthlyMrr), mono: true },
+          ],
+          whatsappPhone: editPhone || undefined,
+        },
+      });
+    } finally {
+      setSavingCustomer(false);
+      systemFeedback.releaseActionLock(`master-save-user-${selectedCustomer.id}`, 700);
     }
-
-    setSaveFeedback(`Pengaturan akun ${editFullName} berhasil disimpan dan langsung aktif.`);
   };
 
   // If an authenticated Customer/Staff somehow lands on /master (e.g. restored tab), route them directly to their own home
@@ -341,20 +426,22 @@ export function MasterConsolePage() {
       return null;
     }
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-4">
-          <div className="w-12 h-12 mx-auto rounded-xl bg-slate-100 flex items-center justify-center text-slate-900">
-            <ShieldCheck className="w-6 h-6" />
+      <div className="min-h-screen bg-[#FAFAF9] dark:bg-[#141312] flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-xl p-8 text-center space-y-4">
+          <div className="w-12 h-12 mx-auto rounded-xl bg-stone-100 dark:bg-stone-800 flex items-center justify-center text-stone-900 dark:text-stone-100">
+            <ShieldCheck className="w-6 h-6 text-emerald-600 dark:text-emerald-400" strokeWidth={1.75} />
           </div>
-          <h1 className="text-xl font-bold text-slate-900">Akses Khusus Master Pemilik</h1>
-          <p className="text-sm text-slate-500">
+          <h1 className="text-xl font-bold tracking-[-0.02em] text-stone-900 dark:text-stone-50">
+            Akses Khusus Master Pemilik
+          </h1>
+          <p className="text-sm text-stone-500 dark:text-stone-400 leading-relaxed">
             Silakan masuk menggunakan kredensial Master Admin untuk mengelola semua user pembeli
             paket dan pengaturan masing-masing akun UMKM.
           </p>
           <button
             type="button"
             onClick={() => navigate('/login')}
-            className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors"
+            className="ka-press w-full min-h-[44px] py-2.5 px-4 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors"
           >
             Ke Halaman Login
           </button>
@@ -459,18 +546,18 @@ export function MasterConsolePage() {
   const renderSidebarContent = (isMobile = false) => (
     <div className="flex flex-col h-full">
       {/* Brand Header */}
-      <div className="h-16 px-5 border-b border-stone-200 flex items-center justify-between gap-2 shrink-0">
+      <div className="h-16 px-5 border-b border-stone-200 dark:border-stone-800 flex items-center justify-between gap-2 shrink-0">
         <button
           type="button"
           onClick={() => setMasterTab('CUSTOMERS')}
           className="flex items-center gap-2.5 text-left"
         >
-          <span className="w-8 h-8 rounded-lg bg-stone-900 text-emerald-400 flex items-center justify-center shrink-0">
+          <span className="w-8 h-8 rounded-lg bg-stone-900 dark:bg-stone-800 text-emerald-400 flex items-center justify-center shrink-0">
             <ShieldCheck className="w-4 h-4" strokeWidth={1.75} />
           </span>
           <div className="min-w-0">
-            <p className="text-sm font-bold text-stone-900 leading-tight truncate">KasirAkun</p>
-            <p className="text-[11px] text-emerald-700 font-semibold leading-tight">
+            <p className="text-sm font-bold text-stone-900 dark:text-stone-50 leading-tight truncate">KasirAkun</p>
+            <p className="text-[11px] text-emerald-700 dark:text-emerald-400 font-semibold leading-tight">
               Konsol Master Admin
             </p>
           </div>
@@ -480,365 +567,234 @@ export function MasterConsolePage() {
             type="button"
             onClick={() => setMobileMenuOpen(false)}
             aria-label="Tutup menu master"
-            className="p-1.5 text-stone-500 hover:text-stone-900 rounded-lg"
+            className="ka-press min-h-[44px] min-w-[44px] -mr-2 inline-flex items-center justify-center text-stone-500 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100 rounded-lg"
           >
             <X className="w-5 h-5" strokeWidth={1.75} />
           </button>
         )}
       </div>
 
-      {/* Clean 3-Group Master Navigation */}
-      <nav
-        aria-label="Navigasi Master Admin"
-        data-testid="master-sidebar-nav"
-        className="flex-1 overflow-y-auto px-3 py-5 space-y-6"
-      >
-        <div className="space-y-1">
-          <p className="px-3 text-[11px] font-semibold uppercase tracking-wider text-stone-400 mb-2">
-            Pelanggan &amp; Akun
-          </p>
-          <button
-            type="button"
-            data-testid="master-tab-customers"
-            onClick={() => {
-              setMasterTab('CUSTOMERS');
-              setMobileMenuOpen(false);
-            }}
-            className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors ${
-              masterTab === 'CUSTOMERS'
-                ? 'bg-emerald-50 text-emerald-900 border border-emerald-200/80'
-                : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900 border border-transparent'
-            }`}
-          >
-            <span className="flex items-center gap-2.5 min-w-0">
-              <Users className="w-4 h-4 shrink-0 text-emerald-700" strokeWidth={1.75} />
-              <span className="truncate">Pelanggan &amp; Langganan</span>
-            </span>
-            <span className="text-[11px] font-mono tabular-nums text-stone-500">
-              {realCustomers.length}
-            </span>
-          </button>
+      {/* Clean 3-Group Master Navigation with Shared-Element Spring Highlight */}
+      {(() => {
+        const activeIndicatorId = isMobile
+          ? 'master-mobile-sidebar-active'
+          : 'master-desktop-sidebar-active';
+        type MasterNavItem = {
+          id: typeof masterTab;
+          testId: string;
+          label: string;
+          icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+          badge?: number;
+          badgeTone?: 'stone' | 'amber';
+          onBeforeSelect?: () => void;
+        };
+        const groups: Array<{ title: string; items: MasterNavItem[] }> = [
+          {
+            title: 'Pelanggan & Akun',
+            items: [
+              {
+                id: 'CUSTOMERS',
+                testId: 'master-tab-customers',
+                label: 'Pelanggan & Langganan',
+                icon: Users,
+                badge: realCustomers.length,
+                badgeTone: 'stone',
+              },
+              {
+                id: 'ACCOUNTS',
+                testId: 'master-tab-accounts',
+                label: 'Akun Login & Simulasi',
+                icon: UserCheck,
+                onBeforeSelect: () => setAccountSearchPrefill(''),
+              },
+              {
+                id: 'LIFETIME_MAINTENANCE',
+                testId: 'master-tab-lifetime',
+                label: 'Lifetime & Maintenance',
+                icon: Wrench,
+              },
+              {
+                id: 'PLATFORM_MODULES',
+                testId: 'master-tab-platform-modules',
+                label: 'Aktif / Bekukan Modul',
+                icon: Settings2,
+              },
+              {
+                id: 'DEMO_CONTROL',
+                testId: 'master-tab-demo-control',
+                label: 'Kontrol Demo & Jadwal',
+                icon: Play,
+              },
+            ],
+          },
+          {
+            title: 'Layanan UMKM',
+            items: [
+              {
+                id: 'MASTER_CATALOG',
+                testId: 'master-tab-master-catalog',
+                label: 'Katalog Produk Pusat',
+                icon: Package,
+              },
+              {
+                id: 'LANDING_PAGES',
+                testId: 'master-tab-landing-pages',
+                label: 'Landing Page UMKM',
+                icon: Globe,
+                badge: pendingLandingAssistCount > 0 ? pendingLandingAssistCount : undefined,
+                badgeTone: 'amber',
+              },
+              {
+                id: 'REGIONAL_TAX',
+                testId: 'master-tab-regional-tax',
+                label: 'Pajak Daerah (PBJT)',
+                icon: Landmark,
+              },
+              {
+                id: 'CONTRACT_TEMPLATES',
+                testId: 'master-tab-contract-templates',
+                label: 'Template Kontrak Digital',
+                icon: FileSignature,
+              },
+              {
+                id: 'PAYMENT_ASSIST',
+                testId: 'master-tab-payment-assist',
+                label: 'Pembayaran Non-Tunai User',
+                icon: Wrench,
+              },
+              {
+                id: 'WA_FONNTE',
+                testId: 'master-tab-wa-fonnte',
+                label: 'WA Fonnte & Relay',
+                icon: MessageCircle,
+              },
+              {
+                id: 'WA_TEMPLATES',
+                testId: 'master-tab-wa-templates',
+                label: 'Template Pesan WA',
+                icon: MessageSquareText,
+              },
+            ],
+          },
+          {
+            title: 'Sistem & Cloud',
+            items: [
+              {
+                id: 'ABLY_REALTIME',
+                testId: 'master-tab-ably-realtime',
+                label: 'Monitor Ably & Perangkat',
+                icon: Radio,
+              },
+              {
+                id: 'ENV_SECRETS',
+                testId: 'master-tab-env-secrets',
+                label: 'API, Secret & Diagnostik',
+                icon: KeyRound,
+              },
+              {
+                id: 'ENV_CHECK',
+                testId: 'master-tab-env-check',
+                label: 'Cek Status Env & SSE',
+                icon: Radio,
+              },
+              {
+                id: 'INFRA_MIGRATION',
+                testId: 'master-tab-infra-migration',
+                label: 'Migrasi DB, Storage & Sync',
+                icon: Database,
+              },
+              {
+                id: 'SYSTEM_LOGS',
+                testId: 'master-tab-system-logs',
+                label: 'Log Aktivitas & Backup (7 Hari)',
+                icon: Activity,
+              },
+              {
+                id: 'DOCS_GUIDE',
+                testId: 'master-tab-docs-guide',
+                label: 'Dokumentasi & Panduan',
+                icon: BookOpen,
+              },
+            ],
+          },
+        ];
 
-          <button
-            type="button"
-            data-testid="master-tab-accounts"
-            onClick={() => {
-              setAccountSearchPrefill('');
-              setMasterTab('ACCOUNTS');
-              setMobileMenuOpen(false);
-            }}
-            className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors ${
-              masterTab === 'ACCOUNTS'
-                ? 'bg-emerald-50 text-emerald-900 border border-emerald-200/80'
-                : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900 border border-transparent'
-            }`}
+        return (
+          <nav
+            aria-label="Navigasi Master Admin"
+            data-testid="master-sidebar-nav"
+            className="flex-1 overflow-y-auto px-3 py-5 space-y-6"
           >
-            <span className="flex items-center gap-2.5 min-w-0">
-              <UserCheck className="w-4 h-4 shrink-0 text-emerald-700" strokeWidth={1.75} />
-              <span className="truncate">Akun Login &amp; Simulasi</span>
-            </span>
-          </button>
+            {groups.map((group) => (
+              <div key={group.title} className="space-y-1">
+                <p className="px-3 text-[11px] font-semibold uppercase tracking-wider text-stone-400 dark:text-stone-500 mb-2">
+                  {group.title}
+                </p>
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  const active = masterTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      data-testid={item.testId}
+                      onClick={() => {
+                        item.onBeforeSelect?.();
+                        setMasterTab(item.id);
+                        setMobileMenuOpen(false);
+                      }}
+                      className={`ka-press relative w-full flex items-center justify-between gap-2.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors ${
+                        active
+                          ? 'text-emerald-900 dark:text-emerald-300'
+                          : 'text-stone-600 dark:text-stone-400 hover:bg-stone-100 dark:hover:bg-stone-800/70 hover:text-stone-900 dark:hover:text-stone-100'
+                      }`}
+                    >
+                      {active && (
+                        <SharedTabIndicator
+                          layoutId={activeIndicatorId}
+                          className="absolute inset-0 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200/80 dark:border-emerald-800/70"
+                        />
+                      )}
+                      <span className="relative z-10 flex items-center gap-2.5 min-w-0">
+                        <Icon
+                          className="w-4 h-4 shrink-0 text-emerald-700 dark:text-emerald-400"
+                          strokeWidth={1.75}
+                        />
+                        <span className="truncate">{item.label}</span>
+                      </span>
+                      {typeof item.badge === 'number' && (
+                        <span
+                          className={`relative z-10 font-mono tabular-nums ${
+                            item.badgeTone === 'amber'
+                              ? 'px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px]'
+                              : 'text-[11px] text-stone-500 dark:text-stone-400'
+                          }`}
+                        >
+                          {item.badge}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
+          </nav>
+        );
+      })()}
 
-          <button
-            type="button"
-            data-testid="master-tab-lifetime"
-            onClick={() => {
-              setMasterTab('LIFETIME_MAINTENANCE');
-              setMobileMenuOpen(false);
-            }}
-            className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors ${
-              masterTab === 'LIFETIME_MAINTENANCE'
-                ? 'bg-emerald-50 text-emerald-900 border border-emerald-200/80'
-                : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900 border border-transparent'
-            }`}
-          >
-            <span className="flex items-center gap-2.5 min-w-0">
-              <Wrench className="w-4 h-4 shrink-0 text-emerald-700" strokeWidth={1.75} />
-              <span className="truncate">Lifetime &amp; Maintenance</span>
-            </span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="master-tab-platform-modules"
-            onClick={() => {
-              setMasterTab('PLATFORM_MODULES');
-              setMobileMenuOpen(false);
-            }}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors ${
-              masterTab === 'PLATFORM_MODULES'
-                ? 'bg-emerald-50 text-emerald-900 border border-emerald-200/80'
-                : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900 border border-transparent'
-            }`}
-          >
-            <Settings2 className="w-4 h-4 shrink-0 text-emerald-700" strokeWidth={1.75} />
-            <span className="truncate">Aktif / Bekukan Modul</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="master-tab-demo-control"
-            onClick={() => {
-              setMasterTab('DEMO_CONTROL');
-              setMobileMenuOpen(false);
-            }}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors ${
-              masterTab === 'DEMO_CONTROL'
-                ? 'bg-emerald-50 text-emerald-900 border border-emerald-200/80'
-                : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900 border border-transparent'
-            }`}
-          >
-            <Play className="w-4 h-4 shrink-0 text-emerald-700" strokeWidth={1.75} />
-            <span className="truncate">Kontrol Demo &amp; Jadwal</span>
-          </button>
-        </div>
-
-        <div className="space-y-1">
-          <p className="px-3 text-[11px] font-semibold uppercase tracking-wider text-stone-400 mb-2">
-            Layanan UMKM
-          </p>
-          <button
-            type="button"
-            data-testid="master-tab-master-catalog"
-            onClick={() => {
-              setMasterTab('MASTER_CATALOG');
-              setMobileMenuOpen(false);
-            }}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors ${
-              masterTab === 'MASTER_CATALOG'
-                ? 'bg-emerald-50 text-emerald-900 border border-emerald-200/80'
-                : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900 border border-transparent'
-            }`}
-          >
-            <Package className="w-4 h-4 shrink-0 text-emerald-700" strokeWidth={1.75} />
-            <span className="truncate">Katalog Produk Pusat</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="master-tab-landing-pages"
-            onClick={() => {
-              setMasterTab('LANDING_PAGES');
-              setMobileMenuOpen(false);
-            }}
-            className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors ${
-              masterTab === 'LANDING_PAGES'
-                ? 'bg-emerald-50 text-emerald-900 border border-emerald-200/80'
-                : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900 border border-transparent'
-            }`}
-          >
-            <span className="flex items-center gap-2.5 min-w-0">
-              <Globe className="w-4 h-4 shrink-0 text-emerald-700" strokeWidth={1.75} />
-              <span className="truncate">Landing Page UMKM</span>
-            </span>
-            {pendingLandingAssistCount > 0 && (
-              <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-mono text-[10px] tabular-nums">
-                {pendingLandingAssistCount}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            data-testid="master-tab-regional-tax"
-            onClick={() => {
-              setMasterTab('REGIONAL_TAX');
-              setMobileMenuOpen(false);
-            }}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors ${
-              masterTab === 'REGIONAL_TAX'
-                ? 'bg-emerald-50 text-emerald-900 border border-emerald-200/80'
-                : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900 border border-transparent'
-            }`}
-          >
-            <Landmark className="w-4 h-4 shrink-0 text-emerald-700" strokeWidth={1.75} />
-            <span className="truncate">Pajak Daerah (PBJT)</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="master-tab-contract-templates"
-            onClick={() => {
-              setMasterTab('CONTRACT_TEMPLATES');
-              setMobileMenuOpen(false);
-            }}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors ${
-              masterTab === 'CONTRACT_TEMPLATES'
-                ? 'bg-emerald-50 text-emerald-900 border border-emerald-200/80'
-                : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900 border border-transparent'
-            }`}
-          >
-            <FileSignature className="w-4 h-4 shrink-0 text-emerald-700" strokeWidth={1.75} />
-            <span className="truncate">Template Kontrak Digital</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="master-tab-payment-assist"
-            onClick={() => {
-              setMasterTab('PAYMENT_ASSIST');
-              setMobileMenuOpen(false);
-            }}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors ${
-              masterTab === 'PAYMENT_ASSIST'
-                ? 'bg-emerald-50 text-emerald-900 border border-emerald-200/80'
-                : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900 border border-transparent'
-            }`}
-          >
-            <Wrench className="w-4 h-4 shrink-0 text-emerald-700" strokeWidth={1.75} />
-            <span className="truncate">Pembayaran Non-Tunai User</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="master-tab-wa-fonnte"
-            onClick={() => {
-              setMasterTab('WA_FONNTE');
-              setMobileMenuOpen(false);
-            }}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors ${
-              masterTab === 'WA_FONNTE'
-                ? 'bg-emerald-50 text-emerald-900 border border-emerald-200/80'
-                : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900 border border-transparent'
-            }`}
-          >
-            <MessageCircle className="w-4 h-4 shrink-0 text-emerald-700" strokeWidth={1.75} />
-            <span className="truncate">WA Fonnte &amp; Relay</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="master-tab-wa-templates"
-            onClick={() => {
-              setMasterTab('WA_TEMPLATES');
-              setMobileMenuOpen(false);
-            }}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors ${
-              masterTab === 'WA_TEMPLATES'
-                ? 'bg-emerald-50 text-emerald-900 border border-emerald-200/80'
-                : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900 border border-transparent'
-            }`}
-          >
-            <MessageSquareText className="w-4 h-4 shrink-0 text-emerald-700" strokeWidth={1.75} />
-            <span className="truncate">Template Pesan WA</span>
-          </button>
-        </div>
-
-        <div className="space-y-1">
-          <p className="px-3 text-[11px] font-semibold uppercase tracking-wider text-stone-400 mb-2">
-            Sistem &amp; Cloud
-          </p>
-          <button
-            type="button"
-            data-testid="master-tab-ably-realtime"
-            onClick={() => {
-              setMasterTab('ABLY_REALTIME');
-              setMobileMenuOpen(false);
-            }}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors ${
-              masterTab === 'ABLY_REALTIME'
-                ? 'bg-blue-50 text-blue-900 border border-blue-200/80'
-                : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900 border border-transparent'
-            }`}
-          >
-            <Radio className="w-4 h-4 shrink-0 text-blue-600" strokeWidth={1.75} />
-            <span className="truncate">Monitor Ably &amp; Perangkat</span>
-          </button>
-          <button
-            type="button"
-            data-testid="master-tab-env-secrets"
-            onClick={() => {
-              setMasterTab('ENV_SECRETS');
-              setMobileMenuOpen(false);
-            }}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors ${
-              masterTab === 'ENV_SECRETS'
-                ? 'bg-emerald-50 text-emerald-900 border border-emerald-200/80'
-                : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900 border border-transparent'
-            }`}
-          >
-            <KeyRound className="w-4 h-4 shrink-0 text-emerald-700" strokeWidth={1.75} />
-            <span className="truncate">API, Secret &amp; Diagnostik</span>
-          </button>
-          <button
-            type="button"
-            data-testid="master-tab-env-check"
-            onClick={() => {
-              setMasterTab('ENV_CHECK');
-              setMobileMenuOpen(false);
-            }}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors ${
-              masterTab === 'ENV_CHECK'
-                ? 'bg-emerald-50 text-emerald-900 border border-emerald-200/80'
-                : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900 border border-transparent'
-            }`}
-          >
-            <Radio className="w-4 h-4 shrink-0 text-emerald-700" strokeWidth={1.75} />
-            <span className="truncate">Cek Status Env &amp; SSE</span>
-          </button>
-          <button
-            type="button"
-            data-testid="master-tab-infra-migration"
-            onClick={() => {
-              setMasterTab('INFRA_MIGRATION');
-              setMobileMenuOpen(false);
-            }}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors ${
-              masterTab === 'INFRA_MIGRATION'
-                ? 'bg-emerald-50 text-emerald-900 border border-emerald-200/80'
-                : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900 border border-transparent'
-            }`}
-          >
-            <Database className="w-4 h-4 shrink-0 text-emerald-700" strokeWidth={1.75} />
-            <span className="truncate">Migrasi DB, Storage &amp; Sync</span>
-          </button>
-          <button
-            type="button"
-            data-testid="master-tab-system-logs"
-            onClick={() => {
-              setMasterTab('SYSTEM_LOGS');
-              setMobileMenuOpen(false);
-            }}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors ${
-              masterTab === 'SYSTEM_LOGS'
-                ? 'bg-emerald-50 text-emerald-900 border border-emerald-200/80'
-                : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900 border border-transparent'
-            }`}
-          >
-            <Activity className="w-4 h-4 shrink-0 text-emerald-700" strokeWidth={1.75} />
-            <span className="truncate">Log Aktivitas &amp; Backup (7 Hari)</span>
-          </button>
-          <button
-            type="button"
-            data-testid="master-tab-docs-guide"
-            onClick={() => {
-              setMasterTab('DOCS_GUIDE');
-              setMobileMenuOpen(false);
-            }}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors ${
-              masterTab === 'DOCS_GUIDE'
-                ? 'bg-emerald-50 text-emerald-900 border border-emerald-200/80'
-                : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900 border border-transparent'
-            }`}
-          >
-            <BookOpen className="w-4 h-4 shrink-0 text-emerald-700" strokeWidth={1.75} />
-            <span className="truncate">Dokumentasi &amp; Panduan</span>
-          </button>
-        </div>
-      </nav>
-
-      {/* Sidebar Account Footer */}
-      <div className="p-4 border-t border-stone-200 space-y-2 shrink-0">
+      {/* Sidebar Account Footer + Universal PWA Download Aplikasi */}
+      <div className="p-4 border-t border-stone-200 dark:border-stone-800 space-y-2 shrink-0">
+        <PWAInstallButton compact variant="secondary" className="w-full justify-center" />
         <button
           type="button"
           onClick={() => setAccountModalOpen(true)}
           data-testid="master-account-btn"
-          className="w-full flex items-center gap-2.5 px-3 py-2 text-left bg-stone-50 hover:bg-stone-100 border border-stone-200 rounded-lg transition-colors"
+          className="ka-press w-full min-h-[44px] flex items-center gap-2.5 px-3 py-2 text-left bg-stone-50 dark:bg-stone-900 hover:bg-stone-100 dark:hover:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg transition-colors"
         >
-          <UserCog className="w-4 h-4 text-emerald-700 shrink-0" strokeWidth={1.75} />
+          <UserCog className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" strokeWidth={1.75} />
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-semibold text-stone-900 truncate">Akun Master</p>
-            <p className="text-[11px] text-stone-500 truncate">{session.email}</p>
+            <p className="text-xs font-semibold text-stone-900 dark:text-stone-100 truncate">Akun Master</p>
+            <p className="text-[11px] text-stone-500 dark:text-stone-400 truncate">{session.email}</p>
           </div>
         </button>
         <button
@@ -848,7 +804,7 @@ export function MasterConsolePage() {
           }}
           data-testid="master-logout-btn"
           aria-label="Keluar Master Admin"
-          className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition-colors"
+          className="ka-press w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 dark:hover:bg-rose-950 border border-rose-200 dark:border-rose-900 rounded-lg transition-colors"
         >
           <LogOut className="w-3.5 h-3.5" strokeWidth={1.75} />
           <span>Keluar</span>
@@ -857,96 +813,173 @@ export function MasterConsolePage() {
     </div>
   );
 
+  const handleDrawerDragEnd = (_event: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
+    if (info.offset.x < -72 || info.velocity.x < -420) {
+      setMobileMenuOpen(false);
+    }
+  };
+
   return (
-    <div className="min-h-screen bg-[#FAFAF9] text-stone-900 flex">
+    <div className="min-h-screen bg-[#FAFAF9] dark:bg-[#141312] text-stone-900 dark:text-stone-100 flex">
       {/* Desktop Master Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-white border-r border-stone-200 z-30">
+      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-white dark:bg-[#1C1917] border-r border-stone-200 dark:border-stone-800 z-30">
         {renderSidebarContent(false)}
       </aside>
 
-      {/* Mobile Drawer Sidebar */}
-      {mobileMenuOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex">
-          <div
-            className="fixed inset-0 bg-stone-900/50 backdrop-blur-xs"
-            onClick={() => setMobileMenuOpen(false)}
-          />
-          <aside className="relative w-72 max-w-[85vw] bg-white h-full shadow-xl z-10 flex flex-col">
-            {renderSidebarContent(true)}
-          </aside>
-        </div>
-      )}
+      {/* Mobile Drawer Sidebar (Spring Slide + Swipe-Left-to-Dismiss + Faster Exit) */}
+      <AnimatePresence>
+        {mobileMenuOpen && (
+          <div className="fixed inset-0 z-50 lg:hidden flex">
+            <motion.div
+              key="master-drawer-backdrop"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{
+                opacity: 0,
+                transition: { duration: MOTION_DURATION.fastExit, ease: MOTION_EASE_EXIT },
+              }}
+              transition={{ duration: MOTION_DURATION.micro, ease: MOTION_EASE_OUT }}
+              className="fixed inset-0 bg-stone-950/55 backdrop-blur-[1px]"
+              onClick={() => setMobileMenuOpen(false)}
+            />
+            <motion.aside
+              key="master-drawer-panel"
+              initial={{ x: '-100%' }}
+              animate={{ x: 0 }}
+              exit={{
+                x: '-100%',
+                transition: { duration: MOTION_DURATION.exit, ease: MOTION_EASE_EXIT },
+              }}
+              transition={MOTION_SPRING.sheet}
+              drag="x"
+              dragConstraints={{ left: -260, right: 0 }}
+              dragElastic={{ left: 0.25, right: 0.04 }}
+              onDragEnd={handleDrawerDragEnd}
+              className="relative w-72 max-w-[85vw] bg-white dark:bg-[#1C1917] h-full shadow-xl z-10 flex flex-col"
+            >
+              {renderSidebarContent(true)}
+            </motion.aside>
+          </div>
+        )}
+      </AnimatePresence>
 
       {/* Main Content Wrapper */}
       <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
-        {/* Clean Top Header Bar */}
-        <header className="sticky top-0 z-20 h-16 bg-white border-b border-stone-200 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
+        {/* Clean Single-Row Top Header Bar (h-14 on mobile keeps sticky chrome <= 14.5%) */}
+        <header
+          data-testid="master-top-header"
+          className="sticky top-0 z-20 h-14 sm:h-16 bg-white/95 dark:bg-[#1C1917]/95 backdrop-blur-sm border-b border-stone-200 dark:border-stone-800 px-3 sm:px-6 lg:px-8 flex items-center justify-between gap-2 sm:gap-4"
+        >
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Buka navigasi master"
-              className="lg:hidden p-2 -ml-2 text-stone-600 hover:text-stone-900 rounded-lg"
+              data-testid="master-mobile-menu-btn"
+              className="ka-press lg:hidden min-h-[44px] min-w-[44px] -ml-1.5 inline-flex items-center justify-center text-stone-700 dark:text-stone-200 hover:text-stone-950 dark:hover:text-white hover:bg-stone-100 dark:hover:bg-stone-800 rounded-lg shrink-0"
             >
               <Menu className="w-5 h-5" strokeWidth={1.75} />
             </button>
-            <div className="min-w-0">
-              <h1 className="text-sm sm:text-base font-bold text-stone-900 truncate leading-tight">
+            <div className="min-w-0 flex-1">
+              <h1 className="text-[15px] sm:text-base font-bold tracking-[-0.015em] text-stone-900 dark:text-stone-50 truncate leading-tight">
                 {sectionTitleMap[masterTab].title}
               </h1>
-              <p className="text-xs text-stone-500 hidden md:block truncate">
+              <p className="text-xs text-stone-500 dark:text-stone-400 hidden md:block truncate mt-0.5">
                 {sectionTitleMap[masterTab].subtitle}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <span className="hidden sm:inline-flex items-center gap-1.5 text-xs font-mono tabular-nums text-stone-600 bg-stone-100 px-3 py-1.5 rounded-lg">
-              MRR: <strong className="text-emerald-700">{formatRupiah(summary.totalMrr)}</strong>
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <span className="hidden sm:inline-flex items-center gap-1.5 text-xs font-mono tabular-nums text-stone-600 dark:text-stone-300 bg-stone-100 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 px-3 py-1.5 rounded-lg">
+              MRR:{' '}
+              <strong className="text-emerald-700 dark:text-emerald-400">
+                <RollingNumber formatted={formatRupiah(summary.totalMrr)} />
+              </strong>
             </span>
+            <button
+              type="button"
+              onClick={handleToggleDarkMode}
+              data-testid="master-dark-mode-toggle"
+              aria-label={isDarkMode ? 'Aktifkan Mode Terang' : 'Aktifkan Mode Malam'}
+              title={isDarkMode ? 'Mode Terang' : 'Mode Malam'}
+              className="ka-press inline-flex items-center justify-center min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px] p-2 rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 text-stone-600 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-700 shrink-0"
+            >
+              {isDarkMode ? (
+                <Sun className="w-4 h-4 text-amber-400" strokeWidth={1.75} />
+              ) : (
+                <Moon className="w-4 h-4" strokeWidth={1.75} />
+              )}
+            </button>
           </div>
         </header>
 
-        <main className="flex-1 max-w-[1320px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+        <main className="flex-1 max-w-[1320px] w-full mx-auto px-4 sm:px-6 lg:px-8 pt-5 pb-24 lg:pb-8 space-y-6">
           <PasskeySetupPromptBanner />
-          {/* Show Executive SaaS KPIs on Customers Overview (Hairline Divided Warm Stone Strip) */}
+          {/* Executive SaaS KPIs on Customers Overview (2x2 mobile / 4-col desktop 1px hairline grid) */}
           {masterTab === 'CUSTOMERS' && (
-            <section className="bg-white border border-stone-200 rounded-xl grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-stone-200">
-              <div className="p-5">
-                <p className="text-xs font-medium text-stone-500">Total MRR Langganan Real</p>
-                <p className="text-2xl font-bold font-mono tabular-nums text-emerald-700 mt-1.5">
-                  {formatRupiah(summary.totalMrr)}
+            <section
+              aria-label="Ringkasan Platform Master"
+              className="ka-stagger bg-stone-200 dark:bg-stone-800 border border-stone-200 dark:border-stone-800 rounded-xl overflow-hidden grid grid-cols-2 lg:grid-cols-4 gap-px"
+            >
+              <div className="bg-white dark:bg-[#1C1917] p-4 sm:p-5 flex flex-col justify-between">
+                <div>
+                  <p className="text-xs font-medium text-stone-500 dark:text-stone-400">Total MRR Real</p>
+                  <p className="text-lg sm:text-xl lg:text-2xl font-bold font-mono tracking-[-0.02em] tabular-nums text-emerald-700 dark:text-emerald-400 mt-1.5 break-all">
+                    <RollingNumber
+                      testId="master-kpi-mrr"
+                      formatted={formatRupiah(summary.totalMrr)}
+                    />
+                  </p>
+                </div>
+                <p className="text-[11px] sm:text-xs text-stone-500 dark:text-stone-400 mt-2">
+                  Khusus pelanggan asli (tanpa data demo)
                 </p>
-                <p className="text-xs text-stone-500 mt-1">Khusus pelanggan asli (tanpa data demo)</p>
               </div>
-              <div className="p-5">
-                <p className="text-xs font-medium text-stone-500">Pelanggan Real Terdaftar</p>
-                <p className="text-2xl font-bold font-mono tabular-nums text-stone-900 mt-1.5">
-                  {realCustomers.length}
-                </p>
-                <p className="text-xs text-stone-500 mt-1">
-                  {summary.activeCount} aktif/trial · {summary.suspendedCount} tangguh ·{' '}
-                  {summary.deactivatedCount} nonaktif
+              <div className="bg-white dark:bg-[#1C1917] p-4 sm:p-5 flex flex-col justify-between">
+                <div>
+                  <p className="text-xs font-medium text-stone-500 dark:text-stone-400">Pelanggan Terdaftar</p>
+                  <p className="text-lg sm:text-xl lg:text-2xl font-bold font-mono tracking-[-0.02em] tabular-nums text-stone-900 dark:text-stone-50 mt-1.5">
+                    <RollingNumber
+                      testId="master-kpi-customers"
+                      value={realCustomers.length}
+                    />
+                  </p>
+                </div>
+                <p className="text-[11px] sm:text-xs text-stone-500 dark:text-stone-400 mt-2">
+                  {summary.activeCount} aktif · {summary.suspendedCount} tangguh · {summary.deactivatedCount} nonaktif
                 </p>
               </div>
-              <div className="p-5">
-                <p className="text-xs font-medium text-stone-500">Unit Usaha UMKM Real</p>
-                <p className="text-2xl font-bold font-mono tabular-nums text-stone-900 mt-1.5">
-                  {realWorkspaces.length}
+              <div className="bg-white dark:bg-[#1C1917] p-4 sm:p-5 flex flex-col justify-between">
+                <div>
+                  <p className="text-xs font-medium text-stone-500 dark:text-stone-400">Unit Usaha Real</p>
+                  <p className="text-lg sm:text-xl lg:text-2xl font-bold font-mono tracking-[-0.02em] tabular-nums text-stone-900 dark:text-stone-50 mt-1.5">
+                    <RollingNumber
+                      testId="master-kpi-workspaces"
+                      value={realWorkspaces.length}
+                    />
+                  </p>
+                </div>
+                <p className="text-[11px] sm:text-xs text-stone-500 dark:text-stone-400 mt-2">
+                  Workspace aktif milik pelanggan terdaftar
                 </p>
-                <p className="text-xs text-stone-500 mt-1">Workspace aktif milik pelanggan terdaftar</p>
               </div>
-              <div className="p-5">
-                <p className="text-xs font-medium text-stone-500">Menunggu Pembayaran / Trial</p>
-                <p className="text-2xl font-bold font-mono tabular-nums text-stone-900 mt-1.5">
-                  {
-                    realCustomers.filter(
-                      (c) => c.status === 'PENDING_PAYMENT' || c.status === 'TRIAL'
-                    ).length
-                  }
-                </p>
-                <p className="text-xs text-stone-500 mt-1">
-                  Data real saja · akun demo dipisah di menu Kontrol Demo
+              <div className="bg-white dark:bg-[#1C1917] p-4 sm:p-5 flex flex-col justify-between">
+                <div>
+                  <p className="text-xs font-medium text-stone-500 dark:text-stone-400">Menunggu Bayar / Trial</p>
+                  <p className="text-lg sm:text-xl lg:text-2xl font-bold font-mono tracking-[-0.02em] tabular-nums text-stone-900 dark:text-stone-50 mt-1.5">
+                    <RollingNumber
+                      testId="master-kpi-trial"
+                      value={
+                        realCustomers.filter(
+                          (c) => c.status === 'PENDING_PAYMENT' || c.status === 'TRIAL'
+                        ).length
+                      }
+                    />
+                  </p>
+                </div>
+                <p className="text-[11px] sm:text-xs text-stone-500 dark:text-stone-400 mt-2">
+                  Akun demo dipisah di menu Kontrol Demo
                 </p>
               </div>
             </section>
@@ -1040,29 +1073,40 @@ export function MasterConsolePage() {
                   : 'hover:bg-stone-50 transition-colors'
               }
               filterControls={
-                <div className="flex items-center gap-1 overflow-x-auto">
-                  {(['ALL', 'ACTIVE', 'TRIAL', 'SUSPENDED', 'DEACTIVATED'] as const).map((st) => (
-                    <button
-                      key={st}
-                      type="button"
-                      onClick={() => setStatusFilter(st)}
-                      className={`px-2.5 py-1.5 text-[11px] font-medium rounded-lg whitespace-nowrap transition-colors ${
-                        statusFilter === st
-                          ? 'bg-stone-900 text-white'
-                          : 'bg-stone-100 text-stone-600 hover:text-stone-900'
-                      }`}
-                    >
-                      {st === 'ALL'
-                        ? `Semua Real (${realCustomers.length})`
-                        : st === 'ACTIVE'
-                        ? 'Aktif'
-                        : st === 'TRIAL'
-                        ? 'Trial'
-                        : st === 'SUSPENDED'
-                        ? 'Ditangguhkan'
-                        : 'Nonaktif'}
-                    </button>
-                  ))}
+                <div className="flex items-center gap-1 overflow-x-auto p-0.5 bg-stone-100 dark:bg-stone-900 rounded-lg">
+                  {(['ALL', 'ACTIVE', 'TRIAL', 'SUSPENDED', 'DEACTIVATED'] as const).map((st) => {
+                    const active = statusFilter === st;
+                    return (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => setStatusFilter(st)}
+                        className={`ka-press relative px-2.5 py-1.5 text-[11px] font-medium rounded-md whitespace-nowrap transition-colors ${
+                          active
+                            ? 'text-white'
+                            : 'text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100'
+                        }`}
+                      >
+                        {active && (
+                          <SharedTabIndicator
+                            layoutId="master-status-filter-bg"
+                            className="absolute inset-0 rounded-md bg-stone-900 dark:bg-emerald-600"
+                          />
+                        )}
+                        <span className="relative z-10">
+                          {st === 'ALL'
+                            ? `Semua Real (${realCustomers.length})`
+                            : st === 'ACTIVE'
+                            ? 'Aktif'
+                            : st === 'TRIAL'
+                            ? 'Trial'
+                            : st === 'SUSPENDED'
+                            ? 'Ditangguhkan'
+                            : 'Nonaktif'}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               }
               columns={
@@ -1198,9 +1242,21 @@ export function MasterConsolePage() {
             />
           </section>
 
-          {/* Per-User Settings Inspector Panel */}
-          {selectedCustomer && (
-            <aside className="xl:col-span-5 bg-white border border-slate-200 rounded-2xl p-6 space-y-5">
+          {/* Per-User Settings Inspector Panel (Animated Enter + Faster Exit) */}
+          <AnimatePresence mode="wait">
+            {selectedCustomer && (
+              <motion.aside
+                key={selectedCustomer.id}
+                initial={{ opacity: 0, x: 16 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{
+                  opacity: 0,
+                  x: 12,
+                  transition: { duration: MOTION_DURATION.exit, ease: MOTION_EASE_EXIT },
+                }}
+                transition={{ duration: MOTION_DURATION.enter, ease: MOTION_EASE_OUT }}
+                className="xl:col-span-5 bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-2xl p-6 space-y-5"
+              >
               <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-4">
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-emerald-700 uppercase tracking-wider">
@@ -1782,38 +1838,47 @@ export function MasterConsolePage() {
                   </div>
 
                   {selectedCustomer.status === 'DEACTIVATED' ? (
-                    <div className="bg-slate-100 border border-slate-200 rounded-xl p-3.5 flex items-center justify-between gap-3">
-                      <p className="text-xs text-slate-700">
+                    <div className="bg-stone-100 dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-xl p-3.5 flex items-center justify-between gap-3">
+                      <p className="text-xs text-stone-700 dark:text-stone-300">
                         Akun ini sedang <strong>Nonaktif</strong> (login &amp; modul berbayar dicabut).
                       </p>
                       <button
                         type="button"
                         onClick={() => {
-                          reactivateManagedCustomer(selectedCustomer.id, [
-                            'POS_BASIC',
-                            'QR_TABLE_KITCHEN',
-                            'ACCOUNTING_FULL',
-                            'TAX_CORETAX',
-                          ]);
-                          setEditStatus('ACTIVE');
-                          setEditModules([
-                            'POS_BASIC',
-                            'QR_TABLE_KITCHEN',
-                            'ACCOUNTING_FULL',
-                            'TAX_CORETAX',
-                          ]);
-                          setSaveFeedback(
-                            `Akun ${selectedCustomer.fullName} & langganan tenant telah diaktifkan kembali.`
-                          );
+                          if (!systemFeedback.acquireActionLock(`master-reactivate-${selectedCustomer.id}`)) return;
+                          try {
+                            reactivateManagedCustomer(selectedCustomer.id, [
+                              'POS_BASIC',
+                              'QR_TABLE_KITCHEN',
+                              'ACCOUNTING_FULL',
+                              'TAX_CORETAX',
+                            ]);
+                            setEditStatus('ACTIVE');
+                            setEditModules([
+                              'POS_BASIC',
+                              'QR_TABLE_KITCHEN',
+                              'ACCOUNTING_FULL',
+                              'TAX_CORETAX',
+                            ]);
+                            const msg = `Akun ${selectedCustomer.fullName} & langganan tenant telah diaktifkan kembali.`;
+                            setSaveFeedback(msg);
+                            systemFeedback.notify({
+                              variant: 'success',
+                              title: 'Akun diaktifkan kembali',
+                              detail: msg,
+                            });
+                          } finally {
+                            systemFeedback.releaseActionLock(`master-reactivate-${selectedCustomer.id}`, 700);
+                          }
                         }}
-                        className="px-3 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap"
+                        className="ka-press min-h-[40px] px-3 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap"
                       >
                         Aktifkan Kembali
                       </button>
                     </div>
                   ) : confirmDeactivateId === selectedCustomer.id ? (
-                    <div className="bg-rose-50 border border-rose-200 rounded-xl p-3.5 space-y-2.5">
-                      <p className="text-xs font-medium text-rose-900">
+                    <div className="bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 rounded-xl p-3.5 space-y-2.5">
+                      <p className="text-xs font-medium text-rose-900 dark:text-rose-200">
                         Konfirmasi nonaktifkan akun <strong>{selectedCustomer.fullName}</strong>?
                         Login user akan diblokir dan seluruh modul berbayar pada tenant terkait akan
                         dicabut (MRR menjadi Rp0).
@@ -1822,25 +1887,34 @@ export function MasterConsolePage() {
                         <button
                           type="button"
                           onClick={() => {
-                            deactivateManagedCustomer(
-                              selectedCustomer.id,
-                              'Dinonaktifkan via Konsol Master'
-                            );
-                            setEditStatus('DEACTIVATED');
-                            setEditModules(['POS_BASIC']);
-                            setConfirmDeactivateId(null);
-                            setSaveFeedback(
-                              `Akun ${selectedCustomer.fullName} & langganan tenant berhasil dinonaktifkan.`
-                            );
+                            if (!systemFeedback.acquireActionLock(`master-deactivate-${selectedCustomer.id}`)) return;
+                            try {
+                              deactivateManagedCustomer(
+                                selectedCustomer.id,
+                                'Dinonaktifkan via Konsol Master'
+                              );
+                              setEditStatus('DEACTIVATED');
+                              setEditModules(['POS_BASIC']);
+                              setConfirmDeactivateId(null);
+                              const msg = `Akun ${selectedCustomer.fullName} & langganan tenant berhasil dinonaktifkan.`;
+                              setSaveFeedback(msg);
+                              systemFeedback.notify({
+                                variant: 'warning',
+                                title: 'Akun dinonaktifkan',
+                                detail: msg,
+                              });
+                            } finally {
+                              systemFeedback.releaseActionLock(`master-deactivate-${selectedCustomer.id}`, 700);
+                            }
                           }}
-                          className="px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg"
+                          className="ka-press min-h-[40px] px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg"
                         >
                           Ya, Nonaktifkan Akun
                         </button>
                         <button
                           type="button"
                           onClick={() => setConfirmDeactivateId(null)}
-                          className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg"
+                          className="ka-press min-h-[40px] px-3 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-200 bg-white dark:bg-stone-800 border border-stone-200 dark:border-stone-700 rounded-lg"
                         >
                           Batal
                         </button>
@@ -1850,35 +1924,104 @@ export function MasterConsolePage() {
                     <button
                       type="button"
                       onClick={() => setConfirmDeactivateId(selectedCustomer.id)}
-                      className="w-full py-2 px-3 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition-colors"
+                      className="ka-press w-full min-h-[44px] py-2 px-3 text-xs font-semibold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-950 border border-rose-200 dark:border-rose-900 rounded-lg transition-colors"
                     >
                       Nonaktifkan Akun &amp; Cabut Langganan Tenant
                     </button>
                   )}
                 </div>
 
+                {saveStages.length > 0 && (
+                  <StatusStepper stages={saveStages} testId="master-save-user-stepper" />
+                )}
+
                 <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
-                  <button
+                  <ActionButton
                     type="submit"
-                    className="flex-1 py-2.5 px-4 text-xs sm:text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors"
+                    loading={savingCustomer}
+                    loadingText="Menyimpan Pengaturan..."
+                    success={saveJustSucceeded}
+                    successText="Pengaturan Tersimpan"
+                    data-testid="master-save-user-btn"
+                    className="flex-1"
                   >
                     Simpan Pengaturan User
-                  </button>
+                  </ActionButton>
                   <button
                     type="button"
-                    onClick={() => impersonateCustomer(selectedCustomer.id)}
-                    className="inline-flex items-center justify-center gap-1.5 py-2.5 px-4 text-xs sm:text-sm font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
+                    onClick={() => {
+                      systemFeedback.notify({
+                        variant: 'info',
+                        title: `Membuka workspace ${selectedCustomer.fullName}`,
+                        detail: 'Anda dapat kembali ke Konsol Master kapan saja dari banner atas.',
+                      });
+                      impersonateCustomer(selectedCustomer.id);
+                    }}
+                    className="ka-press min-h-[44px] inline-flex items-center justify-center gap-1.5 py-2.5 px-4 text-xs sm:text-sm font-semibold text-stone-800 dark:text-stone-100 bg-stone-100 dark:bg-stone-800 hover:bg-stone-200 dark:hover:bg-stone-700 rounded-lg transition-colors"
                   >
                     <span>Buka Workspace</span>
-                    <ArrowUpRight className="w-4 h-4" />
+                    <ArrowUpRight className="w-4 h-4" strokeWidth={1.75} />
                   </button>
                 </div>
               </form>
-            </aside>
-          )}
+              </motion.aside>
+            )}
+          </AnimatePresence>
         </div>
           )}
         </main>
+
+        {/* Mobile Bottom Thumb-Zone Navigation Bar for Master Admin (< lg, 64px height) */}
+        <nav
+          aria-label="Navigasi Cepat Master Admin"
+          data-testid="master-mobile-bottom-nav"
+          className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-[#1C1917]/95 backdrop-blur-md border-t border-stone-200 dark:border-stone-800 grid grid-cols-4 h-16 pb-[env(safe-area-inset-bottom)]"
+        >
+          {[
+            { id: 'CUSTOMERS' as const, label: 'Pelanggan', icon: Users },
+            { id: 'ACCOUNTS' as const, label: 'Akun', icon: UserCheck },
+            { id: 'SYSTEM_LOGS' as const, label: 'Log Sistem', icon: Activity },
+          ].map((tabItem) => {
+            const Icon = tabItem.icon;
+            const active = masterTab === tabItem.id;
+            return (
+              <button
+                key={tabItem.id}
+                type="button"
+                onClick={() => {
+                  triggerHaptic('light');
+                  setMasterTab(tabItem.id);
+                }}
+                aria-current={active ? 'page' : undefined}
+                className={`ka-press relative flex flex-col items-center justify-center gap-1 min-h-[48px] text-[11px] font-medium transition-colors ${
+                  active
+                    ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                    : 'text-stone-500 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100'
+                }`}
+              >
+                {active && (
+                  <SharedTabIndicator
+                    layoutId="master-mobile-bottom-indicator"
+                    className="absolute top-0 left-1/2 -translate-x-1/2 w-8 h-0.5 rounded-b-full bg-emerald-600 dark:bg-emerald-400"
+                  />
+                )}
+                <Icon className="w-5 h-5" strokeWidth={active ? 2 : 1.75} />
+                <span className="truncate max-w-[72px]">{tabItem.label}</span>
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => {
+              triggerHaptic('light');
+              setMobileMenuOpen(true);
+            }}
+            className="ka-press relative flex flex-col items-center justify-center gap-1 min-h-[48px] text-[11px] font-medium text-stone-500 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100"
+          >
+            <Menu className="w-5 h-5" strokeWidth={1.75} />
+            <span>Menu</span>
+          </button>
+        </nav>
       </div>
       <AccountModal open={accountModalOpen} onClose={() => setAccountModalOpen(false)} />
     </div>

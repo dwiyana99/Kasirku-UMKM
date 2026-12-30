@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { motion } from 'motion/react';
 import Decimal from 'decimal.js';
 import {
   Ban,
@@ -17,6 +18,8 @@ import {
 import { AppShell } from '../components/AppShell';
 import { ManagerPinAuthModal } from '../components/auth/ManagerPinAuthModal';
 import { ModalShell } from '../components/ui/ModalShell';
+import { RollingNumber, SharedTabIndicator } from '../components/ui/MotionPrimitives';
+import { MOTION_SPRING } from '../lib/ui/motion-system';
 import { MarketplaceSalesModal } from '../components/pos/MarketplaceSalesModal';
 import { DirectWaCustomerModal } from '../components/whatsapp/DirectWaCustomerModal';
 import { FonnteSendModal } from '../components/whatsapp/FonnteSendModal';
@@ -385,35 +388,37 @@ export function TransactionHistoryPage() {
           </section>
         )}
 
-        {/* Summary KPI Strip */}
+        {/* Summary KPI Strip with Rolling Numbers */}
         <section className={`grid grid-cols-1 ${isQrisFrozen ? 'sm:grid-cols-2' : 'sm:grid-cols-3'} gap-4`}>
-          <div className="bg-white border border-stone-200 rounded-xl p-4">
-            <p className="text-xs text-stone-500">Total Penjualan (Filter Aktif)</p>
-            <p className="text-2xl font-bold font-mono tabular-nums text-stone-900 mt-1">
-              {formatRupiah(totals.totalAmount)}
+          <div className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-xl p-4">
+            <p className="text-xs text-stone-500 dark:text-stone-400">Total Penjualan (Filter Aktif)</p>
+            <p className="text-2xl font-bold text-stone-900 dark:text-stone-50 mt-1">
+              <RollingNumber formatted={formatRupiah(totals.totalAmount)} />
             </p>
-            <p className="text-xs text-stone-500 mt-1">{totals.paidCount} transaksi lunas</p>
+            <p className="text-xs text-stone-500 dark:text-stone-400 mt-1">
+              <RollingNumber value={totals.paidCount} suffix=" transaksi lunas" />
+            </p>
           </div>
-          <div className="bg-white border border-stone-200 rounded-xl p-4">
-            <div className="flex items-center gap-1.5 text-xs text-stone-500">
-              <Wallet className="w-3.5 h-3.5 text-emerald-700" strokeWidth={1.75} />
+          <div className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-xl p-4">
+            <div className="flex items-center gap-1.5 text-xs text-stone-500 dark:text-stone-400">
+              <Wallet className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" strokeWidth={1.75} />
               <span>Pembayaran Tunai</span>
             </div>
-            <p className="text-2xl font-bold font-mono tabular-nums text-emerald-700 mt-1">
-              {formatRupiah(totals.cashAmount)}
+            <p className="text-2xl font-bold text-emerald-700 dark:text-emerald-400 mt-1">
+              <RollingNumber formatted={formatRupiah(totals.cashAmount)} />
             </p>
-            <p className="text-xs text-stone-500 mt-1">Masuk langsung ke laci kasir</p>
+            <p className="text-xs text-stone-500 dark:text-stone-400 mt-1">Masuk langsung ke laci kasir</p>
           </div>
           {!isQrisFrozen && (
-            <div className="bg-white border border-stone-200 rounded-xl p-4">
-              <div className="flex items-center gap-1.5 text-xs text-stone-500">
-                <CreditCard className="w-3.5 h-3.5 text-stone-600" strokeWidth={1.75} />
+            <div className="bg-white dark:bg-[#1C1917] border border-stone-200 dark:border-stone-800 rounded-xl p-4">
+              <div className="flex items-center gap-1.5 text-xs text-stone-500 dark:text-stone-400">
+                <CreditCard className="w-3.5 h-3.5 text-stone-600 dark:text-stone-400" strokeWidth={1.75} />
                 <span>Pembayaran Non-Tunai</span>
               </div>
-              <p className="text-2xl font-bold font-mono tabular-nums text-stone-900 mt-1">
-                {formatRupiah(totals.nonCashAmount)}
+              <p className="text-2xl font-bold text-stone-900 dark:text-stone-50 mt-1">
+                <RollingNumber formatted={formatRupiah(totals.nonCashAmount)} />
               </p>
-              <p className="text-xs text-stone-500 mt-1">
+              <p className="text-xs text-stone-500 dark:text-stone-400 mt-1">
                 {hasNonCash ? 'Pembayaran non-tunai otomatis' : 'Riwayat pembayaran non-tunai'}
               </p>
             </div>
@@ -439,7 +444,7 @@ export function TransactionHistoryPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex border border-stone-200 rounded-lg overflow-hidden bg-stone-50">
+              <div className="inline-flex p-0.5 border border-stone-200 dark:border-stone-700 rounded-lg bg-stone-100 dark:bg-stone-900">
                 {(
                   [
                     { id: 'ALL', label: 'Semua' },
@@ -447,20 +452,29 @@ export function TransactionHistoryPage() {
                     { id: '7D', label: '7 Hari' },
                     { id: '30D', label: '30 Hari' },
                   ] as const
-                ).map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => setPeriodFilter(p.id)}
-                    className={`px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                      periodFilter === p.id
-                        ? 'bg-emerald-600 text-white'
-                        : 'text-stone-600 hover:bg-stone-100'
-                    }`}
-                  >
-                    {p.label}
-                  </button>
-                ))}
+                ).map((p) => {
+                  const active = periodFilter === p.id;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setPeriodFilter(p.id)}
+                      className={`relative px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                        active
+                          ? 'text-white'
+                          : 'text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-white'
+                      }`}
+                    >
+                      {active && (
+                        <SharedTabIndicator
+                          layoutId="tx-period-filter-bg"
+                          className="absolute inset-0 rounded-md bg-emerald-600"
+                        />
+                      )}
+                      <span className="relative z-10">{p.label}</span>
+                    </button>
+                  );
+                })}
               </div>
 
               {hasNonCash && (
@@ -520,42 +534,44 @@ export function TransactionHistoryPage() {
                     <th className="py-3 px-4 text-right">Detail</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-stone-100">
+                <tbody className="divide-y divide-stone-100 dark:divide-stone-800">
                   {filteredOrders.map((ord) => {
                     const method = ord.payment?.paymentMethod ?? 'CASH';
                     return (
-                      <tr
+                      <motion.tr
                         key={ord.id}
-                        className="hover:bg-stone-50/70 transition-colors"
+                        layout="position"
+                        transition={MOTION_SPRING.layout}
+                        className="hover:bg-stone-50/70 dark:hover:bg-stone-800/50 transition-colors"
                         data-testid={`tx-row-${ord.id}`}
                       >
                         <td className="py-3 px-4">
-                          <p className="font-mono font-semibold text-stone-900">
+                          <p className="font-mono font-semibold text-stone-900 dark:text-stone-100">
                             {ord.orderNumber}
                           </p>
-                          <p className="text-[11px] text-stone-500">
+                          <p className="text-[11px] text-stone-500 dark:text-stone-400">
                             {formatDateTimeId(ord.createdAt)}
                           </p>
                         </td>
                         <td className="py-3 px-4">
-                          <p className="font-medium text-stone-900">{ord.customerName}</p>
-                          <p className="text-[11px] text-stone-500 truncate max-w-xs">
+                          <p className="font-medium text-stone-900 dark:text-stone-100">{ord.customerName}</p>
+                          <p className="text-[11px] text-stone-500 dark:text-stone-400 truncate max-w-xs">
                             {ord.items
                               .map((i) => `${i.itemNameSnapshot} (${Number(i.qty)})`)
                               .join(', ')}
                           </p>
                         </td>
-                        <td className="py-3 px-4 text-stone-700 font-medium whitespace-nowrap">
+                        <td className="py-3 px-4 text-stone-700 dark:text-stone-300 font-medium whitespace-nowrap">
                           {METHOD_LABELS[method] || method}
                         </td>
                         <td className="py-3 px-4 whitespace-nowrap">
                           <span
                             className={`text-xs font-semibold ${
                               ord.paymentStatus === 'PAID'
-                                ? 'text-emerald-700'
+                                ? 'text-emerald-700 dark:text-emerald-400'
                                 : ord.paymentStatus === 'VOID'
-                                ? 'text-rose-700'
-                                : 'text-amber-700'
+                                ? 'text-rose-700 dark:text-rose-400'
+                                : 'text-amber-700 dark:text-amber-400'
                             }`}
                           >
                             {ord.paymentStatus === 'PAID'
@@ -565,20 +581,21 @@ export function TransactionHistoryPage() {
                               : 'Menunggu'}
                           </span>
                         </td>
-                        <td className="py-3 px-4 text-right font-mono font-semibold tabular-nums text-stone-900 whitespace-nowrap">
+                        <td className="py-3 px-4 text-right font-mono font-semibold tabular-nums text-stone-900 dark:text-stone-100 whitespace-nowrap">
                           {formatRupiah(ord.grandTotal)}
                         </td>
                         <td className="py-3 px-4 text-right">
-                          <button
+                          <motion.button
+                            layoutId={`tx-detail-${ord.id}`}
                             type="button"
                             onClick={() => setSelectedOrder(ord)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-stone-700 bg-white hover:bg-stone-100 border border-stone-200 rounded-lg"
+                            className="ka-press inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-stone-700 dark:text-stone-200 bg-white dark:bg-stone-800 hover:bg-stone-100 dark:hover:bg-stone-700 border border-stone-200 dark:border-stone-700 rounded-lg"
                           >
                             <Eye className="w-3.5 h-3.5" strokeWidth={1.75} />
                             <span>Rincian</span>
-                          </button>
+                          </motion.button>
                         </td>
-                      </tr>
+                      </motion.tr>
                     );
                   })}
                 </tbody>
@@ -588,11 +605,12 @@ export function TransactionHistoryPage() {
         </section>
       </div>
 
-      {/* Transaction Detail Modal */}
+      {/* Transaction Detail Modal (Shared-Element growth from tapped Rincian button) */}
       <ModalShell
         open={Boolean(selectedOrder)}
         onClose={() => setSelectedOrder(null)}
         closeOnEscape={true}
+        layoutId={selectedOrder ? `tx-detail-${selectedOrder.id}` : undefined}
         headerId="tx-detail-modal-header"
         testId="tx-detail-modal"
         title={selectedOrder ? `Rincian Transaksi ${selectedOrder.orderNumber}` : 'Rincian'}

@@ -512,9 +512,9 @@ export function MasterConsolePage() {
         'Kelola template pesan WA dinamis dengan variabel otomatis & live preview untuk seluruh tim support.',
     },
     ABLY_REALTIME: {
-      title: 'Monitor Ably Free & Perangkat Aktif',
+      title: 'Monitor Ably, Upstash & Perangkat Aktif',
       subtitle:
-        'Pantau konektivitas Ably Push, sisa kuota 6 juta pesan/bulan & 200 koneksi simultan, perangkat online per UMKM, dan aturan aktivasi otomatis >= 2 perangkat.',
+        'Pantau konektivitas Ably Push (6 juta pesan/bln · 200 koneksi), isi data Upstash Redis (booking 60 hari, stok live, nota WA 30 hari), perangkat online per UMKM, dan aturan aktivasi >= 2 perangkat.',
     },
     ENV_SECRETS: {
       title: 'API, Secret & Diagnostik Lingkungan',
@@ -682,7 +682,7 @@ export function MasterConsolePage() {
               {
                 id: 'ABLY_REALTIME',
                 testId: 'master-tab-ably-realtime',
-                label: 'Monitor Ably & Perangkat',
+                label: 'Monitor Ably & Upstash',
                 icon: Radio,
               },
               {
@@ -1038,6 +1038,7 @@ export function MasterConsolePage() {
             <MasterDocumentationPanel
               onOpenEnvSecrets={() => setMasterTab('ENV_SECRETS')}
               onOpenEnvChecker={() => setMasterTab('ENV_CHECK')}
+              onOpenRealtimeMonitor={() => setMasterTab('ABLY_REALTIME')}
             />
           ) : (
         /* Main Workspace Split: Customers DataTable + Per-User Settings Panel */

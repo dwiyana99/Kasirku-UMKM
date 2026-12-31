@@ -38,6 +38,7 @@ interface StorefrontBookingModalProps {
   prefill?: StorefrontBookingPrefill | null;
   onClose: () => void;
   onBookingSuccess: (booking: PublicStorefrontBookingRecord, nextSlots: PublicBookingSlotSummary[]) => void;
+  onBookedSlotsSync?: (nextSlots: PublicBookingSlotSummary[]) => void;
 }
 
 function getTodayYmd(): string {
@@ -55,6 +56,7 @@ export const StorefrontBookingModal: React.FC<StorefrontBookingModalProps> = ({
   prefill,
   onClose,
   onBookingSuccess,
+  onBookedSlotsSync,
 }) => {
   const { tenant, landingPage, boardingRooms, products, specializedAssets } = payload;
   const capability =
@@ -205,6 +207,21 @@ export const StorefrontBookingModal: React.FC<StorefrontBookingModalProps> = ({
         error?: string;
       };
       if (!res.ok || !data.booking) {
+        if (Array.isArray(data.bookedSlots)) {
+          onBookedSlotsSync?.(data.bookedSlots);
+          if (effectiveType === 'SCHEDULE_BOOKING') {
+            const nextFree = DEFAULT_BOOKING_TIME_SLOTS.find(
+              (s) =>
+                !hasScheduleSlotConflict(data.bookedSlots ?? [], {
+                  resourceId: resourceId || 'GENERAL',
+                  date,
+                  timeSlot: s,
+                  durationHours: 1,
+                })
+            );
+            if (nextFree) setTimeSlot(nextFree);
+          }
+        }
         setErrorMsg(data.error || 'Gagal mengirim booking. Silakan periksa isian Anda.');
         return;
       }
@@ -349,7 +366,11 @@ export const StorefrontBookingModal: React.FC<StorefrontBookingModalProps> = ({
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4 text-xs">
               {errorMsg && (
-                <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 flex items-center gap-2">
+                <div
+                  data-testid="booking-conflict-alert"
+                  role="alert"
+                  className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 flex items-center gap-2"
+                >
                   <AlertCircle className="w-4 h-4 shrink-0" strokeWidth={1.75} />
                   <span>{errorMsg}</span>
                 </div>
@@ -564,7 +585,7 @@ export const StorefrontBookingModal: React.FC<StorefrontBookingModalProps> = ({
                           disabled={isBusy}
                           data-testid={`booking-slot-${slot.replace(':', '')}`}
                           onClick={() => setTimeSlot(slot)}
-                          className={`py-2 px-1 rounded-lg border font-mono text-[11px] font-semibold transition-colors ${
+                          className={`py-2 px-1 rounded-lg border font-mono text-[11px] font-semibold ${
                             isBusy
                               ? 'bg-stone-100 border-stone-200 text-stone-400 line-through cursor-not-allowed'
                               : selected

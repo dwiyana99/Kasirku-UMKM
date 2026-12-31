@@ -1,18 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildCustomDomainDnsInstructions,
   buildTenantLandingUrl,
   extractSubdomainFromHost,
   landingAssistanceCreateSchema,
   landingSlugSchema,
+  normalizeCustomDomain,
   normalizeIndonesianWhatsapp,
   parseFirstHostHeader,
   parseSubpathTenantSlug,
+  resolveEffectiveTenantUrl,
   resolveSubdomainRoutingDecision,
   sanitizeExternalUrl,
   tenantLandingPageUpdateSchema,
+  validateCustomDomain,
   validateLandingSlug,
 } from './url-helper';
+import {
+  buildPetShopBookingResources,
+  extractPublicBusySlots,
+  getBookingCtaLabel,
+  hasScheduleSlotConflict,
+} from './booking-engine';
 import {
   buildDefaultTenantLandingPage,
   getVerticalLandingProfile,
@@ -23,7 +33,7 @@ import {
   createSubdomainRewriteMiddleware,
   middleware as subdomainMiddleware,
 } from '../../middleware';
-import type { BusinessVertical } from '../../types/domain';
+import type { BusinessVertical, TenantWorkspaceData } from '../../types/domain';
 
 const ALL_24_ACTIVE_VERTICALS: BusinessVertical[] = [
   'WARUNG_SEMBAKO',
@@ -218,6 +228,7 @@ test('resolveSubdomainRoutingDecision rewrites tenant subdomains and redirects r
     tenantSlug: 'warung-berkah',
     rewritePath: '/toko/warung-berkah?preview=1',
     originalPath: '/?preview=1',
+    routingMode: 'SUBDOMAIN',
   });
 
   const rewriteNested = resolveSubdomainRoutingDecision({
@@ -352,4 +363,183 @@ test('src/middleware.ts handles Fetch-compatible directives and Express rewrite/
     target: 'https://warung-makmur.kasirakun.id?src=ig',
   });
 });
+
+test('custom domain validation rejects localhost, IP, preview hosts, and platform root domain', () => {
+  assert.equal(normalizeCustomDomain('https://WWW.PawsCare.id/katalog'), 'pawscare.id');
+  assert.equal(validateCustomDomain('pawscare.id', 'kasirakun.id').valid, true);
+  assert.equal(validateCustomDomain('shop.pawscare.co.id', 'kasirakun.id').valid, true);
+
+  assert.equal(validateCustomDomain('localhost', 'kasirakun.id').valid, false);
+  assert.equal(validateCustomDomain('192.168.1.1', 'kasirakun.id').valid, false);
+  assert.equal(validateCustomDomain('toko.vercel.app', 'kasirakun.id').valid, false);
+  assert.equal(validateCustomDomain('kasirakun.id', 'kasirakun.id').valid, false);
+  assert.equal(validateCustomDomain('toko.kasirakun.id', 'kasirakun.id').valid, false);
+
+  const dnsGuide = buildCustomDomainDnsInstructions({
+    customDomain: 'pawscare.id',
+    cnameTarget: 'cname.kasirakun.id',
+    dnsToken: 'kasirakun-verify=ka-verify-1234',
+  });
+  assert.equal(dnsGuide.cnameValue, 'cname.kasirakun.id');
+  assert.equal(dnsGuide.txtHost, '_kasirakun-verify');
+  assert.equal(dnsGuide.txtValue, 'kasirakun-verify=ka-verify-1234');
+});
+
+test('custom domain routing rewrites verified host headers and platform domain migration auto-propagates', () => {
+  const customDecision = resolveSubdomainRoutingDecision({
+    hostHeader: 'www.pawscare.id',
+    pathname: '/',
+    search: '?promo=pet',
+    envOverride: { mode: 'SUBPATH', rootDomain: 'kasirakun.id' },
+    resolveCustomDomainSlug: (host) => (host === 'pawscare.id' ? 'paws-whiskers-petcare' : null),
+  });
+  assert.deepEqual(customDecision, {
+    action: 'REWRITE',
+    tenantSlug: 'paws-whiskers-petcare',
+    rewritePath: '/toko/paws-whiskers-petcare?promo=pet',
+    originalPath: '/?promo=pet',
+    routingMode: 'CUSTOM_DOMAIN',
+  });
+
+  // When primary platform domain migrates from kasirakun.id -> kasirbaru.id:
+  // 1) Stores using default subdomain follow automatically
+  const migratedSubdomainUrl = resolveEffectiveTenantUrl({
+    slug: 'warung-berkah',
+    platformDomain: {
+      primaryRootDomain: 'kasirbaru.id',
+      urlMode: 'SUBDOMAIN',
+      enableCustomDomains: true,
+    },
+    origin: 'https://kasirbaru.id',
+  });
+  assert.equal(migratedSubdomainUrl, 'https://warung-berkah.kasirbaru.id');
+
+  // 2) Stores with verified custom domain stay on their own domain
+  const verifiedCustomUrl = resolveEffectiveTenantUrl({
+    slug: 'paws-whiskers-petcare',
+    customDomain: 'pawscare.id',
+    customDomainStatus: 'VERIFIED',
+    platformDomain: {
+      primaryRootDomain: 'kasirbaru.id',
+      urlMode: 'SUBDOMAIN',
+      enableCustomDomains: true,
+    },
+    origin: 'https://kasirbaru.id',
+  });
+  assert.equal(verifiedCustomUrl, 'https://pawscare.id');
+});
+
+test('PET_SHOP grooming, treatment, and multi-night pet hotel sync directly into shared booking schedule slots', () => {
+  assert.equal(
+    getBookingCtaLabel('SCHEDULE_BOOKING', 'PET_SHOP'),
+    'Booking Grooming, Treatment & Penitipan'
+  );
+  const resources = buildPetShopBookingResources();
+  assert.ok(resources.some((r) => r.serviceKind === 'GROOMING'));
+  assert.ok(resources.some((r) => r.serviceKind === 'TREATMENT'));
+  assert.ok(resources.some((r) => r.serviceKind === 'PENITIPAN_HOTEL'));
+
+  const mockWorkspace = {
+    tenant: {
+      id: 'tenant-demo-petshop',
+      name: 'Paws & Whiskers Pet Care',
+      slug: 'paws-whiskers-petcare',
+      vertical: 'PET_SHOP',
+    },
+    verticalOps: {
+      petAppointments: [
+        {
+          id: 'pet-1',
+          petName: 'Mochi',
+          petSpecies: 'KUCING',
+          ownerName: 'Dina',
+          ownerPhone: '08123456789',
+          serviceKind: 'TREATMENT',
+          packageName: 'Treatment Anti-Jamur & Kutu',
+          resourceId: 'pet-treatment-medicated',
+          checkInDate: '2026-12-20',
+          scheduledTime: '10:00',
+          durationHours: 2,
+          fee: '165000',
+          status: 'TERJADWAL',
+        },
+        {
+          id: 'pet-2',
+          petName: 'Bruno',
+          petSpecies: 'ANJING',
+          ownerName: 'Raka',
+          ownerPhone: '08129998887',
+          serviceKind: 'PENITIPAN_HOTEL',
+          packageName: 'Penitipan Hewan / Pet Hotel AC',
+          resourceId: 'pet-hotel-ac',
+          checkInDate: '2026-12-21',
+          nights: 2,
+          fee: '220000',
+          status: 'TITIP_AKTIF',
+        },
+      ],
+    },
+  } as unknown as TenantWorkspaceData;
+
+  const busySlots = extractPublicBusySlots(mockWorkspace, []);
+
+  // Hourly TREATMENT booking blocks 10:00 and 11:00 on pet-treatment-medicated, leaving 12:00 free
+  assert.equal(
+    hasScheduleSlotConflict(busySlots, {
+      date: '2026-12-20',
+      timeSlot: '10:00',
+      durationHours: 1,
+      resourceId: 'pet-treatment-medicated',
+    }),
+    true
+  );
+  assert.equal(
+    hasScheduleSlotConflict(busySlots, {
+      date: '2026-12-20',
+      timeSlot: '11:00',
+      durationHours: 1,
+      resourceId: 'pet-treatment-medicated',
+    }),
+    true
+  );
+  assert.equal(
+    hasScheduleSlotConflict(busySlots, {
+      date: '2026-12-20',
+      timeSlot: '12:00',
+      durationHours: 1,
+      resourceId: 'pet-treatment-medicated',
+    }),
+    false
+  );
+
+  // Multi-night PENITIPAN_HOTEL blocks FULL_DAY on 2026-12-21 and 2026-12-22, leaving 2026-12-23 free
+  assert.equal(
+    hasScheduleSlotConflict(busySlots, {
+      date: '2026-12-21',
+      timeSlot: '09:00',
+      durationHours: 1,
+      resourceId: 'pet-hotel-ac',
+    }),
+    true
+  );
+  assert.equal(
+    hasScheduleSlotConflict(busySlots, {
+      date: '2026-12-22',
+      timeSlot: '14:00',
+      durationHours: 1,
+      resourceId: 'pet-hotel-ac',
+    }),
+    true
+  );
+  assert.equal(
+    hasScheduleSlotConflict(busySlots, {
+      date: '2026-12-23',
+      timeSlot: '09:00',
+      durationHours: 1,
+      resourceId: 'pet-hotel-ac',
+    }),
+    false
+  );
+});
+
 

@@ -9,7 +9,7 @@
  */
 
 import { z } from 'zod';
-import type { LandingThemePreset } from '../../types/domain.ts';
+import type { LandingThemePreset, PlatformDomainConfig } from '../../types/domain.ts';
 
 export type LandingUrlMode = 'SUBPATH' | 'SUBDOMAIN';
 
@@ -338,6 +338,130 @@ const IGNORED_PREVIEW_HOST_SUFFIXES = [
   '.local',
 ];
 
+export const FQDN_CUSTOM_DOMAIN_REGEX =
+  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+
+/**
+ * Normalizes a custom domain input by stripping protocol, path, port, trailing dot, and leading `www.`.
+ */
+export function normalizeCustomDomain(raw: string | null | undefined): string {
+  if (!raw) return '';
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/\/.*$/, '')
+    .replace(/:\d+$/, '')
+    .replace(/\.+$/, '')
+    .replace(/^www\./, '');
+}
+
+/**
+ * Strictly validates a store's custom domain (e.g. `pawscare.id` or `shop.kopisenja.com`).
+ * Blocks IP addresses, localhost, platform preview suffixes, and the primary platform root domain itself.
+ */
+export function validateCustomDomain(
+  raw: string | null | undefined,
+  primaryRootDomain?: string | null
+): { valid: boolean; normalized: string; reason?: string } {
+  const normalized = normalizeCustomDomain(raw);
+  if (!normalized) {
+    return { valid: true, normalized: '' };
+  }
+  if (normalized.length < 4 || normalized.length > 150) {
+    return { valid: false, normalized, reason: 'Panjang custom domain harus 4 sampai 150 karakter.' };
+  }
+  if (
+    normalized === 'localhost' ||
+    /^\d{1,3}(\.\d{1,3}){3}$/.test(normalized) ||
+    !FQDN_CUSTOM_DOMAIN_REGEX.test(normalized)
+  ) {
+    return {
+      valid: false,
+      normalized,
+      reason: 'Format domain tidak valid. Gunakan domain aktif seperti tokosaya.id atau shop.tokosaya.com.',
+    };
+  }
+  const tld = normalized.split('.').pop() || '';
+  if (tld.length < 2 || /^\d+$/.test(tld)) {
+    return {
+      valid: false,
+      normalized,
+      reason: 'Ekstensi domain (TLD) tidak valid. Contoh yang benar: .id, .com, .co.id, .my.id.',
+    };
+  }
+  for (const suffix of IGNORED_PREVIEW_HOST_SUFFIXES) {
+    if (normalized.endsWith(suffix)) {
+      return {
+        valid: false,
+        normalized,
+        reason: `Domain preview (${suffix}) tidak dapat digunakan sebagai custom domain toko.`,
+      };
+    }
+  }
+  const cleanRoot = normalizeCustomDomain(primaryRootDomain);
+  if (cleanRoot && (normalized === cleanRoot || normalized.endsWith(`.${cleanRoot}`))) {
+    return {
+      valid: false,
+      normalized,
+      reason: `Domain "${normalized}" sudah termasuk domain utama sistem (${cleanRoot}). Gunakan domain milik toko sendiri.`,
+    };
+  }
+  return { valid: true, normalized };
+}
+
+/**
+ * Resolves the canonical public URL for a store using live Master Admin platform domain settings
+ * and verified custom domain status. When `primaryRootDomain` changes in Master Admin, all
+ * subpath/subdomain store URLs automatically follow without manual per-store editing.
+ */
+export function resolveEffectiveTenantUrl(params: {
+  slug: string;
+  customDomain?: string | null;
+  customDomainStatus?: string | null;
+  platformDomain?: Pick<PlatformDomainConfig, 'primaryRootDomain' | 'urlMode' | 'enableCustomDomains'> | null;
+  origin?: string;
+}): string {
+  const cleanCustom = normalizeCustomDomain(params.customDomain);
+  const customAllowed = params.platformDomain?.enableCustomDomains !== false;
+  if (customAllowed && cleanCustom && params.customDomainStatus === 'VERIFIED') {
+    return `https://${cleanCustom}`;
+  }
+  return buildTenantLandingUrl(params.slug, {
+    origin: params.origin,
+    mode: params.platformDomain?.urlMode,
+    rootDomain: params.platformDomain?.primaryRootDomain,
+  });
+}
+
+export function buildCustomDomainDnsInstructions(params: {
+  customDomain: string;
+  cnameTarget: string;
+  dnsToken?: string | null;
+}): {
+  apexNote: string;
+  cnameHost: string;
+  cnameValue: string;
+  txtHost: string;
+  txtValue: string;
+} {
+  const cleanDomain = normalizeCustomDomain(params.customDomain);
+  const parts = cleanDomain.split('.');
+  const isApex = parts.length <= 2 || (parts.length === 3 && ['co', 'or', 'ac', 'go', 'my', 'biz', 'web'].includes(parts[1] || ''));
+  const cnameHost = isApex ? '@ (atau www)' : parts[0] || 'www';
+  const cleanTarget = normalizeCustomDomain(params.cnameTarget) || 'cname.kasirakun.id';
+  const token = params.dnsToken || 'kasirakun-verify=pending';
+  return {
+    apexNote: isApex
+      ? 'Untuk domain utama (apex seperti tokosaya.id), gunakan ALIAS/ANAME/CNAME Flattening (Cloudflare/DNS modern) ke target di bawah, atau arahkan www via CNAME lalu redirect apex ke www.'
+      : 'Tambahkan record CNAME pada DNS registrar Anda sesuai host subdomain di bawah.',
+    cnameHost,
+    cnameValue: cleanTarget,
+    txtHost: isApex ? '_kasirakun-verify' : `_kasirakun-verify.${parts[0]}`,
+    txtValue: token,
+  };
+}
+
 export const IGNORED_ROUTING_PATH_PREFIXES = [
   '/api/',
   '/_next/',
@@ -471,6 +595,7 @@ export type SubdomainRoutingDecision =
       tenantSlug: string;
       rewritePath: string;
       originalPath: string;
+      routingMode?: 'SUBDOMAIN' | 'CUSTOM_DOMAIN';
     }
   | {
       action: 'REDIRECT_CANONICAL';
@@ -480,7 +605,7 @@ export type SubdomainRoutingDecision =
     };
 
 /**
- * Pure subdomain-to-tenant-slug rewrite and canonical redirect decision engine.
+ * Pure custom-domain & subdomain-to-tenant-slug rewrite and canonical redirect decision engine.
  * Shared by `src/middleware.ts` (Express runtime & future Edge/Next.js migration) and unit tests.
  */
 export function resolveSubdomainRoutingDecision(params: {
@@ -489,6 +614,7 @@ export function resolveSubdomainRoutingDecision(params: {
   search?: string;
   method?: string;
   envOverride?: { mode?: string; rootDomain?: string };
+  resolveCustomDomainSlug?: (hostname: string) => string | null;
 }): SubdomainRoutingDecision {
   const pathname = params.pathname || '/';
   const search = params.search && params.search.startsWith('?')
@@ -500,6 +626,36 @@ export function resolveSubdomainRoutingDecision(params: {
 
   if (isIgnoredRoutingPath(pathname)) {
     return { action: 'PASS_THROUGH', reason: 'IGNORED_PATH' };
+  }
+
+  // 1. Check Custom Domain per-store routing first (works regardless of SUBPATH vs SUBDOMAIN mode)
+  if (params.resolveCustomDomainSlug && params.hostHeader) {
+    const rawHostname = parseFirstHostHeader(params.hostHeader);
+    const normalizedHost = rawHostname.replace(/^www\./, '');
+    if (
+      normalizedHost &&
+      normalizedHost !== 'localhost' &&
+      !/^\d{1,3}(\.\d{1,3}){3}$/.test(normalizedHost)
+    ) {
+      const matchedCustomSlug =
+        params.resolveCustomDomainSlug(rawHostname) ||
+        params.resolveCustomDomainSlug(normalizedHost);
+      if (matchedCustomSlug) {
+        const existingSubpath = parseSubpathTenantSlug(pathname);
+        if (existingSubpath && existingSubpath.slug === matchedCustomSlug) {
+          return { action: 'PASS_THROUGH', reason: 'ALREADY_AT_TENANT_PATH' };
+        }
+        const cleanSubpath = pathname === '/' || pathname.includes('..') ? '' : pathname;
+        const rewritePath = `/toko/${matchedCustomSlug}${cleanSubpath}${search}`;
+        return {
+          action: 'REWRITE',
+          tenantSlug: matchedCustomSlug,
+          rewritePath,
+          originalPath: `${pathname}${search}`,
+          routingMode: 'CUSTOM_DOMAIN',
+        };
+      }
+    }
   }
 
   const cfg = resolveLandingUrlConfig(params.envOverride);
@@ -525,6 +681,7 @@ export function resolveSubdomainRoutingDecision(params: {
       tenantSlug: subdomainSlug,
       rewritePath,
       originalPath: `${pathname}${search}`,
+      routingMode: 'SUBDOMAIN',
     };
   }
 
@@ -571,17 +728,52 @@ export const sectionsVisibilitySchema = z.object({
   contact: z.boolean(),
 });
 
+export const platformDomainConfigSchema = z.object({
+  primaryRootDomain: z
+    .string()
+    .trim()
+    .min(4, 'Domain utama minimal 4 karakter.')
+    .max(150)
+    .transform((v) => normalizeCustomDomain(v))
+    .refine((v) => FQDN_CUSTOM_DOMAIN_REGEX.test(v), {
+      message: 'Format domain utama tidak valid. Contoh: kasirakun.id atau app.kasirakun.co.id.',
+    }),
+  urlMode: z.enum(['SUBPATH', 'SUBDOMAIN']),
+  cnameTarget: z
+    .string()
+    .trim()
+    .min(4, 'Target CNAME wajib diisi.')
+    .max(150)
+    .transform((v) => normalizeCustomDomain(v))
+    .refine((v) => FQDN_CUSTOM_DOMAIN_REGEX.test(v), {
+      message: 'Format target CNAME tidak valid. Contoh: cname.vercel-dns.com atau edge.kasirakun.id.',
+    }),
+  enableCustomDomains: z.boolean(),
+});
+
 export const tenantLandingPageUpdateSchema = z.object({
   tenantId: z.string().trim().min(1, 'Tenant ID wajib diisi.'),
   slug: landingSlugSchema,
   customDomain: z
     .string()
     .trim()
-    .toLowerCase()
     .max(150)
     .optional()
     .nullable()
-    .transform((v) => (v ? v : null)),
+    .transform((v) => {
+      const norm = normalizeCustomDomain(v);
+      return norm ? norm : null;
+    })
+    .refine(
+      (v) => {
+        if (!v) return true;
+        return validateCustomDomain(v).valid;
+      },
+      {
+        message: 'Custom domain tidak valid. Gunakan domain milik sendiri seperti tokosaya.id atau shop.tokosaya.com.',
+      }
+    ),
+  showInPublicDirectory: z.boolean().optional(),
   isPublished: z.boolean(),
   themePreset: z.enum(LANDING_THEME_PRESET_CODES),
   logoUrl: safeImageUrlSchema,

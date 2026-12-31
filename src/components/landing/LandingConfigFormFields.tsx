@@ -20,9 +20,12 @@ import {
 import { uploadImageWithS3Fallback } from '../../lib/catalog/image-upload';
 import { LANDING_THEME_PRESETS } from '../../lib/landing/landing-presets';
 import {
+  buildCustomDomainDnsInstructions,
   buildSubdomainPreviewAddress,
   LANDING_THEME_PRESET_CODES,
+  normalizeCustomDomain,
   normalizeSlugCandidate,
+  validateCustomDomain,
   validateLandingSlug,
 } from '../../lib/landing/url-helper';
 import { formatRupiah } from '../../lib/pos/checkout-service';
@@ -67,6 +70,7 @@ interface LandingConfigFormFieldsProps {
   roomImageMap?: Record<string, string | null>;
   onUpdateRoomImage?: (id: string, url: string | null) => void;
   rootDomain?: string;
+  cnameTarget?: string;
 }
 
 export async function compressImageFileToDataUrl(
@@ -116,11 +120,14 @@ export function LandingConfigFormFields({
   roomImageMap,
   onUpdateRoomImage,
   rootDomain = 'kasirakun.id',
+  cnameTarget = 'cname.kasirakun.id',
 }: LandingConfigFormFieldsProps) {
   const [slugStatus, setSlugStatus] = useState<'idle' | 'checking' | 'available' | 'taken' | 'invalid'>('idle');
   const [slugMessage, setSlugMessage] = useState('');
   const [uploadingField, setUploadingField] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState('');
+  const [verifyingDns, setVerifyingDns] = useState(false);
+  const [dnsCheckMsg, setDnsCheckMsg] = useState('');
 
   useEffect(() => {
     const localCheck = validateLandingSlug(draft.slug);
@@ -345,6 +352,121 @@ export function LandingConfigFormFields({
               Siap subdomain: {buildSubdomainPreviewAddress(draft.slug, rootDomain)}
             </span>
           </div>
+        </div>
+
+        {/* Public Directory Visibility Toggle */}
+        <label className="flex items-start gap-2.5 rounded-lg border border-stone-200 bg-stone-50/70 p-3 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={draft.showInPublicDirectory !== false}
+            onChange={(e) => onChange({ ...draft, showInPublicDirectory: e.target.checked })}
+            className="mt-0.5 h-4 w-4 rounded border-stone-300 text-emerald-600 focus:ring-emerald-600"
+          />
+          <span className="text-xs text-stone-700 leading-relaxed">
+            <strong className="text-stone-900">Tampilkan di Direktori Publik (/jelajah)</strong>
+            <br />
+            Pengunjung umum dapat menemukan toko, produk, menu, dan jadwal booking Anda tanpa harus mencari link manual.
+          </span>
+        </label>
+
+        {/* Custom Domain per Store */}
+        <div className="space-y-2 rounded-lg border border-stone-200 bg-stone-50/50 p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label htmlFor={`lp-custom-domain-${tenantId}`} className="text-xs font-semibold text-stone-900">
+              Domain Sendiri / Custom Domain (Opsional)
+            </label>
+            {draft.customDomain && (
+              <span
+                className={`text-[11px] font-semibold ${
+                  draft.customDomainStatus === 'VERIFIED'
+                    ? 'text-emerald-700'
+                    : 'text-amber-700'
+                }`}
+              >
+                {draft.customDomainStatus === 'VERIFIED'
+                  ? 'Terverifikasi & Aktif'
+                  : 'Menunggu Pointing DNS'}
+              </span>
+            )}
+          </div>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              id={`lp-custom-domain-${tenantId}`}
+              type="text"
+              value={draft.customDomain ?? ''}
+              onChange={(e) =>
+                onChange({
+                  ...draft,
+                  customDomain: e.target.value.trim() ? e.target.value.trim().toLowerCase() : null,
+                })
+              }
+              placeholder="Contoh: tokosaya.id atau shop.pawscare.com"
+              className="flex-1 px-3 py-2 text-xs font-mono rounded-lg border border-stone-300 bg-white text-stone-900 focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
+            />
+            {draft.customDomain && (
+              <button
+                type="button"
+                disabled={verifyingDns}
+                onClick={async () => {
+                  setVerifyingDns(true);
+                  setDnsCheckMsg('');
+                  try {
+                    const res = await fetch('/api/landing-page/verify-domain', {
+                      method: 'POST',
+                      headers: {
+                        'Content-Type': 'application/json',
+                        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+                      },
+                      body: JSON.stringify({ tenantId }),
+                    });
+                    const data = (await res.json()) as {
+                      message?: string;
+                      error?: string;
+                      landingPage?: TenantLandingPageConfig;
+                    };
+                    if (data.landingPage) {
+                      onChange(data.landingPage);
+                    }
+                    setDnsCheckMsg(data.message || data.error || 'Pengecekan DNS selesai.');
+                  } catch {
+                    setDnsCheckMsg('Gagal menghubungi server untuk verifikasi DNS.');
+                  } finally {
+                    setVerifyingDns(false);
+                  }
+                }}
+                className="px-3 py-2 rounded-lg border border-stone-300 bg-white hover:bg-stone-50 text-xs font-semibold text-stone-800 whitespace-nowrap disabled:opacity-60"
+              >
+                {verifyingDns ? 'Mengecek DNS...' : 'Cek DNS'}
+              </button>
+            )}
+          </div>
+          {draft.customDomain && (() => {
+            const check = validateCustomDomain(draft.customDomain, rootDomain);
+            if (!check.valid) {
+              return <p className="text-[11px] text-rose-700 font-medium">{check.reason}</p>;
+            }
+            const guide = buildCustomDomainDnsInstructions({
+              customDomain: normalizeCustomDomain(draft.customDomain),
+              cnameTarget,
+              dnsToken: draft.customDomainDnsToken,
+            });
+            return (
+              <div className="space-y-1.5 text-[11px] text-stone-600 pt-1">
+                <p>{guide.apexNote}</p>
+                <div className="rounded-md border border-stone-200 bg-white p-2.5 font-mono text-[11px] space-y-1">
+                  <p>
+                    CNAME: <strong className="text-stone-900">{guide.cnameHost}</strong> -&gt;{' '}
+                    <strong className="text-emerald-700">{guide.cnameValue}</strong>
+                  </p>
+                  <p>
+                    TXT: <strong className="text-stone-900">{guide.txtHost}</strong> -&gt;{' '}
+                    <strong className="text-stone-800">{guide.txtValue}</strong>
+                  </p>
+                </div>
+                {dnsCheckMsg && <p className="text-stone-700 font-medium">{dnsCheckMsg}</p>}
+              </div>
+            );
+          })()}
         </div>
 
         <div className="space-y-2">

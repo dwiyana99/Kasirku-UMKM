@@ -28,8 +28,10 @@ import { PublicStorefrontView } from '../landing/PublicStorefrontView';
 import { useApp } from '../../context/AppContext';
 import { buildWhatsappDirectUrl, sanitizeExternalUrl } from '../../lib/landing/url-helper';
 import type {
+  CustomDomainStatus,
   LandingAssistanceStatus,
   LandingPageAssistanceRequest,
+  PlatformDomainConfig,
   PublicTenantLandingPayload,
   TenantLandingPageConfig,
 } from '../../types/domain';
@@ -45,7 +47,12 @@ interface MasterLandingRow {
   ownerPhone: string;
   hasAddon: boolean;
   slug: string;
+  customDomain?: string | null;
+  customDomainStatus?: CustomDomainStatus;
+  customDomainDnsToken?: string | null;
+  showInPublicDirectory?: boolean;
   publicUrl: string;
+  fallbackSystemUrl?: string;
   isPublished: boolean;
   themePreset: string;
   updatedByAdminId?: string | null;
@@ -83,12 +90,27 @@ export function MasterLandingPagesPanel({
   onPendingCountChange?: (count: number) => void;
 }) {
   const { session } = useApp();
-  const [subTab, setSubTab] = useState<'ASSISTANCE' | 'ALL_UMKM'>('ASSISTANCE');
+  const [subTab, setSubTab] = useState<'ASSISTANCE' | 'ALL_UMKM' | 'DOMAINS'>('ASSISTANCE');
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
 
   const [tickets, setTickets] = useState<LandingPageAssistanceRequest[]>([]);
   const [allRows, setAllRows] = useState<MasterLandingRow[]>([]);
+
+  // Global Platform Domain & Per-Store Custom Domain Management State
+  const [platformDomain, setPlatformDomain] = useState<PlatformDomainConfig>({
+    primaryRootDomain: 'kasirakun.id',
+    urlMode: 'SUBPATH',
+    cnameTarget: 'cname.kasirakun.id',
+    enableCustomDomains: true,
+    updatedAt: '',
+  });
+  const [savingPlatformDomain, setSavingPlatformDomain] = useState(false);
+  const [platformDomainFeedback, setPlatformDomainFeedback] = useState('');
+  const [domainDraftByTenant, setDomainDraftByTenant] = useState<Record<string, string>>({});
+  const [domainActionBusyId, setDomainActionBusyId] = useState<string | null>(null);
+  const [domainActionFeedback, setDomainActionFeedback] = useState('');
+  const [showDemoInDomains, setShowDemoInDomains] = useState(true);
 
   // Filters for ALL_UMKM (defaults to REAL accounts only)
   const [searchTerm, setSearchTerm] = useState('');
@@ -122,9 +144,10 @@ export function MasterLandingPagesPanel({
       const headers: HeadersInit = session.token
         ? { Authorization: `Bearer ${session.token}` }
         : {};
-      const [assistRes, pagesRes] = await Promise.all([
+      const [assistRes, pagesRes, domainRes] = await Promise.all([
         fetch('/api/master-admin/landing-assistance', { headers }),
         fetch('/api/master-admin/landing-pages', { headers }),
+        fetch('/api/master-admin/domain-settings', { headers }),
       ]);
       if (!assistRes.ok || !pagesRes.ok) {
         throw new Error('Gagal memuat data Landing Page UMKM dari server.');
@@ -136,9 +159,24 @@ export function MasterLandingPagesPanel({
       const pagesData = (await pagesRes.json()) as {
         items?: MasterLandingRow[];
         pendingAssistanceCount?: number;
+        platformDomain?: PlatformDomainConfig;
       };
+      if (domainRes.ok) {
+        const domData = (await domainRes.json()) as { platformDomain?: PlatformDomainConfig };
+        if (domData.platformDomain) {
+          setPlatformDomain(domData.platformDomain);
+        }
+      } else if (pagesData.platformDomain) {
+        setPlatformDomain(pagesData.platformDomain);
+      }
       setTickets(assistData.requests ?? []);
-      setAllRows(pagesData.items ?? []);
+      const items = pagesData.items ?? [];
+      setAllRows(items);
+      const nextDrafts: Record<string, string> = {};
+      for (const row of items) {
+        nextDrafts[row.tenantId] = row.customDomain || '';
+      }
+      setDomainDraftByTenant(nextDrafts);
       onPendingCountChange?.(assistData.pendingCount ?? pagesData.pendingAssistanceCount ?? 0);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal memuat data.');
@@ -146,6 +184,84 @@ export function MasterLandingPagesPanel({
       setLoading(false);
     }
   }, [session.token, onPendingCountChange]);
+
+  const handleSavePlatformDomain = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingPlatformDomain(true);
+    setPlatformDomainFeedback('');
+    try {
+      const res = await fetch('/api/master-admin/domain-settings', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(session.token ? { Authorization: `Bearer ${session.token}` } : {}),
+        },
+        body: JSON.stringify({
+          primaryRootDomain: platformDomain.primaryRootDomain,
+          urlMode: platformDomain.urlMode,
+          cnameTarget: platformDomain.cnameTarget,
+          enableCustomDomains: platformDomain.enableCustomDomains,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        platformDomain?: PlatformDomainConfig;
+        domainMigrated?: boolean;
+        autoUpdatedStoresCount?: number;
+      };
+      if (!res.ok || !data.platformDomain) {
+        throw new Error(data.error || 'Gagal menyimpan pengaturan domain utama.');
+      }
+      setPlatformDomain(data.platformDomain);
+      setPlatformDomainFeedback(
+        data.domainMigrated
+          ? `Domain utama berhasil dipindah ke ${data.platformDomain.primaryRootDomain}. Seluruh ${data.autoUpdatedStoresCount ?? 0} alamat toko sistem otomatis mengikuti.`
+          : `Pengaturan domain utama (${data.platformDomain.primaryRootDomain} · mode ${data.platformDomain.urlMode}) tersimpan.`
+      );
+      await fetchAllMasterData();
+    } catch (err) {
+      setPlatformDomainFeedback(
+        err instanceof Error ? err.message : 'Gagal menyimpan pengaturan domain.'
+      );
+    } finally {
+      setSavingPlatformDomain(false);
+    }
+  };
+
+  const handleMasterDomainAction = async (
+    tenantId: string,
+    action: 'CHECK_DNS' | 'FORCE_VERIFY' | 'SET_PENDING' | 'REMOVE'
+  ) => {
+    setDomainActionBusyId(tenantId);
+    setDomainActionFeedback('');
+    try {
+      const customDomain = domainDraftByTenant[tenantId] ?? '';
+      const res = await fetch(
+        `/api/master-admin/tenants/${encodeURIComponent(tenantId)}/custom-domain/verify`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(session.token ? { Authorization: `Bearer ${session.token}` } : {}),
+          },
+          body: JSON.stringify({ action, customDomain }),
+        }
+      );
+      const data = (await res.json()) as { message?: string; error?: string };
+      if (!res.ok) {
+        throw new Error(data.error || 'Gagal memperbarui custom domain.');
+      }
+      setDomainActionFeedback(data.message || 'Status custom domain diperbarui.');
+      await fetchAllMasterData();
+    } catch (err) {
+      setDomainActionFeedback(
+        err instanceof Error ? err.message : 'Gagal memproses custom domain.'
+      );
+    } finally {
+      setDomainActionBusyId(null);
+    }
+  };
 
   useEffect(() => {
     void fetchAllMasterData();
@@ -271,6 +387,7 @@ export function MasterLandingPagesPanel({
             tenantId: editorDetail.tenantSummary.id,
             slug: editorDraft.slug,
             customDomain: editorDraft.customDomain ?? null,
+            showInPublicDirectory: editorDraft.showInPublicDirectory !== false,
             isPublished: nextPublish,
             themePreset: editorDraft.themePreset,
             logoUrl: editorDraft.logoUrl ?? null,
@@ -367,6 +484,19 @@ export function MasterLandingPagesPanel({
               ({allRows.length})
             </span>
           </button>
+          <button
+            type="button"
+            data-testid="master-lp-subtab-domains"
+            onClick={() => setSubTab('DOMAINS')}
+            className={`px-3.5 py-2 rounded-md text-xs font-semibold transition-colors flex items-center gap-2 ${
+              subTab === 'DOMAINS'
+                ? 'bg-white text-stone-900 shadow-xs'
+                : 'text-stone-600 hover:text-stone-900'
+            }`}
+          >
+            <Globe className="w-3.5 h-3.5 text-emerald-700" strokeWidth={1.75} />
+            <span>Domain Utama &amp; Custom Domain</span>
+          </button>
         </div>
 
         <button
@@ -388,6 +518,257 @@ export function MasterLandingPagesPanel({
 
       {loading ? (
         <div className="h-64 rounded-xl bg-white border border-stone-200 animate-pulse" />
+      ) : subTab === 'DOMAINS' ? (
+        /* SUB-TAB 3: PENGATURAN DOMAIN UTAMA SISTEM & CUSTOM DOMAIN PER TOKO */
+        <div className="space-y-5">
+          <form
+            onSubmit={handleSavePlatformDomain}
+            className="rounded-xl border border-stone-200 bg-white p-5 space-y-4"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-stone-200 pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-stone-900">
+                  Pengaturan Domain Utama Sistem &amp; Target DNS Custom Domain
+                </h3>
+                <p className="text-xs text-stone-500 mt-0.5">
+                  Atur domain utama platform secara terpusat. Perubahan domain utama otomatis diikuti oleh semua toko jalur /toko/slug dan subdomain.
+                </p>
+              </div>
+              <button
+                type="submit"
+                disabled={savingPlatformDomain}
+                data-testid="master-save-platform-domain-btn"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-4 py-2 text-xs font-semibold text-white disabled:opacity-60"
+              >
+                {savingPlatformDomain ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Save className="w-3.5 h-3.5" strokeWidth={1.75} />
+                )}
+                <span>Simpan Pengaturan Domain</span>
+              </button>
+            </div>
+
+            {platformDomainFeedback && (
+              <div
+                data-testid="master-platform-domain-feedback"
+                className="rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-900 flex items-center gap-2"
+              >
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-700" strokeWidth={1.75} />
+                <span>{platformDomainFeedback}</span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+              <div>
+                <label className="block font-semibold text-stone-800 mb-1">
+                  Domain Utama Sistem
+                </label>
+                <input
+                  type="text"
+                  required
+                  data-testid="master-primary-domain-input"
+                  value={platformDomain.primaryRootDomain}
+                  onChange={(e) =>
+                    setPlatformDomain((prev) => ({
+                      ...prev,
+                      primaryRootDomain: e.target.value,
+                    }))
+                  }
+                  placeholder="kasirakun.id"
+                  className="w-full px-3 py-2 rounded-lg border border-stone-300 font-mono text-stone-900"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-stone-800 mb-1">
+                  Mode Alamat Default Toko
+                </label>
+                <select
+                  data-testid="master-domain-mode-select"
+                  value={platformDomain.urlMode}
+                  onChange={(e) =>
+                    setPlatformDomain((prev) => ({
+                      ...prev,
+                      urlMode: e.target.value as 'SUBPATH' | 'SUBDOMAIN',
+                    }))
+                  }
+                  className="w-full px-3 py-2 rounded-lg border border-stone-300 bg-white text-stone-900"
+                >
+                  <option value="SUBPATH">
+                    Subpath ({platformDomain.primaryRootDomain}/toko/slug)
+                  </option>
+                  <option value="SUBDOMAIN">
+                    Subdomain (slug.{platformDomain.primaryRootDomain})
+                  </option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-stone-800 mb-1">
+                  Target CNAME Hosting / Edge
+                </label>
+                <input
+                  type="text"
+                  required
+                  data-testid="master-cname-target-input"
+                  value={platformDomain.cnameTarget}
+                  onChange={(e) =>
+                    setPlatformDomain((prev) => ({
+                      ...prev,
+                      cnameTarget: e.target.value,
+                    }))
+                  }
+                  placeholder="cname.vercel-dns.com atau edge.kasirakun.id"
+                  className="w-full px-3 py-2 rounded-lg border border-stone-300 font-mono text-stone-900"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-stone-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={platformDomain.enableCustomDomains}
+                  onChange={(e) =>
+                    setPlatformDomain((prev) => ({
+                      ...prev,
+                      enableCustomDomains: e.target.checked,
+                    }))
+                  }
+                  className="h-4 w-4 rounded border-stone-300 text-emerald-600 focus:ring-emerald-600"
+                />
+                <span>Izinkan toko UMKM memakai Custom Domain sendiri (misal tokosaya.id)</span>
+              </label>
+            </div>
+
+            <div className="rounded-lg border border-stone-200 bg-stone-50 p-3.5 text-xs text-stone-600 space-y-1.5 leading-relaxed">
+              <p className="font-bold text-stone-900">
+                Apa yang terjadi jika sistem utama pindah domain?
+              </p>
+              <p>
+                1. <strong>Toko dengan alamat bawaan (/toko/slug atau slug.domainutama)</strong> otomatis mengikuti domain baru tanpa perlu ubah manual di tiap toko.
+              </p>
+              <p>
+                2. <strong>Toko dengan Custom Domain sendiri</strong> tetap jalan otomatis selama CNAME mereka mengarah ke target hosting/edge stabil (misalnya <span className="font-mono text-stone-800">cname.vercel-dns.com</span> atau alias proxy). Hanya custom domain yang diarahkan langsung ke nama domain lama yang perlu 1x update CNAME di registrar DNS pemilik domain.
+              </p>
+            </div>
+          </form>
+
+          {/* Per-Store Custom Domain Table */}
+          <div className="rounded-xl border border-stone-200 bg-white overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-stone-200 bg-stone-50 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-stone-900">
+                  Manajemen Custom Domain per Toko UMKM
+                </h3>
+                <p className="text-xs text-stone-500">
+                  Tetapkan domain khusus toko, cek DNS CNAME/TXT, atau verifikasi manual setelah pointing selesai.
+                </p>
+              </div>
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-stone-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={showDemoInDomains}
+                  onChange={(e) => setShowDemoInDomains(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-stone-300 text-emerald-600"
+                />
+                <span>Tampilkan akun Demo Showcase</span>
+              </label>
+            </div>
+
+            {domainActionFeedback && (
+              <div className="mx-5 mt-3 rounded-lg border border-stone-200 bg-stone-50 px-3.5 py-2 text-xs text-stone-800">
+                {domainActionFeedback}
+              </div>
+            )}
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-stone-200 bg-stone-50 text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                    <th className="py-3 px-4">UMKM &amp; Slug</th>
+                    <th className="py-3 px-4">Custom Domain</th>
+                    <th className="py-3 px-4">Status DNS</th>
+                    <th className="py-3 px-4 text-right">Aksi Domain</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-stone-100 text-xs">
+                  {allRows
+                    .filter((r) => showDemoInDomains || r.accountScope === 'REAL')
+                    .slice(0, 25)
+                    .map((row) => {
+                      const busy = domainActionBusyId === row.tenantId;
+                      return (
+                        <tr key={row.tenantId} className="hover:bg-stone-50/60">
+                          <td className="py-3 px-4">
+                            <p className="font-bold text-stone-900">{row.tenantName}</p>
+                            <p className="text-[11px] text-stone-500 font-mono">
+                              /toko/{row.slug} · {row.accountScope}
+                            </p>
+                          </td>
+                          <td className="py-3 px-4 min-w-[230px]">
+                            <input
+                              type="text"
+                              value={domainDraftByTenant[row.tenantId] ?? ''}
+                              onChange={(e) =>
+                                setDomainDraftByTenant((prev) => ({
+                                  ...prev,
+                                  [row.tenantId]: e.target.value,
+                                }))
+                              }
+                              placeholder="contoh: tokosaya.id"
+                              aria-label={`Custom domain untuk ${row.tenantName}`}
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 font-mono text-xs text-stone-900"
+                            />
+                          </td>
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            {row.customDomainStatus === 'VERIFIED' ? (
+                              <span className="font-semibold text-emerald-700">Terverifikasi</span>
+                            ) : row.customDomain ? (
+                              <span className="font-semibold text-amber-700">Menunggu DNS</span>
+                            ) : (
+                              <span className="text-stone-400">Default Sistem</span>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={busy || !(domainDraftByTenant[row.tenantId] || '').trim()}
+                                onClick={() => void handleMasterDomainAction(row.tenantId, 'CHECK_DNS')}
+                                className="px-2.5 py-1.5 rounded-lg border border-stone-200 bg-white hover:bg-stone-50 text-[11px] font-semibold text-stone-700 disabled:opacity-50"
+                              >
+                                Cek DNS
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy || !(domainDraftByTenant[row.tenantId] || '').trim()}
+                                onClick={() => void handleMasterDomainAction(row.tenantId, 'FORCE_VERIFY')}
+                                className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold disabled:opacity-50"
+                              >
+                                Aktifkan
+                              </button>
+                              {row.customDomain && (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void handleMasterDomainAction(row.tenantId, 'REMOVE')}
+                                  className="px-2.5 py-1.5 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 text-[11px] font-semibold disabled:opacity-50"
+                                >
+                                  Lepas
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
       ) : subTab === 'ASSISTANCE' ? (
         /* SUB-TAB 1: PERMINTAAN KUSTOMISASI GRATIS */
         <div className="bg-white border border-stone-200 rounded-xl overflow-hidden">
@@ -863,6 +1244,8 @@ export function MasterLandingPagesPanel({
                         onToggleRoomVisibility={(id, v) =>
                           setEditorRoomVis((prev) => ({ ...prev, [id]: v }))
                         }
+                        rootDomain={platformDomain.primaryRootDomain}
+                        cnameTarget={platformDomain.cnameTarget}
                       />
                     </div>
                     <div className="lg:col-span-5 lg:sticky lg:top-0">

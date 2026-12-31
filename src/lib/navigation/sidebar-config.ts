@@ -220,11 +220,13 @@ export function getVerticalOperationsSubMenus(vertical: BusinessVertical): {
       };
     case 'PET_SHOP':
       return {
-        parentLabel: 'Grooming & Penitipan',
+        parentLabel: 'Grooming, Treatment & Hotel',
         iconKey: 'operations',
         children: [
           { path: '/operations/grooming', label: 'Antrean Grooming' },
+          { path: '/operations/treatment', label: 'Treatment & Terapi' },
           { path: '/operations/boarding', label: 'Penitipan Hewan' },
+          { path: '/operations/schedule', label: 'Jadwal Booking' },
           { path: '/operations/history', label: 'Arsip Layanan Hewan' },
         ],
       };

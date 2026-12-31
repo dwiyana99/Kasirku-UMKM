@@ -34,6 +34,7 @@ import {
   publishAblyRestMessage,
   toAblyChannelName,
 } from './ably-realtime.ts';
+import { inspectUpstashStorageSnapshot } from './upstash-monitor.ts';
 
 export { isAblyRealtimeConfigured };
 
@@ -60,6 +61,7 @@ const DAILY_CATCHUP_TYPES = new Set([
   'ORDER_PAYMENT_UPDATE',
   'KITCHEN_TICKET_UPDATE',
   'STOREFRONT_BOOKING_UPDATE',
+  'STOREFRONT_STOCK_UPDATE',
 ]);
 
 type ChannelListener = (evt: RealtimeBusEvent) => void;
@@ -409,7 +411,8 @@ export function publishRealtimeEvent(
       const isServerCriticalOrder =
         (type === 'ORDER_PAYMENT_UPDATE' ||
           type === 'KITCHEN_TICKET_UPDATE' ||
-          type === 'STOREFRONT_BOOKING_UPDATE') &&
+          type === 'STOREFRONT_BOOKING_UPDATE' ||
+          type === 'STOREFRONT_STOCK_UPDATE') &&
         !payload.originDeviceId;
       shouldPublishAbly = activation.ablyEnabledForTenant || isServerCriticalOrder;
     }
@@ -913,6 +916,19 @@ export function mountRealtimeRoutes(
     return res.status(200).json({
       ok: ablyStats.status === 'CONNECTED',
       ably: ablyStats,
+    });
+  });
+
+  // GET /api/master/upstash-monitor — Master Admin live inspection of Upstash Redis buckets (0 Neon DB wakeup)
+  app.get('/api/master/upstash-monitor', async (req, res) => {
+    const session = deps.extractSessionFromRequest(req);
+    if (!session || session.role !== 'MASTER_ADMIN') {
+      return res.status(403).json({ error: 'Khusus Master Admin.' });
+    }
+    const upstash = await inspectUpstashStorageSnapshot();
+    return res.status(200).json({
+      ok: true,
+      upstash,
     });
   });
 }

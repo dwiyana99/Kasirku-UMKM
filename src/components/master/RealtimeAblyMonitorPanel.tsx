@@ -4,8 +4,11 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clock,
+  Database,
   ExternalLink,
   Laptop,
+  Layers,
   Radio,
   RefreshCw,
   Save,
@@ -84,6 +87,46 @@ interface MonitorResponse {
   checkedAt: string;
 }
 
+type UpstashBucketId =
+  | 'PUBLIC_BOOKINGS'
+  | 'SCHEDULE_LOCKS'
+  | 'LIVE_STOCK'
+  | 'WA_DOCUMENTS'
+  | 'REALTIME_CATCHUP';
+
+interface UpstashBucketSummary {
+  id: UpstashBucketId;
+  label: string;
+  keyPrefix: string;
+  retentionLabel: string;
+  purpose: string;
+  keyCount: number;
+}
+
+interface UpstashEntryPreview {
+  keyPreview: string;
+  bucket: UpstashBucketId;
+  tenantOrRef: string;
+  summary: string;
+  ttlSeconds: number | null;
+  ttlHuman: string;
+}
+
+interface UpstashMonitorSnapshot {
+  configured: boolean;
+  status: 'CONNECTED' | 'NOT_CONFIGURED' | 'ERROR';
+  mode: 'upstash_redis' | 'local_fallback';
+  hostLabel: string | null;
+  latencyMs: number | null;
+  totalDbKeys: number;
+  scannedKeysCount: number;
+  scanTruncated: boolean;
+  buckets: UpstashBucketSummary[];
+  entries: UpstashEntryPreview[];
+  checkedAt: string;
+  errorMessage?: string;
+}
+
 interface RealtimeAblyMonitorPanelProps {
   authToken: string;
   onOpenEnvSecrets?: () => void;
@@ -105,6 +148,7 @@ export const RealtimeAblyMonitorPanel: React.FC<RealtimeAblyMonitorPanelProps> =
   authToken,
   onOpenEnvSecrets,
 }) => {
+  const [activeView, setActiveView] = useState<'ABLY' | 'UPSTASH'>('ABLY');
   const [data, setData] = useState<MonitorResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -114,8 +158,40 @@ export const RealtimeAblyMonitorPanel: React.FC<RealtimeAblyMonitorPanelProps> =
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [showSetupGuide, setShowSetupGuide] = useState(false);
 
+  // Upstash Redis live inspector state
+  const [upstashData, setUpstashData] = useState<UpstashMonitorSnapshot | null>(null);
+  const [upstashLoading, setUpstashLoading] = useState(false);
+  const [upstashError, setUpstashError] = useState<string | null>(null);
+  const [upstashBucketFilter, setUpstashBucketFilter] = useState<'ALL' | UpstashBucketId>('ALL');
+
   const [autoMultiDevice, setAutoMultiDevice] = useState(true);
   const [minDevices, setMinDevices] = useState(2);
+
+  const fetchUpstash = useCallback(async () => {
+    if (!authToken) return;
+    setUpstashLoading(true);
+    setUpstashError(null);
+    try {
+      const url = resolveMobileRealtimeUrl('/api/master/upstash-monitor');
+      const res = await fetch(url, {
+        headers: { Authorization: `Bearer ${authToken}` },
+        credentials: 'include',
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        upstash?: UpstashMonitorSnapshot;
+        error?: string;
+      };
+      if (!res.ok || !json.upstash) {
+        throw new Error(json.error || `Gagal memuat monitor Upstash (HTTP ${res.status})`);
+      }
+      setUpstashData(json.upstash);
+    } catch (err) {
+      setUpstashError(err instanceof Error ? err.message : 'Gagal membaca isi data Upstash.');
+    } finally {
+      setUpstashLoading(false);
+    }
+  }, [authToken]);
 
   const fetchMonitor = useCallback(
     async (opts?: { force?: boolean; silent?: boolean }) => {
@@ -159,6 +235,7 @@ export const RealtimeAblyMonitorPanel: React.FC<RealtimeAblyMonitorPanelProps> =
 
   useEffect(() => {
     void fetchMonitor();
+    void fetchUpstash();
     const timer = window.setInterval(() => {
       void fetchMonitor({ silent: true });
     }, 20_000);
@@ -316,15 +393,322 @@ export const RealtimeAblyMonitorPanel: React.FC<RealtimeAblyMonitorPanelProps> =
     Math.round((connUsed / Math.max(1, ably?.connectionsLimit ?? 200)) * 100),
   );
 
+  const filteredUpstashEntries = (upstashData?.entries ?? []).filter((entry) =>
+    upstashBucketFilter === 'ALL' ? true : entry.bucket === upstashBucketFilter,
+  );
+
+  const bucketBadgeLabel: Record<UpstashBucketId, string> = {
+    PUBLIC_BOOKINGS: 'Booking Landing',
+    SCHEDULE_LOCKS: 'Kunci Slot',
+    LIVE_STOCK: 'Stok Live',
+    WA_DOCUMENTS: 'Nota WA',
+    REALTIME_CATCHUP: 'Catch-Up',
+  };
+
   return (
     <div className="space-y-6" data-testid="master-ably-monitor-panel">
-      {/* Top Status Bar & Actions */}
-      <section className="rounded-xl border border-[#E7E5E4] bg-white p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="space-y-1.5 min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-base font-bold text-[#1C1917] tracking-tight">
-              Monitor Konektivitas Ably Free &amp; Perangkat Aktif
-            </h2>
+      {/* Sub-tab Switcher: Ably Push vs Upstash Redis Live Data */}
+      <div className="bg-white border border-[#E7E5E4] rounded-xl p-1.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-1">
+          <button
+            type="button"
+            data-testid="master-monitor-tab-ably"
+            onClick={() => setActiveView('ABLY')}
+            className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 ${
+              activeView === 'ABLY'
+                ? 'bg-emerald-50 text-emerald-900 border border-emerald-200'
+                : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900 border border-transparent'
+            }`}
+          >
+            <Radio className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+            <span>Ably Push &amp; Perangkat Online</span>
+          </button>
+          <button
+            type="button"
+            data-testid="master-monitor-tab-upstash"
+            onClick={() => {
+              setActiveView('UPSTASH');
+              if (!upstashData && !upstashLoading) void fetchUpstash();
+            }}
+            className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 ${
+              activeView === 'UPSTASH'
+                ? 'bg-emerald-50 text-emerald-900 border border-emerald-200'
+                : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900 border border-transparent'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+            <span>Isi Data Upstash (Booking, Stok &amp; Nota WA)</span>
+            {upstashData && (
+              <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-stone-100 text-stone-700 tabular-nums">
+                {upstashData.scannedKeysCount} key
+              </span>
+            )}
+          </button>
+        </div>
+        <span className="text-[11px] text-[#57534E] px-2 hidden sm:inline">
+          0 Query Neon DB · Pemantauan Real-Time Lapisan Opsi 2
+        </span>
+      </div>
+
+      {activeView === 'UPSTASH' ? (
+        <div className="space-y-6" data-testid="master-upstash-monitor-panel">
+          {/* Top Upstash Status Bar */}
+          <section className="rounded-xl border border-[#E7E5E4] bg-white p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="space-y-1.5 min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-bold text-[#1C1917] tracking-tight">
+                  Inspektor Isi Data Upstash Redis (Tanpa Bangunkan Neon DB)
+                </h2>
+                <span
+                  data-testid="master-upstash-status-badge"
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md border text-xs font-semibold ${
+                    upstashData?.status === 'CONNECTED'
+                      ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                      : upstashData?.status === 'ERROR'
+                        ? 'bg-rose-50 text-rose-900 border-rose-200'
+                        : 'bg-amber-50 text-amber-900 border-amber-200'
+                  }`}
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      upstashData?.status === 'CONNECTED'
+                        ? 'bg-emerald-600'
+                        : upstashData?.status === 'ERROR'
+                          ? 'bg-rose-600'
+                          : 'bg-amber-500'
+                    }`}
+                  />
+                  <span>
+                    {upstashData?.status === 'CONNECTED'
+                      ? `Upstash Terhubung (${upstashData.latencyMs ?? '-'} ms)`
+                      : upstashData?.status === 'ERROR'
+                        ? 'Koneksi Upstash Bermasalah'
+                        : 'Mode Fallback Lokal (Env Upstash Kosong)'}
+                  </span>
+                </span>
+              </div>
+              <p className="text-xs text-[#57534E] max-w-[68ch] leading-relaxed">
+                Pantau langsung data sementara yang sedang tersimpan di Upstash: riwayat booking landing page (60 hari, maks. 300/UMKM), kunci slot jadwal anti-rebutan (60 hari), counter stok live (60 hari), serta tautan nota &amp; laporan WhatsApp (30 hari).
+              </p>
+              {upstashData?.hostLabel && (
+                <p className="text-[11px] font-mono text-[#57534E]">
+                  Host: {upstashData.hostLabel} · Total key database: {formatNumber(upstashData.totalDbKeys)}
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => void fetchUpstash()}
+                disabled={upstashLoading}
+                data-testid="master-upstash-refresh-btn"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-xs font-semibold disabled:opacity-50 transition-colors"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${upstashLoading ? 'animate-spin' : ''}`}
+                  strokeWidth={1.75}
+                />
+                <span>{upstashLoading ? 'Memindai...' : 'Segarkan Isi Upstash'}</span>
+              </button>
+              <a
+                href="https://console.upstash.com"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#E7E5E4] bg-white hover:bg-stone-50 text-[#1C1917] text-xs font-semibold transition-colors"
+              >
+                <span>Buka Data Browser Upstash</span>
+                <ExternalLink className="w-3.5 h-3.5 text-[#57534E]" strokeWidth={1.75} />
+              </a>
+            </div>
+          </section>
+
+          {upstashError && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-950 flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" strokeWidth={1.75} />
+              <span>{upstashError}</span>
+            </div>
+          )}
+
+          {upstashData?.errorMessage && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-950 flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" strokeWidth={1.75} />
+              <span>{upstashData.errorMessage}</span>
+            </div>
+          )}
+
+          {/* 5 Data Buckets Overview Table */}
+          <section className="rounded-xl border border-[#E7E5E4] bg-white overflow-hidden">
+            <div className="px-5 py-4 border-b border-[#E7E5E4] flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-[#1C1917]">
+                  5 Kategori Data Aktif &amp; Masa Simpan (TTL)
+                </h3>
+                <p className="text-xs text-[#57534E] mt-0.5">
+                  Setiap data otomatis terhapus saat masa simpannya habis sehingga kuota gratis Upstash (256 MB) tidak pernah penuh.
+                </p>
+              </div>
+              <span className="text-xs font-mono tabular-nums text-[#57534E]">
+                {formatNumber(upstashData?.scannedKeysCount ?? 0)} key terdeteksi
+              </span>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-[#E7E5E4] bg-[#FAFAF9] text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
+                    <th className="py-2.5 px-4">Kategori Data</th>
+                    <th className="py-2.5 px-4">Prefix Key</th>
+                    <th className="py-2.5 px-4">Masa Simpan (TTL)</th>
+                    <th className="py-2.5 px-4 text-right">Key Aktif</th>
+                    <th className="py-2.5 px-4">Fungsi di Sistem</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E7E5E4]">
+                  {upstashLoading && !upstashData ? (
+                    <tr>
+                      <td colSpan={5} className="py-6 px-4 text-center text-xs text-[#57534E]">
+                        Memindai kategori data Upstash...
+                      </td>
+                    </tr>
+                  ) : (upstashData?.buckets ?? []).length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-6 px-4 text-center text-xs text-[#57534E]">
+                        Data kategori belum tersedia. Klik{' '}
+                        <button
+                          type="button"
+                          onClick={() => void fetchUpstash()}
+                          className="font-semibold text-emerald-700 underline underline-offset-2"
+                        >
+                          Segarkan Isi Upstash
+                        </button>{' '}
+                        untuk memuat ulang.
+                      </td>
+                    </tr>
+                  ) : (
+                    (upstashData?.buckets ?? []).map((b) => (
+                      <tr key={b.id} className="hover:bg-stone-50/70 align-top">
+                        <td className="py-3 px-4 font-semibold text-[#1C1917] whitespace-nowrap">
+                          {b.label}
+                        </td>
+                        <td className="py-3 px-4 font-mono text-[11px] text-emerald-800 whitespace-nowrap">
+                          {b.keyPrefix.endsWith('*') ? b.keyPrefix : `${b.keyPrefix}*`}
+                        </td>
+                        <td className="py-3 px-4 font-mono text-[11px] text-[#1C1917] whitespace-nowrap tabular-nums">
+                          {b.retentionLabel}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono font-bold tabular-nums text-[#1C1917]">
+                          {formatNumber(b.keyCount)}
+                        </td>
+                        <td className="py-3 px-4 text-[#57534E] leading-relaxed">{b.purpose}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          {/* Live Entries Inspector Table */}
+          <section
+            className="rounded-xl border border-[#E7E5E4] bg-white overflow-hidden"
+            data-testid="master-upstash-entries-table"
+          >
+            <div className="px-5 py-4 border-b border-[#E7E5E4] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-[#1C1917]">
+                  Daftar Data Tersimpan Saat Ini (Pratinjau Aman Tanpa Data Sensitif)
+                </h3>
+                <p className="text-xs text-[#57534E] mt-0.5">
+                  Menampilkan hingga 35 key terbaru beserta sisa waktu kedaluwarsa. Nomor HP pelanggan &amp; token penuh disembunyikan.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {(
+                  [
+                    ['ALL', 'Semua'],
+                    ['PUBLIC_BOOKINGS', 'Booking'],
+                    ['SCHEDULE_LOCKS', 'Kunci Slot'],
+                    ['LIVE_STOCK', 'Stok Live'],
+                    ['WA_DOCUMENTS', 'Nota WA'],
+                    ['REALTIME_CATCHUP', 'Catch-Up'],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setUpstashBucketFilter(id)}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                      upstashBucketFilter === id
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {filteredUpstashEntries.length === 0 ? (
+              <div className="p-8 text-center space-y-2" data-testid="master-upstash-empty-entries">
+                <Database className="w-7 h-7 text-stone-400 mx-auto" strokeWidth={1.75} />
+                <p className="text-sm font-semibold text-[#1C1917]">
+                  Belum Ada Key Aktif pada Kategori Ini
+                </p>
+                <p className="text-xs text-[#57534E] max-w-md mx-auto">
+                  Begitu ada pelanggan yang booking jadwal di landing page, membeli barang stok terbatas, atau kasir membagikan tautan nota WhatsApp, data langsung muncul di tabel ini.
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-[#E7E5E4] bg-[#FAFAF9] text-[11px] font-semibold uppercase tracking-wider text-[#57534E]">
+                      <th className="py-2.5 px-4">Kategori</th>
+                      <th className="py-2.5 px-4">Tenant / Referensi</th>
+                      <th className="py-2.5 px-4">Ringkasan Isi</th>
+                      <th className="py-2.5 px-4 text-right">Sisa Masa Simpan</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E7E5E4]">
+                    {filteredUpstashEntries.map((entry, idx) => (
+                      <tr key={`${entry.keyPreview}-${idx}`} className="hover:bg-stone-50/70 align-top">
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          <span className="inline-flex items-center px-2 py-0.5 rounded border border-stone-200 bg-stone-50 text-stone-700 font-semibold text-[11px]">
+                            {bucketBadgeLabel[entry.bucket]}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4">
+                          <p className="font-semibold text-[#1C1917]">{entry.tenantOrRef}</p>
+                          <p className="font-mono text-[10px] text-[#57534E] mt-0.5">
+                            {entry.keyPreview}
+                          </p>
+                        </td>
+                        <td className="py-3 px-4 text-[#1C1917]">{entry.summary}</td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap font-mono text-[11px] text-[#57534E] tabular-nums">
+                          <span className="inline-flex items-center gap-1">
+                            <Clock className="w-3 h-3 text-stone-400" strokeWidth={1.75} />
+                            {entry.ttlHuman}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </div>
+      ) : (
+        <>
+          {/* Top Status Bar & Actions */}
+          <section className="rounded-xl border border-[#E7E5E4] bg-white p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="space-y-1.5 min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-bold text-[#1C1917] tracking-tight">
+                  Monitor Konektivitas Ably Free &amp; Perangkat Aktif
+                </h2>
             <span
               data-testid="master-ably-status-badge"
               className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md border text-xs font-semibold ${statusMeta.tone}`}
@@ -711,6 +1095,8 @@ export const RealtimeAblyMonitorPanel: React.FC<RealtimeAblyMonitorPanelProps> =
           </div>
         )}
       </section>
+        </>
+      )}
     </div>
   );
 };

@@ -11,8 +11,10 @@
  */
 
 import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
 import path from 'node:path';
 import type express from 'express';
+import { z } from 'zod';
 import {
   assertTenantAccess,
   type PartitionedTenantDatabase,
@@ -24,18 +26,25 @@ import {
   getVerticalLandingProfile,
 } from '../lib/landing/landing-presets.ts';
 import {
+  buildCustomDomainDnsInstructions,
   buildTenantLandingUrl,
   isValidIndonesianWhatsapp,
   landingAssistanceAdminPatchSchema,
   landingAssistanceCreateSchema,
+  normalizeCustomDomain,
   normalizeIndonesianWhatsapp,
+  platformDomainConfigSchema,
   publicStorefrontBookingSchema,
+  resolveEffectiveTenantUrl,
   resolveLandingUrlConfig,
+  resolveSubdomainRoutingDecision,
   sanitizeExternalUrl,
   tenantLandingPageUpdateSchema,
+  validateCustomDomain,
   validateLandingSlug,
 } from '../lib/landing/url-helper.ts';
 import {
+  buildPetShopBookingResources,
   extractPublicBusySlots,
   hasScheduleSlotConflict,
   resolveLandingBookingCapability,
@@ -45,11 +54,23 @@ import {
   UPSTASH_BOOKING_TTL_SECONDS,
   mergeStorefrontBookingLists,
 } from '../lib/landing/booking-sync-merge.ts';
+import {
+  acquireScheduleSlotLocks,
+  hydrateStorefrontStockOverrides,
+  releaseScheduleSlotLocks,
+  reserveStorefrontStockAtomic,
+  syncAuthoritativeStocksToStorefrontCache,
+} from './atomic-storefront-locks.ts';
 import { isUpstashRealtimeConfigured, publishRealtimeEvent } from './realtime-bus.ts';
 export { createSubdomainRewriteMiddleware as createLandingSubdomainMiddleware } from '../middleware.ts';
 import type {
   AuditLog,
+  BusinessVertical,
   LandingPageAssistanceRequest,
+  PlatformDomainConfig,
+  Product,
+  PublicDirectoryFeaturedItem,
+  PublicDirectoryStoreItem,
   PublicLandingAssetItem,
   PublicLandingCatalogItem,
   PublicLandingRoomItem,
@@ -58,6 +79,45 @@ import type {
   TenantLandingPageConfig,
   TenantWorkspaceData,
 } from '../types/domain.ts';
+
+function shouldTrackStorefrontStock(p: Product, stockOverride?: number): boolean {
+  if (p.itemType === 'RETAIL_GOODS') return true;
+  if (p.itemType === 'SERVICE_FREELANCE' || p.itemType === 'RAW_MATERIAL') return false;
+  // MENU_ITEM tracks finite stock only when workspace explicitly holds stock > 0 or Upstash counter exists
+  return Number(p.stockQty) > 0 || stockOverride !== undefined;
+}
+
+export async function syncWorkspaceStocksForBackup(
+  workspace: TenantWorkspaceData,
+): Promise<void> {
+  const tenantId = workspace?.tenant?.id;
+  if (!tenantId || !Array.isArray(workspace.products) || workspace.products.length === 0) return;
+  await syncAuthoritativeStocksToStorefrontCache(
+    tenantId,
+    workspace.products.map((p) => ({
+      id: p.id,
+      stockQty: p.stockQty,
+      trackStock: shouldTrackStorefrontStock(p),
+    })),
+  );
+}
+
+const publicStorefrontReserveOrderSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        productId: z.string().trim().min(1).max(120),
+        qty: z.number().int().min(1).max(999),
+      }),
+    )
+    .min(1, 'Keranjang pesanan tidak boleh kosong.')
+    .max(50),
+  customerName: z.string().trim().max(120).optional(),
+  customerPhoneWa: z.string().trim().max(32).optional(),
+  fulfillmentMode: z.enum(['PICKUP', 'DELIVERY']).optional(),
+  deliveryAddress: z.string().trim().max(300).optional(),
+  notes: z.string().trim().max(400).optional(),
+});
 
 export interface LandingRoutesDeps {
   tenantDb: PartitionedTenantDatabase;
@@ -168,7 +228,116 @@ function buildSpecializedPublicAssets(workspace: TenantWorkspaceData): PublicLan
     }
   }
 
+  if (workspace.tenant.vertical === 'PET_SHOP') {
+    const categoryMap = new Map((workspace.categories ?? []).map((c) => [c.id, c.name]));
+    const petResources = buildPetShopBookingResources(
+      (workspace.products ?? []).map((p) => ({
+        id: p.id,
+        name: p.name,
+        categoryName: p.categoryId ? categoryMap.get(p.categoryId) : '',
+        itemType: p.itemType,
+        sellingPrice: p.sellingPrice,
+        unit: p.unit,
+        isActive: p.isAvailable,
+      }))
+    );
+    for (const resItem of petResources) {
+      items.push({
+        id: resItem.id,
+        title: resItem.label,
+        subtitle: resItem.subtitle,
+        rateLabel: resItem.rateLabel,
+        rateAmount: resItem.rateAmount,
+        statusLabel: 'Bisa Booking',
+        isAvailable: true,
+      });
+    }
+  }
+
   return items;
+}
+
+function resolveDirectoryGroup(vertical: BusinessVertical): PublicDirectoryStoreItem['directoryGroup'] {
+  if (
+    vertical === 'RESTORAN' ||
+    vertical === 'KEDAI_MAKAN' ||
+    vertical === 'BAKERY_CATERING'
+  ) {
+    return 'KULINER';
+  }
+  if (
+    vertical === 'RENTAL_KENDARAAN' ||
+    vertical === 'HOMESTAY_VILLA' ||
+    vertical === 'KOST_KONTRAKAN' ||
+    vertical === 'SEWA_LAPANGAN' ||
+    vertical === 'SEWA_GARASI'
+  ) {
+    return 'RENTAL_PROPERTI';
+  }
+  if (
+    vertical === 'PET_SHOP' ||
+    vertical === 'BARBERSHOP' ||
+    vertical === 'SALON_KECANTIKAN' ||
+    vertical === 'SPA_WELLNESS' ||
+    vertical === 'BARBERSHOP_SALON' ||
+    vertical === 'LAUNDRY' ||
+    vertical === 'CUCI_KENDARAAN' ||
+    vertical === 'BIMBEL_KURSUS_GYM' ||
+    vertical === 'FREELANCE'
+  ) {
+    return 'PET_JASA';
+  }
+  return 'RETAIL';
+}
+
+const KNOWN_INDONESIAN_CITIES = [
+  'Jakarta Selatan',
+  'Jakarta Pusat',
+  'Jakarta Barat',
+  'Jakarta Timur',
+  'Jakarta Utara',
+  'Jakarta',
+  'Bandung',
+  'Surabaya',
+  'Yogyakarta',
+  'Sleman',
+  'Denpasar',
+  'Badung',
+  'Bali',
+  'Semarang',
+  'Medan',
+  'Tangerang Selatan',
+  'Tangerang',
+  'Bekasi',
+  'Depok',
+  'Bogor',
+  'Malang',
+  'Solo',
+  'Surakarta',
+  'Makassar',
+  'Palembang',
+  'Balikpapan',
+  'Pontianak',
+  'Batam',
+];
+
+function extractCityFromAddress(address?: string | null): string {
+  const raw = String(address || '').trim();
+  if (!raw) return 'Indonesia';
+  const lower = raw.toLowerCase();
+  for (const city of KNOWN_INDONESIAN_CITIES) {
+    if (lower.includes(city.toLowerCase())) {
+      return city;
+    }
+  }
+  const commaParts = raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (commaParts.length >= 2) {
+    return commaParts[commaParts.length - 1].replace(/\d{5}/g, '').trim() || 'Indonesia';
+  }
+  return 'Indonesia';
 }
 
 function buildPublicLandingPayload(params: {
@@ -176,8 +345,17 @@ function buildPublicLandingPayload(params: {
   landingPage: TenantLandingPageConfig;
   isPreview: boolean;
   publicBookings?: PublicStorefrontBookingRecord[];
+  stockOverrides?: Record<string, number>;
+  platformDomain?: PlatformDomainConfig;
 }): PublicTenantLandingPayload {
-  const { workspace, landingPage, isPreview, publicBookings = [] } = params;
+  const {
+    workspace,
+    landingPage,
+    isPreview,
+    publicBookings = [],
+    stockOverrides = {},
+    platformDomain,
+  } = params;
   const categoryMap = new Map<string, string>();
   for (const cat of workspace.categories ?? []) {
     categoryMap.set(cat.id, cat.name);
@@ -228,6 +406,18 @@ function buildPublicLandingPayload(params: {
               .filter((g) => g.options.length > 0)
           : undefined;
 
+      const overrideQty = stockOverrides[p.id];
+      const trackStock = shouldTrackStorefrontStock(p, overrideQty);
+      const effectiveStockNum =
+        overrideQty !== undefined
+          ? Math.max(0, overrideQty)
+          : Math.max(0, Number(p.stockQty) || 0);
+      const effectiveStockQty =
+        overrideQty !== undefined ? effectiveStockNum.toFixed(4) : p.stockQty;
+      const effectiveAvailable = trackStock
+        ? p.isAvailable && effectiveStockNum > 0
+        : p.isAvailable;
+
       return {
         id: p.id,
         name: p.name,
@@ -236,8 +426,9 @@ function buildPublicLandingPayload(params: {
         imageUrl: sanitizeExternalUrl(p.imageUrl, { allowDataImage: true }),
         unit: p.unit || 'pcs',
         sellingPrice: p.sellingPrice,
-        stockQty: p.stockQty,
-        isAvailable: p.isAvailable,
+        stockQty: effectiveStockQty,
+        isAvailable: effectiveAvailable,
+        trackStock,
         wholesaleBadge: priceTiersByProduct.get(p.id) ?? null,
         brand: p.brand ?? null,
         sizeLabel: p.sizeLabel ?? null,
@@ -286,6 +477,7 @@ function buildPublicLandingPayload(params: {
     bookingCapability,
     bookingEnabled,
     bookedSlots,
+    platformDomain,
   };
 }
 
@@ -305,10 +497,47 @@ function appendAuditLogToWorkspace(
   tenantDb.saveWorkspace(scope, ownerAccountId, workspace);
 }
 
-export function mountLandingPageRoutes(app: express.Express, deps: LandingRoutesDeps): void {
+export interface LandingRoutesHandle {
+  getPlatformDomainConfig: () => PlatformDomainConfig;
+  resolveCustomDomainSlug: (hostname: string) => string | null;
+}
+
+const FEATURED_DIRECTORY_DEMO_VERTICALS = new Set<BusinessVertical>([
+  'PET_SHOP',
+  'RESTORAN',
+  'WARUNG_SEMBAKO',
+  'RENTAL_KENDARAAN',
+  'HOMESTAY_VILLA',
+  'BARBERSHOP',
+  'BAKERY_CATERING',
+  'KOST_KONTRAKAN',
+  'SEWA_LAPANGAN',
+  'LAUNDRY',
+]);
+
+export function mountLandingPageRoutes(
+  app: express.Express,
+  deps: LandingRoutesDeps
+): LandingRoutesHandle {
   const LANDING_PAGES_PATH = path.join(deps.DATA_ROOT, '_tenant_landing_pages.json');
   const LANDING_ASSISTANCE_PATH = path.join(deps.DATA_ROOT, '_landing_assistance_requests.json');
   const PUBLIC_BOOKINGS_PATH = path.join(deps.DATA_ROOT, '_public_storefront_bookings.json');
+  const PLATFORM_DOMAIN_PATH = path.join(deps.DATA_ROOT, '_platform_domain_config.json');
+
+  const envUrlCfg = resolveLandingUrlConfig();
+  const defaultPlatformDomain: PlatformDomainConfig = {
+    primaryRootDomain: envUrlCfg.rootDomain || 'kasirakun.id',
+    urlMode: envUrlCfg.mode,
+    cnameTarget: normalizeCustomDomain(process.env.CNAME_TARGET) || 'cname.kasirakun.id',
+    enableCustomDomains: true,
+    updatedAt: new Date().toISOString(),
+    updatedBy: 'system-default',
+  };
+
+  let platformDomainConfig: PlatformDomainConfig = {
+    ...defaultPlatformDomain,
+    ...deps.loadJsonFile<Partial<PlatformDomainConfig>>(PLATFORM_DOMAIN_PATH, {}),
+  };
 
   let landingPages: TenantLandingPageConfig[] = deps.loadJsonFile<TenantLandingPageConfig[]>(
     LANDING_PAGES_PATH,
@@ -324,6 +553,57 @@ export function mountLandingPageRoutes(app: express.Express, deps: LandingRoutes
   const persistPages = () => deps.saveJsonFile(LANDING_PAGES_PATH, landingPages);
   const persistRequests = () => deps.saveJsonFile(LANDING_ASSISTANCE_PATH, assistanceRequests);
   const persistBookings = () => deps.saveJsonFile(PUBLIC_BOOKINGS_PATH, publicBookings);
+  const persistPlatformDomain = () =>
+    deps.saveJsonFile(PLATFORM_DOMAIN_PATH, platformDomainConfig);
+
+  function resolveCustomDomainSlug(hostname: string): string | null {
+    if (!platformDomainConfig.enableCustomDomains) return null;
+    const clean = normalizeCustomDomain(hostname);
+    if (!clean) return null;
+    const matched = landingPages.find(
+      (lp) =>
+        lp.isPublished &&
+        lp.customDomain &&
+        lp.customDomainStatus === 'VERIFIED' &&
+        normalizeCustomDomain(lp.customDomain) === clean
+    );
+    return matched ? matched.slug : null;
+  }
+
+  function bootstrapFeaturedDirectoryDemoPages(): void {
+    const allWorkspaces = deps.tenantDb.listAllWorkspaces();
+    let mutated = false;
+    for (const ws of allWorkspaces) {
+      if (ws.tenant.accountScope !== 'DEMO') continue;
+      if (!FEATURED_DIRECTORY_DEMO_VERTICALS.has(ws.tenant.vertical)) continue;
+
+      if (!tenantHasAddOn(ws.tenant, 'ADDON_LANDING_PAGE')) {
+        const rec = deps.tenantDb.findWorkspaceByTenantId(ws.tenant.id);
+        if (rec) {
+          rec.workspace.tenant.activeAddOns = Array.from(
+            new Set([...(rec.workspace.tenant.activeAddOns ?? []), 'ADDON_LANDING_PAGE' as const])
+          );
+          deps.tenantDb.saveWorkspace(rec.scope, rec.ownerAccountId, rec.workspace);
+        }
+      }
+
+      const existing = landingPages.find((lp) => lp.tenantId === ws.tenant.id);
+      if (!existing) {
+        const built = buildDefaultTenantLandingPage(ws.tenant);
+        built.isPublished = true;
+        built.showInPublicDirectory = true;
+        built.bookingEnabled = true;
+        built.customDomainStatus = 'UNCONFIGURED';
+        landingPages.push(built);
+        mutated = true;
+      }
+    }
+    if (mutated) {
+      persistPages();
+    }
+  }
+
+  bootstrapFeaturedDirectoryDemoPages();
 
   // Per-IP rate limiter for public booking submissions (25 requests / 5 minutes)
   const bookingRateMap = new Map<string, { count: number; resetAt: number }>();
@@ -476,10 +756,59 @@ export function mountLandingPageRoutes(app: express.Express, deps: LandingRoutes
     const current = getOrCreateTenantLandingPage(rec.workspace);
     const nowIso = new Date().toISOString();
 
+    const normalizedCustomDomain = input.customDomain ? normalizeCustomDomain(input.customDomain) : null;
+    if (normalizedCustomDomain) {
+      const domainCheck = validateCustomDomain(
+        normalizedCustomDomain,
+        platformDomainConfig.primaryRootDomain
+      );
+      if (!domainCheck.valid) {
+        return {
+          ok: false,
+          status: 400,
+          error: domainCheck.reason || 'Format custom domain tidak valid.',
+        };
+      }
+      const domainConflict = landingPages.find(
+        (lp) =>
+          lp.tenantId !== rec.workspace.tenant.id &&
+          lp.customDomain &&
+          normalizeCustomDomain(lp.customDomain) === normalizedCustomDomain
+      );
+      if (domainConflict) {
+        return {
+          ok: false,
+          status: 409,
+          error: `Custom domain "${normalizedCustomDomain}" sudah terdaftar pada usaha lain.`,
+        };
+      }
+    }
+
+    const prevDomain = normalizeCustomDomain(current.customDomain);
+    const domainChanged = (normalizedCustomDomain || '') !== prevDomain;
+    const nextDnsToken = normalizedCustomDomain
+      ? !domainChanged && current.customDomainDnsToken
+        ? current.customDomainDnsToken
+        : `kasirakun-verify=${crypto.randomBytes(6).toString('hex')}`
+      : null;
+    const nextDomainStatus = !normalizedCustomDomain
+      ? 'UNCONFIGURED'
+      : domainChanged
+        ? 'PENDING_DNS'
+        : current.customDomainStatus || 'PENDING_DNS';
+
     const updated: TenantLandingPageConfig = {
       ...current,
       slug: normalizedSlug,
-      customDomain: input.customDomain ?? null,
+      customDomain: normalizedCustomDomain,
+      customDomainStatus: nextDomainStatus,
+      customDomainDnsToken: nextDnsToken,
+      customDomainVerifiedAt:
+        nextDomainStatus === 'VERIFIED' ? current.customDomainVerifiedAt ?? nowIso : null,
+      showInPublicDirectory:
+        input.showInPublicDirectory !== undefined
+          ? input.showInPublicDirectory
+          : current.showInPublicDirectory ?? true,
       isPublished: input.isPublished,
       themePreset: input.themePreset,
       logoUrl: sanitizeExternalUrl(input.logoUrl, { allowDataImage: true }),
@@ -585,6 +914,203 @@ export function mountLandingPageRoutes(app: express.Express, deps: LandingRoutes
   }
 
   // =========================================================================
+  // 0. PUBLIC DIRECTORY / MARKETPLACE & HOST RESOLVER (NO AUTH, ZERO PII)
+  // =========================================================================
+  app.get('/api/public/resolve-host', (req, res) => {
+    const forwardedHost = req.headers['x-forwarded-host'];
+    const rawHost =
+      (typeof req.query.host === 'string' && req.query.host.trim()) ||
+      (Array.isArray(forwardedHost) ? forwardedHost[0] : forwardedHost) ||
+      req.headers.host ||
+      '';
+    const decision = resolveSubdomainRoutingDecision({
+      hostHeader: rawHost,
+      pathname: '/',
+      method: 'GET',
+      envOverride: {
+        mode: platformDomainConfig.urlMode,
+        rootDomain: platformDomainConfig.primaryRootDomain,
+      },
+      resolveCustomDomainSlug,
+    });
+    if (decision.action === 'REWRITE') {
+      return res.status(200).json({
+        matched: true,
+        slug: decision.tenantSlug,
+        routingMode: decision.routingMode || 'SUBDOMAIN',
+        platformDomain: platformDomainConfig,
+      });
+    }
+    return res.status(200).json({
+      matched: false,
+      slug: null,
+      routingMode: 'NONE',
+      platformDomain: platformDomainConfig,
+    });
+  });
+
+  app.get('/api/public/direktori', (req, res) => {
+    const q = String(req.query.q || '').trim().toLowerCase();
+    const groupFilter = String(req.query.group || 'ALL').trim().toUpperCase();
+    const verticalFilter = String(req.query.vertical || 'ALL').trim().toUpperCase();
+    const cityFilter = String(req.query.city || 'ALL').trim().toLowerCase();
+    const onlyBooking = req.query.onlyBooking === '1' || req.query.onlyBooking === 'true';
+    const origin = `${req.protocol}://${req.get('host') || 'localhost:3000'}`;
+
+    const allWorkspaces = deps.tenantDb.listAllWorkspaces();
+    const allStores: PublicDirectoryStoreItem[] = [];
+
+    for (const ws of allWorkspaces) {
+      if (!tenantHasAddOn(ws.tenant, 'ADDON_LANDING_PAGE')) continue;
+      const lp = landingPages.find((item) => item.tenantId === ws.tenant.id);
+      if (!lp || !lp.isPublished || lp.showInPublicDirectory === false) continue;
+
+      const categoryMap = new Map<string, string>();
+      for (const c of ws.categories ?? []) {
+        categoryMap.set(c.id, c.name);
+      }
+
+      const publicProducts = (ws.products ?? []).filter(
+        (p) => p.showOnLanding !== false && p.itemType !== 'RAW_MATERIAL'
+      );
+      const specializedAssets = buildSpecializedPublicAssets(ws);
+      const publicRooms = (ws.boardingRooms ?? []).filter((r) => r.showOnLanding !== false);
+
+      const featuredItems: PublicDirectoryFeaturedItem[] = [];
+      for (const p of publicProducts.slice(0, 4)) {
+        featuredItems.push({
+          id: p.id,
+          name: p.name,
+          categoryName: (p.categoryId && categoryMap.get(p.categoryId)) || 'Produk',
+          sellingPrice: p.sellingPrice,
+          unit: p.unit || 'pcs',
+          imageUrl: sanitizeExternalUrl(p.imageUrl, { allowDataImage: true }),
+          isAvailable: p.isAvailable,
+        });
+      }
+      if (featuredItems.length < 4 && specializedAssets.length > 0) {
+        for (const a of specializedAssets) {
+          if (featuredItems.length >= 4) break;
+          if (featuredItems.some((f) => f.id === a.id || f.name === a.title)) continue;
+          featuredItems.push({
+            id: a.id,
+            name: a.title,
+            categoryName: a.subtitle,
+            sellingPrice: a.rateAmount,
+            unit: a.rateLabel.replace(/^\/\s*/, ''),
+            imageUrl: a.imageUrl ?? null,
+            isAvailable: a.isAvailable,
+          });
+        }
+      }
+      if (featuredItems.length < 4 && publicRooms.length > 0) {
+        for (const r of publicRooms) {
+          if (featuredItems.length >= 4) break;
+          featuredItems.push({
+            id: r.id,
+            name: `Kamar ${r.roomNumber} (${r.roomType})`,
+            categoryName: 'Kamar Kost',
+            sellingPrice: r.monthlyPrice ?? r.monthlyRate ?? '0.0000',
+            unit: 'bulan',
+            imageUrl: sanitizeExternalUrl(r.imageUrl, { allowDataImage: true }),
+            isAvailable: r.status === 'AVAILABLE',
+          });
+        }
+      }
+
+      const fullAddress = lp.address || ws.tenant.address || '';
+      const city = extractCityFromAddress(fullAddress);
+      const openingFirst = (lp.openingHoursJson ?? []).find((o) => !o.isClosed);
+      const bookingCapability = resolveLandingBookingCapability(ws.tenant.vertical);
+      const isCustomVerified = Boolean(
+        platformDomainConfig.enableCustomDomains &&
+          lp.customDomain &&
+          lp.customDomainStatus === 'VERIFIED'
+      );
+
+      const storeItem: PublicDirectoryStoreItem = {
+        tenantId: ws.tenant.id,
+        slug: lp.slug,
+        name: ws.tenant.name,
+        vertical: ws.tenant.vertical,
+        verticalLabel: getVerticalLandingProfile(ws.tenant.vertical).verticalLabel,
+        directoryGroup: resolveDirectoryGroup(ws.tenant.vertical),
+        city,
+        address: fullAddress,
+        heroTitle: lp.heroTitle,
+        heroSubtitle: lp.heroSubtitle ?? null,
+        logoUrl: sanitizeExternalUrl(lp.logoUrl || ws.tenant.logoUrl, { allowDataImage: true }),
+        heroImageUrl: sanitizeExternalUrl(lp.heroImageUrl, { allowDataImage: true }),
+        customDomain: lp.customDomain ?? null,
+        customDomainVerified: isCustomVerified,
+        publicUrl: resolveEffectiveTenantUrl({
+          slug: lp.slug,
+          customDomain: lp.customDomain,
+          customDomainStatus: lp.customDomainStatus,
+          platformDomain: platformDomainConfig,
+          origin,
+        }),
+        bookingEnabled: lp.bookingEnabled !== false && bookingCapability !== 'CATALOG_ORDER',
+        bookingCapability,
+        openingHoursSummary: openingFirst ? `${openingFirst.day} · ${openingFirst.hours}` : null,
+        totalCatalogItems:
+          publicProducts.length +
+          publicRooms.length +
+          (ws.tenant.vertical === 'PET_SHOP' ? 0 : specializedAssets.length),
+        featuredItems,
+        highlights: (lp.highlightsJson ?? []).slice(0, 3),
+        isDemoShowcase: ws.tenant.accountScope === 'DEMO',
+      };
+
+      allStores.push(storeItem);
+    }
+
+    const availableCities = Array.from(new Set(allStores.map((s) => s.city))).sort((a, b) =>
+      a.localeCompare(b, 'id')
+    );
+
+    const filtered = allStores.filter((s) => {
+      if (groupFilter !== 'ALL' && s.directoryGroup !== groupFilter) return false;
+      if (verticalFilter !== 'ALL' && s.vertical !== verticalFilter) return false;
+      if (cityFilter !== 'all' && s.city.toLowerCase() !== cityFilter) return false;
+      if (onlyBooking && !s.bookingEnabled) return false;
+      if (q) {
+        const hay = [
+          s.name,
+          s.verticalLabel,
+          s.city,
+          s.address,
+          s.heroTitle,
+          s.heroSubtitle || '',
+          ...s.featuredItems.map((f) => `${f.name} ${f.categoryName}`),
+          ...s.highlights,
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    // Prioritize real published UMKM first, then Pet Shop / Kuliner / Rental showcases
+    filtered.sort((a, b) => {
+      if (Boolean(a.isDemoShowcase) !== Boolean(b.isDemoShowcase)) {
+        return a.isDemoShowcase ? 1 : -1;
+      }
+      if (a.vertical === 'PET_SHOP' && b.vertical !== 'PET_SHOP') return -1;
+      if (b.vertical === 'PET_SHOP' && a.vertical !== 'PET_SHOP') return 1;
+      return a.name.localeCompare(b.name, 'id');
+    });
+
+    return res.status(200).json({
+      stores: filtered,
+      totalStores: filtered.length,
+      availableCities,
+      platformDomain: platformDomainConfig,
+    });
+  });
+
+  // =========================================================================
   // 1. PUBLIC STOREFRONT DATA ENDPOINT (GET /api/public/toko/:slug)
   // =========================================================================
   app.get('/api/public/toko/:slug', async (req, res) => {
@@ -632,15 +1158,23 @@ export function mountLandingPageRoutes(app: express.Express, deps: LandingRoutes
       });
     }
 
-    const tenantBookings = await hydrateTenantBookingsFromUpstash(
-      rec.workspace.tenant.id,
-      rec.workspace.publicBookings,
-    );
+    const candidateProductIds = (rec.workspace.products ?? [])
+      .filter((p) => p.showOnLanding !== false && p.itemType !== 'RAW_MATERIAL')
+      .map((p) => p.id);
+    const [tenantBookings, stockOverrides] = await Promise.all([
+      hydrateTenantBookingsFromUpstash(
+        rec.workspace.tenant.id,
+        rec.workspace.publicBookings,
+      ),
+      hydrateStorefrontStockOverrides(rec.workspace.tenant.id, candidateProductIds),
+    ]);
     const payload = buildPublicLandingPayload({
       workspace: rec.workspace,
       landingPage: pageConfig,
       isPreview: canPreview && !pageConfig.isPublished,
       publicBookings: tenantBookings,
+      stockOverrides,
+      platformDomain: platformDomainConfig,
     });
 
     return res.status(200).json(payload);
@@ -684,80 +1218,299 @@ export function mountLandingPageRoutes(app: express.Express, deps: LandingRoutes
 
     const input = parsed.data;
     const tenantId = rec.workspace.tenant.id;
-    const tenantBookings = await hydrateTenantBookingsFromUpstash(
-      tenantId,
-      rec.workspace.publicBookings,
-    );
-    const existingBusySlots = extractPublicBusySlots(rec.workspace, tenantBookings);
+    const nowIso = new Date().toISOString();
+    const bookingCode = `BK-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const bookingId = `pbook-${crypto.randomUUID().slice(0, 10)}`;
 
-    if (
-      input.bookingType === 'SCHEDULE_BOOKING' &&
-      input.date &&
-      hasScheduleSlotConflict(existingBusySlots, {
-        resourceId: input.resourceId,
+    // 0. Atomic anti-race schedule slot lock (Upstash SET NX EX / local atomic lock, ZERO Neon wakeup).
+    // Even if 2 customers click at the exact same millisecond, ONLY 1 acquires the lock.
+    const requiresAtomicSlotLock =
+      input.bookingType === 'SCHEDULE_BOOKING' && Boolean(input.date);
+    let slotLockAcquired = false;
+
+    if (requiresAtomicSlotLock && input.date) {
+      const lockRes = await acquireScheduleSlotLocks({
+        tenantId,
+        resourceId: input.resourceId || 'GENERAL',
         date: input.date,
         timeSlot: input.timeSlot,
         durationHours: input.durationHours,
-      })
-    ) {
-      return res.status(409).json({
-        error: 'Maaf, jadwal pada tanggal & jam tersebut baru saja terisi. Silakan pilih jam lain.',
-        bookedSlots: existingBusySlots,
+        holderId: bookingId,
+      });
+      if (!lockRes.ok) {
+        const latestBookings = await hydrateTenantBookingsFromUpstash(
+          tenantId,
+          rec.workspace.publicBookings,
+        );
+        const latestBusySlots = extractPublicBusySlots(rec.workspace, latestBookings);
+        return res.status(409).json({
+          code: 'SLOT_ALREADY_TAKEN',
+          error:
+            'Maaf, jadwal pada tanggal & jam tersebut baru saja diambil pelanggan lain. Silakan pilih jam lain.',
+          bookedSlots: latestBusySlots,
+        });
+      }
+      slotLockAcquired = true;
+    }
+
+    try {
+      const tenantBookings = await hydrateTenantBookingsFromUpstash(
+        tenantId,
+        rec.workspace.publicBookings,
+      );
+      const existingBusySlots = extractPublicBusySlots(rec.workspace, tenantBookings);
+
+      if (
+        input.bookingType === 'SCHEDULE_BOOKING' &&
+        input.date &&
+        hasScheduleSlotConflict(existingBusySlots, {
+          resourceId: input.resourceId,
+          date: input.date,
+          timeSlot: input.timeSlot,
+          durationHours: input.durationHours,
+        })
+      ) {
+        if (slotLockAcquired) {
+          await releaseScheduleSlotLocks({
+            tenantId,
+            resourceId: input.resourceId || 'GENERAL',
+            date: input.date,
+            timeSlot: input.timeSlot,
+            durationHours: input.durationHours,
+          });
+          slotLockAcquired = false;
+        }
+        return res.status(409).json({
+          code: 'SLOT_ALREADY_TAKEN',
+          error:
+            'Maaf, jadwal pada tanggal & jam tersebut baru saja terisi. Silakan pilih jam lain.',
+          bookedSlots: existingBusySlots,
+        });
+      }
+
+      const record: PublicStorefrontBookingRecord = {
+        id: bookingId,
+        bookingCode,
+        tenantId,
+        tenantSlug: pageConfig.slug,
+        vertical: rec.workspace.tenant.vertical,
+        bookingType: input.bookingType,
+        customerName: input.customerName,
+        customerPhoneWa: normalizeIndonesianWhatsapp(input.customerPhoneWa),
+        resourceId: input.resourceId ?? null,
+        resourceLabel: input.resourceLabel ?? null,
+        date: input.date ?? null,
+        timeSlot: input.timeSlot ?? null,
+        durationHours: input.durationHours ?? 1,
+        customOptions: input.customOptions ?? null,
+        notes: input.notes ?? null,
+        status: 'NEW',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      const nextTenantBookings = mergeStorefrontBookingLists({
+        tenantId,
+        lists: [[record], tenantBookings],
+        maxItems: DEFAULT_MAX_STOREFRONT_BOOKINGS,
+      });
+      const otherTenants = publicBookings.filter((b) => b.tenantId !== tenantId);
+      publicBookings = [...nextTenantBookings, ...otherTenants].slice(0, 3000);
+      persistBookings();
+
+      // Update local in-memory workspace cache WITHOUT waking Neon PostgreSQL
+      rec.workspace.publicBookings = nextTenantBookings;
+      deps.tenantDb.saveWorkspace(rec.scope, rec.ownerAccountId, rec.workspace);
+
+      // 1. Persist to Upstash Redis locker (60d TTL, max 300 items, ZERO Neon DB wakeup)
+      const upstashSynced = await mirrorPublicBookingsToUpstash(tenantId, nextTenantBookings);
+
+      // 2. Push real-time notification via Ably (server-critical: fires even on 1-device solo mode)
+      publishRealtimeEvent(`tenant:${tenantId}`, 'STOREFRONT_BOOKING_UPDATE', {
+        action: 'CREATED',
+        tenantId,
+        booking: record,
+      });
+
+      const updatedBusySlots = extractPublicBusySlots(rec.workspace, nextTenantBookings);
+      return res.status(201).json({
+        ok: true,
+        booking: record,
+        bookedSlots: updatedBusySlots,
+        storage: upstashSynced ? 'upstash_and_ably' : 'local_and_ably',
+      });
+    } catch (err) {
+      if (slotLockAcquired && input.date) {
+        await releaseScheduleSlotLocks({
+          tenantId,
+          resourceId: input.resourceId || 'GENERAL',
+          date: input.date,
+          timeSlot: input.timeSlot,
+          durationHours: input.durationHours,
+        });
+      }
+      throw err;
+    }
+  });
+
+  // 1b-2. PUBLIC STOREFRONT ATOMIC STOCK RESERVATION (POST /api/public/toko/:slug/reserve-order)
+  // Prevents overselling when 2 customers try to buy the last 1 unit at the exact same millisecond.
+  // Uses atomic Upstash DECRBY (+ INCRBY rollback on < 0), 0 Neon wakeups, and broadcasts live stock via Ably.
+  app.post('/api/public/toko/:slug/reserve-order', async (req, res) => {
+    const ipKey = `puborder:${req.ip || req.socket.remoteAddress || 'unknown'}`;
+    if (!checkPublicBookingRateLimit(ipKey, 30)) {
+      return res.status(429).json({
+        error: 'Terlalu banyak permintaan pesanan dari perangkat ini. Silakan tunggu sebentar.',
       });
     }
 
-    const nowIso = new Date().toISOString();
-    const bookingCode = `BK-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
-    const record: PublicStorefrontBookingRecord = {
-      id: `pbook-${crypto.randomUUID().slice(0, 10)}`,
-      bookingCode,
-      tenantId,
-      tenantSlug: pageConfig.slug,
-      vertical: rec.workspace.tenant.vertical,
-      bookingType: input.bookingType,
-      customerName: input.customerName,
-      customerPhoneWa: normalizeIndonesianWhatsapp(input.customerPhoneWa),
-      resourceId: input.resourceId ?? null,
-      resourceLabel: input.resourceLabel ?? null,
-      date: input.date ?? null,
-      timeSlot: input.timeSlot ?? null,
-      durationHours: input.durationHours ?? 1,
-      customOptions: input.customOptions ?? null,
-      notes: input.notes ?? null,
-      status: 'NEW',
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    };
+    const rawSlug = String(req.params.slug || '').trim().toLowerCase();
+    let pageConfig = landingPages.find((lp) => lp.slug.toLowerCase() === rawSlug);
+    let rec = pageConfig ? deps.tenantDb.findWorkspaceByTenantId(pageConfig.tenantId) : null;
+    if (!rec) {
+      const wsBySlug = deps.tenantDb.findWorkspaceBySlug(rawSlug);
+      if (wsBySlug) {
+        rec = deps.tenantDb.findWorkspaceByTenantId(wsBySlug.tenant.id);
+        if (rec) pageConfig = getOrCreateTenantLandingPage(rec.workspace);
+      }
+    }
+    if (!rec || !pageConfig) {
+      return res.status(404).json({ error: 'Halaman usaha tidak ditemukan.' });
+    }
 
-    const nextTenantBookings = mergeStorefrontBookingLists({
+    const parsed = publicStorefrontReserveOrderSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: parsed.error.issues[0]?.message || 'Data pesanan tidak valid.',
+      });
+    }
+
+    const tenantId = rec.workspace.tenant.id;
+    const productMap = new Map<string, Product>();
+    for (const p of rec.workspace.products ?? []) {
+      productMap.set(p.id, p);
+    }
+
+    const requestedIds = Array.from(new Set(parsed.data.items.map((i) => i.productId)));
+    const existingOverrides = await hydrateStorefrontStockOverrides(tenantId, requestedIds);
+
+    const trackedLines: Array<{
+      productId: string;
+      productName: string;
+      qty: number;
+      currentWorkspaceStock: number;
+    }> = [];
+
+    for (const item of parsed.data.items) {
+      const prod = productMap.get(item.productId);
+      if (!prod || prod.showOnLanding === false || prod.itemType === 'RAW_MATERIAL') {
+        return res.status(404).json({
+          code: 'PRODUCT_NOT_FOUND',
+          error: 'Salah satu produk di keranjang sudah tidak tersedia di katalog toko.',
+        });
+      }
+      const overrideQty = existingOverrides[prod.id];
+      const isTracked = shouldTrackStorefrontStock(prod, overrideQty);
+      if (!isTracked) {
+        if (!prod.isAvailable) {
+          return res.status(409).json({
+            code: 'STOCK_EXHAUSTED',
+            error: `Maaf, "${prod.name}" sedang tidak tersedia saat ini.`,
+            failedProductId: prod.id,
+            failedProductName: prod.name,
+            remainingQty: 0,
+            updatedStocks: { [prod.id]: 0 },
+          });
+        }
+        continue;
+      }
+      trackedLines.push({
+        productId: prod.id,
+        productName: prod.name,
+        qty: item.qty,
+        currentWorkspaceStock: Math.max(0, Math.floor(Number(prod.stockQty) || 0)),
+      });
+    }
+
+    const orderRef = `ORD-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+
+    if (trackedLines.length === 0) {
+      return res.status(201).json({
+        ok: true,
+        orderRef,
+        updatedStocks: {},
+        storage: 'non_tracked_menu',
+      });
+    }
+
+    const reserveRes = await reserveStorefrontStockAtomic({
       tenantId,
-      lists: [[record], tenantBookings],
-      maxItems: DEFAULT_MAX_STOREFRONT_BOOKINGS,
+      lines: trackedLines,
     });
-    const otherTenants = publicBookings.filter((b) => b.tenantId !== tenantId);
-    publicBookings = [...nextTenantBookings, ...otherTenants].slice(0, 3000);
-    persistBookings();
 
-    // Update local in-memory workspace cache WITHOUT waking Neon PostgreSQL
-    rec.workspace.publicBookings = nextTenantBookings;
+    if (!reserveRes.ok) {
+      // Sync any zeroed stocks to in-memory workspace cache so immediate reloads reflect Out of Stock
+      let mutated = false;
+      rec.workspace.products = (rec.workspace.products ?? []).map((p) => {
+        if (reserveRes.updatedStocks[p.id] !== undefined) {
+          const nextQty = Math.max(0, reserveRes.updatedStocks[p.id]);
+          mutated = true;
+          return {
+            ...p,
+            stockQty: nextQty.toFixed(4),
+            isAvailable: nextQty > 0 ? p.isAvailable : false,
+          };
+        }
+        return p;
+      });
+      if (mutated) {
+        deps.tenantDb.saveWorkspace(rec.scope, rec.ownerAccountId, rec.workspace);
+      }
+
+      const rem = reserveRes.remainingQty ?? 0;
+      const msg =
+        rem <= 0
+          ? `Maaf, stok "${reserveRes.failedProductName}" baru saja habis dibeli pelanggan lain.`
+          : `Maaf, stok "${reserveRes.failedProductName}" hanya tersisa ${rem} unit saat ini.`;
+
+      return res.status(409).json({
+        code: 'STOCK_EXHAUSTED',
+        error: msg,
+        failedProductId: reserveRes.failedProductId,
+        failedProductName: reserveRes.failedProductName,
+        remainingQty: rem,
+        updatedStocks: reserveRes.updatedStocks,
+      });
+    }
+
+    // Apply reserved stock decrements to in-memory workspace cache (0 Neon wakeups;
+    // automatically persisted into Neon on next scheduled/manual Backup DB)
+    rec.workspace.products = (rec.workspace.products ?? []).map((p) => {
+      if (reserveRes.updatedStocks[p.id] !== undefined) {
+        const nextQty = Math.max(0, reserveRes.updatedStocks[p.id]);
+        return {
+          ...p,
+          stockQty: nextQty.toFixed(4),
+          isAvailable: nextQty > 0,
+        };
+      }
+      return p;
+    });
     deps.tenantDb.saveWorkspace(rec.scope, rec.ownerAccountId, rec.workspace);
 
-    // 1. Persist to Upstash Redis locker (60d TTL, max 300 items, ZERO Neon DB wakeup)
-    const upstashSynced = await mirrorPublicBookingsToUpstash(tenantId, nextTenantBookings);
-
-    // 2. Push real-time notification via Ably (server-critical: fires even on 1-device solo mode)
-    publishRealtimeEvent(`tenant:${tenantId}`, 'STOREFRONT_BOOKING_UPDATE', {
-      action: 'CREATED',
+    // Push live stock update via Ably to owner & staff devices
+    publishRealtimeEvent(`tenant:${tenantId}`, 'STOREFRONT_STOCK_UPDATE', {
       tenantId,
-      booking: record,
+      orderRef,
+      updatedStocks: reserveRes.updatedStocks,
+      customerName: parsed.data.customerName || 'Pelanggan Toko Online',
     });
 
-    const updatedBusySlots = extractPublicBusySlots(rec.workspace, nextTenantBookings);
     return res.status(201).json({
       ok: true,
-      booking: record,
-      bookedSlots: updatedBusySlots,
-      storage: upstashSynced ? 'upstash_and_ably' : 'local_and_ably',
+      orderRef,
+      updatedStocks: reserveRes.updatedStocks,
+      storage: reserveRes.mode === 'upstash' ? 'upstash_and_ably' : 'local_and_ably',
     });
   });
 
@@ -812,6 +1565,34 @@ export function mountLandingPageRoutes(app: express.Express, deps: LandingRoutes
     if (!rec) rec = deps.tenantDb.findWorkspaceByTenantId(existing.tenantId);
     if (!rec || !assertTenantAccess(session, existing.tenantId, rec.scope)) {
       return res.status(403).json({ error: 'Akses ditolak.' });
+    }
+
+    if (existing.bookingType === 'SCHEDULE_BOOKING' && existing.date) {
+      if (status === 'CANCELLED' && existing.status !== 'CANCELLED') {
+        await releaseScheduleSlotLocks({
+          tenantId: existing.tenantId,
+          resourceId: existing.resourceId || 'GENERAL',
+          date: existing.date,
+          timeSlot: existing.timeSlot,
+          durationHours: existing.durationHours,
+        });
+      } else if (status !== 'CANCELLED' && existing.status === 'CANCELLED') {
+        const reLock = await acquireScheduleSlotLocks({
+          tenantId: existing.tenantId,
+          resourceId: existing.resourceId || 'GENERAL',
+          date: existing.date,
+          timeSlot: existing.timeSlot,
+          durationHours: existing.durationHours,
+          holderId: existing.id,
+        });
+        if (!reLock.ok) {
+          return res.status(409).json({
+            code: 'SLOT_ALREADY_TAKEN',
+            error:
+              'Slot jadwal ini sudah diambil pelanggan lain sehingga booking tidak dapat diaktifkan kembali.',
+          });
+        }
+      }
     }
 
     const updated: PublicStorefrontBookingRecord = {
@@ -905,7 +1686,6 @@ export function mountLandingPageRoutes(app: express.Express, deps: LandingRoutes
 
     const landingPage = getOrCreateTenantLandingPage(rec.workspace);
     const hasAddon = tenantHasAddOn(rec.workspace.tenant, 'ADDON_LANDING_PAGE');
-    const urlConfig = resolveLandingUrlConfig();
     const origin = `${req.protocol}://${req.get('host') || 'localhost:3000'}`;
 
     const catalogItems = (rec.workspace.products ?? [])
@@ -935,9 +1715,23 @@ export function mountLandingPageRoutes(app: express.Express, deps: LandingRoutes
     return res.status(200).json({
       hasAddon,
       landingPage,
-      publicUrl: buildTenantLandingUrl(landingPage.slug, { origin }),
-      urlMode: urlConfig.mode,
-      rootDomain: urlConfig.rootDomain || 'kasirakun.id',
+      publicUrl: resolveEffectiveTenantUrl({
+        slug: landingPage.slug,
+        customDomain: landingPage.customDomain,
+        customDomainStatus: landingPage.customDomainStatus,
+        platformDomain: platformDomainConfig,
+        origin,
+      }),
+      urlMode: platformDomainConfig.urlMode,
+      rootDomain: platformDomainConfig.primaryRootDomain,
+      platformDomain: platformDomainConfig,
+      dnsInstructions: landingPage.customDomain
+        ? buildCustomDomainDnsInstructions({
+            customDomain: landingPage.customDomain,
+            cnameTarget: platformDomainConfig.cnameTarget,
+            dnsToken: landingPage.customDomainDnsToken,
+          })
+        : null,
       tenantSummary: {
         id: rec.workspace.tenant.id,
         name: rec.workspace.tenant.name,
@@ -951,6 +1745,7 @@ export function mountLandingPageRoutes(app: express.Express, deps: LandingRoutes
         workspace: rec.workspace,
         landingPage,
         isPreview: true,
+        platformDomain: platformDomainConfig,
       }),
     });
   });
@@ -996,12 +1791,132 @@ export function mountLandingPageRoutes(app: express.Express, deps: LandingRoutes
     return res.status(200).json({
       ok: true,
       landingPage: result.landingPage,
-      publicUrl: buildTenantLandingUrl(result.landingPage.slug, { origin }),
+      publicUrl: resolveEffectiveTenantUrl({
+        slug: result.landingPage.slug,
+        customDomain: result.landingPage.customDomain,
+        customDomainStatus: result.landingPage.customDomainStatus,
+        platformDomain: platformDomainConfig,
+        origin,
+      }),
+      platformDomain: platformDomainConfig,
+      dnsInstructions: result.landingPage.customDomain
+        ? buildCustomDomainDnsInstructions({
+            customDomain: result.landingPage.customDomain,
+            cnameTarget: platformDomainConfig.cnameTarget,
+            dnsToken: result.landingPage.customDomainDnsToken,
+          })
+        : null,
       previewPayload: buildPublicLandingPayload({
         workspace: rec.workspace,
         landingPage: result.landingPage,
         isPreview: !result.landingPage.isPublished,
+        platformDomain: platformDomainConfig,
       }),
+    });
+  });
+
+  async function inspectCustomDomainDns(
+    domain: string,
+    expectedTarget: string,
+    expectedTxtToken?: string | null
+  ): Promise<{
+    verified: boolean;
+    cnameRecords: string[];
+    txtRecords: string[];
+    message: string;
+  }> {
+    const cleanDomain = normalizeCustomDomain(domain);
+    const cleanTarget = normalizeCustomDomain(expectedTarget);
+    let cnameRecords: string[] = [];
+    let txtRecords: string[] = [];
+
+    const withTimeout = <T,>(p: Promise<T>, ms = 2500): Promise<T> =>
+      Promise.race([
+        p,
+        new Promise<T>((_, reject) => setTimeout(() => reject(new Error('DNS_TIMEOUT')), ms)),
+      ]);
+
+    try {
+      cnameRecords = await withTimeout(dns.resolveCname(cleanDomain));
+    } catch {
+      try {
+        cnameRecords = await withTimeout(dns.resolveCname(`www.${cleanDomain}`));
+      } catch {
+        cnameRecords = [];
+      }
+    }
+
+    try {
+      const txtChunks = await withTimeout(dns.resolveTxt(`_kasirakun-verify.${cleanDomain}`));
+      txtRecords = txtChunks.map((chunks) => chunks.join(''));
+    } catch {
+      txtRecords = [];
+    }
+
+    const cnameMatched = cnameRecords.some(
+      (r) => normalizeCustomDomain(r) === cleanTarget
+    );
+    const txtMatched = Boolean(
+      expectedTxtToken && txtRecords.some((r) => r.trim() === expectedTxtToken.trim())
+    );
+
+    if (cnameMatched || txtMatched) {
+      return {
+        verified: true,
+        cnameRecords,
+        txtRecords,
+        message: `DNS terverifikasi (${cnameMatched ? 'CNAME cocok' : 'TXT verifikasi cocok'}). Custom domain aktif.`,
+      };
+    }
+
+    return {
+      verified: false,
+      cnameRecords,
+      txtRecords,
+      message: `Belum mendeteksi CNAME ke ${cleanTarget} atau TXT ${expectedTxtToken || ''}. Pastikan record DNS sudah disimpan dan tunggu propagasi 5-30 menit, atau Master Admin dapat memverifikasi manual jika memakai reverse proxy/Cloudflare.`,
+    };
+  }
+
+  app.post('/api/landing-page/verify-domain', async (req, res) => {
+    const session = deps.extractSessionFromRequest(req);
+    if (!session) return res.status(401).json({ error: 'Silakan login terlebih dahulu.' });
+
+    const tenantId = String(req.body?.tenantId || session.allowedTenantIds?.[0] || '').trim();
+    const rec = deps.tenantDb.findWorkspaceByTenantId(tenantId);
+    if (!rec) return res.status(404).json({ error: 'Workspace UMKM tidak ditemukan.' });
+    if (!assertTenantAccess(session, tenantId, rec.scope)) {
+      return res.status(403).json({ error: 'Akses ditolak untuk UMKM ini.' });
+    }
+
+    const lp = getOrCreateTenantLandingPage(rec.workspace);
+    if (!lp.customDomain) {
+      return res.status(400).json({ error: 'Custom domain belum diisi. Simpan nama domain terlebih dahulu.' });
+    }
+
+    const check = await inspectCustomDomainDns(
+      lp.customDomain,
+      platformDomainConfig.cnameTarget,
+      lp.customDomainDnsToken
+    );
+
+    const nowIso = new Date().toISOString();
+    const updated: TenantLandingPageConfig = {
+      ...lp,
+      customDomainStatus: check.verified ? 'VERIFIED' : 'PENDING_DNS',
+      customDomainVerifiedAt: check.verified ? nowIso : null,
+      updatedAt: nowIso,
+    };
+    const idx = landingPages.findIndex((item) => item.tenantId === tenantId);
+    if (idx >= 0) landingPages[idx] = updated;
+    persistPages();
+
+    return res.status(200).json({
+      ok: true,
+      verified: check.verified,
+      message: check.message,
+      cnameRecords: check.cnameRecords,
+      txtRecords: check.txtRecords,
+      landingPage: updated,
     });
   });
 
@@ -1171,6 +2086,174 @@ export function mountLandingPageRoutes(app: express.Express, deps: LandingRoutes
     return session;
   }
 
+  app.get('/api/master-admin/domain-settings', (req, res) => {
+    if (!requireMasterAdmin(req, res)) return;
+    const allWorkspaces = deps.tenantDb.listAllWorkspaces();
+    const customDomainCount = landingPages.filter((lp) => Boolean(lp.customDomain)).length;
+    const verifiedCustomDomainCount = landingPages.filter(
+      (lp) => Boolean(lp.customDomain) && lp.customDomainStatus === 'VERIFIED'
+    ).length;
+    return res.status(200).json({
+      platformDomain: platformDomainConfig,
+      stats: {
+        totalStores: allWorkspaces.length,
+        publishedStores: landingPages.filter((lp) => lp.isPublished).length,
+        customDomainCount,
+        verifiedCustomDomainCount,
+      },
+    });
+  });
+
+  app.put('/api/master-admin/domain-settings', (req, res) => {
+    const adminSession = requireMasterAdmin(req, res);
+    if (!adminSession) return;
+
+    const parsed = platformDomainConfigSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: parsed.error.issues[0]?.message || 'Konfigurasi domain utama tidak valid.',
+      });
+    }
+
+    const prevDomain = platformDomainConfig.primaryRootDomain;
+    platformDomainConfig = {
+      ...parsed.data,
+      updatedAt: new Date().toISOString(),
+      updatedBy: adminSession.email,
+    };
+    persistPlatformDomain();
+
+    return res.status(200).json({
+      ok: true,
+      platformDomain: platformDomainConfig,
+      domainMigrated: prevDomain !== platformDomainConfig.primaryRootDomain,
+      previousRootDomain: prevDomain,
+      autoUpdatedStoresCount: landingPages.length,
+      customDomainStoresCount: landingPages.filter((lp) => Boolean(lp.customDomain)).length,
+    });
+  });
+
+  app.post('/api/master-admin/tenants/:tenantId/custom-domain/verify', async (req, res) => {
+    const adminSession = requireMasterAdmin(req, res);
+    if (!adminSession) return;
+
+    const tenantId = String(req.params.tenantId || '').trim();
+    const rec = deps.tenantDb.findWorkspaceByTenantId(tenantId);
+    if (!rec) return res.status(404).json({ error: 'Workspace UMKM tidak ditemukan.' });
+
+    const lp = getOrCreateTenantLandingPage(rec.workspace);
+    const action = String(req.body?.action || 'CHECK_DNS').toUpperCase();
+    const incomingDomainRaw =
+      req.body?.customDomain !== undefined ? String(req.body.customDomain || '') : lp.customDomain || '';
+    const cleanDomain = normalizeCustomDomain(incomingDomainRaw);
+    const nowIso = new Date().toISOString();
+
+    if (action === 'REMOVE' || !cleanDomain) {
+      const updated: TenantLandingPageConfig = {
+        ...lp,
+        customDomain: null,
+        customDomainStatus: 'UNCONFIGURED',
+        customDomainVerifiedAt: null,
+        customDomainDnsToken: null,
+        updatedByAdminId: adminSession.email,
+        updatedAt: nowIso,
+      };
+      const idx = landingPages.findIndex((item) => item.tenantId === tenantId);
+      if (idx >= 0) landingPages[idx] = updated;
+      else landingPages.push(updated);
+      persistPages();
+      return res.status(200).json({
+        ok: true,
+        verified: false,
+        message: 'Custom domain dihapus. Toko otomatis kembali menggunakan alamat domain utama sistem.',
+        landingPage: updated,
+      });
+    }
+
+    const validation = validateCustomDomain(cleanDomain, platformDomainConfig.primaryRootDomain);
+    if (!validation.valid) {
+      return res.status(400).json({ error: validation.reason || 'Custom domain tidak valid.' });
+    }
+
+    const conflict = landingPages.find(
+      (item) =>
+        item.tenantId !== tenantId &&
+        item.customDomain &&
+        normalizeCustomDomain(item.customDomain) === cleanDomain
+    );
+    if (conflict) {
+      return res.status(409).json({
+        error: `Domain "${cleanDomain}" sudah dipakai oleh usaha lain.`,
+      });
+    }
+
+    const dnsToken =
+      lp.customDomain && normalizeCustomDomain(lp.customDomain) === cleanDomain && lp.customDomainDnsToken
+        ? lp.customDomainDnsToken
+        : `kasirakun-verify=${crypto.randomBytes(6).toString('hex')}`;
+
+    let verified = false;
+    let message = '';
+    let cnameRecords: string[] = [];
+    let txtRecords: string[] = [];
+
+    if (action === 'FORCE_VERIFY') {
+      verified = true;
+      message = `Custom domain "${cleanDomain}" diaktifkan dan diverifikasi oleh Master Admin.`;
+    } else if (action === 'SET_PENDING') {
+      verified = false;
+      message = `Custom domain "${cleanDomain}" disimpan (Menunggu pointing DNS ke ${platformDomainConfig.cnameTarget}).`;
+    } else {
+      const check = await inspectCustomDomainDns(
+        cleanDomain,
+        platformDomainConfig.cnameTarget,
+        dnsToken
+      );
+      verified = check.verified;
+      message = check.message;
+      cnameRecords = check.cnameRecords;
+      txtRecords = check.txtRecords;
+    }
+
+    const updated: TenantLandingPageConfig = {
+      ...lp,
+      customDomain: cleanDomain,
+      customDomainStatus: verified ? 'VERIFIED' : 'PENDING_DNS',
+      customDomainVerifiedAt: verified ? nowIso : null,
+      customDomainDnsToken: dnsToken,
+      updatedByAdminId: adminSession.email,
+      updatedAt: nowIso,
+    };
+    const idx = landingPages.findIndex((item) => item.tenantId === tenantId);
+    if (idx >= 0) landingPages[idx] = updated;
+    else landingPages.push(updated);
+    persistPages();
+
+    appendAuditLogToWorkspace(deps.tenantDb, rec.scope, rec.ownerAccountId, rec.workspace, {
+      tenantId,
+      actorName: 'Master Admin KasirAkun',
+      actorEmail: adminSession.email,
+      actionType: 'ADMIN_UPDATE_LANDING_PAGE',
+      referenceId: updated.id,
+      amount: '0.0000',
+      reason: `Master Admin mengatur custom domain "${cleanDomain}" (${updated.customDomainStatus}).`,
+    });
+
+    return res.status(200).json({
+      ok: true,
+      verified,
+      message,
+      cnameRecords,
+      txtRecords,
+      landingPage: updated,
+      dnsInstructions: buildCustomDomainDnsInstructions({
+        customDomain: cleanDomain,
+        cnameTarget: platformDomainConfig.cnameTarget,
+        dnsToken,
+      }),
+    });
+  });
+
   app.get('/api/master-admin/landing-pages', (req, res) => {
     if (!requireMasterAdmin(req, res)) return;
 
@@ -1198,7 +2281,22 @@ export function mountLandingPageRoutes(app: express.Express, deps: LandingRoutes
         ownerPhone: owner?.phone ?? lp.whatsappNumber ?? '',
         hasAddon,
         slug: lp.slug,
-        publicUrl: buildTenantLandingUrl(lp.slug, { origin }),
+        customDomain: lp.customDomain ?? null,
+        customDomainStatus: lp.customDomainStatus ?? (lp.customDomain ? 'PENDING_DNS' : 'UNCONFIGURED'),
+        customDomainDnsToken: lp.customDomainDnsToken ?? null,
+        showInPublicDirectory: lp.showInPublicDirectory !== false,
+        publicUrl: resolveEffectiveTenantUrl({
+          slug: lp.slug,
+          customDomain: lp.customDomain,
+          customDomainStatus: lp.customDomainStatus,
+          platformDomain: platformDomainConfig,
+          origin,
+        }),
+        fallbackSystemUrl: buildTenantLandingUrl(lp.slug, {
+          origin,
+          mode: platformDomainConfig.urlMode,
+          rootDomain: platformDomainConfig.primaryRootDomain,
+        }),
         isPublished: lp.isPublished,
         themePreset: lp.themePreset,
         updatedByAdminId: lp.updatedByAdminId ?? null,
@@ -1213,6 +2311,7 @@ export function mountLandingPageRoutes(app: express.Express, deps: LandingRoutes
     return res.status(200).json({
       items: rows,
       pendingAssistanceCount,
+      platformDomain: platformDomainConfig,
     });
   });
 
@@ -1409,4 +2508,9 @@ export function mountLandingPageRoutes(app: express.Express, deps: LandingRoutes
 
     return res.status(200).json({ ok: true, request: updated });
   });
+
+  return {
+    getPlatformDomainConfig: () => platformDomainConfig,
+    resolveCustomDomainSlug,
+  };
 }

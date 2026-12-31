@@ -1832,18 +1832,23 @@ export interface PetServiceOrder {
   id: string;
   ticketCode: string;
   petName: string;
-  petSpecies: 'KUCING' | 'ANJING' | 'LAINNYA';
+  petSpecies: 'KUCING' | 'ANJING' | 'KELINCI' | 'LAINNYA';
   breed: string;
   ownerName: string;
   ownerPhone: string;
-  serviceKind: 'GROOMING' | 'PENITIPAN_HOTEL';
+  serviceKind: 'GROOMING' | 'TREATMENT' | 'PENITIPAN_HOTEL';
   packageName: string;
   cageNumber?: string;
   checkInDate: string;
   checkOutDate?: string;
+  scheduledTime?: string; // HH:MM slot synced with DEFAULT_BOOKING_TIME_SLOTS
+  durationHours?: number; // Default 1 hour for grooming/treatment
+  resourceId?: string; // Synced with storefront booking resourceId
+  bookingCode?: string; // Linked code if originating from public storefront booking
   nights: number;
   vaccineNote?: string;
   feedingNote?: string;
+  treatmentNote?: string;
   totalAmount: string; // NUMERIC(19,4)
   status: 'TERDAFTAR' | 'PROSES' | 'SIAP_JEMPUT' | 'SELESAI';
   paymentStatus: 'UNPAID' | 'PAID';
@@ -2179,11 +2184,26 @@ export interface PublicStorefrontBookingRecord {
   updatedAt?: string;
 }
 
+export type CustomDomainStatus = 'UNCONFIGURED' | 'PENDING_DNS' | 'VERIFIED' | 'ERROR';
+
+export interface PlatformDomainConfig {
+  primaryRootDomain: string;
+  urlMode: 'SUBPATH' | 'SUBDOMAIN';
+  cnameTarget: string;
+  enableCustomDomains: boolean;
+  updatedAt: string;
+  updatedBy?: string | null;
+}
+
 export interface TenantLandingPageConfig {
   id: string;
   tenantId: string;
   slug: string;
   customDomain?: string | null;
+  customDomainStatus?: CustomDomainStatus;
+  customDomainVerifiedAt?: string | null;
+  customDomainDnsToken?: string | null;
+  showInPublicDirectory?: boolean;
   isPublished: boolean;
   themePreset: LandingThemePreset;
   logoUrl?: string | null;
@@ -2266,6 +2286,7 @@ export interface PublicLandingCatalogItem {
   sellingPrice: string; // NUMERIC(19,4)
   stockQty: string; // NUMERIC(19,4)
   isAvailable: boolean;
+  trackStock?: boolean;
   wholesaleBadge?: string | null;
   brand?: string | null;
   sizeLabel?: string | null;
@@ -2313,6 +2334,49 @@ export interface PublicTenantLandingPayload {
   bookingCapability?: PublicBookingCapability;
   bookingEnabled?: boolean;
   bookedSlots?: PublicBookingSlotSummary[];
+  platformDomain?: PlatformDomainConfig;
+}
+
+export interface PublicDirectoryFeaturedItem {
+  id: string;
+  name: string;
+  categoryName: string;
+  sellingPrice: string; // NUMERIC(19,4)
+  unit: string;
+  imageUrl?: string | null;
+  isAvailable: boolean;
+}
+
+export interface PublicDirectoryStoreItem {
+  tenantId: string;
+  slug: string;
+  name: string;
+  vertical: BusinessVertical;
+  verticalLabel: string;
+  directoryGroup: 'KULINER' | 'RETAIL' | 'PET_JASA' | 'RENTAL_PROPERTI';
+  city: string;
+  address: string;
+  heroTitle: string;
+  heroSubtitle?: string | null;
+  logoUrl?: string | null;
+  heroImageUrl?: string | null;
+  customDomain?: string | null;
+  customDomainVerified: boolean;
+  publicUrl: string;
+  bookingEnabled: boolean;
+  bookingCapability: PublicBookingCapability;
+  openingHoursSummary?: string | null;
+  totalCatalogItems: number;
+  featuredItems: PublicDirectoryFeaturedItem[];
+  highlights: string[];
+  isDemoShowcase?: boolean;
+}
+
+export interface PublicDirectoryResponse {
+  stores: PublicDirectoryStoreItem[];
+  totalStores: number;
+  availableCities: string[];
+  platformDomain: PlatformDomainConfig;
 }
 
 // ============================================================================

@@ -53,6 +53,7 @@ const ActivityLogPage = lazy(() => import('./pages/ActivityLogPage').then((m) =>
 const NotificationsPage = lazy(() => import('./pages/NotificationsPage').then((m) => ({ default: m.NotificationsPage })));
 const VerticalOperationsPage = lazy(() => import('./pages/VerticalOperationsPage').then((m) => ({ default: m.VerticalOperationsPage })));
 const PublicTenantLandingPage = lazy(() => import('./pages/PublicTenantLandingPage').then((m) => ({ default: m.PublicTenantLandingPage })));
+const PublicDirectoryPage = lazy(() => import('./pages/PublicDirectoryPage').then((m) => ({ default: m.PublicDirectoryPage })));
 const PublicDocumentViewerPage = lazy(() => import('./pages/PublicDocumentViewerPage').then((m) => ({ default: m.PublicDocumentViewerPage })));
 const TenantLandingEditorPage = lazy(() => import('./pages/TenantLandingEditorPage').then((m) => ({ default: m.TenantLandingEditorPage })));
 const LegalDocumentPage = lazy(() => import('./pages/LegalDocumentPage').then((m) => ({ default: m.LegalDocumentPage })));
@@ -233,6 +234,35 @@ function AuthenticatedLoginRedirect({ targetRoute }: { targetRoute: string }) {
 function AppRouter() {
   const { route, session } = useApp();
   const isAndroidMode = isAndroidAppMode();
+  const [customHostSlug, setCustomHostSlug] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const host = window.location.hostname.toLowerCase();
+    if (
+      !host ||
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host.endsWith('.run.app') ||
+      host.endsWith('.vercel.app') ||
+      host.endsWith('.ai.studio') ||
+      host.endsWith('.googleusercontent.com')
+    ) {
+      return;
+    }
+    let active = true;
+    fetch('/api/public/resolve-host')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { matched?: boolean; slug?: string | null } | null) => {
+        if (active && data?.matched && data.slug) {
+          setCustomHostSlug(data.slug);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Mode 1: Real-time Customer Facing Display: /customer-display/:branchId
   const customerDisplayMatch = route.match(/^\/customer-display\/([^/]+)\/?$/);
@@ -319,6 +349,9 @@ function AppRouter() {
 
   switch (route) {
     case '/':
+      if (customHostSlug) {
+        return <PublicTenantLandingPage slug={customHostSlug} />;
+      }
       if (isAndroidMode) {
         if (session.role !== 'GUEST') {
           return <AuthenticatedLoginRedirect targetRoute={getAuthenticatedHomeRoute(session)} />;
@@ -326,6 +359,9 @@ function AppRouter() {
         return <MobileAppLoginScreen initialMode="LOGIN" />;
       }
       return <LandingPage />;
+    case '/jelajah':
+    case '/direktori':
+      return <PublicDirectoryPage />;
     case '/syarat-ketentuan':
     case '/terms':
       return <LegalDocumentPage mode="TERMS" />;

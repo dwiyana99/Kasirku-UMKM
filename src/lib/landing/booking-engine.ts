@@ -87,6 +87,7 @@ export function getBookingCtaLabel(capability: PublicBookingCapability, vertical
       if (vertical === 'HOMESTAY_VILLA') return 'Cek Tanggal & Reservasi';
       if (vertical === 'RENTAL_KENDARAAN') return 'Booking Unit Armada';
       if (vertical === 'RESTORAN') return 'Reservasi Meja';
+      if (vertical === 'PET_SHOP') return 'Booking Grooming, Treatment & Penitipan';
       if (vertical === 'BARBERSHOP' || vertical === 'SALON_KECANTIKAN' || vertical === 'SPA_WELLNESS' || vertical === 'BARBERSHOP_SALON') {
         return 'Booking Jadwal Layanan';
       }
@@ -117,6 +118,106 @@ function expandHourlySlots(startHHMM: string, durationHours = 1): string[] {
     }
   }
   return out;
+}
+
+function expandIsoDateRange(startDateIso: string, nights = 1): string[] {
+  const clean = startDateIso.slice(0, 10);
+  const parts = clean.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) return [clean];
+  const count = Math.min(30, Math.max(1, Math.floor(nights || 1)));
+  const baseUtc = Date.UTC(parts[0], parts[1] - 1, parts[2]);
+  const dates: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const d = new Date(baseUtc + i * 86_400_000);
+    dates.push(d.toISOString().slice(0, 10));
+  }
+  return dates;
+}
+
+export interface PetShopScheduleResource {
+  id: string;
+  label: string;
+  serviceKind: 'GROOMING' | 'TREATMENT' | 'PENITIPAN_HOTEL';
+  rateLabel: string;
+  rateAmount: string;
+  subtitle: string;
+}
+
+/**
+ * Canonical schedulable resources for PET_SHOP (Grooming, Treatment Hewan, Penitipan / Pet Hotel)
+ * reused identically by the internal Pet Shop Ops schedule and public Storefront Booking Modal.
+ */
+export function buildPetShopBookingResources(
+  products: Array<{
+    id: string;
+    name: string;
+    categoryName?: string;
+    itemType?: string;
+    sellingPrice: string;
+    unit?: string;
+    isActive?: boolean;
+  }> = []
+): PetShopScheduleResource[] {
+  const serviceProducts = products.filter(
+    (p) =>
+      p.isActive !== false &&
+      (p.itemType === 'SERVICE_FREELANCE' ||
+        /grooming|treatment|terapi|spa|mandi|kutu|jamur|penitipan|hotel|boarding/i.test(
+          `${p.name} ${p.categoryName || ''}`
+        ))
+  );
+
+  if (serviceProducts.length > 0) {
+    return serviceProducts.map((p) => {
+      const text = `${p.name} ${p.categoryName || ''}`;
+      const isBoarding = /penitipan|hotel|boarding|kandang|malam/i.test(text);
+      const isTreatment = !isBoarding && /treatment|terapi|jamur|kutu|medicated|spa|vitamin|telinga|kuku|vaksin/i.test(text);
+      const serviceKind: PetShopScheduleResource['serviceKind'] = isBoarding
+        ? 'PENITIPAN_HOTEL'
+        : isTreatment
+          ? 'TREATMENT'
+          : 'GROOMING';
+      return {
+        id: p.id,
+        label: p.name,
+        serviceKind,
+        rateLabel: isBoarding ? `/ ${p.unit || 'malam'}` : `/ ${p.unit || 'sesi'}`,
+        rateAmount: p.sellingPrice,
+        subtitle: isBoarding
+          ? 'Penitipan Hewan & Pet Hotel'
+          : isTreatment
+            ? 'Treatment & Terapi Hewan'
+            : 'Grooming Hewan Peliharaan',
+      };
+    });
+  }
+
+  return [
+    {
+      id: 'GROOMING',
+      label: 'Grooming Sehat Lengkap',
+      serviceKind: 'GROOMING',
+      rateLabel: '/ sesi',
+      rateAmount: '75000.0000',
+      subtitle: 'Grooming Hewan Peliharaan',
+    },
+    {
+      id: 'TREATMENT',
+      label: 'Treatment Anti Jamur & Kutu (Medicated Spa)',
+      serviceKind: 'TREATMENT',
+      rateLabel: '/ sesi',
+      rateAmount: '115000.0000',
+      subtitle: 'Treatment & Terapi Hewan',
+    },
+    {
+      id: 'PENITIPAN_HOTEL',
+      label: 'Penitipan Hewan / Pet Hotel AC',
+      serviceKind: 'PENITIPAN_HOTEL',
+      rateLabel: '/ malam',
+      rateAmount: '85000.0000',
+      subtitle: 'Penitipan Hewan & Pet Hotel',
+    },
+  ];
 }
 
 /**
@@ -176,6 +277,36 @@ export function extractPublicBusySlots(
         timeSlot: 'FULL_DAY',
         status: 'BOOKED',
       });
+    }
+  }
+
+  if (ops?.petAppointments) {
+    for (const appt of ops.petAppointments) {
+      if (appt.status === 'SELESAI') continue;
+      if (appt.serviceKind === 'PENITIPAN_HOTEL') {
+        const boardingResourceId = appt.resourceId || (appt.cageNumber ? `KANDANG:${appt.cageNumber}` : 'PENITIPAN_HOTEL');
+        for (const dayIso of expandIsoDateRange(appt.checkInDate, appt.nights ?? 1)) {
+          slots.push({
+            resourceId: boardingResourceId,
+            resourceLabel: appt.packageName || 'Penitipan Hewan',
+            date: dayIso,
+            timeSlot: 'FULL_DAY',
+            status: 'BOOKED',
+          });
+        }
+      } else {
+        const baseSlot = appt.scheduledTime ? normalizeTimeHHMM(appt.scheduledTime) : '10:00';
+        const petResourceId = appt.resourceId || appt.serviceKind;
+        for (const slotTime of expandHourlySlots(baseSlot, appt.durationHours ?? 1)) {
+          slots.push({
+            resourceId: petResourceId,
+            resourceLabel: appt.packageName || (appt.serviceKind === 'TREATMENT' ? 'Treatment Hewan' : 'Grooming Hewan'),
+            date: appt.checkInDate.slice(0, 10),
+            timeSlot: slotTime,
+            status: 'BOOKED',
+          });
+        }
+      }
     }
   }
 

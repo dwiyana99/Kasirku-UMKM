@@ -89,6 +89,7 @@ import {
 import {
   collectMergedPublicBookingsForBackup,
   mountLandingPageRoutes,
+  syncWorkspaceStocksForBackup,
 } from './src/server/landing-routes.ts';
 import { mountUploadRoutes } from './src/server/upload-routes.ts';
 import { mountMasterAccountsRoutes } from './src/server/master-accounts-routes.ts';
@@ -378,7 +379,7 @@ function saveJsonFile(filePath: string, data: unknown): void {
   fs.renameSync(tmp, filePath);
 }
 
-const DEMO_SEED_VERSION = '2026-12-realism-v2';
+const DEMO_SEED_VERSION = '2026-12-realism-v3';
 const DEMO_SEED_VERSION_PATH = path.join(DATA_ROOT, '_demo_seed_version.json');
 const loadedDemoSeedMeta = loadJsonFile<{ version?: string }>(DEMO_SEED_VERSION_PATH, {});
 if (loadedDemoSeedMeta.version !== DEMO_SEED_VERSION) {
@@ -3191,6 +3192,8 @@ export async function createExpressApp(
       });
     }
 
+    void syncWorkspaceStocksForBackup(commitRes.workspace);
+
     return res.status(200).json({
       saved: true,
       workspaceVersion: commitRes.workspaceVersion,
@@ -3303,6 +3306,8 @@ export async function createExpressApp(
           : null,
       });
     }
+
+    void syncWorkspaceStocksForBackup(commitRes.workspace);
 
     return res.status(200).json({
       saved: true,
@@ -7141,8 +7146,8 @@ export async function createExpressApp(
     findTenantScope: (tenantId) => tenantDb.findWorkspaceByTenantId(tenantId)?.scope,
   });
 
-  // Mount Add-On Landing Page Usaha (+Rp25k/bln) APIs & Subdomain-Ready Middleware
-  mountLandingPageRoutes(app, {
+  // Mount Add-On Landing Page Usaha (+Rp25k/bln) APIs, Public Directory & Custom Domain Routing
+  const landingRoutesHandle = mountLandingPageRoutes(app, {
     tenantDb,
     extractSessionFromRequest,
     DATA_ROOT,
@@ -7212,7 +7217,16 @@ export async function createExpressApp(
     }
   }
 
-  app.use(createSubdomainRewriteMiddleware());
+  app.use(
+    createSubdomainRewriteMiddleware({
+      getPlatformDomainConfig: () => {
+        const cfg = landingRoutesHandle.getPlatformDomainConfig();
+        return { mode: cfg.urlMode, rootDomain: cfg.primaryRootDomain };
+      },
+      resolveCustomDomainSlug: (hostname) =>
+        landingRoutesHandle.resolveCustomDomainSlug(hostname),
+    })
+  );
 
   app.all('/api/*', (_req, res) => {
     return res.status(404).json({ error: 'Endpoint API tidak ditemukan.' });

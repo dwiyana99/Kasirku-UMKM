@@ -379,3 +379,33 @@ export async function getStoredPublicDocDurable(
 
   return null;
 }
+
+export function getLocalPublicDocsSummary(): Array<{
+  tokenPrefix: string;
+  docType: string;
+  documentNumber: string;
+  tenantName: string;
+  ttlSeconds: number;
+}> {
+  loadStoreOnce();
+  const now = Date.now();
+  const items: Array<{
+    tokenPrefix: string;
+    docType: string;
+    documentNumber: string;
+    tenantName: string;
+    ttlSeconds: number;
+  }> = [];
+  for (const [token, doc] of docsMap.entries()) {
+    const exp = Date.parse(doc.expiresAt);
+    if (!Number.isFinite(exp) || exp <= now) continue;
+    items.push({
+      tokenPrefix: `${token.slice(0, 8)}...`,
+      docType: doc.docType,
+      documentNumber: doc.documentNumber,
+      tenantName: doc.tenantName,
+      ttlSeconds: Math.max(1, Math.floor((exp - now) / 1000)),
+    });
+  }
+  return items.slice(0, 50);
+}

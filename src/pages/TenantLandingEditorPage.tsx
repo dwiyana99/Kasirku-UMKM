@@ -66,6 +66,11 @@ interface LandingMeResponse {
   publicUrl: string;
   urlMode: 'SUBPATH' | 'SUBDOMAIN';
   rootDomain: string;
+  platformDomain?: {
+    primaryRootDomain: string;
+    urlMode: 'SUBPATH' | 'SUBDOMAIN';
+    cnameTarget: string;
+  };
   tenantSummary: {
     id: string;
     name: string;
@@ -113,6 +118,7 @@ export function TenantLandingEditorPage() {
   const [updatingBookingId, setUpdatingBookingId] = useState<string | null>(null);
   const [rootDomain, setRootDomain] = useState('kasirakun.id');
   const [urlMode, setUrlMode] = useState<'SUBPATH' | 'SUBDOMAIN'>('SUBPATH');
+  const [cnameTarget, setCnameTarget] = useState('cname.kasirakun.id');
 
   const [previewDevice, setPreviewDevice] = useState<'DESKTOP' | 'MOBILE'>('DESKTOP');
   const [saving, setSaving] = useState(false);
@@ -176,8 +182,9 @@ export function TenantLandingEditorPage() {
       setCatalogItems(data.catalogItems);
       setRooms(data.rooms);
       setSpecializedAssetsCount(data.specializedAssetsCount);
-      setRootDomain(data.rootDomain || 'kasirakun.id');
-      setUrlMode(data.urlMode);
+      setRootDomain(data.platformDomain?.primaryRootDomain || data.rootDomain || 'kasirakun.id');
+      setUrlMode(data.platformDomain?.urlMode || data.urlMode);
+      setCnameTarget(data.platformDomain?.cnameTarget || 'cname.kasirakun.id');
 
       const pMap: Record<string, boolean> = {};
       const pImgMap: Record<string, string | null> = {};
@@ -307,6 +314,7 @@ export function TenantLandingEditorPage() {
           slug: draft.slug,
           customDomain: draft.customDomain ?? null,
           isPublished: nextPublishState,
+          showInPublicDirectory: draft.showInPublicDirectory !== false,
           themePreset: draft.themePreset,
           logoUrl: draft.logoUrl ?? null,
           heroTitle: draft.heroTitle,
@@ -355,6 +363,9 @@ export function TenantLandingEditorPage() {
 
   const activePublicUrl = useMemo(() => {
     if (!draft) return '';
+    if (draft.customDomain && draft.customDomainStatus === 'VERIFIED') {
+      return `https://${draft.customDomain}`;
+    }
     return buildTenantLandingUrl(draft.slug, {
       origin: typeof window !== 'undefined' ? window.location.origin : '',
       mode: urlMode,
@@ -842,6 +853,7 @@ export function TenantLandingEditorPage() {
                       setRoomImageMap((prev) => ({ ...prev, [id]: url }))
                     }
                     rootDomain={rootDomain}
+                    cnameTarget={cnameTarget}
                   />
                 </div>
 

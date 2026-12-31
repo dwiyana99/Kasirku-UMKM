@@ -341,6 +341,14 @@ export function LandingPage() {
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-stone-600">
             <button
               type="button"
+              data-testid="landing-goto-directory-btn"
+              onClick={() => navigate('/jelajah')}
+              className="text-emerald-700 hover:text-emerald-800 font-semibold whitespace-nowrap shrink-0 transition-colors"
+            >
+              Jelajah Toko
+            </button>
+            <button
+              type="button"
               onClick={() => scrollToSection('keunggulan')}
               className="hover:text-stone-950 whitespace-nowrap shrink-0 transition-colors"
             >
@@ -362,13 +370,6 @@ export function LandingPage() {
             </button>
             <button
               type="button"
-              onClick={() => scrollToSection('faq')}
-              className="hover:text-stone-950 whitespace-nowrap shrink-0 transition-colors"
-            >
-              Tanya Jawab
-            </button>
-            <button
-              type="button"
               data-testid="landing-login-btn"
               onClick={handleGoLogin}
               className="text-stone-800 hover:text-emerald-700 font-semibold whitespace-nowrap shrink-0 transition-colors"
@@ -378,6 +379,13 @@ export function LandingPage() {
           </nav>
 
           <div className="flex items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => navigate('/jelajah')}
+              className="md:hidden text-xs font-semibold text-emerald-700 hover:text-emerald-800 whitespace-nowrap shrink-0"
+            >
+              Jelajah Toko
+            </button>
             <button
               type="button"
               onClick={handleGoLogin}

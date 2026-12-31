@@ -1,8 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import Decimal from 'decimal.js';
 import {
+  AlertCircle,
   CalendarClock,
+  CheckCircle2,
   ClipboardCheck,
+  Clock,
   Plus,
   Truck,
   Users,
@@ -26,6 +29,12 @@ import {
   calculateTutorHonorSummary,
 } from '../../lib/verticals/vertical-operations-engine';
 import {
+  buildPetShopBookingResources,
+  DEFAULT_BOOKING_TIME_SLOTS,
+  extractPublicBusySlots,
+  hasScheduleSlotConflict,
+} from '../../lib/landing/booking-engine';
+import {
   buildDueReminderWaMessage,
   buildGenericBookingWaMessage,
   buildLaundryReadyWaMessage,
@@ -38,6 +47,7 @@ import type {
   LaundryOrder,
   ManufacturingWorkOrder,
   PetServiceOrder,
+  PublicStorefrontBookingRecord,
   TutorHonorSession,
   VehicleWashOrder,
 } from '../../types/domain';
@@ -1608,206 +1618,7 @@ export function GeneralVerticalOpsModule({ section }: { section?: string }) {
 
   // PET_SHOP
   if (vertical === 'PET_SHOP') {
-    const petOrders = ops.petAppointments ?? [];
-    const advancePet = (o: PetServiceOrder) => {
-      const flow: PetServiceOrder['status'][] = ['TERDAFTAR', 'PROSES', 'SIAP_JEMPUT', 'SELESAI'];
-      const next = flow[Math.min(flow.length - 1, flow.indexOf(o.status) + 1)];
-      updateVerticalOps(
-        (prev) => ({
-          ...prev,
-          petAppointments: (prev.petAppointments ?? []).map((x) =>
-            x.id === o.id
-              ? { ...x, status: next, paymentStatus: next === 'SELESAI' ? 'PAID' : x.paymentStatus }
-              : x
-          ),
-        }),
-        next === 'SELESAI'
-          ? { grossAmount: o.totalAmount, description: `Layanan ${o.serviceKind} Anabul ${o.petName}` }
-          : undefined
-      );
-    };
-
-    const handleAddPet = (e: React.FormEvent) => {
-      e.preventDefault();
-      if (!fName.trim() || !fPrimary.trim()) return;
-      const newPet: PetServiceOrder = {
-        id: `pet-${Date.now()}`,
-        ticketCode: `PET-${String(petOrders.length + 1).padStart(3, '0')}`,
-        ownerName: fName.trim(),
-        ownerPhone: fPhone.trim() || '0812-0000-0000',
-        petName: fPrimary.trim(),
-        petSpecies: 'KUCING',
-        breed: fSecondary.trim() || 'Domestik',
-        serviceKind: 'GROOMING',
-        packageName: fStaff.trim() || 'Grooming Sehat & Jamur',
-        checkInDate: getTodayIsoDate(),
-        nights: 1,
-        totalAmount: new Decimal(fAmount || '85000').toFixed(4),
-        status: 'TERDAFTAR',
-        paymentStatus: 'UNPAID',
-        createdAt: new Date().toISOString(),
-      };
-      updateVerticalOps((prev) => ({
-        ...prev,
-        petAppointments: [newPet, ...(prev.petAppointments ?? [])],
-      }));
-      setShowQuickAdd(false);
-    };
-
-    const petSection = section === 'boarding' || section === 'history' ? section : 'grooming';
-    const petList =
-      petSection === 'history'
-        ? petOrders.filter((p) => p.status === 'SELESAI')
-        : petSection === 'boarding'
-        ? petOrders.filter((p) => p.serviceKind === 'PENITIPAN_HOTEL' && p.status !== 'SELESAI')
-        : petOrders.filter((p) => p.serviceKind !== 'PENITIPAN_HOTEL' && p.status !== 'SELESAI');
-
-    return (
-      <div className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-bold text-stone-900">
-              {petSection === 'boarding'
-                ? `Penitipan Hewan / Pet Hotel (${petList.length})`
-                : petSection === 'history'
-                ? `Riwayat Layanan Selesai (${petList.length})`
-                : `Antrean Grooming (${petList.length})`}
-            </h2>
-            <p className="text-xs text-stone-500">
-              {petSection === 'boarding'
-                ? 'Pantau anabul yang sedang menginap beserta catatan makan dan kandang.'
-                : petSection === 'history'
-                ? 'Arsip layanan grooming dan penitipan yang sudah selesai.'
-                : 'Catat jadwal grooming anabul dan kirim kabar saat siap dijemput.'}
-            </p>
-          </div>
-          {petSection !== 'history' && (
-            <button
-              type="button"
-              data-testid="ops-add-pet-btn"
-              onClick={() => {
-                resetQuickForm('85000');
-                setShowQuickAdd(true);
-              }}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
-            >
-              <Plus className="h-4 w-4" strokeWidth={1.75} />
-              <span>{petSection === 'boarding' ? 'Catat Penitipan' : 'Catat Grooming'}</span>
-            </button>
-          )}
-        </div>
-
-        <div className="overflow-hidden rounded-xl border border-stone-200 bg-white divide-y divide-stone-100">
-          {petList.length === 0 ? (
-            <div className="p-8 text-center text-xs text-stone-500">Belum ada data di bagian ini.</div>
-          ) : (
-          petList.map((p) => {
-            const waMessage = buildGenericBookingWaMessage({
-              businessName: tenant.name,
-              customerName: p.ownerName,
-              bookingRef: `${p.petName} (${p.serviceKind === 'PENITIPAN_HOTEL' ? 'Pet Hotel' : 'Grooming'})`,
-              summaryLine: `Anabul ${p.petName} sudah rapi dan siap dijemput.`,
-              totalAmount: p.totalAmount,
-            });
-            return (
-              <div key={p.id} className="flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-bold text-stone-900">
-                      {p.petName} ({p.petSpecies} · {p.breed})
-                    </span>
-                    <span className="rounded bg-stone-100 px-2 py-0.5 text-[11px] font-semibold text-stone-700">
-                      {p.serviceKind === 'PENITIPAN_HOTEL'
-                        ? `Pet Hotel · ${p.cageNumber || 'Kandang'}`
-                        : 'Grooming'}
-                    </span>
-                    <span className="rounded bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
-                      {formatVerticalStatusLabel(p.status)}
-                    </span>
-                  </div>
-                  <div className="mt-1 text-xs text-stone-600">
-                    Pemilik: <strong>{p.ownerName}</strong> ({p.ownerPhone}) · Paket: {p.packageName}
-                  </div>
-                  {(p.vaccineNote || p.feedingNote) && (
-                    <div className="mt-0.5 text-xs text-stone-500">
-                      {[p.vaccineNote, p.feedingNote].filter(Boolean).join(' · ')}
-                    </div>
-                  )}
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-sm font-bold tabular-nums">{formatRupiah(p.totalAmount)}</span>
-                  {p.status !== 'SELESAI' && (
-                    <button
-                      type="button"
-                      onClick={() => advancePet(p)}
-                      className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
-                    >
-                      Update Status
-                    </button>
-                  )}
-                  <UnifiedWaActionButton
-                    customerPhone={p.ownerPhone}
-                    customerName={p.ownerName}
-                    message={waMessage}
-                    modalTitle={`Kirim Kabar Anabul - ${p.petName}`}
-                    documentType="ORDER"
-                    referenceNo={p.id}
-                    label="WA Pemilik"
-                    variant="emerald"
-                  />
-                </div>
-              </div>
-            );
-          })
-          )}
-        </div>
-
-        <ModalShell
-          open={showQuickAdd}
-          onClose={() => setShowQuickAdd(false)}
-          headerId="ops-modal-pet-title"
-          title="Catat Layanan Grooming / Pet Hotel"
-          maxWidthClass="max-w-md"
-        >
-          <form onSubmit={handleAddPet} className="space-y-3">
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-stone-700">Nama Pemilik</label>
-                <input type="text" required value={fName} onChange={(e) => setFName(e.target.value)} className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm" />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-stone-700">No. WhatsApp</label>
-                <input type="text" value={fPhone} onChange={(e) => setFPhone(e.target.value)} className="w-full rounded-lg border border-stone-300 px-3 py-2 font-mono text-sm" />
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-stone-700">Nama Anabul</label>
-                <input type="text" required value={fPrimary} onChange={(e) => setFPrimary(e.target.value)} placeholder="Mochi" className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm" />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-stone-700">Ras / Jenis</label>
-                <input type="text" value={fSecondary} onChange={(e) => setFSecondary(e.target.value)} placeholder="Persia / Golden" className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm" />
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-stone-700">Paket Layanan</label>
-                <input type="text" value={fStaff} onChange={(e) => setFStaff(e.target.value)} placeholder="Grooming Sehat" className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm" />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-stone-700">Biaya (Rp)</label>
-                <input type="number" min="0" required value={fAmount} onChange={(e) => setFAmount(e.target.value)} className="w-full rounded-lg border border-stone-300 px-3 py-2 font-mono text-sm tabular-nums" />
-              </div>
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setShowQuickAdd(false)} className="rounded-lg border border-stone-300 px-4 py-2 text-xs font-semibold text-stone-700">Batal</button>
-              <button type="submit" className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700">Simpan Layanan</button>
-            </div>
-          </form>
-        </ModalShell>
-      </div>
-    );
+    return <PetShopOpsPanel section={section} />;
   }
 
   // TOKO_BANGUNAN
@@ -2211,3 +2022,862 @@ export function GeneralVerticalOpsModule({ section }: { section?: string }) {
     </div>
   );
 }
+
+function PetShopOpsPanel({ section }: { section?: string }) {
+  const { activeWorkspace, updateVerticalOps } = useApp();
+  const tenant = activeWorkspace.tenant;
+  const petOrders = activeWorkspace.verticalOps?.petAppointments ?? [];
+  const publicBookings = activeWorkspace.publicBookings ?? [];
+
+  const petSection: 'grooming' | 'treatment' | 'boarding' | 'schedule' | 'history' =
+    section === 'treatment' ||
+    section === 'boarding' ||
+    section === 'schedule' ||
+    section === 'history'
+      ? section
+      : 'grooming';
+
+  const petResources = useMemo(
+    () =>
+      buildPetShopBookingResources(
+        (activeWorkspace.products ?? []).map((p) => ({
+          id: p.id,
+          name: p.name,
+          categoryName:
+            (activeWorkspace.categories ?? []).find((c) => c.id === p.categoryId)?.name || '',
+          itemType: p.itemType,
+          sellingPrice: p.sellingPrice,
+          unit: p.unit,
+          isActive: p.isAvailable,
+        }))
+      ),
+    [activeWorkspace.products, activeWorkspace.categories]
+  );
+
+  // Reuse the EXACT shared scheduling engine (`extractPublicBusySlots` + `hasScheduleSlotConflict`)
+  const syncedBusySlots = useMemo(
+    () => extractPublicBusySlots(activeWorkspace, publicBookings),
+    [activeWorkspace, publicBookings]
+  );
+
+  const [scheduleDate, setScheduleDate] = useState(getTodayIsoDate());
+  const [selectedScheduleResourceId, setSelectedScheduleResourceId] = useState<string>(
+    () => petResources[0]?.id || 'GROOMING'
+  );
+  const [showModal, setShowModal] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const [serviceKind, setServiceKind] = useState<PetServiceOrder['serviceKind']>('GROOMING');
+  const [resourceId, setResourceId] = useState<string>('');
+  const [packageName, setPackageName] = useState('');
+  const [ownerName, setOwnerName] = useState('');
+  const [ownerPhone, setOwnerPhone] = useState('');
+  const [petName, setPetName] = useState('');
+  const [petSpecies, setPetSpecies] = useState<PetServiceOrder['petSpecies']>('KUCING');
+  const [breed, setBreed] = useState('');
+  const [checkInDate, setCheckInDate] = useState(getTodayIsoDate());
+  const [scheduledTime, setScheduledTime] = useState('10:00');
+  const [durationHours, setDurationHours] = useState(1);
+  const [nights, setNights] = useState(2);
+  const [cageNumber, setCageNumber] = useState('Room AC-01');
+  const [unitRate, setUnitRate] = useState('95000');
+  const [vaccineNote, setVaccineNote] = useState('');
+  const [feedingNote, setFeedingNote] = useState('');
+  const [treatmentNote, setTreatmentNote] = useState('');
+  const [linkedBookingCode, setLinkedBookingCode] = useState('');
+
+  const resourcesForKind = useMemo(() => {
+    const matched = petResources.filter((r) => r.serviceKind === serviceKind);
+    return matched.length > 0 ? matched : petResources;
+  }, [petResources, serviceKind]);
+
+  const openNewModal = (opts?: {
+    kind?: PetServiceOrder['serviceKind'];
+    presetDate?: string;
+    presetTime?: string;
+    presetResourceId?: string;
+    fromPublicBooking?: PublicStorefrontBookingRecord;
+  }) => {
+    const nextKind: PetServiceOrder['serviceKind'] =
+      opts?.kind ??
+      (petSection === 'boarding'
+        ? 'PENITIPAN_HOTEL'
+        : petSection === 'treatment'
+          ? 'TREATMENT'
+          : 'GROOMING');
+    const matchedRes =
+      petResources.find((r) => r.id === opts?.presetResourceId) ??
+      petResources.find((r) => r.serviceKind === nextKind) ??
+      petResources[0];
+
+    setFormError(null);
+    setServiceKind(matchedRes?.serviceKind ?? nextKind);
+    setResourceId(matchedRes?.id ?? nextKind);
+    setPackageName(
+      opts?.fromPublicBooking?.resourceLabel || matchedRes?.label || 'Grooming Sehat Lengkap'
+    );
+    setUnitRate(
+      matchedRes ? String(Math.round(Number(matchedRes.rateAmount) || 95000)) : '95000'
+    );
+    setOwnerName(opts?.fromPublicBooking?.customerName || '');
+    setOwnerPhone(opts?.fromPublicBooking?.customerPhoneWa || '');
+    setPetName('');
+    setPetSpecies('KUCING');
+    setBreed('');
+    setCheckInDate(opts?.fromPublicBooking?.date || opts?.presetDate || getTodayIsoDate());
+    setScheduledTime(opts?.fromPublicBooking?.timeSlot || opts?.presetTime || '10:00');
+    setDurationHours(opts?.fromPublicBooking?.durationHours || 1);
+    setNights(2);
+    setCageNumber('Room AC-01');
+    setVaccineNote('');
+    setFeedingNote('');
+    setTreatmentNote(opts?.fromPublicBooking?.notes || '');
+    setLinkedBookingCode(opts?.fromPublicBooking?.bookingCode || '');
+    setShowModal(true);
+  };
+
+  const handleSelectKind = (nextKind: PetServiceOrder['serviceKind']) => {
+    setServiceKind(nextKind);
+    const matched = petResources.find((r) => r.serviceKind === nextKind) ?? petResources[0];
+    if (matched) {
+      setResourceId(matched.id);
+      setPackageName(matched.label);
+      setUnitRate(String(Math.round(Number(matched.rateAmount) || 95000)));
+    }
+    setFormError(null);
+  };
+
+  const handleSelectResource = (nextResId: string) => {
+    setResourceId(nextResId);
+    const matched = petResources.find((r) => r.id === nextResId);
+    if (matched) {
+      setServiceKind(matched.serviceKind);
+      setPackageName(matched.label);
+      setUnitRate(String(Math.round(Number(matched.rateAmount) || 95000)));
+    }
+    setFormError(null);
+  };
+
+  const advancePet = (o: PetServiceOrder) => {
+    const flow: PetServiceOrder['status'][] = ['TERDAFTAR', 'PROSES', 'SIAP_JEMPUT', 'SELESAI'];
+    const next = flow[Math.min(flow.length - 1, flow.indexOf(o.status) + 1)];
+    updateVerticalOps(
+      (prev) => ({
+        ...prev,
+        petAppointments: (prev.petAppointments ?? []).map((x) =>
+          x.id === o.id
+            ? { ...x, status: next, paymentStatus: next === 'SELESAI' ? 'PAID' : x.paymentStatus }
+            : x
+        ),
+      }),
+      next === 'SELESAI'
+        ? {
+            grossAmount: o.totalAmount,
+            description: `Layanan ${o.serviceKind} Anabul ${o.petName} (${o.packageName})`,
+          }
+        : undefined
+    );
+  };
+
+  const handleAddPet = (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+    if (!ownerName.trim() || !petName.trim()) {
+      setFormError('Nama pemilik dan nama anabul wajib diisi.');
+      return;
+    }
+
+    const effectiveResourceId =
+      serviceKind === 'PENITIPAN_HOTEL'
+        ? resourceId || (cageNumber.trim() ? `KANDANG:${cageNumber.trim()}` : 'PENITIPAN_HOTEL')
+        : resourceId || serviceKind;
+
+    // Validate against the EXACT same synced schedule conflict engine (skip if converting an already-booked public code)
+    if (serviceKind !== 'PENITIPAN_HOTEL' && !linkedBookingCode) {
+      const conflict = hasScheduleSlotConflict(syncedBusySlots, {
+        resourceId: effectiveResourceId,
+        date: checkInDate,
+        timeSlot: scheduledTime,
+        durationHours,
+      });
+      if (conflict) {
+        setFormError(
+          `Slot jam ${scheduledTime} pada ${formatDateIndo(checkInDate)} sudah terisi. Pilih slot jam lainnya.`
+        );
+        return;
+      }
+    }
+
+    const safeRate = new Decimal(Math.max(0, Number(unitRate) || 0));
+    const safeNights = serviceKind === 'PENITIPAN_HOTEL' ? Math.max(1, Math.floor(nights || 1)) : 0;
+    const computedTotal =
+      serviceKind === 'PENITIPAN_HOTEL'
+        ? safeRate.times(safeNights).toFixed(4)
+        : safeRate.toFixed(4);
+
+    const newPet: PetServiceOrder = {
+      id: `pet-${Date.now()}`,
+      ticketCode: `PET-${String(petOrders.length + 1).padStart(3, '0')}`,
+      ownerName: ownerName.trim(),
+      ownerPhone: ownerPhone.trim() || '0812-0000-0000',
+      petName: petName.trim(),
+      petSpecies,
+      breed: breed.trim() || 'Domestik',
+      serviceKind,
+      packageName: packageName.trim() || 'Layanan Perawatan Hewan',
+      cageNumber: serviceKind === 'PENITIPAN_HOTEL' ? cageNumber.trim() || 'Room AC-01' : undefined,
+      checkInDate,
+      checkOutDate:
+        serviceKind === 'PENITIPAN_HOTEL' ? addDaysIsoDate(checkInDate, safeNights) : undefined,
+      scheduledTime: serviceKind === 'PENITIPAN_HOTEL' ? undefined : scheduledTime,
+      durationHours: serviceKind === 'PENITIPAN_HOTEL' ? undefined : durationHours,
+      resourceId: effectiveResourceId,
+      bookingCode: linkedBookingCode || undefined,
+      nights: safeNights,
+      vaccineNote: vaccineNote.trim() || undefined,
+      feedingNote: feedingNote.trim() || undefined,
+      treatmentNote: treatmentNote.trim() || undefined,
+      totalAmount: computedTotal,
+      status: 'TERDAFTAR',
+      paymentStatus: 'UNPAID',
+      createdAt: new Date().toISOString(),
+    };
+
+    updateVerticalOps((prev) => ({
+      ...prev,
+      petAppointments: [newPet, ...(prev.petAppointments ?? [])],
+    }));
+    setShowModal(false);
+  };
+
+  const petList = useMemo(() => {
+    if (petSection === 'history') return petOrders.filter((p) => p.status === 'SELESAI');
+    if (petSection === 'boarding') {
+      return petOrders.filter((p) => p.serviceKind === 'PENITIPAN_HOTEL' && p.status !== 'SELESAI');
+    }
+    if (petSection === 'treatment') {
+      return petOrders.filter((p) => p.serviceKind === 'TREATMENT' && p.status !== 'SELESAI');
+    }
+    return petOrders.filter((p) => p.serviceKind === 'GROOMING' && p.status !== 'SELESAI');
+  }, [petOrders, petSection]);
+
+  const activeOnlineBookings = useMemo(
+    () =>
+      publicBookings.filter(
+        (b) =>
+          b.status !== 'CANCELLED' &&
+          !petOrders.some((o) => o.bookingCode && o.bookingCode === b.bookingCode)
+      ),
+    [publicBookings, petOrders]
+  );
+
+  const serviceKindLabel = (kind: PetServiceOrder['serviceKind']) =>
+    kind === 'PENITIPAN_HOTEL'
+      ? 'Penitipan / Pet Hotel'
+      : kind === 'TREATMENT'
+        ? 'Treatment & Terapi'
+        : 'Grooming';
+
+  const sectionHeader =
+    petSection === 'treatment'
+      ? {
+          title: `Antrean Treatment & Terapi Hewan (${petList.length})`,
+          subtitle:
+            'Catat terapi anti jamur, kutu, spa medicated, perawatan telinga & kuku dengan jadwal tersinkron.',
+          cta: 'Catat Treatment',
+        }
+      : petSection === 'boarding'
+        ? {
+            title: `Penitipan Hewan / Pet Hotel (${petList.length})`,
+            subtitle:
+              'Pantau anabul yang menginap, nomor kamar/kandang, jadwal check-out, serta catatan vaksin dan pakan.',
+            cta: 'Catat Penitipan',
+          }
+        : petSection === 'schedule'
+          ? {
+              title: 'Jadwal Booking Hewan Tersinkron',
+              subtitle:
+                'Menggunakan pengaturan jadwal yang sama dengan etalase publik (/toko) untuk mencegah bentrok slot.',
+              cta: 'Tambah Booking Baru',
+            }
+          : petSection === 'history'
+            ? {
+                title: `Arsip Layanan Hewan Selesai (${petList.length})`,
+                subtitle: 'Riwayat grooming, treatment, dan penitipan yang telah selesai dan terjurnal.',
+                cta: '',
+              }
+            : {
+                title: `Antrean Grooming Hewan (${petList.length})`,
+                subtitle:
+                  'Kelola antrean grooming harian anabul, slot jam pengerjaan, dan kirim kabar WA saat siap jemput.',
+                cta: 'Catat Grooming',
+              };
+
+  const activeScheduleResId =
+    petResources.find((r) => r.id === selectedScheduleResourceId)?.id ??
+    petResources[0]?.id ??
+    'GROOMING';
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-base font-bold text-stone-900">{sectionHeader.title}</h2>
+          <p className="text-xs text-stone-500">{sectionHeader.subtitle}</p>
+        </div>
+        {petSection !== 'history' && (
+          <button
+            type="button"
+            data-testid="ops-add-pet-btn"
+            onClick={() => openNewModal()}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+          >
+            <Plus className="h-4 w-4" strokeWidth={1.75} />
+            <span>{sectionHeader.cta}</span>
+          </button>
+        )}
+      </div>
+
+      {petSection === 'schedule' ? (
+        <div className="space-y-4">
+          {/* Controls bar for synced schedule grid */}
+          <div className="rounded-xl border border-stone-200 bg-white p-4 space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-stone-700">
+                  Pilih Tanggal Jadwal
+                </label>
+                <input
+                  type="date"
+                  data-testid="pet-schedule-date-input"
+                  value={scheduleDate}
+                  onChange={(e) => setScheduleDate(e.target.value)}
+                  className="w-full rounded-lg border border-stone-300 px-3 py-2 font-mono text-sm text-stone-900"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-stone-700">
+                  Layanan / Paket (Tersinkron Etalase Publik)
+                </label>
+                <select
+                  data-testid="pet-schedule-resource-select"
+                  value={activeScheduleResId}
+                  onChange={(e) => setSelectedScheduleResourceId(e.target.value)}
+                  className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900"
+                >
+                  {petResources.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.label} ({formatRupiah(r.rateAmount)} {r.rateLabel})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <div className="mb-2 flex items-center justify-between text-xs">
+                <span className="font-semibold text-stone-700 inline-flex items-center gap-1.5">
+                  <Clock className="h-3.5 w-3.5 text-stone-400" strokeWidth={1.75} />
+                  <span>Slot Jam {formatDateIndo(scheduleDate)}</span>
+                </span>
+                <span className="text-stone-500">
+                  Klik slot kosong untuk langsung membuat booking
+                </span>
+              </div>
+              <div className="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-7 gap-2">
+                {DEFAULT_BOOKING_TIME_SLOTS.map((slot) => {
+                  const isBusy = hasScheduleSlotConflict(syncedBusySlots, {
+                    resourceId: activeScheduleResId,
+                    date: scheduleDate,
+                    timeSlot: slot,
+                    durationHours: 1,
+                  });
+                  return (
+                    <button
+                      key={slot}
+                      type="button"
+                      disabled={isBusy}
+                      data-testid={`pet-ops-slot-${slot.replace(':', '')}`}
+                      onClick={() =>
+                        openNewModal({
+                          presetDate: scheduleDate,
+                          presetTime: slot,
+                          presetResourceId: activeScheduleResId,
+                        })
+                      }
+                      className={`rounded-lg border px-2.5 py-2.5 text-left transition-colors ${
+                        isBusy
+                          ? 'border-stone-200 bg-stone-100 text-stone-400 cursor-not-allowed'
+                          : 'border-stone-200 bg-white text-stone-800 hover:border-emerald-500 hover:bg-emerald-50/40'
+                      }`}
+                    >
+                      <p className="font-mono text-xs font-bold tabular-nums">{slot}</p>
+                      <p className="mt-0.5 text-[11px] font-medium">
+                        {isBusy ? 'Terisi' : 'Tersedia'}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Incoming online bookings from /toko/:slug */}
+          <div className="rounded-xl border border-stone-200 bg-white overflow-hidden">
+            <div className="border-b border-stone-200 bg-stone-50 px-4 py-3 flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-bold text-stone-900">
+                  Booking Masuk dari Etalase Publik ({activeOnlineBookings.length})
+                </h3>
+                <p className="text-[11px] text-stone-500">
+                  Booking pelanggan dari link toko online otomatis mengunci slot yang sama.
+                </p>
+              </div>
+            </div>
+            {activeOnlineBookings.length === 0 ? (
+              <div className="p-6 text-center text-xs text-stone-500">
+                Belum ada booking online baru yang menunggu dimasukkan ke antrean.
+              </div>
+            ) : (
+              <div className="divide-y divide-stone-100">
+                {activeOnlineBookings.map((b) => (
+                  <div
+                    key={b.id}
+                    className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="font-mono font-bold text-emerald-700">
+                          {b.bookingCode}
+                        </span>
+                        <span className="font-semibold text-stone-900">{b.customerName}</span>
+                        <span className="text-stone-500 font-mono">{b.customerPhoneWa}</span>
+                      </div>
+                      <p className="mt-1 text-xs text-stone-600">
+                        {b.resourceLabel || 'Layanan Pet Care'} · {b.date || '-'}{' '}
+                        {b.timeSlot ? `pukul ${b.timeSlot}` : ''}
+                      </p>
+                      {b.notes && <p className="mt-0.5 text-xs text-stone-500">Catatan: {b.notes}</p>}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openNewModal({ fromPublicBooking: b })}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700 shrink-0"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      <span>Masukkan ke Antrean</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="overflow-hidden rounded-xl border border-stone-200 bg-white divide-y divide-stone-100">
+          {petList.length === 0 ? (
+            <div className="p-8 text-center space-y-2">
+              <p className="text-xs text-stone-500">Belum ada antrean di bagian ini.</p>
+              {petSection !== 'history' && (
+                <button
+                  type="button"
+                  onClick={() => openNewModal()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-50"
+                >
+                  <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  <span>{sectionHeader.cta}</span>
+                </button>
+              )}
+            </div>
+          ) : (
+            petList.map((p) => {
+              const waMessage = buildGenericBookingWaMessage({
+                businessName: tenant.name,
+                customerName: p.ownerName,
+                bookingRef: `${p.petName} (${serviceKindLabel(p.serviceKind)})`,
+                summaryLine:
+                  p.serviceKind === 'PENITIPAN_HOTEL'
+                    ? `Update anabul ${p.petName} di ${p.cageNumber || 'Pet Hotel'}: kondisi sehat, makan lahap, jadwal check-out ${p.checkOutDate || '-'}.`
+                    : `Anabul ${p.petName} (${p.packageName}) sudah rapi dan siap dijemput.`,
+                totalAmount: p.totalAmount,
+              });
+              return (
+                <div
+                  key={p.id}
+                  className="flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between"
+                >
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="text-sm font-bold text-stone-900">
+                        {p.petName} ({p.petSpecies} · {p.breed})
+                      </span>
+                      <span className="font-mono text-[11px] text-stone-500">{p.ticketCode}</span>
+                      <span className="text-stone-400">·</span>
+                      <span className="font-semibold text-stone-700">
+                        {p.serviceKind === 'PENITIPAN_HOTEL'
+                          ? `Pet Hotel (${p.cageNumber || 'Kandang'}, ${p.nights} malam)`
+                          : `${serviceKindLabel(p.serviceKind)}${p.scheduledTime ? ` · ${p.scheduledTime}` : ''}`}
+                      </span>
+                      <span className="text-stone-400">·</span>
+                      <span className="font-semibold text-emerald-700">
+                        {formatVerticalStatusLabel(p.status)}
+                      </span>
+                    </div>
+                    <div className="mt-1 text-xs text-stone-600">
+                      Pemilik: <strong>{p.ownerName}</strong> ({p.ownerPhone}) · Paket:{' '}
+                      {p.packageName}
+                    </div>
+                    <div className="mt-0.5 text-xs text-stone-500">
+                      Tanggal: {formatDateIndo(p.checkInDate)}
+                      {p.checkOutDate ? ` s.d. ${formatDateIndo(p.checkOutDate)}` : ''}
+                      {p.bookingCode ? ` · Ref Online: ${p.bookingCode}` : ''}
+                    </div>
+                    {(p.treatmentNote || p.vaccineNote || p.feedingNote) && (
+                      <div className="mt-0.5 text-xs text-stone-500">
+                        {[p.treatmentNote, p.vaccineNote, p.feedingNote]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-sm font-bold tabular-nums text-stone-900">
+                      {formatRupiah(p.totalAmount)}
+                    </span>
+                    {p.status !== 'SELESAI' && (
+                      <button
+                        type="button"
+                        onClick={() => advancePet(p)}
+                        className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                      >
+                        Update Status
+                      </button>
+                    )}
+                    <UnifiedWaActionButton
+                      customerPhone={p.ownerPhone}
+                      customerName={p.ownerName}
+                      message={waMessage}
+                      modalTitle={`Kirim Kabar Anabul - ${p.petName}`}
+                      documentType="ORDER"
+                      referenceNo={p.id}
+                      label="WA Pemilik"
+                      variant="emerald"
+                    />
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
+
+      <ModalShell
+        open={showModal}
+        onClose={() => setShowModal(false)}
+        headerId="ops-modal-pet-title"
+        title="Catat Grooming, Treatment & Penitipan Hewan"
+        maxWidthClass="max-w-lg"
+      >
+        <form onSubmit={handleAddPet} className="space-y-3 text-xs">
+          {formError && (
+            <div
+              role="alert"
+              className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-rose-800"
+            >
+              <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+              <span>{formError}</span>
+            </div>
+          )}
+
+          {/* Service Kind Selector */}
+          <div>
+            <label className="mb-1 block font-semibold text-stone-700">Jenis Layanan Hewan</label>
+            <div className="grid grid-cols-3 gap-2">
+              {(
+                [
+                  { id: 'GROOMING', label: 'Grooming' },
+                  { id: 'TREATMENT', label: 'Treatment & Terapi' },
+                  { id: 'PENITIPAN_HOTEL', label: 'Penitipan / Hotel' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  data-testid={`pet-kind-${opt.id.toLowerCase()}`}
+                  onClick={() => handleSelectKind(opt.id)}
+                  className={`rounded-lg border px-2.5 py-2 font-semibold transition-colors ${
+                    serviceKind === opt.id
+                      ? 'border-emerald-600 bg-emerald-600 text-white'
+                      : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-50'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Package selector linked to workspace products */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1 block font-semibold text-stone-700">Paket Layanan</label>
+              <select
+                value={resourceId}
+                onChange={(e) => handleSelectResource(e.target.value)}
+                className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs text-stone-900"
+              >
+                {resourcesForKind.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.label} ({formatRupiah(r.rateAmount)})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block font-semibold text-stone-700">
+                {serviceKind === 'PENITIPAN_HOTEL' ? 'Tarif per Malam (Rp)' : 'Biaya Layanan (Rp)'}
+              </label>
+              <input
+                type="number"
+                min="0"
+                required
+                value={unitRate}
+                onChange={(e) => setUnitRate(e.target.value)}
+                className="w-full rounded-lg border border-stone-300 px-3 py-2 font-mono text-xs tabular-nums"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1 block font-semibold text-stone-700">Nama Pemilik *</label>
+              <input
+                type="text"
+                required
+                data-testid="pet-owner-name-input"
+                value={ownerName}
+                onChange={(e) => setOwnerName(e.target.value)}
+                placeholder="Contoh: Ibu Rina"
+                className="w-full rounded-lg border border-stone-300 px-3 py-2 text-xs"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block font-semibold text-stone-700">No. WhatsApp</label>
+              <input
+                type="text"
+                data-testid="pet-owner-phone-input"
+                value={ownerPhone}
+                onChange={(e) => setOwnerPhone(e.target.value)}
+                placeholder="081234567890"
+                className="w-full rounded-lg border border-stone-300 px-3 py-2 font-mono text-xs"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2">
+            <div>
+              <label className="mb-1 block font-semibold text-stone-700">Nama Anabul *</label>
+              <input
+                type="text"
+                required
+                data-testid="pet-name-input"
+                value={petName}
+                onChange={(e) => setPetName(e.target.value)}
+                placeholder="Mochi"
+                className="w-full rounded-lg border border-stone-300 px-3 py-2 text-xs"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block font-semibold text-stone-700">Jenis Hewan</label>
+              <select
+                value={petSpecies}
+                onChange={(e) => setPetSpecies(e.target.value as PetServiceOrder['petSpecies'])}
+                className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-2 text-xs"
+              >
+                <option value="KUCING">Kucing</option>
+                <option value="ANJING">Anjing</option>
+                <option value="KELINCI">Kelinci</option>
+                <option value="LAINNYA">Lainnya</option>
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block font-semibold text-stone-700">Ras</label>
+              <input
+                type="text"
+                value={breed}
+                onChange={(e) => setBreed(e.target.value)}
+                placeholder="Persia / Poodle"
+                className="w-full rounded-lg border border-stone-300 px-3 py-2 text-xs"
+              />
+            </div>
+          </div>
+
+          {/* Schedule fields synced with existing booking-engine */}
+          {serviceKind === 'PENITIPAN_HOTEL' ? (
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="mb-1 block font-semibold text-stone-700">Check-In</label>
+                <input
+                  type="date"
+                  required
+                  value={checkInDate}
+                  onChange={(e) => setCheckInDate(e.target.value)}
+                  className="w-full rounded-lg border border-stone-300 px-2.5 py-2 font-mono text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-stone-700">Lama (Malam)</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={30}
+                  value={nights}
+                  onChange={(e) => setNights(Math.max(1, Number(e.target.value) || 1))}
+                  className="w-full rounded-lg border border-stone-300 px-2.5 py-2 font-mono text-xs tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-stone-700">Kandang / Room</label>
+                <input
+                  type="text"
+                  value={cageNumber}
+                  onChange={(e) => setCageNumber(e.target.value)}
+                  placeholder="Room VIP-02"
+                  className="w-full rounded-lg border border-stone-300 px-2.5 py-2 text-xs"
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block font-semibold text-stone-700">Tanggal Jadwal</label>
+                  <input
+                    type="date"
+                    required
+                    value={checkInDate}
+                    onChange={(e) => setCheckInDate(e.target.value)}
+                    className="w-full rounded-lg border border-stone-300 px-3 py-2 font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold text-stone-700">Durasi (Jam)</label>
+                  <select
+                    value={durationHours}
+                    onChange={(e) => setDurationHours(Number(e.target.value) || 1)}
+                    className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs"
+                  >
+                    {[1, 2, 3].map((h) => (
+                      <option key={h} value={h}>
+                        {h} Jam
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-stone-700">
+                  Pilih Slot Jam (Tersinkron dengan Etalase Publik)
+                </label>
+                <div className="grid grid-cols-5 gap-1.5">
+                  {DEFAULT_BOOKING_TIME_SLOTS.map((slot) => {
+                    const isBusy =
+                      !linkedBookingCode &&
+                      hasScheduleSlotConflict(syncedBusySlots, {
+                        resourceId: resourceId || serviceKind,
+                        date: checkInDate,
+                        timeSlot: slot,
+                        durationHours: 1,
+                      });
+                    const selected = scheduledTime === slot && !isBusy;
+                    return (
+                      <button
+                        key={slot}
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => setScheduledTime(slot)}
+                        className={`rounded-lg border py-1.5 font-mono text-[11px] font-semibold ${
+                          isBusy
+                            ? 'border-stone-200 bg-stone-100 text-stone-400 line-through cursor-not-allowed'
+                            : selected
+                              ? 'border-emerald-600 bg-emerald-600 text-white'
+                              : 'border-stone-200 bg-white text-stone-800 hover:border-emerald-500'
+                        }`}
+                      >
+                        {slot}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1 block font-semibold text-stone-700">Catatan Vaksin</label>
+              <input
+                type="text"
+                value={vaccineNote}
+                onChange={(e) => setVaccineNote(e.target.value)}
+                placeholder="Vaksin F4 / Rabies aktif"
+                className="w-full rounded-lg border border-stone-300 px-3 py-2 text-xs"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block font-semibold text-stone-700">
+                {serviceKind === 'PENITIPAN_HOTEL' ? 'Catatan Pakan / Makan' : 'Catatan Treatment / Kondisi Kulit'}
+              </label>
+              <input
+                type="text"
+                value={serviceKind === 'PENITIPAN_HOTEL' ? feedingNote : treatmentNote}
+                onChange={(e) =>
+                  serviceKind === 'PENITIPAN_HOTEL'
+                    ? setFeedingNote(e.target.value)
+                    : setTreatmentNote(e.target.value)
+                }
+                placeholder={
+                  serviceKind === 'PENITIPAN_HOTEL'
+                    ? 'Makan 2x sehari 40gr'
+                    : 'Jamur area telinga / sensitif blower'
+                }
+                className="w-full rounded-lg border border-stone-300 px-3 py-2 text-xs"
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between rounded-lg border border-stone-200 bg-stone-50 px-3 py-2">
+            <span className="text-stone-600">Estimasi Total Tagihan</span>
+            <span className="font-mono text-sm font-bold tabular-nums text-stone-900">
+              {formatRupiah(
+                serviceKind === 'PENITIPAN_HOTEL'
+                  ? new Decimal(Math.max(0, Number(unitRate) || 0))
+                      .times(Math.max(1, nights))
+                      .toFixed(4)
+                  : new Decimal(Math.max(0, Number(unitRate) || 0)).toFixed(4)
+              )}
+            </span>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setShowModal(false)}
+              className="rounded-lg border border-stone-300 px-4 py-2 text-xs font-semibold text-stone-700"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              data-testid="pet-submit-btn"
+              className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+            >
+              Simpan Jadwal & Layanan
+            </button>
+          </div>
+        </form>
+      </ModalShell>
+    </div>
+  );
+}
+

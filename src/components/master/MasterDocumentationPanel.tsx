@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   BookOpen,
   Check,
   CheckCircle2,
@@ -10,6 +11,7 @@ import {
   ExternalLink,
   FileCode2,
   KeyRound,
+  Layers,
   Radio,
   Search,
   Settings2,
@@ -21,9 +23,11 @@ import {
   buildEnvTemplate22Keys,
   buildFullMarkdownExport,
   GOOGLE_APPS_SCRIPT_CODE,
+  INFRA_THREE_LAYER_MAP,
   MASTER_FULL_PROMPT_TEXT,
   NEON_WAKEUP_MATRIX,
   SETUP_AUTOMATION_SECTIONS,
+  SYSTEM_LIMITS_GUARDRAILS,
 } from '../../data/masterDocumentationContent';
 import { ACTIVE_VERTICAL_DEFINITIONS, VERTICAL_GROUP_LABELS } from '../../lib/verticals/vertical-registry';
 import { useUrlSyncedTab } from '../../lib/navigation/url-tab-sync';
@@ -33,11 +37,13 @@ type DocSubTab = 'PROMPT' | 'API_KEYS' | 'AUTO_SETUP' | 'GOOGLE_SCRIPT' | 'AUDIT
 interface MasterDocumentationPanelProps {
   onOpenEnvSecrets: () => void;
   onOpenEnvChecker?: () => void;
+  onOpenRealtimeMonitor?: () => void;
 }
 
 export function MasterDocumentationPanel({
   onOpenEnvSecrets,
   onOpenEnvChecker,
+  onOpenRealtimeMonitor,
 }: MasterDocumentationPanelProps) {
   const [activeTab, setActiveTab] = useUrlSyncedTab<DocSubTab>({
     allowedTabs: ['PROMPT', 'API_KEYS', 'AUTO_SETUP', 'GOOGLE_SCRIPT', 'AUDIT_22_UMKM'],
@@ -110,17 +116,17 @@ export function MasterDocumentationPanel({
 
   const tabs: { id: DocSubTab; label: string; icon: React.ComponentType<{ className?: string; strokeWidth?: number }> }[] = [
     { id: 'PROMPT', label: 'Prompt Awal-Akhir', icon: BookOpen },
-    { id: 'API_KEYS', label: '22 API Keys & Sumber', icon: KeyRound },
+    { id: 'API_KEYS', label: 'API Keys & Sumber', icon: KeyRound },
     { id: 'AUTO_SETUP', label: 'Setting Otomatis', icon: Settings2 },
     { id: 'GOOGLE_SCRIPT', label: 'Google Apps Script', icon: FileCode2 },
-    { id: 'AUDIT_22_UMKM', label: 'Audit 25 UMKM & Neon', icon: ShieldCheck },
+    { id: 'AUDIT_22_UMKM', label: 'Peta Neon/Ably/Upstash & Batasan', icon: ShieldCheck },
   ];
 
   return (
-    <div className="space-y-6" data-testid="master-documentation-panel">
+    <div className="space-y-6 min-w-0" data-testid="master-documentation-panel">
       {/* Top Action Strip */}
-      <section className="bg-white border border-stone-200 rounded-xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="space-y-1">
+      <section className="bg-white border border-stone-200 rounded-xl p-5 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+        <div className="space-y-1 min-w-0">
           <h2 className="text-base font-bold text-stone-900 tracking-[-0.02em]">
             Arsip Dokumentasi Master &amp; Panduan Produksi
           </h2>
@@ -137,7 +143,7 @@ export function MasterDocumentationPanel({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() =>
@@ -166,11 +172,21 @@ export function MasterDocumentationPanel({
             <Code2 className="w-3.5 h-3.5 text-emerald-700" strokeWidth={1.75} />
             Unduh Script (.gs)
           </button>
+          {onOpenRealtimeMonitor && (
+            <button
+              type="button"
+              onClick={onOpenRealtimeMonitor}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+            >
+              <Layers className="w-3.5 h-3.5 text-emerald-700" strokeWidth={1.75} />
+              Monitor Ably &amp; Upstash
+            </button>
+          )}
           {onOpenEnvChecker && (
             <button
               type="button"
               onClick={onOpenEnvChecker}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-white hover:bg-stone-50 text-stone-800 border border-stone-200 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
             >
               <Radio className="w-3.5 h-3.5 text-emerald-700" strokeWidth={1.75} />
               Cek Status Env &amp; SSE
@@ -182,7 +198,7 @@ export function MasterDocumentationPanel({
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-stone-900 hover:bg-stone-800 text-white rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
           >
             <KeyRound className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
-            Buka Brankas 22 API Keys
+            Buka Brankas API Keys
           </button>
         </div>
       </section>
@@ -461,9 +477,117 @@ export function MasterDocumentationPanel({
         </section>
       )}
 
-      {/* TAB 5: AUDIT 22 UMKM & MODE HEMAT NEON */}
+      {/* TAB 5: PETA 3-LAPIS (NEON / ABLY / UPSTASH), BATASAN SISTEM & AUDIT 25 UMKM */}
       {activeTab === 'AUDIT_22_UMKM' && (
         <div className="space-y-6">
+          {/* 3-Layer Architecture Map: Neon vs Ably vs Upstash */}
+          <section
+            className="bg-white border border-stone-200 rounded-xl overflow-hidden"
+            data-testid="docs-three-layer-map"
+          >
+            <div className="px-5 py-4 border-b border-stone-200 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <Layers className="w-4 h-4 text-emerald-700 shrink-0" strokeWidth={1.75} />
+                <div>
+                  <h3 className="text-sm font-bold text-stone-900">
+                    Pemetaan Aksi: Neon PostgreSQL vs Ably Push vs Upstash Redis
+                  </h3>
+                  <p className="text-xs text-stone-500">
+                    Arsitektur Hibrida Opsi 2: operasional harian, booking landing page, stok sisa 1, dan nota WA berjalan tanpa membangunkan Neon DB.
+                  </p>
+                </div>
+              </div>
+              {onOpenRealtimeMonitor && (
+                <button
+                  type="button"
+                  onClick={onOpenRealtimeMonitor}
+                  className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 underline underline-offset-2"
+                >
+                  Lihat Isi Upstash &amp; Ably Live
+                </button>
+              )}
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-stone-200 bg-stone-50 text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                    <th className="py-2.5 px-4">Aksi / Alur Aplikasi</th>
+                    <th className="py-2.5 px-4">Neon PostgreSQL</th>
+                    <th className="py-2.5 px-4">Ably Realtime</th>
+                    <th className="py-2.5 px-4">Upstash Redis</th>
+                    <th className="py-2.5 px-4">Masa Simpan / Retensi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-stone-100">
+                  {INFRA_THREE_LAYER_MAP.map((row, idx) => {
+                    const isNeonSleeping = row.neon.startsWith('TIDUR');
+                    return (
+                      <tr key={idx} className="hover:bg-stone-50/70 align-top">
+                        <td className="py-3 px-4 font-semibold text-stone-900">{row.action}</td>
+                        <td className="py-3 px-4">
+                          <span
+                            className={`font-mono text-[11px] font-semibold ${
+                              isNeonSleeping ? 'text-emerald-700' : 'text-amber-700'
+                            }`}
+                          >
+                            {row.neon}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-stone-700">{row.ably}</td>
+                        <td className="py-3 px-4 text-stone-700">{row.upstash}</td>
+                        <td className="py-3 px-4 text-stone-600">{row.retention}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          {/* System Limits & Guardrails */}
+          <section
+            className="bg-white border border-stone-200 rounded-xl overflow-hidden"
+            data-testid="docs-system-limits"
+          >
+            <div className="px-5 py-4 border-b border-stone-200 flex items-center gap-2.5">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" strokeWidth={1.75} />
+              <div>
+                <h3 className="text-sm font-bold text-stone-900">
+                  Batasan Sistem &amp; Guardrails Kapasitas Saat Ini
+                </h3>
+                <p className="text-xs text-stone-500">
+                  Batas teknis layanan gratis/cloud yang dipakai beserta pengaman otomatis yang sudah dibangun di KasirAkun UMKM.
+                </p>
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-stone-200 bg-stone-50 text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                    <th className="py-2.5 px-4 w-52">Lapisan / Komponen</th>
+                    <th className="py-2.5 px-4">Batasan Teknis</th>
+                    <th className="py-2.5 px-4">Penanganan &amp; Pengaman Sistem</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-stone-100">
+                  {SYSTEM_LIMITS_GUARDRAILS.map((row, idx) => (
+                    <tr key={idx} className="hover:bg-stone-50/70 align-top">
+                      <td className="py-3 px-4 font-semibold text-stone-900 whitespace-nowrap">
+                        {row.layer}
+                      </td>
+                      <td className="py-3 px-4 font-mono text-[11px] text-stone-800 tabular-nums">
+                        {row.limitSpec}
+                      </td>
+                      <td className="py-3 px-4 text-stone-600 leading-relaxed">
+                        {row.currentGuardrail}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
           {/* Neon Wakeup Matrix */}
           <section className="bg-white border border-stone-200 rounded-xl overflow-hidden">
             <div className="px-5 py-4 border-b border-stone-200 flex items-center gap-2.5">
@@ -473,7 +597,7 @@ export function MasterDocumentationPanel({
                   Matriks Mode Hemat Database Neon (Kapan Tidur vs Bangun)
                 </h3>
                 <p className="text-xs text-stone-500">
-                  Default di Web, PWA, Android APK &amp; AAB adalah DAILY_SCHEDULED (hemat ~95% CU-hour, ~2x bangun/hari).
+                  Default di Web, PWA, Android APK &amp; AAB adalah DAILY_SCHEDULED (jam backup bisa diatur sendiri; hemat ~95% CU-hour).
                 </p>
               </div>
             </div>
@@ -521,16 +645,16 @@ export function MasterDocumentationPanel({
             </div>
             <div className="divide-y divide-stone-100">
               {AUDIT_FIXES_LOG.map((item, idx) => (
-                <div key={idx} className="p-4 grid grid-cols-1 md:grid-cols-12 gap-2 text-xs">
-                  <div className="md:col-span-3">
+                <div key={idx} className="p-4 grid grid-cols-1 md:grid-cols-12 gap-2 text-xs min-w-0">
+                  <div className="md:col-span-3 min-w-0 break-words">
                     <span className="font-mono text-[11px] font-bold text-stone-900">{item.severity}</span>
                     <p className="text-stone-600 font-medium mt-0.5">{item.scope}</p>
                   </div>
-                  <div className="md:col-span-4 text-stone-600">
+                  <div className="md:col-span-4 text-stone-600 min-w-0 break-words">
                     <span className="font-semibold text-stone-800">Temuan: </span>
                     {item.issue}
                   </div>
-                  <div className="md:col-span-5 text-emerald-900">
+                  <div className="md:col-span-5 text-emerald-900 min-w-0 break-words">
                     <span className="font-semibold">Perbaikan: </span>
                     {item.fix}
                   </div>

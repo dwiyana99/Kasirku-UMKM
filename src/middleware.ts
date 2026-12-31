@@ -41,6 +41,8 @@ export const config = {
 export interface SubdomainMiddlewareEnvOverride {
   mode?: string;
   rootDomain?: string;
+  getPlatformDomainConfig?: () => { mode?: string; rootDomain?: string };
+  resolveCustomDomainSlug?: (hostname: string) => string | null;
 }
 
 export interface WebRequestLike {
@@ -81,22 +83,28 @@ export function resolveSubdomainMiddlewareDecision(
   const hostHeader =
     request.headers.get('x-forwarded-host') || request.headers.get('host') || parsedUrl.host;
 
+  const dynamicCfg = envOverride?.getPlatformDomainConfig?.();
   const decision = resolveSubdomainRoutingDecision({
     hostHeader,
     pathname: parsedUrl.pathname,
     search: parsedUrl.search,
     method: request.method || 'GET',
-    envOverride,
+    envOverride: {
+      mode: dynamicCfg?.mode ?? envOverride?.mode,
+      rootDomain: dynamicCfg?.rootDomain ?? envOverride?.rootDomain,
+    },
+    resolveCustomDomainSlug: envOverride?.resolveCustomDomainSlug,
   });
 
   if (decision.action === 'REWRITE') {
+    const routingMode = decision.routingMode || 'SUBDOMAIN';
     return {
       type: 'rewrite',
       targetPath: decision.rewritePath,
       tenantSlug: decision.tenantSlug,
       headers: {
         'x-tenant-slug': decision.tenantSlug,
-        'x-landing-routing-mode': 'SUBDOMAIN',
+        'x-landing-routing-mode': routingMode,
         'x-landing-original-path': decision.originalPath,
       },
       decision,
@@ -117,7 +125,7 @@ export function resolveSubdomainMiddlewareDecision(
 }
 
 /**
- * Express middleware mounted in `server.ts` to execute subdomain-to-tenant-slug
+ * Express middleware mounted in `server.ts` to execute custom-domain & subdomain-to-tenant-slug
  * rewrites and canonical redirects at runtime.
  */
 export function createSubdomainRewriteMiddleware(
@@ -134,20 +142,26 @@ export function createSubdomainRewriteMiddleware(
       ? forwardedHost[0]
       : forwardedHost || req.headers.host || '';
 
+    const dynamicCfg = envOverride?.getPlatformDomainConfig?.();
     const decision = resolveSubdomainRoutingDecision({
       hostHeader: rawHost,
       pathname,
       search,
       method: req.method,
-      envOverride,
+      envOverride: {
+        mode: dynamicCfg?.mode ?? envOverride?.mode,
+        rootDomain: dynamicCfg?.rootDomain ?? envOverride?.rootDomain,
+      },
+      resolveCustomDomainSlug: envOverride?.resolveCustomDomainSlug,
     });
 
     if (decision.action === 'REWRITE') {
+      const routingMode = decision.routingMode || 'SUBDOMAIN';
       req.headers['x-tenant-slug'] = decision.tenantSlug;
-      req.headers['x-landing-routing-mode'] = 'SUBDOMAIN';
+      req.headers['x-landing-routing-mode'] = routingMode;
       req.headers['x-landing-original-path'] = decision.originalPath;
       res.setHeader('X-Tenant-Slug', decision.tenantSlug);
-      res.setHeader('X-Landing-Routing-Mode', 'SUBDOMAIN');
+      res.setHeader('X-Landing-Routing-Mode', routingMode);
       req.url = decision.rewritePath;
       return next();
     }

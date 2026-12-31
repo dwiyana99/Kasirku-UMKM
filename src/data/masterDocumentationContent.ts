@@ -177,7 +177,12 @@ Dukung 25 jenis usaha UMKM Indonesia secara native dalam registry terpadu (ACTIV
 [FASE 25 - LEWATI PIN PEMILIK, RADAR KAS & MULTI-CABANG, PERFORMA/KOMISI PEGAWAI, OPSI VARIAN/RACIKAN KATALOG WA & SAPA PELANGGAN CRM]
 - Pengaturan Keamanan Kasir menambahkan sakelar Lewati PIN otomatis untuk login Pemilik (bypassManagerPinForOwnerLogin) sambil tetap mengunci penuh akun STAFF.
 - Dashboard Pemilik (/dashboard) dilengkapi Radar Kas & Jatuh Tempo Terpusat (Kas/Bank, Piutang Kasbon/Kost/SPP, Hutang Tempo Supplier, Proyeksi Kas Bersih, perbandingan multi-cabang) serta Panduan Mulai Cepat 3 Langkah ber-Dark Mode yang bisa ditampilkan ulang.
-- Halaman Pegawai (/staff?tab=PERFORMANCE) memiliki tab Performa & Komisi berbasis Decimal.js; Web Profil (/toko/:slug) mendukung pilih varian produk & opsi racikan F&B sebelum kirim pesanan WA; dan CRM (/promo-crm?tab=CRM) dilengkapi panel Sapa Pelanggan (30+ hari tidak mampir & VIP) 1-klik WhatsApp + sisipan promo aktif.`;
+- Halaman Pegawai (/staff?tab=PERFORMANCE) memiliki tab Performa & Komisi berbasis Decimal.js; Web Profil (/toko/:slug) mendukung pilih varian produk & opsi racikan F&B sebelum kirim pesanan WA; dan CRM (/promo-crm?tab=CRM) dilengkapi panel Sapa Pelanggan (30+ hari tidak mampir & VIP) 1-klik WhatsApp + sisipan promo aktif.
+
+[FASE 26 & 27 - DIREKTORI PUBLIK (/jelajah) + PWA PENGUNJUNG, CUSTOM DOMAIN PER TOKO & MIGRASI DOMAIN UTAMA, SERTA PET SHOP LENGKAP + BOOKING TERSINKRON]
+- Direktori Publik UMKM (/jelajah & /direktori, GET /api/public/direktori): pengunjung umum tanpa login dapat mencari produk, restoran, info rental, kost, lapangan, hingga layanan Pet Shop dari seluruh UMKM mitra yang aktif tampil publik (pencarian kata kunci, filter kategori/kota/booking, zero HPP/PII) serta memasang PWA langsung di HP tanpa memakai APK operasional pemilik/pegawai.
+- Custom Domain & Migrasi Domain Utama (Master Admin -> Landing Page UMKM -> sub-tab Domain Utama & Custom Domain): setiap toko dapat memakai alamat bawaan (/toko/:slug atau subdomain) maupun Custom Domain sendiri (CNAME + TXT verifikasi DNS live & Host-header rewrite). Jika domain utama sistem berpindah, seluruh toko bawaan otomatis mengikuti tanpa setel manual, sedangkan custom domain tetap mengikuti selama CNAME menunjuk ke target hosting/edge yang sama.
+- Vertikal Pet Shop Lengkap (PET_SHOP): mendukung penjualan produk hewan, layanan Treatment & Terapi (anti-jamur/kutu/telinga/kuku), Penitipan Hewan (Pet Hotel multi-malam), dan Jadwal Booking yang 100% memakai mesin & pengaturan penjadwalan sebelumnya (DEFAULT_BOOKING_TIME_SLOTS, extractPublicBusySlots, hasScheduleSlotConflict, acquireScheduleSlotLocks, StorefrontBookingModal) agar slot operasional internal & booking publik selalu tersinkron anti bentrok.`;
 
 export const API_KEY_DOCS: ApiKeyDocEntry[] = [
   {
@@ -693,61 +698,207 @@ function jsonResponse_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }`;
 
+export interface InfraThreeLayerRow {
+  action: string;
+  neon: string;
+  ably: string;
+  upstash: string;
+  localOrOther: string;
+  retention: string;
+}
+
+export const INFRA_THREE_LAYER_MAP: InfraThreeLayerRow[] = [
+  {
+    action: 'Transaksi POS kasir, ubah stok, catat biaya & operasional harian',
+    neon: 'TIDUR (0 query)',
+    ably: 'Push delta otomatis jika >= 2 perangkat online',
+    upstash: 'Tidak dipakai (fallback 26 jam jika Ably mati)',
+    localOrOther: 'IndexedDB lokal (offline_transactions & pending_workspaces)',
+    retention: 'Permanen di perangkat & masuk Neon saat backup harian/manual',
+  },
+  {
+    action: 'Sinkronisasi Kasir <-> HP Owner <-> Dapur (KDS) <-> Layar Pembeli <-> QR Meja',
+    neon: 'TIDUR (0 query)',
+    ably: 'UTAMA (Push SSE instan, 6 juta pesan/bln gratis)',
+    upstash: 'Tidak dipakai (kecuali Ably belum diisi)',
+    localOrOther: 'Outbox persisten lokal (FIFO anti-hilang saat sinyal putus)',
+    retention: 'Real-time live (catch-up harian 26 jam)',
+  },
+  {
+    action: 'Tautan Nota & Laporan WhatsApp (/dokumen/:token — PDF/Excel)',
+    neon: 'TIDUR (0 query)',
+    ably: 'Tidak dipakai',
+    upstash: 'UTAMA (ka:pubdoc:<token>, simpan JSON nota)',
+    localOrOther: 'Token bertanda tangan HMAC (s1.*) sebagai fallback tanpa DB',
+    retention: '30 hari otomatis (auto-expire TTL)',
+  },
+  {
+    action: 'Booking Jadwal Landing Page UMKM (Lapangan, Rental, Salon, Resto, dll.)',
+    neon: 'TIDUR (0 query saat pelanggan booking)',
+    ably: 'Push notif instan ke perangkat pemilik (STOREFRONT_BOOKING_UPDATE)',
+    upstash: 'UTAMA: daftar booking (ka:pubbookings:*) + kunci slot atomik SET NX (ka:slotlock:*)',
+    localOrOther: 'Otomatis ikut tersimpan permanen ke Neon saat Backup DB harian/manual',
+    retention: '60 hari & maks. 300 booking terakhir/UMKM di Upstash; permanen di Neon setelah backup',
+  },
+  {
+    action: 'Pembelian Barang Stok Terbatas di Landing Page (Stok sisa 1 -> Stok Habis)',
+    neon: 'TIDUR (0 query saat pelanggan pesan)',
+    ably: 'Push update stok live ke perangkat pemilik (STOREFRONT_STOCK_UPDATE)',
+    upstash: 'UTAMA: counter stok atomik DECRBY + rollback INCRBY (ka:stock:*)',
+    localOrOther: 'Otomatis sinkron ulang saat pemilik restok/backup workspace',
+    retention: '60 hari di Upstash; langsung diperbarui saat pemilik restok',
+  },
+  {
+    action: 'Backup Harian Otomatis (default 00:00 WITA, jam bisa diatur sendiri) / Backup Manual',
+    neon: 'BANGUN (1x tulis konsolidasi Delta + Gzip)',
+    ably: 'Tidak dipakai',
+    upstash: 'Riwayat booking terbaru otomatis dilebur masuk ke snapshot Neon',
+    localOrOther: 'Antrean foto/PDF diunggah ke S3 Object Storage dulu sebelum tulis Delta',
+    retention: 'Permanen di Neon PostgreSQL',
+  },
+  {
+    action: 'Login / Daftar Akun / Reset Sandi / Kelola Akun Master Admin',
+    neon: 'BANGUN (1x singkat verifikasi & tarik data)',
+    ably: 'Single-Device Guard (keluarkan perangkat lama secara live)',
+    upstash: 'Tidak dipakai',
+    localOrOther: 'Daftar Akun Master Admin sengaja TIDAK di-cache di browser',
+    retention: 'Permanen di Neon PostgreSQL',
+  },
+  {
+    action: 'Katalog Master Barang (~9.000+ item) di Master Admin & Kasir',
+    neon: 'BANGUN hanya saat versi katalog berubah (ETag / stale-while-revalidate)',
+    ably: 'Tidak dipakai',
+    upstash: 'Tidak dipakai',
+    localOrOther: 'IndexedDB lokal (tampil instan dari cache, cek pembaruan di latar belakang)',
+    retention: 'Tersimpan lokal hingga ada perubahan katalog di server',
+  },
+  {
+    action: 'Upload Foto Produk, Logo, Banner Landing Page & Bukti PDF',
+    neon: 'TIDUR (0 query saat upload)',
+    ably: 'Tidak dipakai',
+    upstash: 'Tidak dipakai',
+    localOrOther: 'Neon Object Storage / S3 (kompresi foto <=200 KB, PDF <=2 MB)',
+    retention: 'Permanen di Object Storage (portabel ke MinIO / R2)',
+  },
+  {
+    action: 'Pembayaran DOKU QRIS Dinamis (Webhook Lunas)',
+    neon: 'TIDUR jika kasir sedang online; BANGUN hanya untuk langganan SaaS / kasir offline',
+    ably: 'Push status lunas seketika ke kasir & layar QR',
+    upstash: 'Fallback buffer jika Ably tidak aktif',
+    localOrOther: 'Verifikasi HMAC-SHA256 DOKU di server',
+    retention: 'Permanen di Neon saat transaksi tersinkron',
+  },
+];
+
+export interface SystemLimitRow {
+  layer: string;
+  limitSpec: string;
+  currentGuardrail: string;
+}
+
+export const SYSTEM_LIMITS_GUARDRAILS: SystemLimitRow[] = [
+  {
+    layer: 'Neon PostgreSQL (Free Tier)',
+    limitSpec: 'Kuota compute jam/bulan terbatas; otomatis tidur setelah 5 menit idle',
+    currentGuardrail: 'Mode Hemat DB default (jam backup bisa diatur sendiri di panel notifikasi gabungan), ~1–2x bangun/hari (~95% lebih hemat).',
+  },
+  {
+    layer: 'Ably Realtime (Free Tier)',
+    limitSpec: '6.000.000 pesan/bulan · maks. 200 koneksi simultan aktif bersamaan',
+    currentGuardrail: 'Smart 2-Device Gate: UMKM yang hanya buka 1 perangkat otomatis menidurkan Ably; baru aktif otomatis saat >= 2 perangkat online (atau notif penting landing page).',
+  },
+  {
+    layer: 'Upstash Redis (Free Tier)',
+    limitSpec: '500.000 perintah/bulan · penyimpanan 256 MB · maks. 10 MB/request',
+    currentGuardrail: 'Hanya menyimpan data kecil ber-TTL otomatis: Nota WA 30 hari, Booking/Kunci Slot/Stok Live 60 hari (maks. 300 booking terakhir/UMKM), Catch-up 26 jam; otomatis terhapus saat kedaluwarsa.',
+  },
+  {
+    layer: 'Vercel Serverless Function',
+    limitSpec: 'Batas payload request/response 4,5 MB · timeout fungsi serverless',
+    currentGuardrail: 'Sync Delta + kompresi Gzip (>82% lebih kecil) & transport __gzipBase64 khusus Android CapacitorHttp; pemindaian Upstash dibatasi aman.',
+  },
+  {
+    layer: 'Upload Media & Object Storage',
+    limitSpec: 'Foto JPEG/PNG/WebP maks. 200 KB (kompresi otomatis) · PDF maks. 2 MB',
+    currentGuardrail: 'Isolasi folder per tenantId; folder receipts & proofs diblokir dari akses publik; adaptor S3 standar (bisa pindah ke MinIO/R2).',
+  },
+  {
+    layer: 'Anti-Rebutan Jadwal & Stok',
+    limitSpec: 'Persaingan 2+ pelanggan pada milidetik yang sama (1 ms apart)',
+    currentGuardrail: 'Redis SET NX (jadwal multi-jam dengan rollback atomik) & DECRBY/INCRBY (stok sisa 1 otomatis berubah jadi Stok Habis; pembeli ke-2 dapat HTTP 409 + update layar instan).',
+  },
+  {
+    layer: 'Cache Browser/PWA/APK & Privasi',
+    limitSpec: 'IndexedDB dibersihkan jika user menghapus Site Data / mode Incognito',
+    currentGuardrail: 'Meminta navigator.storage.persist(); Katalog Master ~9rb item di-cache IndexedDB; Daftar Akun Master Admin sengaja tidak di-cache agar status langganan/suspend selalu real-time.',
+  },
+  {
+    layer: 'Keamanan, Rate Limit & Log',
+    limitSpec: 'Brute-force PIN/login & spam booking publik',
+    currentGuardrail: 'PIN Pemilik lockout 5x/60 dtk, rate limit IP pada auth/booking/reserve-order/dokumen publik, serta Log Aktivitas otomatis bersih >7 hari.',
+  },
+];
+
 export const NEON_WAKEUP_MATRIX = [
   {
-    activity: 'Cek koneksi /api/ping',
+    activity: 'Cek koneksi /api/ping & Monitor Ably / Upstash Master Admin',
     neonStatus: 'TIDUR (0 Query)',
-    mechanism: 'Respon ringan langsung di Express/Vercel tanpa menyentuh Prisma.',
+    mechanism: 'Membaca status runtime, Ably /stats & Upstash Redis SCAN/TTL langsung tanpa menyentuh Prisma Neon.',
   },
   {
     activity: 'Transaksi POS, stok, biaya & operasional siang hari',
     neonStatus: 'TIDUR (0 Query)',
-    mechanism: 'Local-first IndexedDB (offline_transactions & pending_workspaces).',
+    mechanism: 'Local-first IndexedDB (offline_transactions & pending_workspaces) + push Ably jika >= 2 perangkat.',
   },
   {
-    activity: 'Layar Pelanggan, KDS Dapur & QR Meja real-time',
+    activity: 'Layar Pelanggan, KDS Dapur, QR Meja & Multi-Perangkat Owner',
     neonStatus: 'TIDUR (0 Query)',
-    mechanism: 'SSE + Upstash Redis REST (realtime-bus.ts) lintas instance Vercel.',
+    mechanism: 'Ably Free Push SSE (ably-realtime.ts) dengan Smart 2-Device Gate; fallback Upstash jika Ably kosong.',
   },
   {
-    activity: 'Cek Katalog Barcode Master saat login (cache cocok)',
+    activity: 'Tautan Nota & Laporan WA (/dokumen/:token) + Unduh PDF/Excel',
     neonStatus: 'TIDUR (0 Query)',
-    mechanism: 'HTTP ETag -> 304 Not Modified.',
+    mechanism: 'Disimpan di Upstash Redis (ka:pubdoc:*, TTL 30 hari) + fallback token HMAC stateless.',
   },
   {
-    activity: 'Login / Bootstrap pertama di perangkat baru',
+    activity: 'Booking Jadwal & Beli Barang Stok Sisa 1 di Landing Page UMKM',
+    neonStatus: 'TIDUR (0 Query)',
+    mechanism: 'Kunci atomik Upstash (ka:slotlock:* & ka:stock:*, TTL 60 hari) + daftar booking (ka:pubbookings:*, maks 300) + push Ably ke perangkat pemilik.',
+  },
+  {
+    activity: 'Cek Katalog Barcode Master saat login (cache IndexedDB cocok)',
+    neonStatus: 'TIDUR (0 Query)',
+    mechanism: 'Stale-while-revalidate IndexedDB + HTTP ETag -> 304 Not Modified.',
+  },
+  {
+    activity: 'Login / Bootstrap pertama, Daftar Akun & Menu Akun Master Admin',
     neonStatus: 'BANGUN (1x singkat)',
-    mechanism: 'Tarik snapshot tenant & verifikasi sesi Better Auth.',
+    mechanism: 'Verifikasi sesi Better Auth & tarik snapshot terbaru (Daftar Akun Master tidak di-cache di browser).',
   },
   {
-    activity: 'Backup otomatis harian 00:00 WITA + jitter 0-299 detik',
+    activity: 'Backup otomatis harian (default 00:00 WITA, jam bisa diatur sendiri)',
     neonStatus: 'BANGUN (1x konsolidasi)',
-    mechanism: '1x POST /api/db/workspace/:id/delta (Delta + Gzip / __gzipBase64 di Android).',
+    mechanism: '1x POST /api/db/workspace/:id/delta (Delta + Gzip / __gzipBase64 di Android) sekaligus melebur booking Upstash ke Neon.',
   },
   {
-    activity: 'Perangkat mati/offline saat 00:00 WITA (Android Doze / tutup toko)',
-    neonStatus: 'BANGUN (1x besok hari)',
-    mechanism: 'Susul otomatis saat login, saat online kembali (PWA Background Sync), atau saat aplikasi dibuka (visibilitychange / focus / Capacitor resume).',
+    activity: 'Perangkat mati/offline saat jam backup malam (tutup toko / Doze)',
+    neonStatus: 'BANGUN (1x keesokan hari)',
+    mechanism: 'Susul otomatis saat login, saat online kembali, atau saat aplikasi dibuka (status & log terlihat di notifikasi gabungan Ably + DB).',
   },
   {
-    activity: 'Klik tombol opsional Backup Sekarang',
+    activity: 'Klik tombol opsional Backup DB Manual',
     neonStatus: 'BANGUN (1x langsung)',
-    mechanism: 'Langsung mengirim seluruh antrean IndexedDB + delta ke Neon kapan saja.',
+    mechanism: 'Mengirim seluruh antrean lokal, media S3, dan melebur booking Upstash ke Neon kapan saja.',
   },
   {
-    activity: 'Cek Status Env & Ping SSE/Upstash (Cek Cepat di Master Admin)',
+    activity: 'Webhook DOKU QRIS Kasir (saat kasir aktif di Ably/SSE)',
     neonStatus: 'TIDUR (0 Query)',
-    mechanism: 'Membaca process.env server + ping langsung Upstash Redis REST (/ping) & EventSource SSE tanpa menyentuh Prisma Neon (ping DB hanya berjalan bila tombol + Ping Neon DB diklik).',
-  },
-  {
-    activity: 'Webhook DOKU QRIS Kasir (saat kasir aktif di SSE)',
-    neonStatus: 'TIDUR (0 Query)',
-    mechanism: 'Status lunas dikirim lewat SSE/Upstash; hanya tulis ke Neon jika tidak ada listener SSE.',
+    mechanism: 'Status lunas dikirim lewat Ably Push; hanya tulis ke Neon jika tidak ada listener aktif.',
   },
   {
     activity: 'Pencatatan & Backup Log Sistem Harian (Retensi 7 Hari)',
     neonStatus: 'TIDUR (0 Query saat idle)',
-    mechanism: 'Dicatat lokal terlebih dahulu; hanya mirror ke Postgres jika Neon sudah hangat (isNeonWarm) dan disinkronkan 1x sehari pukul 00:00 WITA bila ada log baru.',
+    mechanism: 'Dicatat lokal terlebih dahulu; hanya mirror ke Postgres jika Neon sudah hangat dan disinkronkan saat backup harian.',
   },
 ];
 
@@ -908,12 +1059,18 @@ export const AUDIT_FIXES_LOG = [
     issue: 'Pemilik yang merangkap kasir di perangkat pribadi tetap diminta memasukkan PIN berulang kali; Dashboard belum menyatukan saldo kas, piutang (Kasbon/Kost/SPP), hutang supplier tempo, dan komparasi multi-cabang dalam satu radar; pemilik belum punya rekap performa penjualan & estimasi komisi per pegawai; katalog WhatsApp /toko/:slug belum bisa memilih varian ukuran/warna atau racikan F&B; dan CRM belum punya deteksi otomatis pelanggan 30+ hari tidak mampir & VIP untuk follow-up 1-klik WA.',
     fix: 'Menambahkan bypassManagerPinForOwnerLogin di manager-pin-guard.ts & CashierSecuritySettingsCard.tsx (tetap mewajibkan PIN untuk akun STAFF); membangun cashflow-radar-engine.ts + OwnerCashflowRadarCard.tsx serta dukungan Dark Mode + tombol tampilkan ulang Panduan Mulai Cepat di /dashboard; membangun staff-performance-engine.ts + StaffPerformanceTab.tsx di /staff?tab=PERFORMANCE; memproyeksikan varian & modifier aman (tanpa HPP/resep) ke /api/public/toko/:slug dengan StorefrontOptionPickerModal.tsx & wa-order-cart.ts; serta membangun crm-retention-engine.ts + CrmRetentionPanel.tsx untuk follow-up 1-klik WhatsApp di CRM Lite maupun Pro.',
   },
+  {
+    severity: 'OPSI 2, ANTI-REBUTAN & MONITOR UPSTASH (FASE 26)',
+    scope: 'Tautan Nota WA 30 Hari, Booking & Stok Anti-Rebutan Atomik 60 Hari (Upstash + Ably), Notifikasi Backup Kustom, Cache Katalog Master & Inspektor Upstash Master Admin',
+    issue: 'Tautan nota WhatsApp /dokumen/:token sempat gagal saat cold start serverless; banner backup bawah mengganggu dan jam backup belum bisa diatur langsung di panel status; booking jadwal & stok sisa 1 di landing page berisiko bentrok pada milidetik sama; Katalog Master ~9rb item terasa lambat saat buka ulang; serta Master Admin belum bisa melihat langsung isi data aktif yang tersimpan di Upstash Redis.',
+    fix: 'Mengamankan /dokumen/:token dengan Upstash (TTL 30 hari) + fallback token HMAC stateless; menggabungkan status Ably, riwayat log backup otomatis/manual, dan pengaturan jam backup kustom ke panel notifikasi ringkas; menerapkan penguncian atomik Upstash SET NX untuk jadwal booking (60 hari, maks 300/UMKM) dan DECRBY/INCRBY untuk stok terbatas (otomatis berubah jadi Stok Habis saat 0 + HTTP 409 & sinkron Ably); menambahkan cache IndexedDB stale-while-revalidate untuk Katalog Master (~9rb item) sambil menjaga Menu Akun Master Admin tetap tanpa cache; serta membangun Inspektor Isi Data Upstash (GET /api/master/upstash-monitor) dan pemetaan 3-lapis + batasan sistem di Master Console.',
+  },
 ];
 
 export function buildEnvTemplate22Keys(): string {
   const lines = [
     '# ==========================================================================',
-    '# KASIRAKUN UMKM — TEMPLATE 22 ENVIRONMENT VARIABLES RESMI',
+    '# KASIRAKUN UMKM — TEMPLATE 22+ ENVIRONMENT VARIABLES RESMI',
     '# Simpan di Vercel Environment Variables atau Brankas Master Admin',
     '# ==========================================================================',
     '',
@@ -940,6 +1097,14 @@ export function buildFullMarkdownExport(): string {
       `### ${s.title}\n${s.summary}\n> ${s.autoNote}\n\n${s.steps.map((st, idx) => `${idx + 1}. ${st}`).join('\n')}`,
   ).join('\n\n');
 
+  const threeLayerTable = INFRA_THREE_LAYER_MAP.map(
+    (r) => `| ${r.action} | ${r.neon} | ${r.ably} | ${r.upstash} | ${r.retention} |`,
+  ).join('\n');
+
+  const limitsTable = SYSTEM_LIMITS_GUARDRAILS.map(
+    (r) => `| ${r.layer} | ${r.limitSpec} | ${r.currentGuardrail} |`,
+  ).join('\n');
+
   const neonTable = NEON_WAKEUP_MATRIX.map(
     (r) => `| ${r.activity} | **${r.neonStatus}** | ${r.mechanism} |`,
   ).join('\n');
@@ -956,7 +1121,7 @@ export function buildFullMarkdownExport(): string {
 ${MASTER_FULL_PROMPT_TEXT}
 \`\`\`
 
-## 2. Daftar Lengkap 22 API Keys & Cara Mendapatkan Valuenya
+## 2. Daftar Lengkap API Keys & Cara Mendapatkan Valuenya
 
 | No | Key | Layanan | Status | Cara Mendapatkan |
 |---:|---|---|---|---|
@@ -966,19 +1131,31 @@ ${apiTable}
 
 ${setupText}
 
-## 4. Matriks Mode Hemat Database Neon (Kapan Tidur vs Bangun)
+## 4. Pemetaan 3-Lapis: Neon PostgreSQL vs Ably Push vs Upstash Redis
+
+| Aksi / Fitur | Neon PostgreSQL | Ably Realtime | Upstash Redis | Retensi / Masa Simpan |
+|---|---|---|---|---|
+${threeLayerTable}
+
+## 5. Batasan Sistem & Guardrails Teknis
+
+| Lapisan / Komponen | Batasan Teknis | Penanganan & Guardrail Sistem |
+|---|---|---|
+${limitsTable}
+
+## 6. Matriks Mode Hemat Database Neon (Kapan Tidur vs Bangun)
 
 | Aktivitas / Kondisi | Status Database Neon | Mekanisme |
 |---|---|---|
 ${neonTable}
 
-## 5. Google Apps Script (Backup Otomatis Drive -> Google Sheets)
+## 7. Google Apps Script (Backup Otomatis Drive -> Google Sheets)
 
 \`\`\`javascript
 ${GOOGLE_APPS_SCRIPT_CODE}
 \`\`\`
 
-## 6. Ringkasan Perbaikan Hasil Audit
+## 8. Ringkasan Perbaikan Hasil Audit
 
 ${fixesTable}
 `;

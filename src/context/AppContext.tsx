@@ -2946,6 +2946,35 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return true;
       }
 
+      if (evt.type === 'STOREFRONT_STOCK_UPDATE') {
+        const updatedStocks =
+          payload.updatedStocks && typeof payload.updatedStocks === 'object'
+            ? (payload.updatedStocks as Record<string, number>)
+            : null;
+        if (!updatedStocks || Object.keys(updatedStocks).length === 0) return false;
+
+        setWorkspaces((prev) =>
+          prev.map((w) => {
+            if (w.tenant.id !== targetTenantId) return w;
+            return {
+              ...w,
+              products: (w.products ?? []).map((p) => {
+                const nextRaw = updatedStocks[p.id];
+                if (typeof nextRaw !== 'number' || !Number.isFinite(nextRaw)) return p;
+                const nextQty = Math.max(0, Math.floor(nextRaw));
+                return {
+                  ...p,
+                  stockQty: nextQty.toFixed(4),
+                  isAvailable: nextQty > 0,
+                };
+              }),
+            };
+          }),
+        );
+        setLastLiveEventAt(evt.emittedAt || new Date().toISOString());
+        return true;
+      }
+
       return false;
     },
     [localDeviceId],

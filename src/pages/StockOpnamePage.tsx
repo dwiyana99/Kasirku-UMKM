@@ -461,13 +461,20 @@ export function StockOpnamePage() {
                                 min="0"
                                 aria-label={`Hitungan fisik ${pName}`}
                                 value={new Decimal(item.physicalQty).toDecimalPlaces(2).toString()}
-                                onChange={(e) =>
-                                  updateOpnamePhysicalQty(
-                                    activeSession.id,
-                                    item.productId,
-                                    e.target.value || '0'
-                                  )
-                                }
+                                onChange={(e) => {
+                                  const raw = e.target.value.trim();
+                                  if (!raw) {
+                                    updateOpnamePhysicalQty(activeSession.id, item.productId, '0');
+                                    return;
+                                  }
+                                  try {
+                                    const parsed = new Decimal(raw);
+                                    const safe = !parsed.isFinite() || parsed.lt(0) ? '0' : parsed.toString();
+                                    updateOpnamePhysicalQty(activeSession.id, item.productId, safe);
+                                  } catch {
+                                    updateOpnamePhysicalQty(activeSession.id, item.productId, '0');
+                                  }
+                                }}
                                 className="w-24 px-2 py-1 text-right font-mono tabular-nums text-xs border border-stone-300 rounded-md"
                               />
                               <span className="text-[11px] text-stone-500">{pUnit}</span>

@@ -1,6 +1,6 @@
 import Decimal from 'decimal.js';
 import { buildWhatsappDirectUrl } from '../landing/url-helper.ts';
-import type { CrmCustomer, Order, Promotion } from '../../types/domain';
+import type { CrmCustomer, Order, Promotion } from '../../types/domain.ts';
 
 export type CustomerRetentionSegment = 'DORMANT' | 'VIP' | 'ACTIVE' | 'NEW_CONTACT';
 

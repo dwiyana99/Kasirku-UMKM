@@ -518,6 +518,9 @@ export function buildProductionEnvSnippet(config: InfraMigrationConfig): string 
     `# 8. Upstash Redis REST (OPSIONAL — SSE multi-perangkat & Customer Display tanpa membangunkan Neon DB)`,
     `UPSTASH_REDIS_REST_URL=""`,
     `UPSTASH_REDIS_REST_TOKEN=""`,
+    ``,
+    `# 9. Ably Realtime Pub/Sub (OPSIONAL — sinkronisasi KDS, POS & Layar Pelanggan lintas perangkat)`,
+    `ABLY_API_KEY=""`,
   ].join('\n');
 }
 

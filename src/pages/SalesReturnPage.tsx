@@ -110,7 +110,15 @@ export function SalesReturnPage() {
     let activeCount = 0;
 
     for (const item of selectedOrder.items) {
-      const q = new Decimal(qtyInputs[item.productId] || '0');
+      let q = new Decimal(0);
+      try {
+        const parsed = new Decimal((qtyInputs[item.productId] || '0').trim() || '0');
+        if (parsed.isFinite() && parsed.gt(0)) {
+          q = parsed;
+        }
+      } catch {
+        q = new Decimal(0);
+      }
       if (q.gt(0)) {
         activeCount += 1;
         sub = sub.plus(new Decimal(item.unitPrice || '0').times(q));

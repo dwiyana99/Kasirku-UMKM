@@ -91,22 +91,22 @@ export function PeriodLockPanel({ onNotify }: PeriodLockPanelProps) {
       <div className="p-5 grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Readiness & Lock Action */}
         <div className="lg:col-span-7 space-y-4">
-          <div className="grid grid-cols-3 gap-3 bg-stone-50 dark:bg-stone-900/50 border border-stone-200 dark:border-stone-800 rounded-xl p-3.5">
-            <div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-stone-50 dark:bg-stone-900/50 border border-stone-200 dark:border-stone-800 rounded-xl p-3.5">
+            <div className="min-w-0">
               <p className="text-[11px] text-stone-500 dark:text-stone-400">Penjualan</p>
-              <p className="text-sm font-mono font-bold tabular-nums text-stone-900 dark:text-stone-100 mt-0.5">
+              <p className="text-sm font-mono font-bold tabular-nums text-stone-900 dark:text-stone-100 mt-0.5 truncate">
                 {formatRupiah(readiness.monthRevenue)}
               </p>
             </div>
-            <div>
+            <div className="min-w-0">
               <p className="text-[11px] text-stone-500 dark:text-stone-400">Biaya Operasional</p>
-              <p className="text-sm font-mono font-bold tabular-nums text-stone-900 dark:text-stone-100 mt-0.5">
+              <p className="text-sm font-mono font-bold tabular-nums text-stone-900 dark:text-stone-100 mt-0.5 truncate">
                 {formatRupiah(readiness.monthExpense)}
               </p>
             </div>
-            <div>
+            <div className="min-w-0">
               <p className="text-[11px] text-stone-500 dark:text-stone-400">Transaksi Lunas</p>
-              <p className="text-sm font-mono font-bold tabular-nums text-emerald-700 dark:text-emerald-400 mt-0.5">
+              <p className="text-sm font-mono font-bold tabular-nums text-emerald-700 dark:text-emerald-400 mt-0.5 truncate">
                 {readiness.paidOrderCount} nota
               </p>
             </div>

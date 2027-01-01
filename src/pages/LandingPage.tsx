@@ -329,11 +329,11 @@ export function LandingPage() {
     <div className="min-h-screen bg-[#FAFAF9] text-stone-900 antialiased">
       {/* Clean 3-Zone Top Navigation */}
       <header className="sticky top-0 z-40 bg-[#FAFAF9]/95 backdrop-blur-sm border-b border-stone-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2 sm:gap-4 lg:gap-8">
           <button
             type="button"
             onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-            className="text-base font-bold tracking-tight text-stone-900 whitespace-nowrap shrink-0"
+            className="text-sm sm:text-base font-bold tracking-tight text-stone-900 whitespace-nowrap shrink-0"
           >
             KasirAkun <span className="text-emerald-700">UMKM</span>
           </button>
@@ -378,13 +378,13 @@ export function LandingPage() {
             </button>
           </nav>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <button
               type="button"
               onClick={() => navigate('/jelajah')}
               className="md:hidden text-xs font-semibold text-emerald-700 hover:text-emerald-800 whitespace-nowrap shrink-0"
             >
-              Jelajah Toko
+              Jelajah
             </button>
             <button
               type="button"
@@ -397,7 +397,7 @@ export function LandingPage() {
               type="button"
               data-testid="landing-goto-demo-btn"
               onClick={() => navigate('/demo')}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap shrink-0 transition-colors"
+              className="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-4 py-1.5 sm:py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap shrink-0 transition-colors"
             >
               <span>Coba Demo</span>
               <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.75} />

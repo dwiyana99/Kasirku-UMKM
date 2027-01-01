@@ -120,12 +120,23 @@ export function AgroManagementPage({ section = 'batches' }: { section?: AgroSect
       setBatchModalError('Nama siklus/blok wajib diisi minimal 2 karakter.');
       return;
     }
+    let parsedInitialQty: Decimal;
+    try {
+      parsedInitialQty = new Decimal(initialQty || '0');
+    } catch {
+      setBatchModalError('Jumlah bibit/populasi awal harus berupa angka valid.');
+      return;
+    }
+    if (!parsedInitialQty.isFinite() || parsedInitialQty.lte(0)) {
+      setBatchModalError('Jumlah bibit/populasi awal harus lebih dari 0.');
+      return;
+    }
     try {
       createAgroBatch({
         name: batchName.trim(),
         agroType,
         startDate,
-        initialQty: new Decimal(initialQty || '0').toFixed(4),
+        initialQty: parsedInitialQty.toFixed(4),
         unit: batchUnit.trim() || 'Ekor',
         notes: batchNotes.trim() || undefined,
       });
@@ -142,8 +153,21 @@ export function AgroManagementPage({ section = 'batches' }: { section?: AgroSect
     e.preventDefault();
     setUsageModalError(null);
     if (!usageBatch) return;
-    if (Number(usageQty || '0') <= 0) {
+    let parsedQty: Decimal;
+    let parsedUnitCost: Decimal;
+    try {
+      parsedQty = new Decimal(usageQty || '0');
+      parsedUnitCost = new Decimal(usageUnitCost || '0');
+    } catch {
+      setUsageModalError('Jumlah dan biaya satuan harus berupa angka valid.');
+      return;
+    }
+    if (!parsedQty.isFinite() || parsedQty.lte(0)) {
       setUsageModalError('Jumlah pemakaian harus lebih dari 0.');
+      return;
+    }
+    if (!parsedUnitCost.isFinite() || parsedUnitCost.lt(0)) {
+      setUsageModalError('Biaya satuan tidak boleh bernilai negatif.');
       return;
     }
     try {
@@ -152,9 +176,9 @@ export function AgroManagementPage({ section = 'batches' }: { section?: AgroSect
         usageCategory,
         productId: usageProductId || null,
         description: usageDesc.trim() || `${usageCategory} ${usageBatch.name}`,
-        qtyUsed: new Decimal(usageQty || '0').toFixed(4),
+        qtyUsed: parsedQty.toFixed(4),
         unit: usageUnit.trim() || 'Kg',
-        unitCost: new Decimal(usageUnitCost || '0').toFixed(4),
+        unitCost: parsedUnitCost.toFixed(4),
       });
       setUsageBatch(null);
       setUsageDesc('');
@@ -174,7 +198,14 @@ export function AgroManagementPage({ section = 'batches' }: { section?: AgroSect
       setHarvestModalError('Pilih produk hasil panen tujuan di gudang terlebih dahulu.');
       return;
     }
-    if (Number(netHarvestQty || '0') <= 0) {
+    let parsedHarvestQty: Decimal;
+    try {
+      parsedHarvestQty = new Decimal(netHarvestQty || '0');
+    } catch {
+      setHarvestModalError('Berat atau jumlah hasil panen harus berupa angka valid.');
+      return;
+    }
+    if (!parsedHarvestQty.isFinite() || parsedHarvestQty.lte(0)) {
       setHarvestModalError('Berat atau jumlah hasil panen harus lebih dari 0.');
       return;
     }
@@ -182,7 +213,7 @@ export function AgroManagementPage({ section = 'batches' }: { section?: AgroSect
       const res = harvestAgroBatch({
         batchId: harvestBatch.id,
         targetProductId,
-        netHarvestQty: new Decimal(netHarvestQty || '0').toFixed(4),
+        netHarvestQty: parsedHarvestQty.toFixed(4),
         unit: harvestUnit.trim() || 'Kg',
         harvestDate,
       });

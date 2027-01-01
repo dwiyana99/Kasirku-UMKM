@@ -1,5 +1,5 @@
 import Decimal from 'decimal.js';
-import type { ActivityLogEntry, Order, StaffAccount } from '../../types/domain';
+import type { ActivityLogEntry, Order, StaffAccount } from '../../types/domain.ts';
 
 export interface StaffPerformanceRow {
   actorKey: string;
